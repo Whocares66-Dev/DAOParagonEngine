@@ -527,10 +527,13 @@ mod tests {
     use super::*;
     use crate::conversation::cutscene::ANIMATION;
     use crate::conversation::cutscene::LineKey;
-    use crate::conversation::cutscene::tests_support::{action_of, blank_actor, blank_cut};
+    use crate::conversation::cutscene::tests_support::{
+        IDENTITY_TURN, a_line, action_of, blank_actor, blank_cut, blank_kind, cut_of, play, play_line, timed,
+    };
     use crate::vector::ToCore;
     use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
-    use paragon_formats::cutscene::{Action, Cutscene};
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_formats::cutscene::Cutscene;
 
     /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
     /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
@@ -538,70 +541,29 @@ mod tests {
     /// either way (put back 1, 0x007E1381 to 0x007E1513).
     #[test]
     fn a_line_cut_leaves_a_creature_a_script_moved() {
+        /// Fixture: where a script's SetPosition put the first creature during the cut (UT_LocalJump).
+        const JUMPED: Vec3 = Vec3::new(350.0, 332.0, 37.0);
         let release_with = |line: Option<LineKey>| {
             let mut ecs = World::new();
             let mut world = paragon_core::world::World::default();
-            let area = world.add(
-                paragon_core::world::state::object::ObjectType::Area,
-                "area",
-                "area",
-                world.module(),
-                Vec3::ZERO.core(),
-            );
-            let bound = Transform::from_xyz(1.0, 2.0, 0.0);
-            let actor = Actor {
-                final_position: [10.0, 0.0, 0.0],
-                final_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..blank_actor()
+            let area = area_of(&mut world, "area");
+            let (playing, bound) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature; 2], line);
+            world.place_mut(bound[0].1).unwrap().position = JUMPED.core();
+            release_now(&mut ecs, playing, &mut world, None);
+            let placed = |&(e, o): &(Entity, u32)| {
+                (
+                    ecs.get::<Transform>(e).unwrap().translation,
+                    world.place(o).unwrap().position,
+                )
             };
-            let cut = Cutscene {
-                actors: vec![actor.clone(), actor],
-                ..blank_cut()
-            };
-            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), line);
-            let mut entities = Vec::new();
-            for (i, tag) in ["teagan", "perth"].into_iter().enumerate() {
-                let object = world.add(
-                    paragon_core::world::state::object::ObjectType::Creature,
-                    tag,
-                    tag,
-                    area,
-                    Vec3::new(1.0, 2.0, 0.0).core(),
-                );
-                let entity = ecs.spawn(bound).id();
-                let acted = &mut playing.actors[i];
-                acted.entity = Some(entity);
-                acted.object = Some(object);
-                acted.bound_at = Some(bound);
-                // Its track moved its drawing.
-                acted.position = Some(Vec3::new(4.0, 4.0, 0.0)).core();
-                record_bind(&mut playing.player, &playing.cut.actors[i], object, &world);
-                entities.push((entity, object));
-            }
-            // A script's SetPosition on the first during the cut (UT_LocalJump).
-            world.place_mut(entities[0].1).unwrap().position = Vec3::new(350.0, 332.0, 37.0).core();
-            let mut queue = bevy::ecs::world::CommandQueue::default();
-            release(&mut queue, playing, &mut world, None, None);
-            queue.apply(&mut ecs);
-            entities
-                .iter()
-                .map(|(e, o)| {
-                    (
-                        ecs.get::<Transform>(*e).unwrap().translation,
-                        world.place(*o).unwrap().position,
-                    )
-                })
-                .collect::<Vec<_>>()
+            bound.iter().map(placed).collect::<Vec<_>>()
         };
         let line = release_with(Some(("arl110cr_teagan".into(), 173)));
-        assert_eq!(
-            line[0],
-            (Vec3::new(350.0, 332.0, 37.0), Vec3::new(350.0, 332.0, 37.0).core())
-        );
-        assert_eq!(line[1], (Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0).core()));
+        assert_eq!(line[0], (JUMPED, JUMPED.core()));
+        assert_eq!(line[1], (FINAL_AT, FINAL_AT.core()));
         let script = release_with(None);
-        assert_eq!(script[0].0, Vec3::new(1.0, 2.0, 0.0));
-        assert_eq!(script[1].0, Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(script[0].0, BOUND_AT);
+        assert_eq!(script[1].0, BOUND_AT);
     }
 
     /// Fixture: where each object of [`bound_cut`] stood when bound.
@@ -615,7 +577,7 @@ mod tests {
         ecs: &mut World,
         world: &mut paragon_core::world::World,
         area: u32,
-        kinds: &[paragon_core::world::state::object::ObjectType],
+        kinds: &[ObjectType],
         line: Option<LineKey>,
     ) -> (Playing, Vec<(Entity, u32)>) {
         bound_cut_on(ecs, world, area, kinds, line, (Vec3::ZERO, Quat::IDENTITY))
@@ -626,19 +588,16 @@ mod tests {
         ecs: &mut World,
         world: &mut paragon_core::world::World,
         area: u32,
-        kinds: &[paragon_core::world::state::object::ObjectType],
+        kinds: &[ObjectType],
         line: Option<LineKey>,
         stage: (Vec3, Quat),
     ) -> (Playing, Vec<(Entity, u32)>) {
         let actor = Actor {
             final_position: FINAL_AT.to_array(),
-            final_orientation: [0.0, 0.0, 0.0, 1.0],
+            final_orientation: IDENTITY_TURN,
             ..blank_actor()
         };
-        let cut = Cutscene {
-            actors: vec![actor; kinds.len()],
-            ..blank_cut()
-        };
+        let cut = cut_of(0.0, vec![actor; kinds.len()]);
         let mut playing = Playing::new("t".into(), cut, stage, line);
         let mut bound = Vec::new();
         for (i, &kind) in kinds.iter().enumerate() {
@@ -667,15 +626,10 @@ mod tests {
             .collect()
     }
 
+    /// Fixture: a new area of `tag` in the module.
     fn area_of(world: &mut paragon_core::world::World, tag: &str) -> u32 {
         let module = world.module();
-        world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            tag,
-            tag,
-            module,
-            Vec3::ZERO.core(),
-        )
+        world.add(ObjectType::Area, tag, tag, module, Vec3::ZERO.core())
     }
 
     fn release_now(
@@ -705,22 +659,10 @@ mod tests {
             let mut ecs = World::new();
             let mut world = paragon_core::world::World::default();
             let area = area_of(&mut world, "area");
-            let (playing, bound) = bound_cut(
-                &mut ecs,
-                &mut world,
-                area,
-                &[paragon_core::world::state::object::ObjectType::Creature],
-                line,
-            );
+            let (playing, bound) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature], line);
             let creature = bound[0].1;
             world.store_property(creature, paragon_core::game::combat::HEALTH, CURRENT, HEALTH);
-            let aoe = world.add(
-                paragon_core::world::state::object::ObjectType::AreaOfEffect,
-                "",
-                "",
-                area,
-                Vec3::ZERO.core(),
-            );
+            let aoe = world.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO.core());
             world.insert_part(
                 aoe,
                 paragon_core::game::combat::aoe::AoeData {
@@ -739,10 +681,9 @@ mod tests {
                 world.place(aoe).unwrap().position,
             )
         };
-        let line = || -> Option<LineKey> { Some(("c".into(), 1)) };
-        assert_eq!(run(line(), false), (FINAL_AT.core(), FINAL_AT.core()), "stage place");
+        assert_eq!(run(a_line(), false), (FINAL_AT.core(), FINAL_AT.core()), "stage place");
         assert_eq!(
-            run(line(), true),
+            run(a_line(), true),
             (Vec3::new(30.0, 0.0, 0.0).core(), Vec3::new(30.0, 0.0, 0.0).core()),
             "moved by a script"
         );
@@ -756,12 +697,8 @@ mod tests {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
         let area = area_of(&mut world, "area");
-        let kinds = [
-            paragon_core::world::state::object::ObjectType::Placeable,
-            paragon_core::world::state::object::ObjectType::Creature,
-            paragon_core::world::state::object::ObjectType::Waypoint,
-        ];
-        let (playing, bound) = bound_cut(&mut ecs, &mut world, area, &kinds, Some(("c".into(), 1)));
+        let kinds = [ObjectType::Placeable, ObjectType::Creature, ObjectType::Waypoint];
+        let (playing, bound) = bound_cut(&mut ecs, &mut world, area, &kinds, a_line());
         let drawn = Vec3::new(5.0, 5.0, 0.0);
         ecs.entity_mut(bound[2].0).insert(Transform::from_translation(drawn));
         release_now(&mut ecs, playing, &mut world, None);
@@ -780,13 +717,7 @@ mod tests {
         let area = area_of(&mut world, "area");
         let elsewhere = area_of(&mut world, "other");
         world.module_lists_mut().stage_area = Some(area);
-        let (playing, bound) = bound_cut(
-            &mut ecs,
-            &mut world,
-            elsewhere,
-            &[paragon_core::world::state::object::ObjectType::Creature],
-            None,
-        );
+        let (playing, bound) = bound_cut(&mut ecs, &mut world, elsewhere, &[ObjectType::Creature], None);
         world.model_state_mut(bound[0].1).unwrap().shown_automatic = false;
         release_now(&mut ecs, playing, &mut world, None);
         assert!(world.model_state(bound[0].1).unwrap().shown_automatic);
@@ -801,27 +732,15 @@ mod tests {
         let area = area_of(&mut world, "area");
         let elsewhere = area_of(&mut world, "other");
         world.module_lists_mut().stage_area = Some(area);
-        let here = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "here",
-            "here",
-            area,
-            Vec3::ZERO.core(),
-        );
-        let away = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "away",
-            "away",
-            elsewhere,
-            Vec3::ZERO.core(),
-        );
+        let here = world.add(ObjectType::Creature, "here", "here", area, Vec3::ZERO.core());
+        let away = world.add(ObjectType::Creature, "away", "away", elsewhere, Vec3::ZERO.core());
         for o in [here, away] {
             let m = world.model_state_mut(o).unwrap();
             m.shown_in_room = false;
             m.shown_automatic = false;
         }
         woken(&mut world);
-        let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let playing = play(blank_cut());
         release_now(&mut ecs, playing, &mut world, None);
         let x = world.model_state(here).unwrap();
         assert!(x.shown_in_room && x.shown_automatic);
@@ -841,19 +760,10 @@ mod tests {
             &mut ecs,
             &mut world,
             area,
-            &[
-                paragon_core::world::state::object::ObjectType::Creature,
-                paragon_core::world::state::object::ObjectType::Creature,
-            ],
-            Some(("c".into(), 1)),
+            &[ObjectType::Creature, ObjectType::Creature],
+            a_line(),
         );
-        let other = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "other",
-            "other",
-            area,
-            Vec3::ZERO.core(),
-        );
+        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO.core());
         let mut participants = Participants::default();
         for o in [bound[0].1, bound[1].1, other] {
             participants.add_participant(o);
@@ -869,13 +779,7 @@ mod tests {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
         let area = area_of(&mut world, "area");
-        let (mut playing, bound) = bound_cut(
-            &mut ecs,
-            &mut world,
-            area,
-            &[paragon_core::world::state::object::ObjectType::Creature],
-            Some(("c".into(), 1)),
-        );
+        let (mut playing, bound) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature], a_line());
         playing.actors[0].position = None;
         release_now(&mut ecs, playing, &mut world, None);
         assert_eq!(ecs.get::<Transform>(bound[0].0).unwrap().translation, FINAL_AT);
@@ -895,8 +799,8 @@ mod tests {
             &mut ecs,
             &mut world,
             area,
-            &[paragon_core::world::state::object::ObjectType::Creature],
-            Some(("c".into(), 1)),
+            &[ObjectType::Creature],
+            a_line(),
             (stage_at, Quat::from_rotation_z(90f32.to_radians())),
         );
         release_now(&mut ecs, playing, &mut world, None);
@@ -918,10 +822,7 @@ mod tests {
             &mut ecs,
             &mut world,
             area,
-            &[
-                paragon_core::world::state::object::ObjectType::Creature,
-                paragon_core::world::state::object::ObjectType::Creature,
-            ],
+            &[ObjectType::Creature, ObjectType::Creature],
             None,
         );
         playing.actors[1].object = None;
@@ -945,41 +846,16 @@ mod tests {
     #[test]
     fn start_suspends_the_current_area_showing_its_objects() {
         let mut world = paragon_core::world::World::default();
-        let module = world.module();
-        let area = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "area",
-            "area",
-            module,
-            Vec3::ZERO.core(),
-        );
-        let elsewhere = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "other",
-            "other",
-            module,
-            Vec3::ZERO.core(),
-        );
+        let area = area_of(&mut world, "area");
+        let elsewhere = area_of(&mut world, "other");
         world.module_lists_mut().stage_area = Some(area);
-        let here = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "here",
-            "here",
-            area,
-            Vec3::ZERO.core(),
-        );
-        let away = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "away",
-            "away",
-            elsewhere,
-            Vec3::ZERO.core(),
-        );
+        let here = world.add(ObjectType::Creature, "here", "here", area, Vec3::ZERO.core());
+        let away = world.add(ObjectType::Creature, "away", "away", elsewhere, Vec3::ZERO.core());
         for o in [here, away] {
             world.model_state_mut(o).unwrap().shown_in_room = false;
         }
         woken(&mut world);
-        let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let playing = play(blank_cut());
         suspend_area(&mut world, &playing);
         assert!(world.model_state(here).unwrap().shown_in_room);
         assert!(woken(&mut world).contains(&here));
@@ -994,44 +870,15 @@ mod tests {
     #[test]
     fn start_shows_each_object_the_player_bound() {
         let mut world = paragon_core::world::World::default();
-        let module = world.module();
-        let area = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "area",
-            "area",
-            module,
-            Vec3::ZERO.core(),
-        );
-        let elsewhere = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "other",
-            "other",
-            module,
-            Vec3::ZERO.core(),
-        );
+        let area = area_of(&mut world, "area");
+        let elsewhere = area_of(&mut world, "other");
         world.module_lists_mut().stage_area = Some(area);
-        let hidden = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "hidden",
-            "hidden",
-            elsewhere,
-            Vec3::ZERO.core(),
-        );
-        let shown = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "shown",
-            "shown",
-            elsewhere,
-            Vec3::ZERO.core(),
-        );
+        let hidden = world.add(ObjectType::Creature, "hidden", "hidden", elsewhere, Vec3::ZERO.core());
+        let shown = world.add(ObjectType::Creature, "shown", "shown", elsewhere, Vec3::ZERO.core());
         world.model_state_mut(hidden).unwrap().shown_in_room = false;
         world.model_state_mut(shown).unwrap().shown_in_room = true;
         woken(&mut world);
-        let cut = Cutscene {
-            actors: vec![blank_actor(), blank_actor()],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(0.0, vec![blank_actor(), blank_actor()]));
         playing.actors[0].object = Some(hidden);
         playing.actors[1].object = Some(shown);
         suspend_area(&mut world, &playing);
@@ -1048,28 +895,12 @@ mod tests {
         const HELD: i32 = 4;
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
-        let area = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "area",
-            "area",
-            world.module(),
-            Vec3::ZERO.core(),
-        );
-        let cut = Cutscene {
-            actors: vec![blank_actor(), blank_actor()],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        let area = area_of(&mut world, "area");
+        let mut playing = play_line(cut_of(0.0, vec![blank_actor(), blank_actor()]));
         let mut participants = Participants::default();
         let mut entities = Vec::new();
         for (i, tag) in ["listed", "unlisted"].into_iter().enumerate() {
-            let object = world.add(
-                paragon_core::world::state::object::ObjectType::Creature,
-                tag,
-                tag,
-                area,
-                Vec3::ZERO.core(),
-            );
+            let object = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO.core());
             let entity = ecs
                 .spawn((Transform::default(), crate::render::lights::HeldSubset(HELD), Acting))
                 .id();
@@ -1080,9 +911,7 @@ mod tests {
             }
             entities.push(entity);
         }
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        release(&mut queue, playing, &mut world, Some(&mut participants), None);
-        queue.apply(&mut ecs);
+        release_now(&mut ecs, playing, &mut world, Some(&mut participants));
         let listed = ecs.get::<crate::creature::lookat::ActorReset>(entities[0]).unwrap();
         let unlisted = ecs.get::<crate::creature::lookat::ActorReset>(entities[1]).unwrap();
         assert!(listed.participant && !unlisted.participant);
@@ -1099,20 +928,14 @@ mod tests {
         let (cuts, own) = (AnimationNodeIndex::new(1), AnimationNodeIndex::new(2));
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
-        let cut = Cutscene {
-            actors: vec![blank_actor()],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(0.0, vec![blank_actor()]));
         let mut player = AnimationPlayer::default();
         player.start(cuts);
         player.start(own);
         let entity = ecs.spawn((Transform::default(), player, Acting)).id();
         playing.actors[0].entity = Some(entity);
         playing.actors[0].stop_names.insert(cuts, "clip".into());
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        release(&mut queue, playing, &mut world, None, None);
-        queue.apply(&mut ecs);
+        release_now(&mut ecs, playing, &mut world, None);
         let player = ecs.get::<AnimationPlayer>(entity).unwrap();
         assert!(!player.is_playing_animation(cuts));
         assert!(player.is_playing_animation(own));
@@ -1184,7 +1007,6 @@ mod tests {
         const PARENT: u32 = 1;
         /// Fixture: the actor that has `PARENT` as its crust parent.
         const CRUST: u32 = 2;
-        use paragon_core::world::state::object::ObjectType;
         let actor = |id: u32, crust_target: Option<u32>| Actor {
             id,
             crust_target,
@@ -1213,13 +1035,7 @@ mod tests {
     /// cleared, and an actor's record mapped to it (when `mapped`) with a model (when `model`), out of the scene as `out`.
     fn visible_fixture(mapped: bool, model: bool, out: bool) -> (paragon_core::world::World, u32, Acted) {
         let mut world = paragon_core::world::World::default();
-        let creature = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "c",
-            "c",
-            0,
-            Vec3::ZERO.core(),
-        );
+        let creature = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO.core());
         hold_made_visual(&mut world, creature);
         run(&mut world, creature);
         let acted = Acted {
@@ -1311,13 +1127,7 @@ mod tests {
     #[test]
     fn set_visible_0x007d4220_a_hide_reaches_the_equipped_items() {
         let (mut world, creature, mut acted) = visible_fixture(true, true, false);
-        let item = world.add(
-            paragon_core::world::state::object::ObjectType::Item,
-            "i",
-            "i",
-            0,
-            Vec3::ZERO.core(),
-        );
+        let item = world.add(ObjectType::Item, "i", "i", 0, Vec3::ZERO.core());
         hold_made_visual(&mut world, item);
         world.holdings_mut(creature).unwrap().equipped.insert(3, item);
         set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, false);
@@ -1343,13 +1153,7 @@ mod tests {
     #[test]
     fn set_visible_0x007d4220_a_placeables_actor_runs_no_effects() {
         let mut world = paragon_core::world::World::default();
-        let placeable = world.add(
-            paragon_core::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            0,
-            Vec3::ZERO.core(),
-        );
+        let placeable = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO.core());
         hold_made_visual(&mut world, placeable);
         let mut acted = Acted {
             object: Some(placeable),
@@ -1397,44 +1201,36 @@ mod tests {
     /// `kind` whose activity `set` shapes, holding a made visual, its model in the scene or out of it as `out`. Answers
     /// what the release did to that object's effects.
     fn reset_visibility(
-        kind: paragon_core::world::state::object::ObjectType,
+        kind: ObjectType,
         set: impl FnOnce(&mut paragon_core::world::state::activity::Activity),
         out: bool,
         changes: usize,
     ) -> ResetEffects {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
-        let area = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "area",
-            "area",
-            world.module(),
-            Vec3::ZERO.core(),
-        );
+        let area = area_of(&mut world, "area");
         let object = world.add(kind, "c", "c", area, Vec3::ZERO.core());
         set(world.activity_mut(object).unwrap());
         hold_made_visual(&mut world, object);
-        let creature = kind == paragon_core::world::state::object::ObjectType::Creature;
+        let creature = kind == ObjectType::Creature;
         if creature {
             run(&mut world, object);
         }
         let change = action_of(CHANGE_VISIBILITY);
-        let cut = Cutscene {
-            actors: vec![Actor {
+        let cut = cut_of(
+            0.0,
+            vec![Actor {
                 id: 1,
                 actions: vec![change; changes],
                 ..blank_actor()
             }],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        );
+        let mut playing = play_line(cut);
         playing.actors[0].entity = Some(ecs.spawn(Transform::default()).id());
         playing.actors[0].object = Some(object);
         playing.actors[0].out_of_scene = out;
         taken_off(&mut world);
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        release(&mut queue, playing, &mut world, None, None);
-        queue.apply(&mut ecs);
+        release_now(&mut ecs, playing, &mut world, None);
         let taken: Vec<u32> = taken_off(&mut world).into_iter().filter(|&o| o == object).collect();
         match (taken.len(), creature && run(&mut world, object)) {
             (1, _) => ResetEffects::TakenOff,
@@ -1449,12 +1245,7 @@ mod tests {
     /// effects run again.
     #[test]
     fn reset_0x007d44d0_an_active_creature_is_shown_again() {
-        let effects = reset_visibility(
-            paragon_core::world::state::object::ObjectType::Creature,
-            |o| o.active = true,
-            true,
-            1,
-        );
+        let effects = reset_visibility(ObjectType::Creature, |o| o.active = true, true, 1);
         assert_eq!(effects, ResetEffects::Run);
     }
 
@@ -1462,12 +1253,7 @@ mod tests {
     /// the scene is taken out and the creature's effects are taken off.
     #[test]
     fn reset_0x007d44d0_an_inactive_creature_is_hidden() {
-        let effects = reset_visibility(
-            paragon_core::world::state::object::ObjectType::Creature,
-            |o| o.active = false,
-            false,
-            1,
-        );
+        let effects = reset_visibility(ObjectType::Creature, |o| o.active = false, false, 1);
         assert_eq!(effects, ResetEffects::TakenOff);
     }
 
@@ -1476,7 +1262,7 @@ mod tests {
     #[test]
     fn reset_0x007d44d0_a_deactivation_pending_counts_as_inactive() {
         let effects = reset_visibility(
-            paragon_core::world::state::object::ObjectType::Creature,
+            ObjectType::Creature,
             |o| {
                 o.active = true;
                 o.deactivating = true;
@@ -1492,12 +1278,7 @@ mod tests {
     /// at 0x007D44F7), whatever the object's own activity: an inactive placeable in the scene is not hidden.
     #[test]
     fn reset_0x007d44d0_no_mapped_creature_is_shown() {
-        let effects = reset_visibility(
-            paragon_core::world::state::object::ObjectType::Placeable,
-            |o| o.active = false,
-            false,
-            1,
-        );
+        let effects = reset_visibility(ObjectType::Placeable, |o| o.active = false, false, 1);
         assert_eq!(effects, ResetEffects::Untouched, "shown, as it already was");
     }
 
@@ -1507,19 +1288,9 @@ mod tests {
     #[test]
     fn reset_0x007d44d0_once_for_each_action_changes_what_one_does() {
         let inactive = |o: &mut paragon_core::world::state::activity::Activity| o.active = false;
-        let two = reset_visibility(
-            paragon_core::world::state::object::ObjectType::Creature,
-            inactive,
-            false,
-            2,
-        );
+        let two = reset_visibility(ObjectType::Creature, inactive, false, 2);
         assert_eq!(two, ResetEffects::TakenOff);
-        let none = reset_visibility(
-            paragon_core::world::state::object::ObjectType::Creature,
-            inactive,
-            false,
-            0,
-        );
+        let none = reset_visibility(ObjectType::Creature, inactive, false, 0);
         assert_eq!(none, ResetEffects::Untouched);
     }
 
@@ -1570,20 +1341,8 @@ mod tests {
     fn bound_appearances() -> (Vec<(Option<(i32, i32)>, Option<String>, Option<Entity>)>, Entity) {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
-        let area = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "area",
-            "area",
-            world.module(),
-            Vec3::ZERO.core(),
-        );
-        let object = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "guard",
-            "guard",
-            area,
-            Vec3::ZERO.core(),
-        );
+        let area = area_of(&mut world, "area");
+        let object = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO.core());
         crate::scripting::rules::rules_into(&mut ecs, world);
         let creature = crate::scripting::objects::spawn_drawing(
             &mut ecs,
@@ -1596,15 +1355,10 @@ mod tests {
                 },
             ),
         );
-        let plays = || {
-            vec![Action {
-                start: 0.0,
-                stop: 1.0,
-                ..action_of(ANIMATION)
-            }]
-        };
-        let cut = Cutscene {
-            actors: vec![
+        let plays = || vec![timed(blank_kind(ANIMATION), 0.0, 1.0)];
+        let mut playing = play(cut_of(
+            0.0,
+            vec![
                 Actor {
                     id: 1,
                     name: "guard".into(),
@@ -1621,9 +1375,7 @@ mod tests {
                 },
                 Actor { id: 3, ..blank_actor() },
             ],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        ));
         // LoadCutscene's pair for the actor named "guard".
         let mut paired = vec![rules::player::Paired::default(); playing.cut.actors.len()];
         let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
@@ -1653,21 +1405,10 @@ mod tests {
     /// A one-actor cut whose actor's mapping tag is `tag`, at model level `lod`, bound over a world holding one object of
     /// `kind` with that tag, drawn by an entity of its own; `paired` has LoadCutscene's pair give the actor that object
     /// before the bind. Answers the cut as played, the world (the rules' in it) and the object.
-    fn bind_tagged(
-        kind: paragon_core::world::state::object::ObjectType,
-        tag: &str,
-        lod: i32,
-        paired: bool,
-    ) -> (Playing, World, u32) {
+    fn bind_tagged(kind: ObjectType, tag: &str, lod: i32, paired: bool) -> (Playing, World, u32) {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
-        let area = world.add(
-            paragon_core::world::state::object::ObjectType::Area,
-            "area",
-            "area",
-            world.module(),
-            Vec3::ZERO.core(),
-        );
+        let area = area_of(&mut world, "area");
         // The tag is resolved nearest the hero, in the hero's area.
         let hero = world.hero();
         world.put_in_area(hero, area);
@@ -1686,7 +1427,7 @@ mod tests {
             }],
             ..blank_cut()
         };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut);
         if paired {
             let mut pair = rules::player::Paired::default();
             rules::player::bind_object_to_actor(crate::scripting::rules::rules(&ecs), object, &mut pair);
@@ -1713,20 +1454,10 @@ mod tests {
     /// only the resolution fills, 0x007E385D).
     #[test]
     fn actor_bind_0x007e36b0_a_paired_actor_does_not_resolve_its_tag() {
-        let (playing, _, guard) = bind_tagged(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "guard",
-            0,
-            true,
-        );
+        let (playing, _, guard) = bind_tagged(ObjectType::Creature, "guard", 0, true);
         assert_eq!(playing.actors[0].object, Some(guard));
         assert!(playing.henchmen.bound.is_empty());
-        let (playing, _, guard) = bind_tagged(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "guard",
-            0,
-            false,
-        );
+        let (playing, _, guard) = bind_tagged(ObjectType::Creature, "guard", 0, false);
         assert_eq!(playing.actors[0].object, Some(guard));
         assert_eq!(playing.henchmen.bound, [guard]);
     }
@@ -1737,12 +1468,7 @@ mod tests {
     fn actor_bind_0x007e36b0_forces_the_level_before_the_bind_saves_it() {
         /// Fixture: the actor's model level (CutsceneActorLod).
         const LOD: i32 = 2;
-        let (_, world, guard) = bind_tagged(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "guard",
-            LOD,
-            false,
-        );
+        let (_, world, guard) = bind_tagged(ObjectType::Creature, "guard", LOD, false);
         let o = crate::scripting::rules::rules(&world).model_state(guard).unwrap();
         assert_eq!(
             o.unavailable_levels,
@@ -1761,12 +1487,7 @@ mod tests {
     fn actor_bind_0x007e36b0_a_placeable_is_bound_with_no_level_forced_and_no_look_set() {
         /// Fixture: the actor's model level (CutsceneActorLod).
         const LOD: i32 = 2;
-        let (playing, world, chest) = bind_tagged(
-            paragon_core::world::state::object::ObjectType::Placeable,
-            "chest",
-            LOD,
-            false,
-        );
+        let (playing, world, chest) = bind_tagged(ObjectType::Placeable, "chest", LOD, false);
         assert_eq!(playing.actors[0].object, Some(chest));
         let w = crate::scripting::rules::rules(&world);
         assert_eq!(w.model_state(chest).unwrap().unavailable_levels, 0);
@@ -1777,12 +1498,7 @@ mod tests {
     /// actor's inventory byte does not keep: the creature holds that byte for its look while the cut has it.
     #[test]
     fn actor_bind_0x007e36b0_a_mapped_creature_keeps_on_what_the_actors_inventory_byte_keeps() {
-        let (_, world, guard) = bind_tagged(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "guard",
-            0,
-            false,
-        );
+        let (_, world, guard) = bind_tagged(ObjectType::Creature, "guard", 0, false);
         let c = crate::scripting::rules::rules(&world).creature(guard).unwrap();
         assert_eq!(c.cut_worn, Some(0x37));
     }
@@ -1792,12 +1508,7 @@ mod tests {
     /// called (0x007E39DD): the object is not the actor's, not frozen, and nothing is drawn; it is still taken (0x007E385D).
     #[test]
     fn actor_bind_0x007e36b0_a_resolved_waypoint_is_neither_drawn_nor_bound() {
-        let (playing, _, mark) = bind_tagged(
-            paragon_core::world::state::object::ObjectType::Waypoint,
-            "mark",
-            0,
-            false,
-        );
+        let (playing, _, mark) = bind_tagged(ObjectType::Waypoint, "mark", 0, false);
         assert_eq!(playing.actors[0].object, None);
         assert_eq!(playing.actors[0].entity, None);
         assert!(playing.froze.is_empty());

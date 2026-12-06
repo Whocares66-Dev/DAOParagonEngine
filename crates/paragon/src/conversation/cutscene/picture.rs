@@ -233,8 +233,7 @@ pub(super) fn drive_frame_effects(
 
 #[cfg(test)]
 mod tests {
-    use crate::conversation::cutscene::Playing;
-    use crate::conversation::cutscene::tests_support::{blank_cut, fog_cut};
+    use crate::conversation::cutscene::tests_support::{blank_cut, fog_cut, play};
     use paragon_formats::cutscene::Cutscene;
 
     use super::*;
@@ -285,8 +284,7 @@ mod tests {
             enable_level_fbes: false,
             ..blank_cut()
         };
-        app.world_mut().resource_mut::<Cutscenes>().playing =
-            Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(play(cut));
         app.update();
         stamp += 1;
         assert_eq!(layout(&app), stamp, "the cut's start of play changes the light layout");
@@ -319,7 +317,7 @@ mod tests {
         app.add_message::<SetFogOverride>()
             .init_resource::<Cutscenes>()
             .add_systems(Update, set_fog_override);
-        let mut playing = Playing::new("t".into(), fog_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(fog_cut());
         playing.run_to(1.0);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
         let sent = |app: &mut App| -> Vec<Option<f32>> {

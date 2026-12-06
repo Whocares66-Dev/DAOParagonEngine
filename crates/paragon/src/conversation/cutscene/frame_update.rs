@@ -690,12 +690,14 @@ mod tests {
     use super::*;
     use crate::conversation::cutscene::playing::step_times;
     use crate::conversation::cutscene::tests_support::{
-        ACTION_START, ACTION_STOP, CUT_RUN_TIME, POSE_LENGTH, POSE_START, STEP_END, action_of, blank_actor, blank_cut,
+        ACTION_START, ACTION_STOP, CUT_RUN_TIME, POSE_LENGTH, POSE_START, STEP_END, acting, blank_actor, blank_kind,
+        cut_of, play, timed,
     };
-    use crate::conversation::cutscene::{Clip, Playing, SKIP_MARKER};
+    use crate::conversation::cutscene::{Clip, SKIP_MARKER};
     use paragon_core::animation::clip_set::Sampling;
     use paragon_core::conversation::cutscene::actions::ActionKind;
-    use paragon_formats::cutscene::{Action, Actor, Cutscene};
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_formats::cutscene::{Actor, Cutscene};
 
     /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the transition clip's
     /// length is 0 until the actor's first update, so its end is no step time before it and start + length after. The
@@ -708,19 +710,14 @@ mod tests {
             transition_delay: POSE_START,
             pose_speed: 1.0,
             // A kind `CreateAction` (0x007DDAA0) makes, so the list keeps it.
-            actions: vec![Action {
-                start: ACTION_START,
-                stop: ACTION_STOP,
-                ..action_of(ActionKind::CameraFov as u8)
-            }],
+            actions: vec![timed(
+                blank_kind(ActionKind::CameraFov as u8),
+                ACTION_START,
+                ACTION_STOP,
+            )],
             ..blank_actor()
         };
-        let cut = Cutscene {
-            run_time: CUT_RUN_TIME,
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(CUT_RUN_TIME, vec![actor]));
         playing.actors[0].state.pose.update_pose_transition(None);
         playing.actors[0].on_graph = true;
         playing.actors[0].transition = Some(Clip {
@@ -755,20 +752,9 @@ mod tests {
             .init_resource::<crate::ui::video::Movies>()
             .init_resource::<Cutscenes>()
             .add_systems(Update, skip);
-        let marker = Action {
-            start: SEEK_MARKER,
-            ..action_of(SKIP_MARKER)
-        };
-        let cut = Cutscene {
-            run_time: SEEK_RUN_TIME,
-            actors: vec![Actor {
-                actions: vec![marker],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
-        app.world_mut().resource_mut::<Cutscenes>().playing =
-            Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
+        let marker = timed(blank_kind(SKIP_MARKER), SEEK_MARKER, 0.0);
+        let cut = cut_of(SEEK_RUN_TIME, vec![acting(vec![marker])]);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(play(cut));
         let stops = |app: &mut App| {
             let hushed: Vec<VoiceSlot> = app
                 .world_mut()
@@ -817,8 +803,7 @@ mod tests {
             .init_resource::<crate::ui::video::Movies>()
             .init_resource::<Cutscenes>()
             .add_systems(Update, skip);
-        app.world_mut().resource_mut::<Cutscenes>().playing =
-            cut.map(|c| Playing::new("t".into(), c, (Vec3::ZERO, Quat::IDENTITY), None));
+        app.world_mut().resource_mut::<Cutscenes>().playing = cut.map(|c| play(c));
         app
     }
 
@@ -827,10 +812,7 @@ mod tests {
     /// otherwise clear; and the music hands back to `main`.
     #[test]
     fn a_script_cut_skipped_to_its_end_stops_its_sounds_as_it_is_let_go() {
-        let mut app = skipping(Some(Cutscene {
-            run_time: 10.0,
-            ..blank_cut()
-        }));
+        let mut app = skipping(Some(cut_of(10.0, vec![])));
         assert!(
             !app.world()
                 .resource::<Cutscenes>()
@@ -901,20 +883,8 @@ mod tests {
             .init_resource::<Speeds>();
         let id = {
             let w = seam::rules_mut(app.world_mut());
-            let area = w.add(
-                paragon_core::world::state::object::ObjectType::Area,
-                "a",
-                "a",
-                w.module(),
-                paragon_core::math::Vec3::ZERO,
-            );
-            w.add(
-                paragon_core::world::state::object::ObjectType::Creature,
-                "c",
-                "c",
-                area,
-                paragon_core::math::Vec3::ZERO,
-            )
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+            w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
         };
         let drawing =
             crate::scripting::objects::spawn_drawing(app.world_mut(), id, (Transform::IDENTITY, Walker::default()));

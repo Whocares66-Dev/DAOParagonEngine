@@ -299,31 +299,7 @@ mod tests {
     use super::*;
     use crate::conversation::dialogue::DialoguePlugin;
     use crate::conversation::dialogue::starting::{entry_acts, start};
-
-    /// The ids of the systems of `label`'s schedule in the order it runs them, the schedule built with no cycle.
-    fn order_of(app: &mut App, label: impl bevy::ecs::schedule::ScheduleLabel + Clone) -> Vec<std::any::TypeId> {
-        use bevy::ecs::schedule::Schedules;
-        let mut schedules = app.world_mut().remove_resource::<Schedules>().unwrap();
-        let schedule = schedules.get_mut(label).unwrap();
-        if let Err(e) = schedule.initialize(app.world_mut()) {
-            panic!(
-                "the schedule must build with no cycle: {}",
-                e.to_string(schedule.graph(), app.world())
-            );
-        }
-        let order = schedule
-            .systems()
-            .expect("initialized")
-            .map(|(_, system)| system.system_type())
-            .collect();
-        app.world_mut().insert_resource(schedules);
-        order
-    }
-
-    fn id_of<M, F: IntoSystem<(), (), M>>(f: F) -> std::any::TypeId {
-        use bevy::ecs::system::System as _;
-        IntoSystem::into_system(f).system_type()
-    }
+    use crate::conversation::schedule_order::{id_of, order_of};
 
     /// `GameModeController::Update` (0x00641F90) switches modes (0x00641F9A), then runs the client pass and `World_Update`,
     /// then the mode's update (0x00641FEA): the dialogue's request is filed before the world's frame, whose switch takes it,

@@ -303,11 +303,14 @@ fn hang(commands: &mut Commands, w: &crate::world::level::Wielded, drawn: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::cutscene::tests_support::{action_of, blank_actor, blank_cut, wielded_world};
-    use crate::conversation::cutscene::{Acted, Playing};
+    use crate::conversation::cutscene::Acted;
+    use crate::conversation::cutscene::tests_support::{
+        acting, blank_actor, blank_kind, cut_of, play, timed, wielded_world,
+    };
     use crate::vector::ToCore;
     use paragon_core::conversation::cutscene::actions::ActionKind;
-    use paragon_formats::cutscene::{Action, Actor, Cutscene};
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_formats::cutscene::Actor;
 
     fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
         world.get::<ChildOf>(entity).map(ChildOf::parent)
@@ -348,43 +351,14 @@ mod tests {
         const RUN: f32 = 100.0;
         let mut world = paragon_core::world::World::default();
         let area = world.module();
-        let ran = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "a",
-            "a",
-            area,
-            Vec3::ZERO.core(),
-        );
-        let waiting = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "b",
-            "b",
-            area,
-            Vec3::ZERO.core(),
-        );
+        let ran = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let waiting = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO.core());
         world.model_state_mut(waiting).unwrap().gore = BEFORE;
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
-        let gore = || Action {
-            stop: RUN,
-            ..action_of(SET_GORE)
-        };
-        let cut = Cutscene {
-            run_time: RUN,
-            actors: vec![
-                Actor {
-                    actions: vec![gore()],
-                    ..blank_actor()
-                },
-                Actor {
-                    actions: vec![gore()],
-                    ..blank_actor()
-                },
-            ],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let gore = || timed(blank_kind(SET_GORE), 0.0, RUN);
+        let mut playing = play(cut_of(RUN, vec![acting(vec![gore()]), acting(vec![gore()])]));
         playing.actors[0].object = Some(ran);
         playing.actors[0].gore = Some(PAST_THE_TOP);
         playing.actors[1].object = Some(waiting);
@@ -409,40 +383,17 @@ mod tests {
     fn action_set_gore_reset_0x007cfd00_leaves_an_actor_without_the_action_be() {
         let mut world = paragon_core::world::World::default();
         let area = world.module();
-        let with = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "a",
-            "a",
-            area,
-            Vec3::ZERO.core(),
-        );
-        let without = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "b",
-            "b",
-            area,
-            Vec3::ZERO.core(),
-        );
+        let with = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let without = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO.core());
         world.model_state_mut(with).unwrap().gore = 0.4;
         world.model_state_mut(without).unwrap().gore = 0.6;
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
-        let cut = Cutscene {
-            run_time: 100.0,
-            actors: vec![
-                Actor {
-                    actions: vec![Action {
-                        stop: 100.0,
-                        ..action_of(SET_GORE)
-                    }],
-                    ..blank_actor()
-                },
-                blank_actor(),
-            ],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(
+            100.0,
+            vec![acting(vec![timed(blank_kind(SET_GORE), 0.0, 100.0)]), blank_actor()],
+        ));
         playing.actors[0].object = Some(with);
         playing.actors[1].object = Some(without);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
@@ -459,19 +410,14 @@ mod tests {
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
-        let cut = Cutscene {
-            run_time: 100.0,
-            actors: vec![Actor {
+        let playing = play(cut_of(
+            100.0,
+            vec![Actor {
                 creature: "template".into(),
-                actions: vec![Action {
-                    stop: 100.0,
-                    ..action_of(SET_GORE)
-                }],
+                actions: vec![timed(blank_kind(SET_GORE), 0.0, 100.0)],
                 ..blank_actor()
             }],
-            ..blank_cut()
-        };
-        let playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        ));
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
         app
     }
@@ -493,13 +439,7 @@ mod tests {
     fn action_set_gore_update_0x007cfca0_stores_a_level_within_the_range_as_given_and_one_below_as_zero() {
         let mut world = paragon_core::world::World::default();
         let area = world.module();
-        let c = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "a",
-            "a",
-            area,
-            Vec3::ZERO.core(),
-        );
+        let c = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
         let mut app = gore_app(world);
         gore_actor(&mut app).object = Some(c);
         gore_actor(&mut app).gore = Some(0.25);
@@ -515,13 +455,7 @@ mod tests {
     fn action_set_gore_update_0x007cfca0_each_update_replaces_the_level() {
         let mut world = paragon_core::world::World::default();
         let area = world.module();
-        let c = world.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "a",
-            "a",
-            area,
-            Vec3::ZERO.core(),
-        );
+        let c = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
         let mut app = gore_app(world);
         gore_actor(&mut app).object = Some(c);
         gore_actor(&mut app).gore = Some(0.75);
@@ -675,29 +609,11 @@ mod tests {
                 ChildOf(other),
             ))
             .id();
-        let toggle = || Action {
-            stop: 10.0,
-            ..action_of(ActionKind::TogglePhysics as u8)
-        };
-        let cut = Cutscene {
-            run_time: 10.0,
-            actors: vec![
-                Actor {
-                    actions: vec![toggle()],
-                    ..blank_actor()
-                },
-                Actor {
-                    actions: vec![toggle()],
-                    ..blank_actor()
-                },
-                Actor {
-                    actions: vec![toggle()],
-                    ..blank_actor()
-                },
-            ],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let toggle = || timed(blank_kind(ActionKind::TogglePhysics as u8), 0.0, 10.0);
+        let mut playing = play(cut_of(
+            10.0,
+            vec![acting(vec![toggle()]), acting(vec![toggle()]), acting(vec![toggle()])],
+        ));
         playing.actors[0].entity = Some(switched);
         playing.actors[0].cloth_physics = Some(false);
         playing.actors[1].entity = Some(other);

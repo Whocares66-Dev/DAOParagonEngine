@@ -475,9 +475,10 @@ pub struct Headtrack {
 #[cfg(test)]
 mod tests {
     use crate::conversation::cutscene::tests_support::{
-        action_of, base, blank_action, blank_actor, blank_animation, blank_cut, blank_kind, curve, fog_cut,
-        jump_to_camera, jump_to_place, look_at, orientation_keys, position_keys, snap_to_walkmesh, vertex,
-        wielded_world,
+        IDENTITY_TURN, acting, action_of, base, blank_action, blank_actor, blank_animation, blank_cut, blank_fog,
+        blank_kind, blank_line, blank_shake, curve, cut_of, fog_cut, jump_to_camera, jump_to_place, look_at,
+        orientation_keys, play, play_line, position_keys, snap_to_walkmesh, stage_camera, stage_place, timed, unturned,
+        vertex, wielded_world,
     };
     use crate::vector::ToCore;
     use crate::vector::ToGlam;
@@ -485,29 +486,11 @@ mod tests {
         Action, Actor, Curve, Fog, Headtracking, Kind, LinkToActor, PlayAnimation, Shake, SpeakLine,
     };
     use paragon_formats::plot::LocalisedString;
-    use paragon_formats::stage::{Camera, Place, Stage};
+    use paragon_formats::stage::{Camera, Stage};
 
     use super::*;
+    use crate::conversation::schedule_order::{id_of, order_of};
     use paragon_core::math::Quat as CoreQuat;
-
-    /// The ids of the systems of `Update` in the order the schedule runs them, the schedule built with no cycle.
-    fn update_order(app: &mut App) -> Vec<std::any::TypeId> {
-        app.world_mut().schedule_scope(Update, |world, schedule| {
-            if let Err(error) = schedule.initialize(world) {
-                panic!("the schedule must build with no cycle: {error}");
-            }
-            schedule
-                .systems()
-                .expect("initialized")
-                .map(|(_, system)| system.system_type())
-                .collect()
-        })
-    }
-
-    fn id_of<M, F: IntoSystem<(), (), M>>(f: F) -> std::any::TypeId {
-        use bevy::ecs::system::System as _;
-        IntoSystem::into_system(f).system_type()
-    }
 
     /// The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs the mode's update at
     /// 0x00641FEA, after the world's frame): when a frame runs, the cut's enter (`load`), its line binds
@@ -529,7 +512,7 @@ mod tests {
             Update,
             crate::scripting::world_pass::world_frame.in_set(crate::frame::WorldPassSet),
         );
-        let order = update_order(&mut app);
+        let order = order_of(&mut app, Update);
         let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered");
         let (frame, load, follow, bound, cut_update) = (
             at(id_of(crate::scripting::world_pass::world_frame)),
@@ -550,42 +533,6 @@ mod tests {
             bound < at(id_of(crate::audio::creature_sound::stop_all_sounds)),
             "their sounds stopped in the frame"
         );
-    }
-
-    /// Fixture: a shake with every field 0 and clear.
-    fn blank_shake() -> Shake {
-        Shake {
-            kind: 0,
-            seed: 0,
-            frequency: 0.0,
-            noise: 0,
-            correlated: false,
-            roughness: 0.0,
-            ramp_in: 0.0,
-            ramp_out: 0.0,
-        }
-    }
-
-    /// Fixture: a fog with every field 0 and clear.
-    fn blank_fog() -> Fog {
-        Fog {
-            enabled: false,
-            color: [0.0; 3],
-            intensity: 0.0,
-            cap: 0.0,
-            zenith: 0.0,
-        }
-    }
-
-    /// Fixture: a spoken line of no text, bank or face set, its face's level 0, its voice not turned off.
-    fn blank_line() -> SpeakLine {
-        SpeakLine {
-            text: None,
-            lipsync: String::new(),
-            vo_bank: String::new(),
-            face_level: 0,
-            no_vo_in_game: false,
-        }
     }
 
     /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) is handed the appearance slot (MOVZX EDX, BL at 0x007CFE56), not a hand:
@@ -659,14 +606,8 @@ mod tests {
         const STAGE_YAW: f32 = 0.5;
         /// Fixture: the float error allowed in a comparison.
         const SLACK: f32 = 1e-5;
-        let place = |tag: &str, position: [f32; 3]| Place {
-            tag: tag.into(),
-            position,
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            default_camera: String::new(),
-        };
         let file = Stage {
-            places: vec![place("spot", PLACE), place("look", LOOK)],
+            places: vec![stage_place("spot", PLACE, ""), stage_place("look", LOOK, "")],
             cameras: vec![],
         };
         let q = Quat::from_rotation_z(STAGE_YAW);
@@ -684,45 +625,60 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_camera_jump_that_has_stopped_leaves_the_camera_to_its_tracks() {
-        // bhm400_irving line 191: a JumpToCamera for the first second, then the camera actor's own
-        // tracks (here the base, the origin) for the rest of the line, as the game shows it.
-        let camera = Camera {
-            tag: "cam".into(),
-            position: [5.0, 0.0, 0.0],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            fov: 45.0,
-            looking_from: String::new(),
-            looking_at_primary: String::new(),
-            looking_at_secondary: String::new(),
-            looking_at_type: 0,
-        };
-        let action = |kind: Kind, start: f32, stop: f32| Action {
-            start,
-            stop,
-            ..blank_action(kind)
-        };
-        let actor = Actor {
-            id: 1,
-            actions: vec![
-                action(blank_kind(POSITION), 0.0, 9999.0),
-                action(jump_to_camera("cam"), 0.0, 1.0),
-            ],
-            ..blank_actor()
-        };
-        let cut = Cutscene {
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.stage_file = Some(Stage {
+    fn a_stage_jump_that_has_stopped_leaves_its_actor_to_its_tracks() {
+        // bhm400_irving line 191: a JumpToCamera for the first second, then the camera actor's own tracks (here the base,
+        // the origin) for the rest of the line, as the game shows it. 122059's Irving: a JumpToPlace until 3.15 s, then his
+        // MoveSpline walks him (the place the stage file's `irving1`, as `ActionJumpToPlace::Update` 0x007DC720 finds it).
+        /// Fixture: where the stage's camera and place stand.
+        const AT: [f32; 3] = [5.0, 0.0, 0.0];
+        let camera = Stage {
             places: vec![],
-            cameras: vec![camera],
+            cameras: vec![Camera {
+                position: AT,
+                fov: 45.0,
+                ..stage_camera("cam")
+            }],
+        };
+        let place = Stage {
+            places: vec![stage_place("irving1", AT, "")],
+            cameras: vec![],
+        };
+        // The place's jump has its FinalPos there too, as Irving's has.
+        for (jump, file, final_position) in [
+            (jump_to_camera("cam"), camera, [0.0; 3]),
+            (jump_to_place("irving1"), place, AT),
+        ] {
+            let actor = Actor {
+                id: 1,
+                final_position,
+                ..acting(vec![timed(blank_kind(POSITION), 0.0, 9999.0), timed(jump, 0.0, 1.0)])
+            };
+            let mut playing = play(cut_of(0.0, vec![actor]));
+            playing.stage_file = Some(file);
+            playing.run_to(0.5);
+            assert_eq!(playing.actors[0].position.glam(), Some(Vec3::from_array(AT)));
+            playing.run_to(2.0);
+            assert_eq!(playing.actors[0].position.glam(), Some(Vec3::ZERO));
+        }
+    }
+
+    /// Fixture: a sound action's start and stop.
+    const SOUND_START: f32 = 1.0;
+    const SOUND_STOP: f32 = 10.0;
+
+    /// Fixture: a cut of one actor of id 1 with a sound action of `event` from [`SOUND_START`] to [`SOUND_STOP`], after
+    /// `before` actors with nothing to do.
+    fn sound_cut(event: &str, before: usize) -> Cutscene {
+        let mut actors: Vec<Actor> = (0..before).map(|_| blank_actor()).collect();
+        actors.push(Actor {
+            id: 1,
+            ..acting(vec![timed(
+                Kind::Sound { event: event.into() },
+                SOUND_START,
+                SOUND_STOP,
+            )])
         });
-        playing.run_to(0.5);
-        assert_eq!(playing.actors[0].position.glam(), Some(Vec3::new(5.0, 0.0, 0.0)));
-        playing.run_to(2.0);
-        assert_eq!(playing.actors[0].position.glam(), Some(Vec3::ZERO));
+        cut_of(0.0, actors)
     }
 
     /// `ActionSound::Update` (0x007D3100): a sound started past its action's start begins at its event's beginning, as one
@@ -730,56 +686,20 @@ mod tests {
     /// `CMP [ECX + 0x94], 5` at 0x007D325C, never entered).
     #[test]
     fn action_sound_update_0x007d3100_starts_a_late_sound_at_its_beginning() {
-        /// Fixture: the sound action's start in the cut, in seconds.
-        const SOUND_START: f32 = 1.0;
-        /// Fixture: how far past it the cut is when the sound starts.
+        /// Fixture: how far past its start the cut is when the sound starts.
         const LATE: f32 = 0.75;
-        /// Fixture: the action's stop, well after both starts.
-        const SOUND_STOP: f32 = 10.0;
-        let actor = Actor {
-            id: 1,
-            actions: vec![Action {
-                start: SOUND_START,
-                stop: SOUND_STOP,
-                ..blank_action(Kind::Sound {
-                    event: "fx/door".into(),
-                })
-            }],
-            ..blank_actor()
-        };
-        let cut = Cutscene {
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut.clone(), (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.start_actions(true, SOUND_START + LATE, SOUND_START + LATE);
-        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.start_actions(true, SOUND_START, SOUND_START);
-        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
+        for start in [SOUND_START + LATE, SOUND_START] {
+            let mut playing = play(sound_cut("fx/door", 0));
+            playing.start_actions(true, start, start);
+            assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)], "{start}");
+        }
     }
 
     /// `ActionSound::ActionSound` (0x007DA670): an action whose event path (field 5670) is empty builds no instance (the
     /// `JZ 0x007DA7D4` past `CMP [ESI+0x40], 0`), so its start sounds nothing.
     #[test]
     fn action_sound_0x007da670_with_an_empty_path_plays_nothing() {
-        /// Fixture: the sound action's start and stop.
-        const SOUND_START: f32 = 1.0;
-        const SOUND_STOP: f32 = 10.0;
-        let actor = Actor {
-            id: 1,
-            actions: vec![Action {
-                start: SOUND_START,
-                stop: SOUND_STOP,
-                ..action_of(SOUND)
-            }],
-            ..blank_actor()
-        };
-        let cut = Cutscene {
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(sound_cut("", 0));
         playing.start_actions(true, SOUND_START, SOUND_START);
         assert!(playing.sound_requests.is_empty());
     }
@@ -788,26 +708,7 @@ mod tests {
     /// actor's +0x3F0 at 0x007DA7C1): a sound action of the second actor names that actor, not the first.
     #[test]
     fn action_sound_0x007da670_attaches_to_its_own_actors_emitter() {
-        /// Fixture: the sound action's start and stop.
-        const SOUND_START: f32 = 1.0;
-        const SOUND_STOP: f32 = 10.0;
-        let first = Actor { id: 1, ..blank_actor() };
-        let second = Actor {
-            id: 2,
-            actions: vec![Action {
-                start: SOUND_START,
-                stop: SOUND_STOP,
-                ..blank_action(Kind::Sound {
-                    event: "fx/bell".into(),
-                })
-            }],
-            ..blank_actor()
-        };
-        let cut = Cutscene {
-            actors: vec![first, second],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(sound_cut("fx/bell", 1));
         playing.start_actions(true, SOUND_START, SOUND_START);
         assert_eq!(playing.sound_requests, [("fx/bell".to_string(), 1)]);
         // Until the actor is placed its emitter is at the origin (`SoundEmitter::SoundEmitter` 0x005B8AA0).
@@ -828,22 +729,14 @@ mod tests {
         const MIDDLE: f32 = 2.0;
         /// Fixture: a time past the stop.
         const AFTER: f32 = 4.0;
+        let movie = Kind::PlayMovie {
+            movie: "cin_test".into(),
+        };
         let actor = Actor {
             id: 1,
-            actions: vec![Action {
-                start: MOVIE_START,
-                stop: MOVIE_STOP,
-                ..blank_action(Kind::PlayMovie {
-                    movie: "cin_test".into(),
-                })
-            }],
-            ..blank_actor()
+            ..acting(vec![timed(movie, MOVIE_START, MOVIE_STOP)])
         };
-        let cut = Cutscene {
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(0.0, vec![actor]));
         playing.start_actions(true, BEFORE, MIDDLE);
         assert_eq!(playing.movie_requests.len(), 1);
         assert_eq!(playing.movie_requests[0].name, "cin_test.bik");
@@ -854,151 +747,83 @@ mod tests {
         assert_eq!(playing.movie_requests.len(), 1, "not started again");
     }
 
+    /// `Curve::ValueAt` (0x007D2440): each row a rule of it, the curve's values at its times exact.
     #[test]
-    fn a_stage_place_jump_that_has_stopped_leaves_the_actor_to_its_tracks() {
-        // 122059's Irving: a JumpToPlace until 3.15 s, then his MoveSpline walks him (here the
-        // track's base, the origin; the place the stage file's `irving1`, as `ActionJumpToPlace::Update` 0x007DC720 finds it).
-        let action = |kind: Kind, start: f32, stop: f32| Action {
-            start,
-            stop,
-            ..blank_action(kind)
-        };
-        let actor = Actor {
-            id: 1,
-            actions: vec![
-                action(blank_kind(POSITION), 0.0, 9999.0),
-                action(jump_to_place("irving1"), 0.0, 1.0),
-            ],
-            final_position: [5.0, 0.0, 0.0],
-            ..blank_actor()
-        };
-        let cut = Cutscene {
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        /// Fixture: the stage place `irving1`'s position.
-        const IRVING_PLACE: [f32; 3] = [5.0, 0.0, 0.0];
-        playing.stage_file = Some(Stage {
-            places: vec![Place {
-                tag: "irving1".into(),
-                position: IRVING_PLACE,
-                orientation: [0.0, 0.0, 0.0, 1.0],
-                default_camera: String::new(),
-            }],
-            cameras: vec![],
-        });
-        playing.run_to(0.5);
-        assert_eq!(playing.actors[0].position.glam(), Some(Vec3::new(5.0, 0.0, 0.0)));
-        playing.run_to(2.0);
-        assert_eq!(playing.actors[0].position.glam(), Some(Vec3::ZERO));
-    }
-
-    /// `Curve::ValueAt` 0x007D2440 (0x007D2463..0x007D246F): a curve with no vertices is its base at every time.
-    #[test]
-    fn value_at_0x007d2440_a_curve_without_vertices_is_its_base() {
-        let empty = curve(7.0, Vec::new());
-        assert_eq!(value_at(&empty, -5.0), 7.0);
-        assert_eq!(value_at(&empty, 0.0), 7.0);
-        assert_eq!(value_at(&empty, 100.0), 7.0);
-    }
-
-    /// 0x007D2488..0x007D2497: at or before the first vertex's time, the first vertex's value (not the base).
-    #[test]
-    fn value_at_0x007d2440_at_or_before_the_first_vertex_is_its_value() {
-        let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
-        assert_eq!(value_at(&c, 1.0), 10.0);
-        assert_eq!(value_at(&c, 0.0), 10.0);
-        assert_eq!(value_at(&c, -100.0), 10.0);
-    }
-
-    /// 0x007D24C4..0x007D24DE: at or after the last vertex's time, the last vertex's value.
-    #[test]
-    fn value_at_0x007d2440_at_or_after_the_last_vertex_is_its_value() {
-        let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
-        assert_eq!(value_at(&c, 3.0), 30.0);
-        assert_eq!(value_at(&c, 9.0), 30.0);
+    fn value_at_0x007d2440_by_its_rules() {
+        let two = |transition| curve(7.0, vec![vertex(1.0, 10.0, transition), vertex(3.0, 30.0, 1)]);
+        let rows: [(&str, Curve, &[(f32, f32)]); 6] = [
+            // 0x007D2463..0x007D246F: a curve with no vertices is its base at every time.
+            (
+                "no vertices: the base",
+                curve(7.0, Vec::new()),
+                &[(-5.0, 7.0), (0.0, 7.0), (100.0, 7.0)],
+            ),
+            // 0x007D2488..0x007D2497: at or before the first vertex's time, the first vertex's value (not the base).
+            (
+                "at or before the first vertex",
+                two(1),
+                &[(1.0, 10.0), (0.0, 10.0), (-100.0, 10.0)],
+            ),
+            // 0x007D24C4..0x007D24DE: at or after the last vertex's time, the last vertex's value.
+            ("at or after the last vertex", two(1), &[(3.0, 30.0), (9.0, 30.0)]),
+            // 0x007D2551..0x007D25BE: the segment runs from the vertex before the first one later than the time, and its
+            // transition is the one stored on that start vertex; the end vertex's own type does not enter.
+            (
+                "the segment's start vertex's transition",
+                curve(
+                    0.0,
+                    vec![vertex(0.0, 0.0, 1), vertex(2.0, 10.0, 2), vertex(4.0, 50.0, 1)],
+                ),
+                &[(1.0, 5.0), (3.0, 10.0)],
+            ),
+            // 0x007D25EE..0x007D2646: transition 1 is v0 + ((t - t0) / (t1 - t0)) (v1 - v0); 0x007D25DD..0x007D25E0:
+            // transition 2 holds the segment's start value until the next vertex.
+            ("transition 1 is linear", two(1), &[(2.0, 20.0), (1.5, 15.0)]),
+            ("transition 2 is a step", two(2), &[(1.5, 10.0), (2.9, 10.0)]),
+        ];
+        for (case, c, values) in rows {
+            for &(t, value) in values {
+                assert_eq!(value_at(&c, t), value, "{case} at {t}");
+            }
+        }
+        let stepped = curve(0.0, vec![vertex(0.0, 0.0, 2), vertex(2.0, 10.0, 1)]);
+        assert_eq!(
+            value_at(&stepped, 1.0),
+            0.0,
+            "the end vertex's linear type does not enter"
+        );
+        let down = curve(0.0, vec![vertex(0.0, 8.0, 1), vertex(4.0, 0.0, 1)]);
+        assert_eq!(value_at(&down, 1.0), 6.0, "linear downward");
+        // 0x007D25D7: any other transition type falls to the base (0x007D246F); the clamps at the ends still give the
+        // vertices.
+        let odd = curve(-1.0, vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)]);
+        assert_eq!(
+            [0.5, 0.0, 1.0].map(|t| value_at(&odd, t)),
+            [-1.0, 0.0, 1.0],
+            "another transition"
+        );
     }
 
     /// 0x007D2514..0x007D256F: strictly within 1e-4 of an inner vertex (the double at 0x00B10B98), that vertex's own value,
     /// on either side and whatever the transition into it; further off, the segment's transition.
     #[test]
     fn value_at_0x007d2440_within_a_ten_thousandth_of_a_vertex_is_its_value() {
-        let linear = curve(
-            0.0,
-            vec![vertex(0.0, 0.0, 1), vertex(2.0, 100.0, 1), vertex(4.0, 0.0, 1)],
-        );
+        let around = |into| {
+            curve(
+                0.0,
+                vec![vertex(0.0, 0.0, into), vertex(2.0, 100.0, 1), vertex(4.0, 0.0, 1)],
+            )
+        };
+        let linear = around(1);
         assert_eq!(value_at(&linear, 1.99995), 100.0);
         assert_eq!(value_at(&linear, 2.00005), 100.0);
         let off = value_at(&linear, 1.9998);
         assert_ne!(off, 100.0);
         assert!((off - 99.99).abs() < 1e-2);
         // A step into the vertex holds its start value up to the band, then the vertex's own.
-        let step = curve(
-            0.0,
-            vec![vertex(0.0, 0.0, 2), vertex(2.0, 100.0, 1), vertex(4.0, 0.0, 1)],
-        );
+        let step = around(2);
         assert_eq!(value_at(&step, 1.99995), 100.0);
         assert_eq!(value_at(&step, 1.9998), 0.0);
-    }
-
-    /// 0x007D2551..0x007D25BE: the segment runs from the vertex before the first one later than the time, and its
-    /// transition is the one stored on that start vertex; the end vertex's own type does not enter.
-    #[test]
-    fn value_at_0x007d2440_the_segments_start_vertex_gives_its_transition() {
-        let c = curve(
-            0.0,
-            vec![vertex(0.0, 0.0, 1), vertex(2.0, 10.0, 2), vertex(4.0, 50.0, 1)],
-        );
-        assert_eq!(value_at(&c, 1.0), 5.0);
-        assert_eq!(value_at(&c, 3.0), 10.0);
-        let stepped = curve(0.0, vec![vertex(0.0, 0.0, 2), vertex(2.0, 10.0, 1)]);
-        assert_eq!(value_at(&stepped, 1.0), 0.0);
-    }
-
-    /// 0x007D25EE..0x007D2646: transition 1 is v0 + ((t - t0) / (t1 - t0)) (v1 - v0).
-    #[test]
-    fn value_at_0x007d2440_transition_1_is_linear() {
-        let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
-        assert_eq!(value_at(&c, 2.0), 20.0);
-        assert_eq!(value_at(&c, 1.5), 15.0);
-        let down = curve(0.0, vec![vertex(0.0, 8.0, 1), vertex(4.0, 0.0, 1)]);
-        assert_eq!(value_at(&down, 1.0), 6.0);
-    }
-
-    /// 0x007D25DD..0x007D25E0: transition 2 holds the segment's start value until the next vertex.
-    #[test]
-    fn value_at_0x007d2440_transition_2_is_a_step() {
-        let c = curve(7.0, vec![vertex(1.0, 10.0, 2), vertex(3.0, 30.0, 1)]);
-        assert_eq!(value_at(&c, 1.5), 10.0);
-        assert_eq!(value_at(&c, 2.9), 10.0);
-    }
-
-    /// 0x007D2653..0x007D2745: transition 0 is `Bezier::ValueAt` (0x007CCEF0) through the start vertex, its two absolute
-    /// controls and the end vertex; a Bezier whose controls lie on the straight line is the straight line.
-    #[test]
-    fn value_at_0x007d2440_transition_0_is_the_bezier_through_its_controls() {
-        let mut start = vertex(0.0, 0.0, 0);
-        start.control1 = [1.0, 10.0];
-        start.control2 = [2.0, 20.0];
-        let line = curve(0.0, vec![start, vertex(3.0, 30.0, 1)]);
-        assert!((value_at(&line, 1.5) - 15.0).abs() < 1e-2);
-        // On a later segment the controls are read from that segment's start vertex: even control times give s = 0.5 at
-        // the segment's middle, values 0, 0, 0, 1 give s³.
-        let mut second = vertex(1.0, 0.0, 0);
-        second.control1 = [4.0 / 3.0, 0.0];
-        second.control2 = [5.0 / 3.0, 0.0];
-        let later = curve(0.0, vec![vertex(0.0, 0.0, 1), second, vertex(2.0, 1.0, 1)]);
-        assert!((value_at(&later, 1.5) - 0.125).abs() < 1e-3);
-    }
-
-    /// 0x007D25D7: any other transition type falls to the base (0x007D246F); the clamps at the ends still give the vertices.
-    #[test]
-    fn value_at_0x007d2440_another_transition_is_the_base() {
-        let odd = curve(-1.0, vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)]);
-        assert_eq!(value_at(&odd, 0.5), -1.0);
-        assert_eq!(value_at(&odd, 0.0), 0.0);
-        assert_eq!(value_at(&odd, 1.0), 1.0);
     }
 
     /// A Bezier segment (transition 0) from `(t0, values[0])` to `(t3, values[3])` with absolute controls at the given
@@ -1014,7 +839,7 @@ mod tests {
     #[test]
     fn a_bezier_is_valued_at_the_parameter_its_time_curve_reaches() {
         // Time curve s³ (controls at 0, 0): the time 0.125 is reached at s = 0.5; values 0, 1/3, 2/3, 1 give s itself.
-        let curve = bezier_segment([0.0, 0.0, 0.0, 1.0], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
+        let curve = bezier_segment(IDENTITY_TURN, [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
         assert!((value_at(&curve, 0.125) - 0.5).abs() < 1e-3);
         assert!((value_at(&curve, 0.125) - 0.125).abs() > 0.1);
     }
@@ -1048,30 +873,21 @@ mod tests {
     #[test]
     fn a_bezier_control_time_moves_only_the_parameter() {
         // With the time curve s³ fixed, s = 0.5 at time 0.125 whatever the values: values 0, 0, 0, 1 give s³.
-        let cubic = bezier_segment([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+        let cubic = bezier_segment(IDENTITY_TURN, IDENTITY_TURN);
         assert!((value_at(&cubic, 0.125) - 0.125).abs() < 1e-3);
         // The same values with even control times are valued at s = t: 0.5³.
-        let even = bezier_segment([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+        let even = bezier_segment([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], IDENTITY_TURN);
         assert!((value_at(&even, 0.5) - 0.125).abs() < 1e-3);
     }
 
     /// ChangeVisibility (0x007D44C0): the latest begun action's value stands, after its stop too.
     #[test]
     fn an_actor_is_as_visible_as_its_latest_change() {
-        let change = |start: f32, stop: f32, visible: bool| Action {
-            start,
-            stop,
-            ..blank_action(Kind::ChangeVisibility { visible })
-        };
-        let cut = Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
-                actions: vec![change(1.0, 2.0, false), change(5.0, 6.0, true)],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let change = |start: f32, stop: f32, visible: bool| timed(Kind::ChangeVisibility { visible }, start, stop);
+        let mut playing = play(cut_of(
+            10.0,
+            vec![acting(vec![change(1.0, 2.0, false), change(5.0, 6.0, true)])],
+        ));
         for (t, hidden) in [(0.5, false), (1.5, true), (4.0, true), (5.5, false), (9.0, false)] {
             playing.run_to(t);
             assert_eq!(playing.actors[0].hidden, hidden, "at {t}");
@@ -1087,12 +903,7 @@ mod tests {
             crust_target,
             ..blank_actor()
         };
-        let cut = Cutscene {
-            run_time: 1.0,
-            actors: vec![actor(1, None), actor(2, Some(3)), actor(3, None)],
-            ..blank_cut()
-        };
-        let playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let playing = play(cut_of(1.0, vec![actor(1, None), actor(2, Some(3)), actor(3, None)]));
         assert_eq!(playing.bind_order, [0, 2, 1]);
     }
 
@@ -1112,22 +923,17 @@ mod tests {
         const FIXTURE_ID: u32 = 7;
         let actor = Actor {
             id: FIXTURE_ID,
-            actions: vec![Action {
-                start: FIXTURE_START,
-                stop: FIXTURE_STOP,
-                ..blank_action(Kind::Headtracking(Headtracking {
+            actions: vec![timed(
+                Kind::Headtracking(Headtracking {
                     realign_start: true,
                     ..look_at(0)
-                }))
-            }],
+                }),
+                FIXTURE_START,
+                FIXTURE_STOP,
+            )],
             ..blank_actor()
         };
-        let cut = Cutscene {
-            run_time: FIXTURE_STOP,
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(FIXTURE_STOP, vec![actor]));
         let entity = bevy::prelude::World::new().spawn_empty().id();
         playing.actors[0].entity = Some(entity);
         playing.run_to(0.0);
@@ -1149,14 +955,14 @@ mod tests {
     /// A cut of two actors, ids 7 and 8, the first with a head tracking from 0.5 to 3 looking at `target` at speed 2, at 4
     /// frames a second, each actor drawn by its own entity.
     fn head_tracking_cut(target: i32) -> (Playing, Entity, Entity) {
-        let tracking = Action {
-            start: 0.5,
-            stop: 3.0,
-            ..blank_action(Kind::Headtracking(Headtracking {
+        let tracking = timed(
+            Kind::Headtracking(Headtracking {
                 speed: 2.0,
                 ..look_at(target)
-            }))
-        };
+            }),
+            0.5,
+            3.0,
+        );
         let cut = Cutscene {
             run_time: 3.0,
             fps: 4,
@@ -1170,7 +976,7 @@ mod tests {
             ],
             ..blank_cut()
         };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut);
         let mut world = bevy::prelude::World::new();
         let (a, b) = (world.spawn_empty().id(), world.spawn_empty().id());
         playing.actors[0].entity = Some(a);
@@ -1221,6 +1027,13 @@ mod tests {
         assert!(playing.take_head_steps(b).is_empty(), "the other actor tracks nothing");
     }
 
+    /// Fixture: an [`unturned`] actor of `actions` alone in a script's cut of `run_time`, run to `at`: the actor as it stands.
+    fn run_one(run_time: f32, actions: Vec<Action>, at: f32) -> Acted {
+        let mut playing = play(cut_of(run_time, vec![unturned(actions)]));
+        playing.run_to(at);
+        playing.actors.swap_remove(0)
+    }
+
     /// A clip's travel (0x007D92E0): added on the track's place while it is live, its last key left by ExtendGad after it, the
     /// delta turned by the extended clips' orientations, over a track that sets the place absolutely at each step.
     #[test]
@@ -1246,33 +1059,23 @@ mod tests {
         };
         let s = std::f32::consts::FRAC_1_SQRT_2;
         let turn = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, s, s];
-        let cut = Cutscene {
-            run_time: 20.0,
-            actors: vec![Actor {
-                actions: vec![
-                    track,
-                    Action {
-                        stop: 20.0,
-                        ..action_of(ORIENTATION)
-                    },
-                    walk(1.0, 3.0, true, turn),
-                    walk(5.0, 7.0, false, Vec::new()),
-                ],
-                origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..blank_actor()
-            }],
-            ..blank_cut()
+        let actions = vec![
+            track,
+            timed(blank_kind(ORIENTATION), 0.0, 20.0),
+            walk(1.0, 3.0, true, turn),
+            walk(5.0, 7.0, false, Vec::new()),
+        ];
+        let mut playing = play(cut_of(20.0, vec![unturned(actions)]));
+        let mut place_at = |t: f32| {
+            playing.run_to(t);
+            playing.actors[0].position.glam().unwrap()
         };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // Before it: the track alone.
-        playing.run_to(0.5);
-        assert!((playing.actors[0].position.glam().unwrap() - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
+        assert!((place_at(0.5) - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
         // Halfway through the first clip (1 s of 2): half its travel, 2 m along +y.
-        playing.run_to(2.0);
-        assert!((playing.actors[0].position.glam().unwrap() - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-4);
+        assert!((place_at(2.0) - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-4);
         // After it: its last key stays, 4 m along +y, and its 90 degree turn.
-        playing.run_to(4.0);
-        assert!((playing.actors[0].position.glam().unwrap() - Vec3::new(1.0, 4.0, 0.0)).length() < 1e-4);
+        assert!((place_at(4.0) - Vec3::new(1.0, 4.0, 0.0)).length() < 1e-4);
         let facing = playing.actors[0].orientation.glam().unwrap_or(Quat::IDENTITY) * Vec3::Y;
         assert!((facing - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-4, "{facing:?}");
         // The second clip's delta is turned by that extended turn: 1 s of its 2 s is 2 m along the turned +y (-x).
@@ -1301,8 +1104,6 @@ mod tests {
         const TRACK_X: f32 = 1.0;
         /// Fixture: how long the track and the cut run.
         const RUN_TIME: f32 = 20.0;
-        /// Fixture: the identity turn, (x, y, z, w).
-        const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
         /// Fixture: how near two places must be.
         const NEAR_PLACE: f32 = 1e-4;
         let clip = |start: f32, stop: f32, play_gad: bool| Action {
@@ -1322,20 +1123,8 @@ mod tests {
             ..action_of(POSITION)
         };
         let place = |clips: Vec<Action>| {
-            let mut actions = vec![track.clone()];
-            actions.extend(clips);
-            let cut = Cutscene {
-                run_time: RUN_TIME,
-                actors: vec![Actor {
-                    actions,
-                    origin_orientation: IDENTITY,
-                    ..blank_actor()
-                }],
-                ..blank_cut()
-            };
-            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-            playing.run_to(STOP);
-            playing.actors[0].position.glam().expect("placed")
+            let actions = std::iter::once(track.clone()).chain(clips).collect();
+            run_one(RUN_TIME, actions, STOP).position.glam().expect("placed")
         };
         let alone = place(vec![clip(START, STOP, true)]);
         let followed = place(vec![clip(START, STOP, true), clip(STOP, SECOND_STOP, false)]);
@@ -1372,18 +1161,10 @@ mod tests {
             }))
         };
         let facing = |action: Action, at: f32| {
-            let cut = Cutscene {
-                run_time: 20.0,
-                actors: vec![Actor {
-                    actions: vec![track.clone(), action],
-                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..blank_actor()
-                }],
-                ..blank_cut()
-            };
-            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-            playing.run_to(at);
-            playing.actors[0].orientation.glam().expect("turned")
+            run_one(20.0, vec![track.clone(), action], at)
+                .orientation
+                .glam()
+                .expect("turned")
         };
         let same = |a: Quat, b: Quat| a.dot(b).abs() > 0.9999;
         // Live: the track's turn, then the clip's.
@@ -1400,10 +1181,7 @@ mod tests {
     /// ExtendGad and BlendGad left at its end keeps the weight it had at its stop.
     #[test]
     fn blend_clips_share_the_place_by_their_weights() {
-        let track = Action {
-            stop: 20.0,
-            ..action_of(POSITION)
-        };
+        let track = timed(blank_kind(POSITION), 0.0, 20.0);
         let blend = |position: [f32; 3], weight: f32, extend: bool| Action {
             start: 0.0,
             stop: 2.0,
@@ -1427,18 +1205,8 @@ mod tests {
             }))
         };
         let place = |actions: Vec<Action>, at: f32| {
-            let cut = Cutscene {
-                run_time: 20.0,
-                actors: vec![Actor {
-                    actions: std::iter::once(track.clone()).chain(actions).collect(),
-                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..blank_actor()
-                }],
-                ..blank_cut()
-            };
-            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-            playing.run_to(at);
-            playing.actors[0].position.glam().expect("placed")
+            let actions = std::iter::once(track.clone()).chain(actions).collect();
+            run_one(20.0, actions, at).position.glam().expect("placed")
         };
         let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-4;
         let two = vec![
@@ -1477,41 +1245,15 @@ mod tests {
             }))
         };
         let place = |future: bool| {
-            let cut = Cutscene {
-                run_time: 30.0,
-                actors: vec![Actor {
-                    actions: vec![
-                        Action {
-                            stop: 100.0,
-                            ..action_of(POSITION)
-                        },
-                        Action {
-                            stop: 100.0,
-                            ..action_of(ORIENTATION)
-                        },
-                        clip(
-                            1.0,
-                            3.0,
-                            future,
-                            Vec::new(),
-                            vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -s, s],
-                        ),
-                        clip(
-                            10.0,
-                            12.0,
-                            false,
-                            vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 6.0, 0.0],
-                            Vec::new(),
-                        ),
-                    ],
-                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..blank_actor()
-                }],
-                ..blank_cut()
-            };
-            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-            playing.run_to(13.0);
-            let a = &playing.actors[0];
+            let turn = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -s, s];
+            let walk = vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 6.0, 0.0];
+            let actions = vec![
+                timed(blank_kind(POSITION), 0.0, 100.0),
+                timed(blank_kind(ORIENTATION), 0.0, 100.0),
+                clip(1.0, 3.0, future, Vec::new(), turn),
+                clip(10.0, 12.0, false, walk, Vec::new()),
+            ];
+            let a = run_one(30.0, actions, 13.0);
             (a.position.glam().unwrap(), a.orientation.glam().unwrap() * Vec3::Y)
         };
         let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-4;
@@ -1532,10 +1274,7 @@ mod tests {
     #[test]
     fn a_blend_clips_jump_is_the_clips_own_and_turned_by_the_extended_turn() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        let track = Action {
-            stop: 100.0,
-            ..action_of(POSITION)
-        };
+        let track = timed(blank_kind(POSITION), 0.0, 100.0);
         // The turn clip: no travel, a -90 degree turn at its end.
         let turn = Action {
             start: 1.0,
@@ -1567,16 +1306,7 @@ mod tests {
                 ..blank_animation()
             }))
         };
-        let cut = Cutscene {
-            run_time: 30.0,
-            actors: vec![Actor {
-                actions: vec![track, turn, blend],
-                origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(30.0, vec![unturned(vec![track, turn, blend])]));
         let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-2;
         // 1.5 s into the blend clip: the walk, turned -90 degrees: (x, y) -> (y, -x).
         playing.run_to(10.0 + 2.25);
@@ -1613,35 +1343,25 @@ mod tests {
                 ..blank_shake()
             }))
         };
-        let cut = |actions: Vec<Action>| Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
-                id: 5,
-                actions: [
-                    Action {
-                        stop: 10.0,
-                        ..blank_action(Kind::MakeActiveCamera { camera: Some(5) })
-                    },
-                    Action {
-                        stop: 10.0,
-                        ..action_of(ORIENTATION)
-                    },
-                ]
-                .into_iter()
-                .chain(actions)
-                .collect(),
-                origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..blank_actor()
-            }],
-            ..blank_cut()
+        let cut = |actions: Vec<Action>| {
+            cut_of(
+                10.0,
+                vec![Actor {
+                    id: 5,
+                    actions: [
+                        timed(Kind::MakeActiveCamera { camera: Some(5) }, 0.0, 10.0),
+                        timed(blank_kind(ORIENTATION), 0.0, 10.0),
+                    ]
+                    .into_iter()
+                    .chain(actions)
+                    .collect(),
+                    origin_orientation: IDENTITY_TURN,
+                    ..blank_actor()
+                }],
+            )
         };
         let start = |actions: Vec<Action>| {
-            let mut playing = Playing::new(
-                "t".into(),
-                cut(actions),
-                (Vec3::ZERO, Quat::IDENTITY),
-                Some(("c".to_owned(), 1)),
-            );
+            let mut playing = play_line(cut(actions));
             playing.incoming = Vec3::new(30.0, 0.0, 0.0);
             playing.offset = playing.incoming;
             playing
@@ -1663,7 +1383,7 @@ mod tests {
         late.run_to(4.0);
         assert_ne!(late.offset, Vec3::ZERO);
         // A script's cut has no conversation: nothing happens.
-        let mut script = Playing::new("t".into(), cut(Vec::new()), (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut script = play(cut(Vec::new()));
         script.incoming = Vec3::new(30.0, 0.0, 0.0);
         script.run_to(1.5);
         assert_eq!(script.offset, Vec3::ZERO);
@@ -1693,15 +1413,10 @@ mod tests {
             ..action_of(kind_type)
         };
         let run = |shake: Action, at: f32| {
-            let cut = Cutscene {
-                run_time: 10.0,
-                actors: vec![Actor {
-                    actions: vec![track(POSITION, 10.0), track(ORIENTATION, 0.0), shake],
-                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..blank_actor()
-                }],
-                ..blank_cut()
-            };
+            let cut = cut_of(
+                10.0,
+                vec![unturned(vec![track(POSITION, 10.0), track(ORIENTATION, 0.0), shake])],
+            );
             let mut playing = Playing::new("t".into(), cut, stage, None);
             playing.run_to(at);
             (
@@ -1738,26 +1453,22 @@ mod tests {
             Some(Vec3::new(1.0, 2.0, -91.0))
         );
         assert_eq!(snap_to_walkmesh(Vec3::ZERO, |_, _| None), None);
-        let fog = |enabled| Action {
-            stop: 10.0,
-            ..blank_action(Kind::SetFog(Fog {
-                enabled,
-                intensity: 0.5,
-                ..blank_fog()
-            }))
+        let fog = |enabled| {
+            timed(
+                Kind::SetFog(Fog {
+                    enabled,
+                    intensity: 0.5,
+                    ..blank_fog()
+                }),
+                0.0,
+                10.0,
+            )
         };
-        let cut = |action| Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
-                actions: vec![action],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
-        let mut on = Playing::new("t".into(), cut(fog(true)), (Vec3::ZERO, Quat::IDENTITY), None);
+        let cut = |action| cut_of(10.0, vec![acting(vec![action])]);
+        let mut on = play(cut(fog(true)));
         on.run_to(1.0);
         assert_eq!(on.fog().map(|f| f.intensity), Some(0.5));
-        let mut off = Playing::new("t".into(), cut(fog(false)), (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut off = play(cut(fog(false)));
         off.run_to(1.0);
         assert!(off.fog().is_none());
     }
@@ -1766,7 +1477,7 @@ mod tests {
     /// a skip to a marker leaves the SetFog's fog on the override.
     #[test]
     fn a_seek_does_not_clear_the_set_fog() {
-        let mut playing = Playing::new("t".into(), fog_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(fog_cut());
         playing.run_to(1.0);
         assert!(playing.fog().is_some());
         assert!(playing.seek_marker(), "the marker at 5 s is ahead");
@@ -1778,28 +1489,23 @@ mod tests {
 
     /// A cut of two movie actions (the first until 8 s, the second from 9 s) and a skip marker at 5 s.
     fn movie_cut() -> Cutscene {
-        let movie = |start, stop| Action {
-            start,
-            stop,
-            ..blank_action(Kind::PlayMovie {
-                movie: "cin_test".into(),
-            })
+        let movie = |start, stop| {
+            timed(
+                Kind::PlayMovie {
+                    movie: "cin_test".into(),
+                },
+                start,
+                stop,
+            )
         };
-        Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
-                actions: vec![
-                    movie(1.0, 8.0),
-                    Action {
-                        start: 5.0,
-                        ..action_of(SKIP_MARKER)
-                    },
-                    movie(9.0, 10.0),
-                ],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        }
+        cut_of(
+            10.0,
+            vec![acting(vec![
+                movie(1.0, 8.0),
+                timed(blank_kind(SKIP_MARKER), 5.0, 0.0),
+                movie(9.0, 10.0),
+            ])],
+        )
     }
 
     fn stop_on_movie() -> paragon_core::gui::sound::SoundRequest {
@@ -1814,7 +1520,7 @@ mod tests {
     /// again (its start window is passed).
     #[test]
     fn a_seek_to_a_marker_stops_the_cuts_movies() {
-        let mut playing = Playing::new("t".into(), movie_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(movie_cut());
         playing.started.insert((0, 0));
         assert!(playing.seek_marker(), "the marker at 5 s is ahead");
         let sought = (0..3).any(|_| playing.step(0.1));
@@ -1828,7 +1534,7 @@ mod tests {
     /// on every movie action, whether its movie started or not: one ducking stop for each, their started bytes cleared.
     #[test]
     fn every_movie_action_is_stopped_started_or_not() {
-        let mut playing = Playing::new("t".into(), movie_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(movie_cut());
         playing.started.insert((0, 0));
         playing.stop_movies();
         assert_eq!(playing.movie_stops, [stop_on_movie(), stop_on_movie()]);
@@ -1843,8 +1549,7 @@ mod tests {
             play_until_vo_completes,
             ..blank_cut()
         };
-        let line = || Some(("c".to_owned(), 1));
-        let mut waits = Playing::new("t".into(), cut(true), (Vec3::ZERO, Quat::IDENTITY), line());
+        let mut waits = play_line(cut(true));
         assert!((waits.line_length() - 5.0).abs() < 1e-6);
         assert!(!waits.shows_continue());
         // PlayUntilVo with a NoVOIngame line: 1.0, and the "(Continue.)" shown.
@@ -1852,7 +1557,7 @@ mod tests {
         assert!((waits.line_length() - 1.0).abs() < 1e-6);
         assert!(waits.shows_continue());
         // Not waiting on its voice: the run time, whatever the line.
-        let mut runs_on = Playing::new("t".into(), cut(false), (Vec3::ZERO, Quat::IDENTITY), line());
+        let mut runs_on = play_line(cut(false));
         runs_on.no_voice = true;
         assert!((runs_on.line_length() - 5.0).abs() < 1e-6);
         assert!(!runs_on.shows_continue());
@@ -1871,16 +1576,18 @@ mod tests {
     fn cut_of_lines(lines: &[(f32, u32)]) -> Playing {
         let actions = lines
             .iter()
-            .map(|&(start, text)| Action {
-                start,
-                stop: start + 1.0,
-                ..blank_action(Kind::SpeakLine(SpeakLine {
-                    text: Some(LocalisedString {
-                        strref: text,
-                        text: String::new(),
+            .map(|&(start, text)| {
+                timed(
+                    Kind::SpeakLine(SpeakLine {
+                        text: Some(LocalisedString {
+                            strref: text,
+                            text: String::new(),
+                        }),
+                        ..blank_line()
                     }),
-                    ..blank_line()
-                }))
+                    start,
+                    start + 1.0,
+                )
             })
             .collect();
         let actor = Actor {
@@ -1888,11 +1595,7 @@ mod tests {
             actions,
             ..blank_actor()
         };
-        let cut = Cutscene {
-            actors: vec![actor],
-            ..blank_cut()
-        };
-        Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None)
+        play(cut_of(0.0, vec![actor]))
     }
 
     /// `ActionSpeakLine::Update` (0x007CF840): a line's first run hands its text on as the step reaches it, and a line whose
@@ -1912,20 +1615,11 @@ mod tests {
     /// ActionDrawWeapon (0x007D1210): each live update asks for the hands' weapons drawn or sheathed, and the last stands.
     #[test]
     fn a_draw_weapon_action_holds_its_hands_until_the_next() {
-        let draw = |start: f32, stop: f32, main: bool, off: bool| Action {
-            start,
-            stop,
-            ..blank_action(Kind::DrawWeapon { main, off })
-        };
-        let cut = Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
-                actions: vec![draw(1.0, 2.0, true, false), draw(5.0, 6.0, false, false)],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let draw = |start: f32, stop: f32, main: bool, off: bool| timed(Kind::DrawWeapon { main, off }, start, stop);
+        let mut playing = play(cut_of(
+            10.0,
+            vec![acting(vec![draw(1.0, 2.0, true, false), draw(5.0, 6.0, false, false)])],
+        ));
         for (t, weapons) in [
             (0.5, None),
             (1.5, Some((true, false))),
@@ -1940,26 +1634,17 @@ mod tests {
     /// ActionLinkToActor holds its link on the steps before its length and lets go at it (0x007D3CF0, detach 0x007D4015).
     #[test]
     fn a_link_holds_until_its_length() {
-        let link = Action {
-            start: 1.0,
-            stop: 3.0,
-            ..blank_action(Kind::LinkToActor(LinkToActor {
+        let link = timed(
+            Kind::LinkToActor(LinkToActor {
                 target: 7,
                 node: 4,
                 target_is_crust: true,
                 use_offset: false,
-            }))
-        };
-        let cut = Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
-                actions: vec![link],
-                origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+            }),
+            1.0,
+            3.0,
+        );
+        let mut playing = play(cut_of(10.0, vec![unturned(vec![link])]));
         for (t, linked) in [(0.5, false), (1.5, true), (2.9, true), (3.5, false)] {
             playing.run_to(t);
             let link = playing.actors[0].link;
@@ -1977,25 +1662,16 @@ mod tests {
             curves,
             ..action_of(kind_type)
         };
-        let cut = Cutscene {
-            run_time: 100.0,
-            actors: vec![
-                Actor {
-                    actions: vec![
-                        action(POSITION, vec![base(0.0), base(0.0), base(2.0)]),
-                        action(AUTO_ADJUST_HEIGHT, vec![]),
-                    ],
-                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..blank_actor()
-                },
-                Actor {
-                    actions: vec![action(AUTO_ADJUST_HEIGHT, vec![])],
-                    ..blank_actor()
-                },
+        let mut playing = play(cut_of(
+            100.0,
+            vec![
+                unturned(vec![
+                    action(POSITION, vec![base(0.0), base(0.0), base(2.0)]),
+                    action(AUTO_ADJUST_HEIGHT, vec![]),
+                ]),
+                acting(vec![action(AUTO_ADJUST_HEIGHT, vec![])]),
             ],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        ));
         playing.auto_lift = Some(-0.15);
         playing.actors[1].position = Some(Vec3::Z).core();
         for _ in 0..2 {
@@ -2018,27 +1694,19 @@ mod tests {
         const ORIGIN: [f32; 3] = [1.0, 2.0, 0.0];
         /// Fixture: the cut's run time, the actions' stop.
         const RUN: f32 = 100.0;
-        let action = || Action {
-            stop: RUN,
-            ..action_of(AUTO_ADJUST_HEIGHT)
-        };
-        let cut = Cutscene {
-            run_time: RUN,
-            actors: vec![
-                Actor {
-                    actions: vec![action()],
-                    ..blank_actor()
-                },
+        let action = || timed(blank_kind(AUTO_ADJUST_HEIGHT), 0.0, RUN);
+        let mut playing = play(cut_of(
+            RUN,
+            vec![
+                acting(vec![action()]),
                 Actor {
                     actions: vec![action()],
                     origin_position: ORIGIN,
-                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                    origin_orientation: IDENTITY_TURN,
                     ..blank_actor()
                 },
             ],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        ));
         playing.auto_lift = Some(LIFT);
         playing.actors[0].bound_at = Some(Transform::from_translation(BOUND));
         playing.run_to(0.0);
@@ -2062,24 +1730,20 @@ mod tests {
         const BEFORE_LATE: f32 = 0.4;
         /// Fixture: the cut's run time, the action's stop.
         const RUN: f32 = 10.0;
-        let cut = Cutscene {
-            run_time: RUN,
-            actors: vec![Actor {
-                actions: vec![Action {
-                    stop: RUN,
-                    ..blank_action(Kind::AnimateFace(paragon_formats::cutscene::AnimateFace {
-                        text: Some(LocalisedString {
-                            strref: LINE,
-                            text: String::new(),
-                        }),
-                        face_level: 0,
-                    }))
-                }],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(
+            RUN,
+            vec![acting(vec![timed(
+                Kind::AnimateFace(paragon_formats::cutscene::AnimateFace {
+                    text: Some(LocalisedString {
+                        strref: LINE,
+                        text: String::new(),
+                    }),
+                    face_level: 0,
+                }),
+                0.0,
+                RUN,
+            )])],
+        ));
         playing.start_actions(true, 0.0, 0.0);
         assert_eq!(playing.face_requests, [(0, 0)]);
         assert!(!playing.started.contains(&(0, 0)), "not begun by the asking");
@@ -2097,11 +1761,7 @@ mod tests {
     /// skip set still cancels the fade.
     #[test]
     fn a_script_cut_skipped_early_leaves_its_skipped_byte_clear() {
-        let cut = Cutscene {
-            run_time: 10.0,
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(10.0, vec![]));
         assert!(!playing.player.played_through(), "Start clears +0x119 (0x007CD0E1)");
         assert!(!playing.skip_cutscene());
         assert!(playing.player.is_over() && !playing.player.played_through());
@@ -2116,11 +1776,7 @@ mod tests {
     /// the last frame's: its skipped byte set where that time has reached the run time, so a face's voice plays on.
     #[test]
     fn a_script_cut_run_to_its_end_is_skipped_by_its_update() {
-        let cut = Cutscene {
-            run_time: 1.0,
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut_of(1.0, vec![]));
         for _ in 0..10 {
             playing.step(0.5);
         }
@@ -2142,11 +1798,7 @@ mod tests {
     /// clear, and the release's face stop stops a voice still playing.
     #[test]
     fn a_line_cut_run_to_its_end_leaves_its_skipped_byte_clear() {
-        let cut = Cutscene {
-            run_time: 1.0,
-            ..blank_cut()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        let mut playing = play_line(cut_of(1.0, vec![]));
         for _ in 0..10 {
             playing.step(0.5);
         }

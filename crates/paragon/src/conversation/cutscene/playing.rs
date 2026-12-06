@@ -1129,38 +1129,33 @@ impl Playing {
 mod tests {
     use super::*;
     use crate::conversation::cutscene::tests_support::{
-        ACTION_START, ACTION_STOP, CUT_RUN_TIME, Key, POSE_LENGTH, POSE_START, STEP_END, action_of, base, blank_action,
-        blank_actor, blank_animation, blank_cut, curve as curve_of, jump_to_place, orientation_keys, position_keys,
+        ACTION_START, ACTION_STOP, CUT_RUN_TIME, IDENTITY_TURN, Key, POSE_LENGTH, POSE_START, STEP_END, acting,
+        action_of, base, blank_action, blank_actor, blank_animation, blank_kind, camera_jump, curve as curve_of,
+        cut_of, jump_to_place, orientation_keys, play, position_keys, stage_camera, stage_place, timed, unturned,
         vertex,
     };
     use crate::conversation::cutscene::{HEADTRACKING, ORIENTATION, ORIENTATION_FOLLOWS_CURVE, POSITION};
     use crate::vector::ToCore;
     use crate::vector::ToGlam;
     use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
-    use paragon_formats::cutscene::{Actor, JumpToCamera, PlayAnimation};
-    use paragon_formats::stage::{Camera, Place, Stage};
+    use paragon_formats::cutscene::{Actor, PlayAnimation};
+    use paragon_formats::stage::{Camera, Stage};
 
     /// A curve's slope at a time: core's `slope_at` (`Curve::SlopeAt` 0x007D2760) over the file's vertices.
     fn slope_at(curve: &Curve, time: f32) -> f32 {
-        let cut = Cutscene {
-            actors: vec![Actor {
-                actions: vec![Action {
-                    curves: vec![curve.clone()],
-                    ..action_of(POSITION)
-                }],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
+        let cut = cut_of(
+            0.0,
+            vec![acting(vec![Action {
+                curves: vec![curve.clone()],
+                ..action_of(POSITION)
+            }])],
+        );
         paragon_core::conversation::cutscene::curve::slope_at(&plain_actors(&cut, &[])[0].actions[0].curves[0], time)
     }
 
     /// An actor as the step reads it.
     fn plain(actor: &Actor) -> step::Actor {
-        let cut = Cutscene {
-            actors: vec![actor.clone()],
-            ..blank_cut()
-        };
+        let cut = cut_of(0.0, vec![actor.clone()]);
         plain_actors(&cut, &[]).remove(0)
     }
 
@@ -1188,14 +1183,9 @@ mod tests {
     /// Fixture: a stage camera tagged "cam" at `position` turned `orientation`, its field of view 35, looking at nothing.
     fn stage_cam(position: [f32; 3], orientation: Quat) -> Camera {
         Camera {
-            tag: "cam".into(),
             position,
             orientation: orientation.to_array(),
-            fov: 35.0,
-            looking_from: String::new(),
-            looking_at_primary: String::new(),
-            looking_at_secondary: String::new(),
-            looking_at_type: 0,
+            ..stage_camera("cam")
         }
     }
 
@@ -1211,11 +1201,7 @@ mod tests {
         jumps: &[(&str, f32)],
         heights: &[f32],
     ) -> Option<step::JumpPose> {
-        let action = |kind: Kind, start: f32| Action {
-            start,
-            stop: start + 1.0,
-            ..blank_action(kind)
-        };
+        let action = |kind: Kind, start: f32| timed(kind, start, start + 1.0);
         let mut actors = vec![Actor {
             id: 1,
             actions: vec![action(jump_camera("cam", false, false), 0.0)],
@@ -1228,15 +1214,9 @@ mod tests {
                 ..blank_actor()
             });
         }
-        let cut = Cutscene { actors, ..blank_cut() };
-        let place = |tag: &str, position: [f32; 3]| Place {
-            tag: tag.into(),
-            position,
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            default_camera: String::new(),
-        };
+        let cut = cut_of(0.0, actors);
         let file = Stage {
-            places: vec![place("a", PLACE_A), place("b", PLACE_B)],
+            places: vec![stage_place("a", PLACE_A, ""), stage_place("b", PLACE_B, "")],
             cameras: vec![camera],
         };
         let order: Vec<usize> = (0..cut.actors.len()).collect();
@@ -1537,20 +1517,18 @@ mod tests {
             });
             1
         });
-        let cut = Cutscene { actors, ..blank_cut() };
+        let cut = cut_of(0.0, actors);
         let camera = |tag: &str, fov: f32| Camera {
             tag: tag.into(),
             fov,
             ..stage_cam([0.0; 3], Quat::IDENTITY)
         };
-        let place = |tag: &str, default_camera: &str| Place {
-            tag: tag.into(),
-            position: [0.0; 3],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            default_camera: default_camera.into(),
-        };
         let stage = Stage {
-            places: vec![place("a", "cam_a"), place("b", "cam_b"), place("bare", "")],
+            places: vec![
+                stage_place("a", [0.0; 3], "cam_a"),
+                stage_place("b", [0.0; 3], "cam_b"),
+                stage_place("bare", [0.0; 3], ""),
+            ],
             cameras: vec![camera("own", 10.0), camera("cam_a", 20.0), camera("cam_b", 30.0)],
         };
         let order: Vec<usize> = (0..cut.actors.len()).collect();
@@ -1571,29 +1549,17 @@ mod tests {
 
     /// The kind of a JumpToCamera tagged `tag`, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
     fn jump_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> Kind {
-        Kind::JumpToCamera(JumpToCamera {
-            tag: tag.into(),
-            place_default: default_flag,
-            henchman: henchman_flag,
-        })
+        Kind::JumpToCamera(camera_jump(tag, default_flag, henchman_flag))
     }
 
     /// A JumpToCamera tagged `tag` from 0 to 1 s, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
     fn jump_to_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> Action {
-        Action {
-            start: 0.0,
-            stop: 1.0,
-            ..blank_action(jump_camera(tag, default_flag, henchman_flag))
-        }
+        timed(jump_camera(tag, default_flag, henchman_flag), 0.0, 1.0)
     }
 
     /// A JumpToPlace to `tag`.
     fn jump_to(tag: &str) -> Action {
-        Action {
-            start: 0.0,
-            stop: 1.0,
-            ..blank_action(jump_to_place(tag))
-        }
+        timed(jump_to_place(tag), 0.0, 1.0)
     }
 
     /// 0x007DF331..0x007DF359: without a stage file nothing is looked for, even a tag the stage would have.
@@ -1700,19 +1666,14 @@ mod tests {
             }]
         };
         // The action's type does not enter the step's times.
-        let cut = Cutscene {
-            run_time: CUT_RUN_TIME,
-            actors: vec![Actor {
+        let cut = cut_of(
+            CUT_RUN_TIME,
+            vec![Actor {
                 pose: Some(1),
-                actions: vec![Action {
-                    start: ACTION_START,
-                    stop: ACTION_STOP,
-                    ..action_of(POSITION)
-                }],
+                actions: vec![timed(blank_kind(POSITION), ACTION_START, ACTION_STOP)],
                 ..blank_actor()
             }],
-            ..blank_cut()
-        };
+        );
         let end = POSE_START + POSE_LENGTH;
         assert_eq!(
             step_times(&cut, &acted(POSE_START), f32::NEG_INFINITY, STEP_END),
@@ -1739,15 +1700,14 @@ mod tests {
             },
             ..Default::default()
         }];
-        let cut = Cutscene {
-            run_time: CUT_RUN_TIME,
-            actors: vec![Actor {
+        let cut = cut_of(
+            CUT_RUN_TIME,
+            vec![Actor {
                 pose: Some(1),
                 transition_delay: POSE_START,
                 ..blank_actor()
             }],
-            ..blank_cut()
-        };
+        );
         assert_eq!(step_times(&cut, &acted, f32::NEG_INFINITY, STEP_END), [STEP_END]);
     }
 
@@ -1789,15 +1749,7 @@ mod tests {
             ..action_of(ORIENTATION_FOLLOWS_CURVE)
         };
         // The follower is listed first and has the higher category: it still runs after the track.
-        let cut = Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
-                actions: vec![follows(4.0, 10), track(4.0, 0)],
-                origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..blank_actor()
-            }],
-            ..blank_cut()
-        };
+        let cut = cut_of(10.0, vec![unturned(vec![follows(4.0, 10), track(4.0, 0)])]);
         let mut playing = Playing::new("t".into(), cut, stage, None);
         for t in [2.0, 9.0] {
             playing.run_to(t);
@@ -1834,17 +1786,16 @@ mod tests {
             category: 10,
             ..blank_action(jump_to_place("spot"))
         };
-        let cut = Cutscene {
-            run_time: 10.0,
-            actors: vec![Actor {
+        let cut = cut_of(
+            10.0,
+            vec![Actor {
                 actions: vec![track, jump],
-                origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                origin_orientation: IDENTITY_TURN,
                 final_position: [7.0, 8.0, 9.0],
-                final_orientation: [0.0, 0.0, 0.0, 1.0],
+                final_orientation: IDENTITY_TURN,
                 ..blank_actor()
             }],
-            ..blank_cut()
-        };
+        );
         assert_eq!(
             step_times(&cut, &[], f32::NEG_INFINITY, TRACK_STOPS_AFTER),
             [TRACK_STARTS, JUMP_STARTS, TRACK_STOPS, TRACK_STOPS_AFTER]
@@ -1854,18 +1805,13 @@ mod tests {
             step_times(&cut, &[], JUMP_STARTS, JUMP_STOPS),
             [JUMP_STARTS, TRACK_STOPS, JUMP_STOPS]
         );
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut playing = play(cut);
         // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the constructor's
         // origin stands, 0x007DC580).
         /// Fixture: the stage place `spot`'s position.
         const SPOT: [f32; 3] = [7.0, 8.0, 9.0];
         playing.stage_file = Some(Stage {
-            places: vec![Place {
-                tag: "spot".into(),
-                position: SPOT,
-                orientation: [0.0, 0.0, 0.0, 1.0],
-                default_camera: String::new(),
-            }],
+            places: vec![stage_place("spot", SPOT, "")],
             cameras: vec![],
         });
         // At 0.5 only the track is live; at 1.5 both, the jump (category 10) last; at 3.0 the track has stopped.
@@ -1908,18 +1854,14 @@ mod tests {
     /// in the player's state 5, which no caller enters: a step over a head tracking adds none.
     #[test]
     fn a_step_over_a_head_tracking_adds_no_substeps() {
-        let cut = Cutscene {
-            actors: vec![Actor {
+        let cut = cut_of(
+            0.0,
+            vec![Actor {
                 id: 1,
-                actions: vec![Action {
-                    start: 0.0,
-                    stop: 1.0,
-                    ..action_of(HEADTRACKING)
-                }],
+                actions: vec![timed(blank_kind(HEADTRACKING), 0.0, 1.0)],
                 ..blank_actor()
             }],
-            ..blank_cut()
-        };
+        );
         let acted = [Acted::default()];
         assert_eq!(step_times(&cut, &acted, 0.1, 0.2), [0.2]);
     }
@@ -1935,14 +1877,15 @@ mod tests {
         let eighth = std::f32::consts::FRAC_PI_8;
         let eighth_about_y = [0.0, eighth.sin(), 0.0, eighth.cos()];
         let [qx, qy, qz, qw] = quarter_about_y;
-        let x = Action {
-            start: START,
-            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+        let x = timed(
+            Kind::PlayAnimation(PlayAnimation {
                 gad_positions: position_keys(&[0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 4.0, 6.0]),
                 gad_orientations: orientation_keys(&[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, qx, qy, qz, qw]),
                 ..blank_animation()
-            }))
-        };
+            }),
+            START,
+            0.0,
+        );
         let near = |got: &[f32], want: &[f32]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5);
         let (position, orientation) = travel_at(&x, START + 0.5);
         assert!(
@@ -1959,7 +1902,7 @@ mod tests {
             "{position:?}"
         );
         assert!(
-            near(&orientation.expect("orientation keys"), &[0.0, 0.0, 0.0, 1.0]),
+            near(&orientation.expect("orientation keys"), &IDENTITY_TURN),
             "{orientation:?}"
         );
         assert_eq!(travel_at(&action_of(POSITION), START), (None, None));

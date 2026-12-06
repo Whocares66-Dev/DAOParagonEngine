@@ -249,7 +249,8 @@ pub(super) fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
 mod tests {
     use super::*;
     use crate::conversation::cutscene::tests_support::{
-        action_of, blank_action, blank_actor, blank_cut, jump_to_place, look_at, snap_to_walkmesh,
+        blank_action, blank_actor, blank_cut, blank_kind, camera_jump, cut_of, jump_to_place, look_at,
+        snap_to_walkmesh, stage_camera, stage_place, timed,
     };
     use crate::conversation::cutscene::{ANIMATION, HEADTRACKING};
     use paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET;
@@ -261,15 +262,6 @@ mod tests {
         match &x.kind {
             Kind::Headtracking(look) => look.target,
             _ => -1,
-        }
-    }
-
-    /// A stage camera jump to a tag with its two flags: the place's default camera (5570) and the henchman's (5571).
-    fn camera_jump(tag: &str, place_default: bool, henchman: bool) -> JumpToCamera {
-        JumpToCamera {
-            tag: tag.into(),
-            place_default,
-            henchman,
         }
     }
 
@@ -292,10 +284,7 @@ mod tests {
         const TEMPLATE: f32 = 3.0;
         // The exe's target is a signed id: the henchman target is a negative one.
         let look = |target: i32| blank_action(Kind::Headtracking(look_at(target)));
-        let animation = |start: f32| Action {
-            start,
-            ..action_of(ANIMATION)
-        };
+        let animation = |start: f32| timed(blank_kind(ANIMATION), start, 0.0);
         let actor = |id: u32, actions: Vec<Action>| Actor {
             id,
             actions,
@@ -334,14 +323,11 @@ mod tests {
 
     #[test]
     fn a_jump_to_camera_finds_its_camera_by_the_henchmans_place_then_a_place_then_its_tag() {
-        let place = |tag: &str, camera: &str| Place {
-            tag: tag.into(),
-            position: [0.0; 3],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            default_camera: camera.into(),
-        };
         let file = Stage {
-            places: vec![place("node1", "cam2_1_2"), place("node2", "cam2_3_2")],
+            places: vec![
+                stage_place("node1", [0.0; 3], "cam2_1_2"),
+                stage_place("node2", [0.0; 3], "cam2_3_2"),
+            ],
             cameras: vec![],
         };
         // The henchman's actor is sent to node2 first, then node1.
@@ -353,10 +339,7 @@ mod tests {
             ],
             ..blank_actor()
         };
-        let cut = Cutscene {
-            actors: vec![blank_actor(), henchman],
-            ..blank_cut()
-        };
+        let cut = cut_of(0.0, vec![blank_actor(), henchman]);
         let camera = |default, henchman_flag, tag: &str| camera_jump(tag, default, henchman_flag);
         // alistair_main line 1351: the henchman flag, its tag an actor's.
         assert_eq!(
@@ -391,31 +374,22 @@ mod tests {
         camera_tag(&camera_jump(tag, true, false), &file, &blank_cut(), None)
     }
 
-    fn stage_place(tag: &str, camera: &str) -> Place {
-        Place {
-            tag: tag.into(),
-            position: [0.0; 3],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            default_camera: camera.into(),
-        }
-    }
-
     #[test]
     fn get_place_default_camera_gives_the_matching_places_default_camera() {
-        let places = vec![stage_place("a", "cam_a"), stage_place("b", "cam_b")];
+        let places = vec![stage_place("a", [0.0; 3], "cam_a"), stage_place("b", [0.0; 3], "cam_b")];
         assert_eq!(place_default_camera(places.clone(), "b"), "cam_b");
         assert_eq!(place_default_camera(places, "a"), "cam_a");
     }
 
     #[test]
     fn get_place_default_camera_is_empty_where_no_place_has_the_tag() {
-        assert_eq!(place_default_camera(vec![stage_place("a", "cam_a")], "c"), "");
+        assert_eq!(place_default_camera(vec![stage_place("a", [0.0; 3], "cam_a")], "c"), "");
         assert_eq!(place_default_camera(vec![], "a"), "");
     }
 
     #[test]
     fn get_place_default_camera_compares_tags_exactly_case_counting() {
-        let places = vec![stage_place("Node", "cam_a")];
+        let places = vec![stage_place("Node", [0.0; 3], "cam_a")];
         assert_eq!(place_default_camera(places.clone(), "node"), "");
         assert_eq!(place_default_camera(places.clone(), "Nod"), "");
         assert_eq!(place_default_camera(places, "Node"), "cam_a");
@@ -423,14 +397,17 @@ mod tests {
 
     #[test]
     fn get_place_default_camera_takes_the_first_place_with_the_tag() {
-        let places = vec![stage_place("a", "first"), stage_place("a", "second")];
+        let places = vec![
+            stage_place("a", [0.0; 3], "first"),
+            stage_place("a", [0.0; 3], "second"),
+        ];
         assert_eq!(place_default_camera(places, "a"), "first");
     }
 
     #[test]
     fn get_place_default_camera_is_empty_for_a_place_without_one_and_stops_there() {
         // The first match ends the search even where its camera is empty: the later place's is not taken.
-        let places = vec![stage_place("a", ""), stage_place("a", "second")];
+        let places = vec![stage_place("a", [0.0; 3], ""), stage_place("a", [0.0; 3], "second")];
         assert_eq!(place_default_camera(places, "a"), "");
     }
 
@@ -491,40 +468,26 @@ mod tests {
             return;
         };
         // Two places on Ostagar's ramp, at z 0 in a stage put at (648, 278): the ground isn't at 0.
-        let place = |tag: &str, x: f32| Place {
-            tag: tag.into(),
-            position: [x, 0.0, 0.0],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            default_camera: String::new(),
-        };
         let file = Stage {
-            places: vec![place("actor1", 0.0), place("actor2", 4.0)],
+            places: vec![
+                stage_place("actor1", [0.0; 3], ""),
+                stage_place("actor2", [4.0, 0.0, 0.0], ""),
+            ],
             cameras: vec![],
         };
         let stage = (Vec3::new(648.0, 278.0, 0.0), Quat::IDENTITY);
         // Each actor jumped to the place of its name from the start.
         let actor = |name: &str| Actor {
             name: name.into(),
-            actions: vec![Action {
-                start: 0.0,
-                stop: 1.0,
-                ..blank_action(jump_to_place(name))
-            }],
+            actions: vec![timed(jump_to_place(name), 0.0, 1.0)],
             ..blank_actor()
         };
-        let cut = Cutscene {
-            actors: vec![actor("actor1"), actor("actor2")],
-            ..blank_cut()
-        };
+        let cut = cut_of(0.0, vec![actor("actor1"), actor("actor2")]);
         let camera = |kind: u8, second: &str| Camera {
-            tag: "cam".into(),
-            position: [0.0; 3],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            fov: 35.0,
-            looking_from: String::new(),
             looking_at_primary: "actor1".into(),
             looking_at_secondary: second.into(),
             looking_at_type: kind,
+            ..stage_camera("cam")
         };
         // SnapToWalkmesh's z (0x007DA4F0: TraceGroundHeight's highest accepted hit, 0x007D8EB0), 0 where it meets nothing: what
         // GetGroundDelta (0x007DC890) lifts by. The old oracle, GroundHeight (0x00685430), is another query.

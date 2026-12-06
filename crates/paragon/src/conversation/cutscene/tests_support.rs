@@ -1,6 +1,6 @@
 //! What the cutscene's tests share.
 
-use crate::conversation::cutscene::SKIP_MARKER;
+use crate::conversation::cutscene::{LineKey, Playing, SKIP_MARKER};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
@@ -11,6 +11,119 @@ use paragon_formats::cutscene::{
     LinkToActor, OrientationKey, PlayAnimation, PositionKey, Shake, SpeakLine, Transition, Vertex,
 };
 use paragon_formats::plot::LocalisedString;
+use paragon_formats::stage::{Camera, Place};
+
+/// Fixture: the identity turn as the files store one, (x, y, z, w).
+pub(super) const IDENTITY_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+/// Fixture: a conversation's line for a line's cut, of no conversation the tests read.
+pub(super) fn a_line() -> Option<LineKey> {
+    Some(("c".into(), 1))
+}
+
+/// Fixture: a script's cut played on no stage (the world's frame).
+pub(super) fn play(cut: Cutscene) -> Playing {
+    Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None)
+}
+
+/// Fixture: a line's cut ([`a_line`]) played on no stage (the world's frame).
+pub(super) fn play_line(cut: Cutscene) -> Playing {
+    Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), a_line())
+}
+
+/// Fixture: a cut of a run time and actors, the rest blank ([`blank_cut`]).
+pub(super) fn cut_of(run_time: f32, actors: Vec<Actor>) -> Cutscene {
+    Cutscene {
+        run_time,
+        actors,
+        ..blank_cut()
+    }
+}
+
+/// Fixture: an actor of id 0 with actions, the rest blank ([`blank_actor`]).
+pub(super) fn acting(actions: Vec<Action>) -> Actor {
+    Actor {
+        actions,
+        ..blank_actor()
+    }
+}
+
+/// Fixture: an actor of `actions` whose origin is unturned, so its tracks and clips alone turn it.
+pub(super) fn unturned(actions: Vec<Action>) -> Actor {
+    Actor {
+        origin_orientation: IDENTITY_TURN,
+        ..acting(actions)
+    }
+}
+
+/// Fixture: an action of a kind live from `start` to `stop`, category 0, no curves.
+pub(super) fn timed(kind: Kind, start: f32, stop: f32) -> Action {
+    Action {
+        start,
+        stop,
+        ..blank_action(kind)
+    }
+}
+
+/// Fixture: a stage place of a tag at a stage-local position, unturned, naming `default_camera`.
+pub(super) fn stage_place(tag: &str, position: [f32; 3], default_camera: &str) -> Place {
+    Place {
+        tag: tag.into(),
+        position,
+        orientation: IDENTITY_TURN,
+        default_camera: default_camera.into(),
+    }
+}
+
+/// Fixture: a stage camera of a tag at the stage's origin, unturned, its field of view 35, looking at nothing.
+pub(super) fn stage_camera(tag: &str) -> Camera {
+    Camera {
+        tag: tag.into(),
+        position: [0.0; 3],
+        orientation: IDENTITY_TURN,
+        fov: 35.0,
+        looking_from: String::new(),
+        looking_at_primary: String::new(),
+        looking_at_secondary: String::new(),
+        looking_at_type: 0,
+    }
+}
+
+/// Fixture: a shake with every field 0 and clear.
+pub(super) fn blank_shake() -> Shake {
+    Shake {
+        kind: 0,
+        seed: 0,
+        frequency: 0.0,
+        noise: 0,
+        correlated: false,
+        roughness: 0.0,
+        ramp_in: 0.0,
+        ramp_out: 0.0,
+    }
+}
+
+/// Fixture: a fog with every field 0 and clear.
+pub(super) fn blank_fog() -> Fog {
+    Fog {
+        enabled: false,
+        color: [0.0; 3],
+        intensity: 0.0,
+        cap: 0.0,
+        zenith: 0.0,
+    }
+}
+
+/// Fixture: a spoken line of no text, bank or face set, its face's level 0, its voice not turned off.
+pub(super) fn blank_line() -> SpeakLine {
+    SpeakLine {
+        text: None,
+        lipsync: String::new(),
+        vo_bank: String::new(),
+        face_level: 0,
+        no_vo_in_game: false,
+    }
+}
 
 /// A main-hand (slot 3) weapon with a sheathed node and, where `drawn_node`, a drawn one, in a world of its own.
 pub(super) fn wielded_world(slot: i32, drawn_node: bool) -> (World, crate::world::level::Wielded) {
@@ -191,13 +304,18 @@ pub(super) fn look_at(target: i32) -> Headtracking {
     }
 }
 
+/// Fixture: a stage camera jump to a tag with its two flags: the place's default camera (5570) and the henchman's (5571).
+pub(super) fn camera_jump(tag: &str, place_default: bool, henchman: bool) -> JumpToCamera {
+    JumpToCamera {
+        tag: tag.into(),
+        place_default,
+        henchman,
+    }
+}
+
 /// Fixture: a stage camera jump to a tag, neither flag set.
 pub(super) fn jump_to_camera(tag: &str) -> Kind {
-    Kind::JumpToCamera(JumpToCamera {
-        tag: tag.into(),
-        place_default: false,
-        henchman: false,
-    })
+    Kind::JumpToCamera(camera_jump(tag, false, false))
 }
 
 /// Fixture: a stage place jump to a tag, looking at no place.
@@ -230,22 +348,10 @@ pub(super) fn blank_kind(number: u8) -> Kind {
             effect: String::new(),
             parameters: Vec::new(),
         }),
-        ActionKind::Shake => Kind::Shake(Shake {
-            kind: 0,
-            seed: 0,
-            frequency: 0.0,
-            noise: 0,
-            correlated: false,
-            roughness: 0.0,
-            ramp_in: 0.0,
-            ramp_out: 0.0,
-        }),
+        ActionKind::Shake => Kind::Shake(blank_shake()),
         ActionKind::SpeakLine => Kind::SpeakLine(SpeakLine {
             text: line_zero(),
-            lipsync: String::new(),
-            vo_bank: String::new(),
-            face_level: 0,
-            no_vo_in_game: false,
+            ..blank_line()
         }),
         ActionKind::JumpToCamera => jump_to_camera(""),
         ActionKind::JumpToPlace => jump_to_place(""),
@@ -275,13 +381,7 @@ pub(super) fn blank_kind(number: u8) -> Kind {
             face_level: 0,
         }),
         ActionKind::SetGore => Kind::SetGore { gore: 0.0 },
-        ActionKind::SetFog => Kind::SetFog(Fog {
-            enabled: false,
-            color: [0.0; 3],
-            intensity: 0.0,
-            cap: 0.0,
-            zenith: 0.0,
-        }),
+        ActionKind::SetFog => Kind::SetFog(blank_fog()),
         ActionKind::SkipMarker => Kind::SkipMarker,
     }
 }
@@ -332,26 +432,14 @@ pub(super) const STEP_END: f32 = 4.0;
 pub(super) fn fog_cut() -> Cutscene {
     let fog = Kind::SetFog(Fog {
         enabled: true,
-        color: [0.0; 3],
         intensity: 0.5,
-        cap: 0.0,
-        zenith: 0.0,
+        ..blank_fog()
     });
-    Cutscene {
-        run_time: 10.0,
-        actors: vec![Actor {
-            actions: vec![
-                Action {
-                    stop: 10.0,
-                    ..blank_action(fog)
-                },
-                Action {
-                    start: 5.0,
-                    ..action_of(SKIP_MARKER)
-                },
-            ],
-            ..blank_actor()
-        }],
-        ..blank_cut()
-    }
+    cut_of(
+        10.0,
+        vec![acting(vec![
+            timed(fog, 0.0, 10.0),
+            timed(blank_kind(SKIP_MARKER), 5.0, 0.0),
+        ])],
+    )
 }
