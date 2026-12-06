@@ -708,23 +708,19 @@ mod tests {
         assert_eq!(stack, [I(9)]);
     }
 
-    /// A non-int first (on top) fails the call (0xFFFFFD81 at 0x00665997) and sets nothing.
+    /// A non-int first (on top) fails the call (0xFFFFFD81 at 0x00665997) and sets nothing; a non-int state fails it (the
+    /// `JZ` at 0x006659B3) and the action's state is left.
     #[test]
-    fn set_plot_action_state_0x00665980_a_non_int_id_fails() {
-        let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), F(2.0)]);
-        assert!(!ok);
-        assert_eq!(w.plots().actions.get_plot_action_state(2), 0);
-    }
-
-    /// A non-int state fails the call (the `JZ` at 0x006659B3) and the action's state is left.
-    #[test]
-    fn set_plot_action_state_0x00665980_a_non_int_state_fails() {
-        let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_state(&mut w, &[F(1.0), I(2)]);
-        assert!(!ok);
-        assert_eq!(w.plots().actions.get_plot_action_state(2), 0);
-        assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0]);
+    fn set_plot_action_state_0x00665980_a_non_int_argument_fails() {
+        // (case, the stack)
+        let cases = [("a non-int id", [I(1), F(2.0)]), ("a non-int state", [F(1.0), I(2)])];
+        for (case, pushed) in cases {
+            let (mut w, _, _) = army();
+            let (ok, _) = run_set_plot_action_state(&mut w, &pushed);
+            assert!(!ok, "{case}");
+            assert_eq!(w.plots().actions.get_plot_action_state(2), 0, "{case}");
+            assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0], "{case}");
+        }
     }
 
     /// Through ForScript_SetPlotActionState (0x006FD150): 0 to 1 takes the first empty slot and flags Updated; back to 0
@@ -777,22 +773,22 @@ mod tests {
         assert_eq!(stack, [I(9)]);
     }
 
-    /// A non-int id (on top) fails the call (0xFFFFFD81 at 0x00665A67) and stores no count.
+    /// A non-int id (on top) fails the call (0xFFFFFD81 at 0x00665A67) and stores no count; a non-int count fails it (the
+    /// `JZ` at 0x00665A83) and the action's count is left.
     #[test]
-    fn set_plot_action_count_0x00665a50_a_non_int_id_fails() {
-        let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_count(&mut w, &[I(3), F(2.0)]);
-        assert!(!ok);
-        assert_eq!(w.plots().actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
-    }
-
-    /// A non-int count fails the call (the `JZ` at 0x00665A83) and the action's count is left.
-    #[test]
-    fn set_plot_action_count_0x00665a50_a_non_int_count_fails() {
-        let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_count(&mut w, &[F(3.0), I(2)]);
-        assert!(!ok);
-        assert_eq!(w.plots().actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+    fn set_plot_action_count_0x00665a50_a_non_int_argument_fails() {
+        // (case, the stack)
+        let cases = [("a non-int id", [I(3), F(2.0)]), ("a non-int count", [F(3.0), I(2)])];
+        for (case, pushed) in cases {
+            let (mut w, _, _) = army();
+            let (ok, _) = run_set_plot_action_count(&mut w, &pushed);
+            assert!(!ok, "{case}");
+            assert_eq!(
+                w.plots().actions.get_plot_action_count(2),
+                ARMY_INFO_DEFAULT_COUNT,
+                "{case}"
+            );
+        }
     }
 
     /// 0x006FD050 writes the count alone: the states, Updated, the shown list and the set are as they were.
