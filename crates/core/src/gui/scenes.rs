@@ -30,11 +30,6 @@ pub const SCENE_B_OUTRO: u8 = 4;
 pub const SCENE_B_BOOK: u8 = 8;
 
 impl Behaviour {
-    /// The mask as the constructor gives it.
-    pub const fn from_bits(bits: u8) -> Self {
-        Self(bits)
-    }
-
     pub const fn bits(self) -> u8 {
         self.0
     }
@@ -73,20 +68,8 @@ pub const FLAG_LOADING: u8 = 0x10;
 pub const FLAG_MODAL: u8 = 0x20;
 
 impl MovieFlags {
-    pub const fn from_bits(bits: u8) -> Self {
-        Self(bits)
-    }
-
     pub const fn bits(self) -> u8 {
         self.0
-    }
-
-    pub const fn modal(self) -> bool {
-        self.0 & FLAG_MODAL != 0
-    }
-
-    pub const fn runs_while_loading(self) -> bool {
-        self.0 & FLAG_LOADING != 0
     }
 }
 
@@ -105,13 +88,6 @@ pub struct Scene {
     pub flags: MovieFlags,
 }
 
-impl Scene {
-    /// A book screen: drawn over the book's back, the world blurred.
-    pub const fn book(&self) -> bool {
-        self.behaviour.book()
-    }
-}
-
 const fn row(id: i32, name: &'static str, movie: &'static str, layer: u8, b: u8, flags: u8) -> Scene {
     Scene {
         id,
@@ -126,14 +102,12 @@ const fn row(id: i32, name: &'static str, movie: &'static str, layer: u8, b: u8,
 /// The scenes' ids the rest of the interface names (script.ldf's `GUI_*`).
 pub const CHARACTER_RECORD: i32 = 0x00;
 pub const CHARGEN: i32 = 0x01;
-pub const CONTEXT_MENU: i32 = 0x03;
 pub const CONVERSATION: i32 = 0x04;
 pub const INVENTORY: i32 = 0x08;
 pub const LOADING: i32 = 0x0E;
 pub const START_MENU: i32 = 0x12;
 pub const DEATH_SCREEN: i32 = 0x13;
 pub const ARMY_CONTROL: i32 = 0x1C;
-pub const POPUP_LAYER: i32 = 0x1E;
 pub const LIGHT_LOADING: i32 = 0x21;
 pub const SAVING: i32 = 0x24;
 pub const NAV_BAR: i32 = 0x28;
@@ -147,7 +121,6 @@ pub const FLOATY_LAYER: i32 = 0x2F;
 pub const SLIDESHOW: i32 = 0x30;
 pub const BOOK_BACK: i32 = 0x3B;
 pub const BOOK_FRONT: i32 = 0x3C;
-pub const CREDITS: i32 = 0x3E;
 
 /// The HUD's seven scenes, in the order `ShowHud` (0x00606CA0), `CloseHud` (0x00606CF0) and `HideHud` (0x00606D50) take
 /// them.
@@ -347,16 +320,16 @@ mod tests {
     /// layer are modal, the skills' and the spells' scenes restart on each open.
     #[test]
     fn the_movie_flags_are_the_constructors() {
-        let f = |movie| by_movie(movie).unwrap().flags;
+        let f = |movie| by_movie(movie).unwrap().flags.bits();
         for movie in ["load_town", "worldmap", "load_light", "load_custom"] {
-            assert!(f(movie).runs_while_loading(), "{movie}");
+            assert_ne!(f(movie) & FLAG_LOADING, 0, "{movie}");
         }
         for movie in ["mainmenu", "popuplayer", "savescreen", "itemexamine", "credits"] {
-            assert!(f(movie).modal(), "{movie}");
+            assert_ne!(f(movie) & FLAG_MODAL, 0, "{movie}");
         }
-        assert_eq!(f("abilities").bits(), FLAG_RESTART);
-        assert_eq!(f("guiscreenshots").bits(), 0x22);
-        assert_eq!(f("quickbar").bits(), 0);
+        assert_eq!(f("abilities"), FLAG_RESTART);
+        assert_eq!(f("guiscreenshots"), 0x22);
+        assert_eq!(f("quickbar"), 0);
     }
 
     /// Each bit of the show and the close is read on its own (0x00A55850, 0x00A5587C, 0x00A558BF; 0x00A55919, 0x00A55934,

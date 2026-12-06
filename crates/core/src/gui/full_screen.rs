@@ -182,7 +182,7 @@ impl Screen {
 
     /// A book screen (its behaviour's book bit): the world blurred, the book drawn under it.
     pub fn book(self) -> bool {
-        self.scene().is_some_and(scenes::Scene::book)
+        self.scene().is_some_and(|s| s.behaviour.book())
     }
 
     /// The name a scene's own movie gives it when it hides itself (`HideGUIScreen <class>`): the options' movie names its
