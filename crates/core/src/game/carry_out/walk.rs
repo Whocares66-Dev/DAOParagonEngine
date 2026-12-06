@@ -36,7 +36,6 @@ use crate::game::combat::modal;
 use crate::game::commands::MOVE_TO_LOCATION;
 use crate::game::performing::{run_flag, runs};
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::placement;
 
 /// How far (m, on the ground) the command's place must be from the one its search was asked for to be a new goal: a
@@ -259,11 +258,7 @@ pub(super) fn step_search<N>(
         Search::Regoal => true,
         Search::Retarget | Search::Repath | Search::Respot => false,
     };
-    let probe = (first && chooses).then(|| {
-        delivery::through_functions(cx.game, |f| {
-            placement::safe_probe(f.game.world, f.game.tables(), object, false)
-        })
-    });
+    let probe = (first && chooses).then(|| placement::safe_probe(cx.game.world, cx.game.tables(), object, false));
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {

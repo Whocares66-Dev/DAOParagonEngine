@@ -148,9 +148,15 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     answer(cx, host, &mut step.walk, walked)
 }
 
-/// What sub-action 14 answers for its walk's run: arrived, it is done; with no path, the command fails with -9 and the
-/// creature's PathBlocker or -4 (`World::no_path_status`), a move under way stopping where it is.
-fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, walked: Walked) -> Answer {
+/// What sub-actions 14 and 15 (ApproachRanged) answer for their walk's run: arrived, it is done; with no path, the
+/// command fails with -9 and the creature's PathBlocker or -4 (`World::no_path_status`), a move under way stopping where
+/// it is.
+pub(super) fn answer<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    walk: &mut Walk,
+    walked: Walked,
+) -> Answer {
     match walked {
         Walked::GoingOn => Answer::GoingOn,
         Walked::Arrived => Answer::Done,

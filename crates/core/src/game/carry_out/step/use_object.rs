@@ -40,7 +40,6 @@ use crate::game::commands::USE_OBJECT;
 use crate::game::items::loot;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::doors;
 use crate::world::objects;
@@ -275,9 +274,7 @@ fn ask_use_spot<N>(
     let here = host.here();
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and
     // 0x0074F5F3).
-    let probe = delivery::through_functions(cx.game, |f| {
-        placement::safe_probe(f.game.world, f.game.tables(), object, false)
-    });
+    let probe = placement::safe_probe(cx.game.world, cx.game.tables(), object, false);
     let t = cx.game.world.get(target)?;
     let t_place = cx.game.world.place(target)?;
     let base = objects::melee_ring_spot(t, t_place);
@@ -285,15 +282,7 @@ fn ask_use_spot<N>(
         (Some(base), _) => Some(base),
         (None, None) => Some(t_place.position.xy().extend(0.0)),
         (None, Some(g)) => {
-            // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
-            let eye = cx
-                .game
-                .world
-                .get(object)
-                .and(cx.game.world.model_state(object))
-                .map_or(crate::game::combat::attack::line_of_sight::DEFAULT_HEAD, |_| {
-                    crate::game::combat::attack::line_of_sight::head_height(cx.game.world, object)
-                });
+            let eye = user_eye(cx.game.world, object);
             cx.game.world.script_state(target)?;
             cx.game.world.model_state(target)?;
             host.use_spot(g, cx.game.world, target, here, personal_space, eye, false, &probe)
@@ -396,11 +385,7 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     let here = host.here();
     let barred_by_target = cx.game.world.path_blocker(object) == Some(target);
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
-    let probe = barred_by_target.then(|| {
-        delivery::through_functions(cx.game, |f| {
-            placement::safe_probe(f.game.world, f.game.tables(), object, false)
-        })
-    });
+    let probe = barred_by_target.then(|| placement::safe_probe(cx.game.world, cx.game.tables(), object, false));
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
         && cx.game.world.get(target).is_some()
@@ -410,15 +395,7 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     {
         // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
         // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
-        // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
-        let eye = cx
-            .game
-            .world
-            .get(object)
-            .and(cx.game.world.model_state(object))
-            .map_or(crate::game::combat::attack::line_of_sight::DEFAULT_HEAD, |_| {
-                crate::game::combat::attack::line_of_sight::head_height(cx.game.world, object)
-            });
+        let eye = user_eye(cx.game.world, object);
         let Some(spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe) else {
             step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
@@ -430,4 +407,15 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     }
     step.walk.let_go(host);
     Answer::Failed(cx.game.world.no_path_status(object))
+}
+
+/// The user's `GetHeight(1)` (0x006A1A30), its eye for a use spot's sight test: the head height of an object with a
+/// model, the default head where it has none.
+fn user_eye(world: &World, object: u32) -> f32 {
+    world
+        .get(object)
+        .and(world.model_state(object))
+        .map_or(line_of_sight::DEFAULT_HEAD, |_| {
+            line_of_sight::head_height(world, object)
+        })
 }

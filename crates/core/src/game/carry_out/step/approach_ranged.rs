@@ -27,10 +27,10 @@ use crate::game::approach::away_goal;
 use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::move_to_location::{arrived, fail_walk, move_update};
+use crate::game::carry_out::step::move_to_location::{answer, arrived, fail_walk, move_update};
 use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, step_search};
+use crate::game::carry_out::walk::{Search, Searching, Walk, Walking, step_search};
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::reach;
 use crate::game::commands::CommandData;
@@ -166,20 +166,6 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     }
     let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal);
     answer(cx, host, &mut step.walk, walked)
-}
-
-/// What sub-action 15 answers for its walk's run: arrived, it is done; with no path, the command fails with -9 and the
-/// creature's PathBlocker or -4, a move under way stopping where it is.
-fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, walked: Walked) -> Answer {
-    match walked {
-        Walked::GoingOn => Answer::GoingOn,
-        Walked::Arrived => Answer::Done,
-        Walked::Failed(status) => Answer::Failed(status),
-        Walked::NoPath => {
-            walk.let_go(host);
-            Answer::Failed(cx.game.world.no_path_status(cx.object))
-        }
-    }
 }
 
 /// `ApproachTargetValid` (0x007A59C0, the -7 exit of 0x007AA28B): a target gone, dead unless flag 13 allows it, in
