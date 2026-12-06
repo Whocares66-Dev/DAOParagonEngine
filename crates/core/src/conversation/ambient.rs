@@ -121,7 +121,7 @@ impl BarkClear {
     /// - a node without an entry (0x006FF9A5): `StartAmbient` (0x006FF9E0) inserts each node with the entry it has just made.
     /// - `HasParticipant` (0x007F0930) false for a conversation being deleted (+0x94): `EndEntry` (0x006FF020) takes the entry
     ///   off the map before it deletes its conversation, and the clears an end action asks for wait in `World::bark_clears`
-    ///   until the next entry's turn or the next bark made ([`Self::clear_asked`]).
+    ///   until the next entry's turn or the next bark made ([`AmbientDialogs::clear_asked`]).
     pub fn ended(&self, live: &[ActiveBark], buckets: &BarkBuckets) -> Vec<usize> {
         let mut ended: Vec<usize> = (0..live.len())
             .filter(|&i| self.takes(live[i].owner, live[i].participants))

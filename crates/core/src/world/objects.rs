@@ -101,7 +101,7 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
 }
 
 /// `CCObject::MeleeRingSpot` (0x0069A0E0, slot 0x98): the base answer of where an asker stands at `target`, kept by every
-/// class but the creature (`CCCreature::MeleeRingSpot` 0x006A8EE0, [`crate::game::combat::melee_ring::melee_ring_spot`]) and the
+/// class but the creature (`CCCreature::MeleeRingSpot` 0x006A8EE0, [`crate::game::combat::melee_ring::melee_ring_place`]) and the
 /// placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240, the use spot): the object's own position, the 16 bytes at +0x120 copied
 /// whole (0x0069A0E9 `MOVAPS`), and always found (0x0069A0F3 `MOV AL, 0x1`), whoever asks and whatever the other arguments.
 /// None for a creature or a placeable, whose own slot answers.
