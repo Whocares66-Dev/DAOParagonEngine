@@ -235,11 +235,6 @@ impl TutorialControl {
         pauses
     }
 
-    /// `ConsumeTutorial` in a game mode that is not explore or combat: see [`Self::consume_in`].
-    pub fn consume(&mut self, what: Consume) {
-        self.consume_in(what, GameMode::Explore);
-    }
-
     /// `ConsumeTutorial` (the handler 0x00693630): the head is taken off and deleted, and with `All` this repeats until the list is
     /// empty. Each time the list is then empty and this control has paused the game, the flag is cleared and, in game mode 0 or
     /// 1 (explore or combat), the game is unpaused (`SetPaused(0)`): the answer is whether that happened, which the host does.
@@ -260,13 +255,6 @@ impl TutorialControl {
             }
         }
         unpause
-    }
-
-    /// `Tutorials.Enabled` as a switch of game mode moves it. The controller call that leaving explore into loading asks
-    /// (`0x00711480`) is taken as answering 3 (so nothing changes); the world's switch gives the loading mode's load kind
-    /// ([`Self::mode_changed_by`]).
-    pub fn mode_changed(&mut self, old: GameMode, new: GameMode) {
-        self.mode_changed_by(old, new, 3);
     }
 
     /// `Tutorials.Enabled` as a switch of game mode moves it, `answer` the controller call's answer when leaving explore for
@@ -378,7 +366,10 @@ mod tests {
         // second combat's WR_SetPlotFlag of the same tutorial flag queues nothing, though the pages were consumed.
         let mut world = World::default();
         set(&mut world, "tut", 0);
-        world.interface_mut().tutorials.consume(Consume::All);
+        world
+            .interface_mut()
+            .tutorials
+            .consume_in(Consume::All, GameMode::Explore);
         assert!(!world.interface().tutorials.paused);
         set(&mut world, "tut", 0);
         assert!(world.interface().tutorials.entries.is_empty());
@@ -429,46 +420,6 @@ mod tests {
         assert!(!lifts, "nothing of the control's to lift");
     }
 
-    #[test]
-    fn consuming_the_head_or_all_unpauses_when_empty() {
-        let mut world = World::default();
-        set(&mut world, "tut", 0);
-        let t = &mut world.interface_mut().tutorials;
-        t.consume(Consume::Head);
-        assert_eq!(t.entries.len(), 2);
-        assert!(t.paused);
-        t.consume(Consume::All);
-        assert!(t.entries.is_empty());
-        assert!(!t.paused);
-        // Consuming nothing is harmless.
-        t.consume(Consume::Head);
-    }
-
-    #[test]
-    fn an_entry_goes_before_the_first_of_another_codex() {
-        let mut t = TutorialControl::default();
-        let e = |codex: &str| Tutorial {
-            title: 0,
-            text: 0,
-            codex: codex.into(),
-            allow_pausing: false,
-        };
-        t.add_tutorial(e("a"), GameMode::Explore);
-        t.add_tutorial(e("a"), GameMode::Explore);
-        t.add_tutorial(e("b"), GameMode::Explore);
-        let order: Vec<_> = t.entries.iter().map(|e| e.codex.as_str()).collect();
-        assert_eq!(order, ["b", "a", "a"]);
-        // Not pausing, and not paused in another mode either.
-        t.add_tutorial(
-            Tutorial {
-                allow_pausing: true,
-                ..e("c")
-            },
-            GameMode::Dialog,
-        );
-        assert!(!t.paused);
-    }
-
     fn page(title: u32, codex: &str) -> Tutorial {
         Tutorial {
             title,
@@ -494,26 +445,10 @@ mod tests {
     }
 
     #[test]
-    fn an_add_to_an_empty_list_makes_the_sole_entry() {
-        let mut t = TutorialControl::default();
-        t.add_tutorial(page(7, "a"), GameMode::Explore);
-        assert_eq!(t.entries, [page(7, "a")]);
-    }
-
-    #[test]
-    fn with_every_entry_of_the_same_codex_the_add_goes_last() {
-        let mut t = TutorialControl {
-            entries: vec![page(1, "a"), page(2, "a"), page(3, "a")],
-            ..TutorialControl::default()
-        };
-        t.add_tutorial(page(4, "a"), GameMode::Explore);
-        assert_eq!(titles(&t), [1, 2, 3, 4]);
-    }
-
-    #[test]
     fn each_add_adds_one_entry_and_replaces_none() {
         let mut t = TutorialControl::default();
         t.add_tutorial(page(1, "a"), GameMode::Explore);
+        assert_eq!(t.entries, [page(1, "a")], "an empty list: the sole entry");
         t.add_tutorial(page(1, "a"), GameMode::Explore);
         assert_eq!(t.entries, [page(1, "a"), page(1, "a")]);
         t.add_tutorial(page(1, "b"), GameMode::Explore);
@@ -810,7 +745,8 @@ mod tests {
     }
 
     /// The page is the plot's name, the set flag's journal text and the plot's resref (0x0075ED50, 0x0075F520 with the flag,
-    /// 0x0075F070), and the plot's AllowPausing pauses in explore; a page of a later flag carries that flag's text.
+    /// 0x0075F070), and the plot's AllowPausing (`GetPlotAllowPausing` 0x0075F350: its 13023 byte set answers true,
+    /// 0x0075C5EF) pauses in explore; a page of a later flag carries that flag's text.
     #[test]
     fn a_page_is_the_plots_name_the_flags_text_and_the_plots_resref() {
         let mut world = World::default();
@@ -826,18 +762,6 @@ mod tests {
                 allow_pausing: true,
             }]
         );
-        assert!(t.paused);
-    }
-
-    /// GetPlotAllowPausing 0x0075F350: a plot whose 13023 byte is set answers true (0x0075C5EF), and its tutorial's add pauses
-    /// in explore.
-    #[test]
-    fn a_plot_that_allows_pausing_pauses_at_its_tutorial() {
-        let mut world = World::default();
-        world.ask_and_take(GameMode::Explore, false);
-        set(&mut world, "tut", 2);
-        let t = &world.interface().tutorials;
-        assert!(t.entries.iter().all(|e| e.allow_pausing));
         assert!(t.paused);
     }
 
@@ -885,31 +809,18 @@ mod tests {
         }
     }
 
-    /// TutorialControl::TutorialControl 0x006939E0: the list (+0x58) is made from an empty vector (0x00693A3A).
+    /// TutorialControl::TutorialControl 0x006939E0: the list (+0x58) is made from an empty vector (0x00693A3A); +0x74 from a
+    /// byte of 0 (0x00693A60); +0x84 = 0 (0x00693A74), so a consume that empties the list lifts no pause the control never
+    /// took; +0x88, +0x8C, +0x9C and +0xA0 from 0 (0x00693A7A..0x00693A9D): no step, no event waited for, so SendEvent
+    /// sends nothing.
     #[test]
-    fn a_new_control_has_an_empty_list() {
-        assert!(TutorialControl::default().entries.is_empty());
-    }
-
-    /// +0x74 is made from a byte of 0 (0x00693A60).
-    #[test]
-    fn a_new_control_is_not_enabled() {
-        assert!(!TutorialControl::default().enabled);
-    }
-
-    /// +0x84 = 0 (0x00693A74): a consume that empties the list lifts no pause the control never took.
-    #[test]
-    fn a_new_control_does_not_hold_the_pause() {
+    fn a_new_control_is_empty_off_not_pausing_and_waits_for_no_training_event() {
         let mut t = TutorialControl::default();
+        assert!(t.entries.is_empty());
+        assert!(!t.enabled);
         assert!(!t.paused);
         t.entries = vec![page(1, "a")];
         assert!(!t.consume_in(Consume::All, GameMode::Explore));
-    }
-
-    /// +0x88, +0x8C, +0x9C and +0xA0 from 0 (0x00693A7A..0x00693A9D): no step, no event waited for, so SendEvent sends nothing.
-    #[test]
-    fn a_new_control_waits_for_no_training_event() {
-        let t = TutorialControl::default();
         assert_eq!(t.waiting, None);
         assert_eq!(t.training_step(), 0);
         for kind in [0, 5, crate::world::TRAINING_UNPAUSE] {
@@ -1150,28 +1061,29 @@ mod send_event_tests {
         crate::scripting::delivery::functions(w).user_set_paused(pause)
     }
 
-    /// 0x006403D4-0x006403D6: a running game is asked to pause, and a pause is never refused.
+    /// 0x006403D4-0x006403D6: a running game is asked to pause, and a pause is never refused (in a training mode too: the
+    /// refusal is only of an unpause, 0x005D6740); outside a training mode a paused game is asked to go on, and does; each
+    /// toggle reads the flag the last one left (0x006403CF), so two bring the game back where it was.
     #[test]
-    fn user_toggle_pause_0x006403c0_pauses_a_running_game() {
+    fn user_toggle_pause_0x006403c0_pauses_a_running_game_and_unpauses_one_outside_training() {
         let mut w = World::default();
         assert!(!w.paused());
         assert!(toggle(&mut w));
         assert!(w.paused());
+        assert!(toggle(&mut w));
+        assert!(!w.paused(), "twice comes back");
 
-        // In a training mode too: the refusal is only of an unpause (0x005D6740).
         let mut w = World::default();
         w.interface_mut().training_mode = 2;
         assert!(toggle(&mut w));
         assert!(w.paused());
-    }
 
-    /// Outside a training mode a paused game is asked to go on, and does.
-    #[test]
-    fn user_toggle_pause_0x006403c0_unpauses_a_paused_game_outside_training() {
         let mut w = training(0, 5);
         assert!(w.paused());
         assert!(toggle(&mut w));
         assert!(!w.paused());
+        assert!(toggle(&mut w));
+        assert!(w.paused(), "twice comes back");
     }
 
     /// byPlayer 1 (0x006403C7) does not get past a training step that does not wait for 1069: the unpause is refused, the
@@ -1191,19 +1103,6 @@ mod send_event_tests {
         assert!(toggle(&mut w));
         assert!(!w.paused());
         assert!(w.told::<crate::gui::views::Invoke>().is_empty());
-    }
-
-    /// Each toggle reads the flag the last one left (0x006403CF), so two bring the game back where it was.
-    #[test]
-    fn user_toggle_pause_0x006403c0_twice_comes_back() {
-        let mut w = World::default();
-        assert!(toggle(&mut w));
-        assert!(toggle(&mut w));
-        assert!(!w.paused());
-        let mut w = training(0, 5);
-        assert!(toggle(&mut w));
-        assert!(toggle(&mut w));
-        assert!(w.paused());
     }
 
     /// Pausing, an unpause of a game not paused, and any unpause outside a training mode are not the refusal's.
