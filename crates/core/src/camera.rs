@@ -50,9 +50,10 @@ pub const AREA_NEAR: f32 = 0.15;
 /// The half `ICameraInternal::ProjectToScreen` (0x00465BB0, the double at 0x00AE70F8) scales and shifts the projected x
 /// and y by into the viewport.
 pub const NDC_HALF: f32 = 0.5;
-/// The rig's substep (0x00B107E8) and its longest step (0x00C038F4), seconds.
+/// The rig's substep (0x00B107E8) and its longest step (0x00C038F4, the float 0x3E199999: one step under 0.15, so a capped
+/// frame is ten substeps), seconds.
 pub const SUBSTEP: f32 = 0.015;
-pub const MANAGER_STEP: f32 = 0.15;
+pub const MANAGER_STEP: f32 = 0.149_999_99;
 /// Degrees of view turn per unit of the shake's offset: the double at 0x00B00610 that `FrameUpdate` (0x005D7560)
 /// multiplies it by.
 pub const SHAKE_DEGREES: f32 = 50.0;

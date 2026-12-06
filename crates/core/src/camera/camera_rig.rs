@@ -231,8 +231,13 @@ pub struct CameraRig {
     pitch_kept: f32,
 }
 
+/// `s_defaultLimits` (0x00B107EC), the pitch's limits the constructor (0x006C3E80) gives: its first float the maximum, 179
+/// degrees in radians (0x4047F1DC), its second the minimum, one degree (0x3C8EFA2E).
+const DEFAULT_PITCH_MAX: f32 = 3.124_137;
+const DEFAULT_PITCH_MIN: f32 = 0.017_453_28;
+
 /// The constructor (0x006C3E80): the place zero, the orientation the identity, the limits 1 and 179 degrees
-/// (`s_defaultLimits` 0x00B107EC), the field of view 60, the yaw 0, the pitch a right angle, the zoom 0, the far radius 1,
+/// ([`DEFAULT_PITCH_MIN`], [`DEFAULT_PITCH_MAX`]), the field of view 60, the yaw 0, the pitch a right angle, the zoom 0, the far radius 1,
 /// no collision, no trail, the release allowed.
 impl Default for CameraRig {
     fn default() -> Self {
@@ -244,8 +249,8 @@ impl Default for CameraRig {
             trail: Trail::default(),
             shake: CameraShake::default(),
             behaviours: Vec::new(),
-            pitch_min: 0.017_453_3,
-            pitch_max: 3.124_14,
+            pitch_min: DEFAULT_PITCH_MIN,
+            pitch_max: DEFAULT_PITCH_MAX,
             measured_yaw: 0.0,
             yaw: 0.0,
             measured_pitch: std::f32::consts::FRAC_PI_2,
@@ -3013,8 +3018,9 @@ mod tests {
             assert!(!close_to(rig.yaw(), about(unpulled)));
         }
 
-        /// `CameraRig::Update` (0x006C4C82) caps the frame's seconds at the manager's step (0.15 s, 0x00C038F4) before
-        /// anything else: a 5 s frame lets the pull out, and grows the release's speed, by 0.15 s only.
+        /// `CameraRig::Update` (0x006C4C82) caps the frame's seconds at the manager's step (0x00C038F4, the float
+        /// 0x3E199999, 0.14999999 s) before anything else: a 5 s frame lets the pull out, and grows the release's speed,
+        /// by that step only, which is ten substeps, not eleven.
         #[test]
         fn camera_rig_update_0x006c4c60_caps_the_step_at_the_managers() {
             let run = |dt: f32| {
@@ -3028,7 +3034,17 @@ mod tests {
             assert!(close_to(pull, 5.0 - 4.0 * MANAGER_STEP), "{pull}");
             assert!(close_to(release, 4.0 + RELEASE_GAIN * MANAGER_STEP), "{release}");
             assert_eq!(run(5.0), run(MANAGER_STEP));
-            assert_eq!(MANAGER_STEP, 0.15);
+            assert_eq!(MANAGER_STEP.to_bits(), 0x3E19_9999);
+            assert_eq!(substeps(MANAGER_STEP).count(), 10);
+        }
+
+        /// The constructor (0x006C3E80) takes the pitch's limits from `s_defaultLimits` (0x00B107EC): the maximum is the
+        /// float 0x4047F1DC and the minimum 0x3C8EFA2E, by their bits.
+        #[test]
+        fn camera_rig_0x006c3e80_takes_the_default_limits_bits() {
+            let rig = CameraRig::default();
+            assert_eq!(rig.pitch_max.to_bits(), 0x4047_F1DC);
+            assert_eq!(rig.pitch_min.to_bits(), 0x3C8E_FA2E);
         }
 
         /// `CameraRig::Update` (0x006C4E2F..0x006C4E6A): the final place is the place the behaviours wrote plus the pull
