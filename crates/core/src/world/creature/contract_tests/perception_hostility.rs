@@ -110,6 +110,26 @@ fn a_creature_announces_its_own_again_in_ascending_id() {
     assert_eq!(again.to(other), [low, high]);
 }
 
+/// When a creature in no area is given a new group, perception shall immediately put on its own pending list each
+/// creature it perceives whose hostility changed, and walk no area's perceivers. [OnGroupChanged 0x006B8250: its own
+/// walk 0x006B82B7-0x006B8336, made before `GetArea` and whatever it answers; the area's walk only for an area, 0x006B8352]
+#[test]
+fn a_creature_in_no_area_still_queues_its_own_on_a_new_group() {
+    let (mut w, area) = world();
+    let lost = w.add(ObjectType::Creature, "lost", "", OBJECT_INVALID, Vec3::ZERO);
+    w.standing_mut(lost).unwrap().allegiance.group = 0;
+    let other = creature(&mut w, area, 0, Vec3::ZERO);
+    w.creature_data_mut(lost).perception.insert(other);
+    w.creature_data_mut(other).perception.insert(lost);
+    // Group 1 is hostile to the other's 0, the lost one's own 0 is not.
+    call(&mut w, lost, SET_GROUP_ID, &[O(lost), I(1)]);
+    assert_eq!(w.creature(lost).unwrap().perception.pending(), [other], "its own walk");
+    assert!(
+        w.creature(other).unwrap().perception.pending().is_empty(),
+        "no area: no perceiver told"
+    );
+}
+
 /// When a creature's group changes twice before an update, perception shall tell each creature concerned the other
 /// again twice at the next update. [the pending list's push_back with no contains check, 0x006B8326, 0x006B841A]
 #[test]

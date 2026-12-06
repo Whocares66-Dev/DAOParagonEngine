@@ -696,32 +696,29 @@ pub fn cache_hostility(world: &mut World, creature: u32) {
 
 /// A creature's group changed from `old` (`CCCreature::OnGroupChanged` 0x006B8250, by the groups' matrix alone, overrides
 /// not consulted): it puts on its pending list each creature it perceives (still a creature, 0x006B82E1; ascending id)
-/// whose group's hostility to `old` and to the new group differ, and each creature of its area (none for one in no area,
-/// 0x006B8352) that perceives it and whose group's hostility differs puts it on its own.
+/// whose group's hostility to `old` and to the new group differ, wherever it stands; then, only where it is in an area
+/// (`GetArea`, 0x006B8352), each creature of the area's creature list (+0x680, in the list's order) that perceives it and
+/// whose group's hostility differs puts it on its own.
 pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     cache_hostility(world, creature);
-    let (Some(_), Some(me_place)) = (world.get(creature), world.place(creature)) else {
-        return;
-    };
-    let (area, new) = (me_place.area, group(world, creature));
     let Some(me) = world.creature(creature) else { return };
+    let new = group(world, creature);
     let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
     let mine: Vec<u32> = me
         .perception
         .perceived()
         .filter(|&p| world.get(p).is_some_and(|o| o.kind == ObjectType::Creature) && differs(group(world, p)))
         .collect();
-    let in_area = world.area(creature).is_some();
-    let theirs: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| {
-            in_area
-                && world.creature(id).zip(world.place(id)).is_some_and(|(c, place)| {
-                    place.area == area && c.perception.perceives(creature) && differs(group(world, id))
-                })
-        })
-        .collect();
+    let theirs: Vec<u32> = world.area(creature).map_or_else(Vec::new, |area| {
+        world
+            .mobile_objects(area)
+            .iter()
+            .copied()
+            .filter(|&id| {
+                world.creature(id).is_some_and(|c| c.perception.perceives(creature)) && differs(group(world, id))
+            })
+            .collect()
+    });
     for p in mine {
         put_pending(world, creature, p);
     }
