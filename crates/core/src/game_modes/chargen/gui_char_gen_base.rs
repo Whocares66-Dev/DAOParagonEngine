@@ -72,11 +72,8 @@ impl Select {
     pub fn parse(kind: SelectKind, tokens: &[&str]) -> Self {
         let n = |i: usize| tokens.get(i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
         // The id is a dword the handlers pass on as it is (`MOV EAX,[EBX+4]` 0x007367D6 to `SetObject` 0x007367E6, no
-        // test between): one above i32's range is read whole, a negative one as its bits.
-        let creature = tokens
-            .first()
-            .and_then(|t| t.parse::<u32>().ok())
-            .unwrap_or(n(0) as u32);
+        // test between), read as every char-gen message reads it.
+        let (creature, _, _) = creature_and_two(tokens);
         if kind == SelectKind::Specialization {
             Self {
                 kind,
