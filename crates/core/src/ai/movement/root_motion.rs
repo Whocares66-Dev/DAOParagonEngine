@@ -164,7 +164,9 @@ pub struct RootMotion<C> {
 }
 
 impl<C> Default for RootMotion<C> {
-    /// The record as the animation base makes it: no clip, nothing to ease, the animation running.
+    /// The record as the animation base makes it (`RootMotion::RootMotion` 0x00A65B70): no clip, nothing to ease, the
+    /// animation running (+0x6C 1.0), the scales 1.0 and the play rate 0.0 (+0x30), so a record no play has started stands
+    /// still whatever its flags ask.
     fn default() -> Self {
         Self {
             clip: None,
@@ -172,7 +174,7 @@ impl<C> Default for RootMotion<C> {
             place: Vec3::ZERO,
             base: Quat::IDENTITY,
             frame: Quat::IDENTITY,
-            rate: 1.0,
+            rate: 0.0,
             time_scale: RUNNING,
             translation_scale: 1.0,
             yaw_scale: 1.0,
@@ -1094,6 +1096,18 @@ mod tests {
         assert!(!motion.runs());
         let after = motion.update(FRAME_MS).expect("a step");
         assert_eq!((after.place, after.orientation, after.ended), (None, None, false));
+    }
+
+    /// `RootMotion::RootMotion` (0x00A65B70) stores the play rate 0.0, so a record no play started (`Start` 0x00A65BD0 gives
+    /// the rate), with the no-clip byte and a placement's target, steps nothing (`Update` 0x00A65ED0: `ftol(ms x 0)` is under 1)
+    /// and eases nothing.
+    #[test]
+    fn root_motion_0x00a65b70_a_record_never_started_stands_still() {
+        let mut motion: RootMotion<Straight> = RootMotion::default();
+        motion.run_without_clip();
+        motion.place_toward(Some(Vec3::new(1.0, 0.0, 0.0)), Some(90.0), 100);
+        assert_eq!(motion.update(FRAME_MS), None);
+        assert_eq!(motion.place, Vec3::ZERO);
     }
 
     /// `RootMotion::Update` (0x00A65ED0, 0x00A6618A-0x00A661D0), with no clip and the no-clip flag: the place is answered only

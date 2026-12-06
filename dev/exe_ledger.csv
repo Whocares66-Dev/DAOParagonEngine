@@ -891,7 +891,7 @@ Animation,0x00a61b10,33549,AnimBase::AddTree,replaced,crates/core/src/animation/
 Animation,0x00a62030,33551,AnimBase::RemoveTree,replaced,crates/core/src/animation/trees.rs,,"AnimBase::RemoveTree: removes a tree reference by flags and, when no flags remain, stops its clips, unloads it and drops its count: creature/tree_set.rs; trees are never removed one by one in Paragon but with the creature"
 Animation,0x00a62300,33552,AnimBase::~AnimBase,not-needed,,,AnimBase::~AnimBase: destructor of engine plumbing: Rust drops what it owns
 Animation,0x00a62570,33553,AnimBase::`scalar deleting destructor',not-needed,,,"AnimBase::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-Animation,0x00a65b70,33649,RootMotion::RootMotion,not-needed,,,RootMotion::RootMotion: RootMotion's constructor: fields to zero and the scales to 1.0 (creature/root_motion.rs RootMotion::start sets the same on each start)
+Animation,0x00a65b70,33649,RootMotion::RootMotion,replaced,crates/core/src/ai/movement/root_motion.rs,,"RootMotion::RootMotion: the record's Default (crates/core/src/ai/movement/root_motion.rs) is the constructor: no clip, the place zero, the turns the identity, the scales and the pause 1.0, the play rate 0.0, no placement"
 Animation,0x00a65bd0,33650,RootMotion::Start,ported,crates/core/src/ai/movement/root_motion.rs,,
 Animation,0x00a65c80,33651,RootMotion::Init,replaced,,,"RootMotion init: position, base orientation from the facing's yaw, current = base: creature/root_motion.rs RootMotion::start"
 Animation,0x00a65cf0,33652,RootMotion::Reset,ported,crates/core/src/world.rs,,

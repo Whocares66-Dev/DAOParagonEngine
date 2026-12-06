@@ -15135,7 +15135,7 @@ gog,decision,note
 0x00a65490,replaced,An effect's save record is written from EffectData by the save capture (crates/paragon/src/save/capture.rs effects_of); vanilla's .das is read by DAOLib.
 0x00a656f0,replaced,An effect read back from a save is made by the save loader (crates/paragon/src/save/savegame.rs effect_of) with its saved id and not applied.
 0x00a659c0,replaced,"The save struct definition is DAOLib's reading of SavegameEffectList (daolib-sys save.rs), not Paragon's."
-0x00a65b70,not-needed,RootMotion::RootMotion: RootMotion's constructor: fields to zero and the scales to 1.0 (creature/root_motion.rs RootMotion::start sets the same on each start)
+0x00a65b70,replaced,"RootMotion::RootMotion: the record's Default (crates/core/src/ai/movement/root_motion.rs) is the constructor: no clip, the place zero, the turns the identity, the scales and the pause 1.0, the play rate 0.0, no placement"
 0x00a65c80,replaced,"RootMotion init: position, base orientation from the facing's yaw, current = base: creature/root_motion.rs RootMotion::start"
 0x00a661e0,replaced,RootMotion rebase: the base placed so the clip's current point meets a position: creature/root_motion.rs
 0x00a66270,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CItem::CItem)
