@@ -270,7 +270,7 @@ pub const LUNGE_MS: i32 = 500;
 /// only at a creature target, and not where that target is itself lunging at this attacker (its attack target the attacker and
 /// its root motion's +0x6A set, `IsRootMotionLunging` 0x006A3CB0). The attacker's place on the target's ring is asked and claimed
 /// (`MeleeRingSpot`, slot 0x98, with the space 0.0: `fits` is the host's half of the place's test at that space, as
-/// [`crate::game::combat::melee_ring::melee_ring_spot`] takes it); none fails the swing −5, its clip
+/// [`crate::game::combat::melee_ring::melee_ring_place`] takes it); none fails the swing −5, its clip
 /// already playing. Farther than 0.25 m from it, and with the way from it to the target's strike point (slot 0x74 from the
 /// attacker's place) within 30 degrees of the attacker's facing, the lunge starts toward the place
 /// (`CCCreature::StartRootMotionLunge` 0x006A3C50, ECX the attacker): unless the attacker's effects' flags have bit 1

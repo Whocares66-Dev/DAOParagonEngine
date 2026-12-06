@@ -10,8 +10,8 @@ pub(crate) use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
 pub(crate) use crate::game::combat::attack::tests_support::{KIT, armed, command_result, impact};
 pub(crate) use crate::game::combat::attack::{ATTACK_IMPACT, COMMAND_PENDING, FAILED, RESULT_DEATHBLOW, RESULT_MISS};
 pub(crate) use crate::game::combat::melee_ring::{
-    RingFit, RingWalls, Walls, claimants, creatures_in_ring, melee_ring_place, melee_ring_spot, nearest_usable_ring,
-    refresh_melee_ring, ring_centre,
+    RingFit, RingWalls, Walls, built_ring_centre, claimants, creatures_in_ring, melee_ring_place, melee_ring_spot,
+    nearest_usable_ring, refresh_melee_ring,
 };
 pub(crate) use crate::game::combat::tests::call;
 pub(crate) use crate::game::commands::contract_tests::{FRAME_MS, Stage, on, open_body};
@@ -469,7 +469,7 @@ pub(crate) fn place_of(p: Vec2, centre: Vec2) -> usize {
 
 /// Ring `ring`'s centre of `target`, as GetMeleeRingPosition answers it.
 pub(crate) fn centre(world: &mut World, target: u32, ring: i32) -> Vec3 {
-    ring_centre(world, &Book, target, ring).expect("the ring")
+    built_ring_centre(world, &Book, target, ring).expect("the ring")
 }
 
 /// `attacker`'s claim on `target`'s rings, every point fitting on level ground at height 0.
@@ -549,7 +549,7 @@ pub(crate) fn near(a: Vec3, b: Vec3) -> bool {
 /// The centre and radius of the ring the strike point takes from `from` (`NearestUsableRing` 0x007CC1A0).
 pub(crate) fn nearest(world: &mut World, target: u32, from: Vec3) -> Option<(Vec3, f32)> {
     // A creature never given its model is built at its first ask that can write its rings.
-    let _ = ring_centre(world, &Book, target, 0);
+    let _ = built_ring_centre(world, &Book, target, 0);
     nearest_usable_ring(with_book(world).game.world, target, from)
 }
 

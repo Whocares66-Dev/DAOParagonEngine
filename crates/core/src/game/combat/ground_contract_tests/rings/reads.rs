@@ -37,13 +37,18 @@ fn grouped(world: &mut World, row: i32, group: i32, at: Vec3) -> u32 {
 }
 
 /// When a script asks GetMeleeRingPosition, the creature shall immediately answer ring i's stored centre; none for an
-/// object that is no creature or an index, unsigned, at or past its count. [GetMeleeRingPosition 0x0066CAC0:
+/// object that is no creature, a creature whose rings were never built, or an index, unsigned, at or past its count. [GetMeleeRingPosition 0x0066CAC0:
 /// 0x0066CB2C, 0x0066CB4C, 0x0066CB54..0x0066CB61]
 #[test]
 fn get_melee_ring_position_answers_a_rings_stored_centre() {
     let mut world = World::default();
     let at = xyz(1.0, 2.0, 3.0);
     let human = creature(&mut world, HUMAN, at);
+    assert_eq!(
+        crate::game::combat::melee_ring::ring_centre(&world, human, 0),
+        None,
+        "rings never built: none, the script's (0, 0, 0)"
+    );
     let dragon = creature(&mut world, HANDS, Vec3::ZERO);
     let right = xyz(-3.0, 0.0, 0.0);
     world.model_state_mut(dragon).unwrap().posed.crust_nodes = vec![(RIGHT, right)];
@@ -80,7 +85,7 @@ fn get_melee_ring_position_answers_a_rings_stored_centre() {
     } in cases
     {
         assert_eq!(
-            crate::game::combat::melee_ring::ring_centre(&mut world, &Book, who, ring),
+            crate::game::combat::melee_ring::built_ring_centre(&mut world, &Book, who, ring),
             want,
             "{case}"
         );

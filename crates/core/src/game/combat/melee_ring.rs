@@ -25,9 +25,9 @@
 //!    of every command ([`World::end_shared_creature`]): the attacker's claims on the rings of the command's object 0.
 //! 6. The scripts' reads: GetMeleeRingPosition ([`ring_centre`]) and GetCreaturesInMeleeRing ([`creatures_in_ring`]).
 //!
-//! A creature never given its model (a test's fixture: every creature in play is built at its load, `OnCreated`) has
-//! its rings built at the first ask that can write them, the claim, the refresh or the script's read, as the build
-//! would have made them; an ask that only reads finds none (the exe's empty vector).
+//! A creature never given its model has no rings, as in the exe (an empty vector): every creature in play is built at its
+//! load (`OnCreated`). In a test build alone a fixture's creature has its rings built at the first ask that can write
+//! them, the claim, the refresh or the read through `built_ring_centre`, as the build would have made them.
 //!
 //! `Stall`, `within_band`, `on_place` and `in_melee_reach` are the approach's and the creature's rules, kept here
 //! beside the ring the approach walks to.
@@ -392,7 +392,6 @@ impl Ring {
             self.places[wrap_place_index(found.place + k) as usize].claim = attacker;
         }
         self.mark_claim_margin(found.place - found.half - 1, found.place + found.half + 1, attacker);
-        self.claimants.retain(|h| *h != attacker);
         self.claimants.push(attacker);
     }
 }
@@ -500,6 +499,8 @@ pub fn create_melee_rings(world: &mut World, tables: &dyn Data, creature: u32) {
 }
 
 /// The build for a creature never given its model (a fixture's), at an ask that can write its rings: see the module's head.
+/// A test's alone: every creature in play is built at its load, and the exe builds none at an ask.
+#[cfg(test)]
 fn build_if_never_built(world: &mut World, tables: &dyn Data, creature: u32) {
     let never = world.creature(creature).is_some_and(|o| !o.melee_rings.built());
     if never {
@@ -844,7 +845,8 @@ pub fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: V
 /// (`GetCellHeight` 0x00A473A0) where the grid's circle of the radius given about it is clear (`CircleClear` 0x00A46FC0),
 /// none where it is not; the slope between the ring's centre and the point is tested here ([`point_fits`]). The radius is
 /// always the attacker's own personal space. None where no ring has a run of places free that fits: the approach's -5,
-/// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
+/// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`. The tests' seam: play fits on the walk grid ([`melee_place`]).
+#[cfg(test)]
 pub fn melee_ring_spot(
     world: &mut World,
     tables: &dyn Data,
@@ -875,8 +877,9 @@ impl RingFit<'_> {
     }
 }
 
-/// [`melee_ring_spot`] with the place's height: `MeleeRing::StandPoint` (0x007CBA90) answers the point `PointFits` passed, whose
-/// z it set to the ground cell's height (0x007CB10E), so the place stands on the ground under it.
+/// The place on one of `target`'s rings for `attacker`, with its height: `MeleeRing::StandPoint` (0x007CBA90) answers the
+/// point `PointFits` passed, whose z it set to the ground cell's height (0x007CB10E), so the place stands on the ground
+/// under it.
 ///
 /// In order: `CCCreature::MeleeRingSpot` (0x006A8EE0) finds the attacker by `GetCreatureById` (0x005D58C0, the object's type 6
 /// only: an id naming no creature claims nothing, 0x006A8EFC) and takes its own personal space (slot 39, at 0x006A8F47) and
@@ -894,7 +897,9 @@ pub fn melee_ring_place(
 ) -> Option<Vec3> {
     world.get(attacker).filter(|a| a.kind == ObjectType::Creature)?;
     let at = world.place(attacker)?.position;
+    #[cfg(test)]
     build_if_never_built(world, tables, target);
+    #[cfg(test)]
     build_if_never_built(world, tables, attacker);
     let me = Attacker {
         id: attacker,
@@ -1164,6 +1169,7 @@ fn mark_near(ring: &mut Ring, walls: &RingWalls<'_>) {
 ///    places ([`mark_near`], the walls `walls` gives), then the bodies (`MeleeRing::MarkPerceivedBody` `0x007CC870`) of the
 ///    creatures its owner perceives, every id of its set that is a creature, in ascending id up to the owner's own.
 pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, walls: Walls<'_>) {
+    #[cfg(test)]
     build_if_never_built(world, tables, owner);
     if world.model_state(owner).is_some_and(|o| !o.scene.shown()) {
         update_melee_ring_centre(world, owner); // CALL 0x006AC54C
@@ -1172,13 +1178,6 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
         return;
     };
     let in_use = |r: &Ring| !r.unclaimed() || r.row.always;
-    if !rings.rings.iter().any(in_use) {
-        rings.rings.iter_mut().for_each(Ring::clear);
-        if let Some(r) = rings_of_mut(world, owner) {
-            *r = rings;
-        }
-        return;
-    }
     let face = world.place(owner).map_or(0.0, ring_facing);
     let bodies = perceived_bodies(world, tables, owner);
     let area = world.place(owner).map(|o| o.area);
@@ -1373,13 +1372,19 @@ pub fn in_melee_reach(world: &World, tables: &dyn Data, attacker: u32, target: u
 /// GetMeleeRingPosition's answer (`0x0066CAC0`): the stored centre of `creature`'s ring `ring` (its +0..+8, read at
 /// 0x0066CB54..0x0066CB61), as [`update_melee_ring_centre`] last made it; none for an object that is not a creature (the
 /// `JZ` at 0x0066CB2C) or an index not below the ring count, compared unsigned (the `JNC` at 0x0066CB4C), the script's
-/// (0, 0, 0).
-pub fn ring_centre(world: &mut World, tables: &dyn Data, creature: u32, ring: i32) -> Option<Vec3> {
-    build_if_never_built(world, tables, creature);
+/// (0, 0, 0). A creature whose rings were never built has none.
+pub fn ring_centre(world: &World, creature: u32, ring: i32) -> Option<Vec3> {
     rings_of(world, creature)?
         .rings
         .get(ring as u32 as usize)
         .map(|r| r.centre)
+}
+
+/// [`ring_centre`] of a fixture's creature, its rings built at the ask where it was never given its model.
+#[cfg(test)]
+pub(crate) fn built_ring_centre(world: &mut World, tables: &dyn Data, creature: u32, ring: i32) -> Option<Vec3> {
+    build_if_never_built(world, tables, creature);
+    ring_centre(world, creature, ring)
 }
 
 /// `GetCreaturesInMeleeRing` (0x006712f0): the bodies standing on `owner`'s ring `ring` from `start` to `end` degrees **from the
