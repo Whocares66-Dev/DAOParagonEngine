@@ -114,6 +114,11 @@ mod tests {
     use super::*;
     use crate::audio::tests_support::at;
 
+    /// [`at`] the point `x` metres along the x axis.
+    fn on_x(x: f32, max_playbacks: i32, playing: bool) -> LimitedVoice {
+        at(Vec3::new(x, 0.0, 0.0), max_playbacks, playing)
+    }
+
     fn limited(x: f32, playing: bool) -> LimitedVoice {
         LimitedVoice {
             key: 0,
@@ -152,7 +157,8 @@ mod tests {
         );
     }
 
-    // The same pass leaves an instance stopped on purpose alone, and one just beyond the nth's distance (under 0.5 m).
+    // The same pass leaves an instance stopped on purpose (+0xC0) alone, neither stopped past the limit nor started within
+    // it, and one just beyond the nth's distance (under 0.5 m).
     #[test]
     fn a_limit_never_touches_what_was_stopped_on_purpose_or_ties_within_half_a_metre() {
         let mut far = limited(30.0, true);
@@ -163,6 +169,9 @@ mod tests {
         let mut near = limited(1.0, false);
         near.stopped = true;
         assert!(update_playback_limits(&mut [near], Vec3::ZERO).is_empty());
+        let mut far = on_x(30.0, 1, true);
+        far.stopped = true;
+        assert!(update_playback_limits(&mut [far, near], Vec3::ZERO).is_empty());
     }
 
     /// Where an event under the max-playbacks fix is 3-D and not head-relative, the engine shall raise its fade-in to 100
@@ -254,60 +263,45 @@ mod tests {
     fn the_limit_is_the_last_positive_max_playbacks_before_the_sort() {
         // In the vector's order: 3 (at 1 m), 1 (at 2 m), 0 and -1: the limit is 1, and all but the nearest stop.
         let mut group = [
-            at(Vec3::new(1.0, 0.0, 0.0), 3, true),
-            at(Vec3::new(2.0, 0.0, 0.0), 1, true),
-            at(Vec3::new(3.0, 0.0, 0.0), 0, true),
-            at(Vec3::new(4.0, 0.0, 0.0), -1, true),
+            on_x(1.0, 3, true),
+            on_x(2.0, 1, true),
+            on_x(3.0, 0, true),
+            on_x(4.0, -1, true),
         ];
         assert_eq!(
             update_playback_limits(&mut group, Vec3::ZERO),
             vec![LimitOrder::Stop(3), LimitOrder::Stop(2), LimitOrder::Stop(1)]
         );
         // Before the sort the 3 is last (the sorted group would end on the 1): with a limit of 3 none is past it.
-        assert!(
-            update_playback_limits(
-                &mut [
-                    at(Vec3::new(2.0, 0.0, 0.0), 1, true),
-                    at(Vec3::new(1.0, 0.0, 0.0), 3, true)
-                ],
-                Vec3::ZERO
-            )
-            .is_empty()
-        );
+        assert!(update_playback_limits(&mut [on_x(2.0, 1, true), on_x(1.0, 3, true)], Vec3::ZERO).is_empty());
     }
 
     // With no max playbacks above 0 the limit is 0: every instance is past it, measured from 0 m.
     #[test]
     fn without_a_positive_max_playbacks_every_instance_is_past_a_limit_of_nought() {
-        let mut group = [
-            at(Vec3::new(0.3, 0.0, 0.0), 0, true),
-            at(Vec3::new(1.0, 0.0, 0.0), 0, true),
-        ];
+        let mut group = [on_x(0.3, 0, true), on_x(1.0, 0, true)];
         assert_eq!(
             update_playback_limits(&mut group, Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
         );
         // Not playing and near, but past a limit of 0: not started.
-        assert!(update_playback_limits(&mut [at(Vec3::new(0.1, 0.0, 0.0), 0, false)], Vec3::ZERO).is_empty());
+        assert!(update_playback_limits(&mut [on_x(0.1, 0, false)], Vec3::ZERO).is_empty());
     }
 
     // The reference distance is the limit-th nearest's; with a limit above the group's size nothing is past it.
     #[test]
     fn the_reference_distance_is_the_limit_th_nearest_instance() {
         let mut group = [
-            at(Vec3::new(1.0, 0.0, 0.0), 2, true),
-            at(Vec3::new(3.0, 0.0, 0.0), 2, true),
-            at(Vec3::new(3.0 + LIMIT_STOP_MARGIN, 0.0, 0.0), 2, true),
-            at(Vec3::new(3.6, 0.0, 0.0), 2, true),
+            on_x(1.0, 2, true),
+            on_x(3.0, 2, true),
+            on_x(3.0 + LIMIT_STOP_MARGIN, 2, true),
+            on_x(3.6, 2, true),
         ];
         assert_eq!(
             update_playback_limits(&mut group, Vec3::ZERO),
             vec![LimitOrder::Stop(3)]
         );
-        let mut few = [
-            at(Vec3::new(1.0, 0.0, 0.0), 5, true),
-            at(Vec3::new(30.0, 0.0, 0.0), 5, true),
-        ];
+        let mut few = [on_x(1.0, 5, true), on_x(30.0, 5, true)];
         assert!(update_playback_limits(&mut few, Vec3::ZERO).is_empty());
     }
 
@@ -315,10 +309,10 @@ mod tests {
     // stopped on purpose, and valid (IsValid 0x005B6580: it has an event to stop).
     #[test]
     fn past_the_limit_only_a_valid_instance_beyond_the_margin_is_stopped() {
-        let nth = at(Vec3::new(2.0, 0.0, 0.0), 1, true);
-        let edge = at(Vec3::new(2.0 + LIMIT_STOP_MARGIN, 0.0, 0.0), 1, true);
+        let nth = on_x(2.0, 1, true);
+        let edge = on_x(2.0 + LIMIT_STOP_MARGIN, 1, true);
         assert!(update_playback_limits(&mut [nth, edge], Vec3::ZERO).is_empty());
-        let beyond = at(Vec3::new(3.0, 0.0, 0.0), 1, true);
+        let beyond = on_x(3.0, 1, true);
         assert_eq!(
             update_playback_limits(&mut [nth, beyond], Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
@@ -342,10 +336,10 @@ mod tests {
     // does not stop it by the limit, however far past the limit it is, playing or not.
     #[test]
     fn an_instance_with_no_content_is_never_stopped_by_the_limit() {
-        let nth = at(Vec3::new(2.0, 0.0, 0.0), 1, true);
+        let nth = on_x(2.0, 1, true);
         for playing in [true, false] {
             for x in [3.0, 10.0, 1000.0] {
-                let mut bare = at(Vec3::new(x, 0.0, 0.0), 1, playing);
+                let mut bare = on_x(x, 1, playing);
                 bare.valid = false;
                 let mut group = [bare, nth];
                 assert!(
@@ -362,21 +356,17 @@ mod tests {
     // the limit is started whatever its validity.
     #[test]
     fn each_instance_past_the_limit_is_stopped_by_its_own_validity_alone() {
-        let mut near = at(Vec3::new(2.0, 0.0, 0.0), 1, true);
+        let mut near = on_x(2.0, 1, true);
         near.valid = false;
-        let valid = at(Vec3::new(10.0, 0.0, 0.0), 1, true);
-        let mut farthest = at(Vec3::new(30.0, 0.0, 0.0), 1, true);
+        let valid = on_x(10.0, 1, true);
+        let mut farthest = on_x(30.0, 1, true);
         farthest.valid = false;
         // Neither the invalid nth nor the invalid farthest decides the valid one's stop.
         assert_eq!(
             update_playback_limits(&mut [near, valid, farthest], Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
         );
-        let mut all_valid = [
-            at(Vec3::new(2.0, 0.0, 0.0), 1, true),
-            valid,
-            at(Vec3::new(30.0, 0.0, 0.0), 1, true),
-        ];
+        let mut all_valid = [on_x(2.0, 1, true), valid, on_x(30.0, 1, true)];
         assert_eq!(
             update_playback_limits(&mut all_valid, Vec3::ZERO),
             vec![LimitOrder::Stop(2), LimitOrder::Stop(1)]
@@ -393,10 +383,7 @@ mod tests {
     // nearest again (and not playing) the next pass starts it.
     #[test]
     fn an_instance_the_limit_stopped_is_started_again_once_it_is_near() {
-        let mut group = [
-            at(Vec3::new(1.0, 0.0, 0.0), 1, true),
-            at(Vec3::new(5.0, 0.0, 0.0), 1, true),
-        ];
+        let mut group = [on_x(1.0, 1, true), on_x(5.0, 1, true)];
         assert_eq!(
             update_playback_limits(&mut group, Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
@@ -415,7 +402,7 @@ mod tests {
     // maximum distance times 1.1 plus 2 m.
     #[test]
     fn within_the_limit_a_silent_instance_starts_only_inside_its_widened_maximum_distance() {
-        let mut v = at(Vec3::new(LIMIT_START_SLACK as f32, 0.0, 0.0), 1, false);
+        let mut v = on_x(LIMIT_START_SLACK as f32, 1, false);
         v.max_distance = 0.0;
         assert!(update_playback_limits(&mut [v], Vec3::ZERO).is_empty());
         v.at = Vec3::new(1.9, 0.0, 0.0);
@@ -427,25 +414,15 @@ mod tests {
         assert!(update_playback_limits(&mut [v], Vec3::ZERO).is_empty());
     }
 
-    // An instance stopped on purpose (+0xC0) is neither stopped past the limit nor started within it.
-    #[test]
-    fn the_limits_never_touch_an_instance_stopped_on_purpose() {
-        let mut near = at(Vec3::new(1.0, 0.0, 0.0), 1, false);
-        near.stopped = true;
-        let mut far = at(Vec3::new(30.0, 0.0, 0.0), 1, true);
-        far.stopped = true;
-        assert!(update_playback_limits(&mut [far, near], Vec3::ZERO).is_empty());
-    }
-
     // The pass walks the sorted group from the farthest to the nearest, and its orders come in that order.
     #[test]
     fn the_orders_come_from_the_farthest_instance_to_the_nearest() {
         let mut group = [
-            at(Vec3::new(20.0, 0.0, 0.0), 2, true),
-            at(Vec3::new(1.0, 0.0, 0.0), 2, false),
-            at(Vec3::new(30.0, 0.0, 0.0), 2, true),
-            at(Vec3::new(2.0, 0.0, 0.0), 2, false),
-            at(Vec3::new(10.0, 0.0, 0.0), 2, true),
+            on_x(20.0, 2, true),
+            on_x(1.0, 2, false),
+            on_x(30.0, 2, true),
+            on_x(2.0, 2, false),
+            on_x(10.0, 2, true),
         ];
         assert_eq!(
             update_playback_limits(&mut group, Vec3::ZERO),
@@ -462,11 +439,8 @@ mod tests {
     // Each event name's group is limited on its own: one event's instances do not count against another's.
     #[test]
     fn each_event_group_is_limited_on_its_own() {
-        let mut first = [
-            at(Vec3::new(1.0, 0.0, 0.0), 1, true),
-            at(Vec3::new(5.0, 0.0, 0.0), 1, true),
-        ];
-        let mut second = [at(Vec3::new(3.0, 0.0, 0.0), 1, false)];
+        let mut first = [on_x(1.0, 1, true), on_x(5.0, 1, true)];
+        let mut second = [on_x(3.0, 1, false)];
         assert_eq!(
             update_playback_limits(&mut first, Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
