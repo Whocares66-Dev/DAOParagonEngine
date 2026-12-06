@@ -1,8 +1,8 @@
 //! The event script commands' handlers (Event, SignalEvent, DelayEvent, HandleEvent, the event's getters and setters), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::names::{
-    GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_INTEGER,
-    SET_EVENT_OBJECT,
+    GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_FLOAT,
+    SET_EVENT_INTEGER, SET_EVENT_OBJECT, SET_EVENT_STRING,
 };
 use crate::scripting::commands::{EVENT, Functions};
 use crate::scripting::events::EventData;
@@ -203,9 +203,9 @@ impl Functions<'_> {
         let mut e = self.pop_event(m)?;
         let index = m.pop_int()?;
         match (command, m.pop()?) {
-            (116, Value::Float(v)) => e.data.set_float_at(index, v),
+            (SET_EVENT_FLOAT, Value::Float(v)) => e.data.set_float_at(index, v),
             (SET_EVENT_OBJECT, Value::Object(v)) => e.data.set_object_at(index, v),
-            (120, Value::String(v)) => e.data.set_string_at(index, v.to_string()),
+            (SET_EVENT_STRING, Value::String(v)) => e.data.set_string_at(index, v.to_string()),
             (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
         }
         let v = self.event_value(e);
