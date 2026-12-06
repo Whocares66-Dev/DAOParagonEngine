@@ -7,45 +7,47 @@ use crate::math::Vec3;
 
 /// Whether an action is live at a time, as `Actor::Advance` (0x007DA1E0) tests it before its update: its start no later
 /// than the time plus the double [`SEEK_NEAR`] (`FADD double ptr [0x00B10B98]` at 0x007DA388, `FCOMPP`, the C0 test at
-/// 0x007DA392) and its stop no earlier than the time less it (`FSUB` at 0x007DA3C8, `TEST AH, 0x41` at 0x007DA3D2: equal
-/// counts). The sums are the x87's, of a float and a double, not the float's: a time a hair past the edge in float
-/// arithmetic is out. A NaN anywhere is not live (both compares unordered).
+/// 0x007DA392) and its stop no earlier than the time less it (`FSUB` at 0x007DA3C8, `TEST AH, 0x41` at 0x007DA3D2:
+/// equal counts). The sums are the x87's, of a float and a double, not the float's: a time a hair past the edge in
+/// float arithmetic is out. A NaN anywhere is not live (both compares unordered).
 pub fn live(start: f32, stop: f32, t: f32) -> bool {
     let t = f64::from(t);
     f64::from(start) <= t + SEEK_NEAR && t - SEEK_NEAR <= f64::from(stop)
 }
 
-/// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops each clip
-/// with `time < start || end <= time` (`RemoveAnimationsNotCovering` 0x007D6080).
+/// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops
+/// each clip with `time < start || end <= time` (`RemoveAnimationsNotCovering` 0x007D6080).
 pub fn covers(start: f32, stop: f32, t: f32) -> bool {
     start <= t && t < stop
 }
 
-/// The follower pose's end `Actor::CollectStepTimes` (0x007D8B00, 0x007D8CED..0x007D8D0B) adds as a step time: its start (+0x4D8,
-/// [`PoseTimer::start`](crate::conversation::cutscene::follower_ani_hack::PoseTimer::start)) plus its length (+0x4D0, the
-/// transition clip's, [`PoseTimer::length`](crate::conversation::cutscene::follower_ani_hack::PoseTimer::length)), for an
-/// actor that has a pose
-/// (+0x450) and a length above 0.
+/// The follower pose's end `Actor::CollectStepTimes` (0x007D8B00, 0x007D8CED..0x007D8D0B) adds as a step time: its
+/// start (+0x4D8, [`PoseTimer::start`](crate::conversation::cutscene::follower_ani_hack::PoseTimer::start)) plus its
+/// length (+0x4D0, the transition clip's,
+/// [`PoseTimer::length`](crate::conversation::cutscene::follower_ani_hack::PoseTimer::length)), for an actor that has a
+/// pose (+0x450) and a length above 0.
 pub fn follower_pose_end(has_pose: bool, length: f32, start: f32) -> Option<f32> {
     (has_pose && 0.0 < length).then_some(start + length)
 }
 
-/// `Actor::TraceGroundHeight` (0x007D8EB0): a ray from `range` above the point straight down (to -100000), the highest hit that
-/// does not carry the ignore flag (bit 24 of the hit's flags) gives the height; none where nothing qualifies, and the point is
-/// left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then 100000.0: `SnapToWalkmesh`
-/// 0x007DA4F0, the calls at 0x007DA503 and 0x007DA520) are the caller's.
+/// `Actor::TraceGroundHeight` (0x007D8EB0): a ray from `range` above the point straight down (to -100000), the highest
+/// hit that does not carry the ignore flag (bit 24 of the hit's flags) gives the height; none where nothing qualifies,
+/// and the point is left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then
+/// 100000.0: `SnapToWalkmesh` 0x007DA4F0, the calls at 0x007DA503 and 0x007DA520) are the caller's.
 pub fn trace_ground_height(hits: &[(f32, bool)]) -> Option<f32> {
     hits.iter().filter(|h| !h.1).map(|h| h.0).reduce(f32::max)
 }
 
-/// `Actor::GetStageLocalPosition` (0x007CF640): the world position less the stage's, turned back by the stage's orientation.
+/// `Actor::GetStageLocalPosition` (0x007CF640): the world position less the stage's, turned back by the stage's
+/// orientation.
 pub fn get_stage_local_position(world: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
     stage_orientation.conjugate().rotate(world - stage_position)
 }
 
-/// `Actor::SetStagePlace` (0x007D0660): the world place of a stage-local one, the stage's place plus the local place turned
-/// by the stage's orientation (`RotateVector` CALL 0x007D0683, `ADDPS` at 0x007D069D), which the caller hands on as the
-/// model's place (`SetModelPlace` 0x007CF450, [`step::set_model_place`](crate::conversation::cutscene::step::set_model_place)).
+/// `Actor::SetStagePlace` (0x007D0660): the world place of a stage-local one, the stage's place plus the local place
+/// turned by the stage's orientation (`RotateVector` CALL 0x007D0683, `ADDPS` at 0x007D069D), which the caller hands on
+/// as the model's place (`SetModelPlace` 0x007CF450,
+/// [`step::set_model_place`](crate::conversation::cutscene::step::set_model_place)).
 pub fn set_stage_place(local: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
     stage_position + stage_orientation.rotate(local)
 }
@@ -55,18 +57,18 @@ pub fn get_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat
     stage_orientation.conjugate() * world
 }
 
-/// `Actor::DispatchMappedCreatureAnimationSounds` (0x007CE560): a mapped creature's clip events are dispatched, sounds only,
-/// while the player's flag +0x11B is set (the cut's field 5012, `CutscenePlayer::Load` 0x007E1910 at 0x007E20E1: 1 where
-/// the file has none, else the byte's `SETNZ`; read by paragon-formats' cutscene reader).
+/// `Actor::DispatchMappedCreatureAnimationSounds` (0x007CE560): a mapped creature's clip events are dispatched, sounds
+/// only, while the player's flag +0x11B is set (the cut's field 5012, `CutscenePlayer::Load` 0x007E1910 at 0x007E20E1:
+/// 1 where the file has none, else the byte's `SETNZ`; read by paragon-formats' cutscene reader).
 pub fn dispatch_mapped_sounds(mapped: bool, player_flag: bool) -> bool {
     mapped && player_flag
 }
 
-/// The category the crossing of the gads is made above (`UpdateBetweenCategories` 0x007D8610, `CMP EDI, 0x14` at 0x007D861F and
-/// `CMP [EBP + 0xC], 0x14` at 0x007D862A): from 20 or below to over 20.
+/// The category the crossing of the gads is made above (`UpdateBetweenCategories` 0x007D8610, `CMP EDI, 0x14` at
+/// 0x007D861F and `CMP [EBP + 0xC], 0x14` at 0x007D862A): from 20 or below to over 20.
 pub const CROSS_GAD_CATEGORY: i32 = 0x14;
-/// The category the camera target's and the conversation offset's crossing is made at (`UpdateBetweenCategories` 0x007D8610, `CMP EDI, 0x32` at 0x007D8724 and
-/// `CMP [EBP + 0xC], 0x32` at 0x007D872D): from below 50 to 50 or over.
+/// The category the camera target's and the conversation offset's crossing is made at (`UpdateBetweenCategories`
+/// 0x007D8610, `CMP EDI, 0x32` at 0x007D8724 and `CMP [EBP + 0xC], 0x32` at 0x007D872D): from below 50 to 50 or over.
 pub const CROSS_OFFSET_CATEGORY: i32 = 0x32;
 /// The `from` the first action is entered from (`local_2c = 0xffffffff`, the store at 0x007DA222).
 pub const BEFORE_FIRST: i32 = -1;
@@ -83,9 +85,9 @@ pub fn crossings(from: i32, to: i32) -> (bool, bool) {
     )
 }
 
-/// The kinds whose action answers true to slot 0x18 (`Action::SkipWhenSeeking`: the base's vtable 0x00B231C8 answers false; these
-/// four vtables, 0x00B232E0, 0x00B23608, 0x00B231F0 and 0x00B232B8, hold the function that answers true): `Advance` leaves their
-/// Update out when it is called with its flag clear (0x007DA40F).
+/// The kinds whose action answers true to slot 0x18 (`Action::SkipWhenSeeking`: the base's vtable 0x00B231C8 answers
+/// false; these four vtables, 0x00B232E0, 0x00B23608, 0x00B231F0 and 0x00B232B8, hold the function that answers true):
+/// `Advance` leaves their Update out when it is called with its flag clear (0x007DA40F).
 pub fn skips_when_seeking(kind: u8) -> bool {
     [
         ActionKind::AnimateFace,
@@ -97,10 +99,11 @@ pub fn skips_when_seeking(kind: u8) -> bool {
     .any(|k| *k as u8 == kind)
 }
 
-/// Part of `Actor::UpdateBetweenCategories` (0x007D8610): category 50's re-aim of an actor at its camera target (0x007D8740..0x007D87F0): the unit
-/// vector from the actor to the target in the stage's frame, its yaw (`Vector3::ToAngle`) and pitch (`Vector3::Elevation`), the roll
-/// kept from the actor's own stage-local turn (`Quaternion::Roll`), all through `FromYawPitchRoll`. A target at the actor's place has
-/// no direction (`Vector3::Normalized` of zero), which the angle functions read as they are.
+/// Part of `Actor::UpdateBetweenCategories` (0x007D8610): category 50's re-aim of an actor at its camera target
+/// (0x007D8740..0x007D87F0): the unit vector from the actor to the target in the stage's frame, its yaw
+/// (`Vector3::ToAngle`) and pitch (`Vector3::Elevation`), the roll kept from the actor's own stage-local turn
+/// (`Quaternion::Roll`), all through `FromYawPitchRoll`. A target at the actor's place has no direction
+/// (`Vector3::Normalized` of zero), which the angle functions read as they are.
 pub fn camera_target_turn(own_local: Vec3, target_local: Vec3, turn_local: Quat) -> Quat {
     let Vec3 { x: ox, y: oy, z: oz } = own_local;
     let Vec3 { x: tx, y: ty, z: tz } = target_local;
@@ -108,8 +111,8 @@ pub fn camera_target_turn(own_local: Vec3, target_local: Vec3, turn_local: Quat)
     Quat::from_yaw_pitch_roll(way.to_angle(), way.elevation(), turn_local.roll())
 }
 
-/// What the look-at lifts count an actor's height from (the double at 0x00AF7EF0): the same 1.75 `GetHeight` (0x007CE5E0)
-/// answers for an actor with no appearance record ([`DEFAULT_HEIGHT`], a float of its own).
+/// What the look-at lifts count an actor's height from (the double at 0x00AF7EF0): the same 1.75 `GetHeight`
+/// (0x007CE5E0) answers for an actor with no appearance record ([`DEFAULT_HEIGHT`], a float of its own).
 pub const LOOK_AT_HEIGHT: f32 = 1.75;
 
 /// An actor's height with no appearance record (the float at 0x00B0F44C, loaded by `GetHeight` at 0x007CE5ED).
@@ -265,8 +268,9 @@ mod tests {
         assert!(f64::from(1.0001f32) > 1.0 + SEEK_NEAR);
     }
 
-    /// `Actor::Advance` 0x007DA3C2..0x007DA3D5: the stop must be no earlier than the time less the double 1e-4, equality
-    /// counting: at the stop and a hair past it the action is live, at the float 1.0001 past a stop of 1 it is not.
+    /// `Actor::Advance` 0x007DA3C2..0x007DA3D5: the stop must be no earlier than the time less the double 1e-4,
+    /// equality counting: at the stop and a hair past it the action is live, at the float 1.0001 past a stop of 1 it is
+    /// not.
     #[test]
     fn actor_advance_0x007da1e0_a_stop_is_live_up_to_the_time_less_its_margin() {
         assert!(live(0.0, 1.0, 1.0), "at the stop");
@@ -280,7 +284,8 @@ mod tests {
         assert!(live(0.0, far, far), "the time less the margin equal to the stop");
     }
 
-    /// `Actor::Advance` 0x007DA392 and 0x007DA3D5: a NaN anywhere makes both compares unordered, and the action is not live.
+    /// `Actor::Advance` 0x007DA392 and 0x007DA3D5: a NaN anywhere makes both compares unordered, and the action is not
+    /// live.
     #[test]
     fn actor_advance_0x007da1e0_a_nan_is_not_live() {
         assert!(!live(f32::NAN, 1.0, 0.5));
@@ -288,8 +293,8 @@ mod tests {
         assert!(!live(0.0, 1.0, f32::NAN));
     }
 
-    /// 0x007D8CF4, 0x007D8D03, 0x007D8D23, 0x007D8D2F: no pose, a length of 0 or less or not a number, or an end outside
-    /// [prev, time], adds no pose end.
+    /// 0x007D8CF4, 0x007D8D03, 0x007D8D23, 0x007D8D2F: no pose, a length of 0 or less or not a number, or an end
+    /// outside [prev, time], adds no pose end.
     #[test]
     fn collect_step_times_0x007d8b00_adds_no_pose_end_without_a_pose_and_a_length() {
         assert_eq!(follower_pose_end(false, 0.5, 1.0), None);
@@ -300,7 +305,8 @@ mod tests {
         assert_eq!(step_times([], follower_pose_end(true, 2.0, 1.0), PREV, TIME), [TIME]);
     }
 
-    /// 0x007D8FC7..0x007D8FDF, 0x007D9008: of the accepted hits the highest gives the height (`best < h` keeps the larger).
+    /// 0x007D8FC7..0x007D8FDF, 0x007D9008: of the accepted hits the highest gives the height (`best < h` keeps the
+    /// larger).
     #[test]
     fn trace_ground_height_0x007d8eb0_takes_the_highest_accepted_hit() {
         assert_eq!(
@@ -343,21 +349,13 @@ mod tests {
         }
         assert_eq!(trace_ground_height(&[(2.0, false), (2.0, false)]), Some(2.0));
     }
-}
 
-/// Contracts of the cutscene player, through core's public API (the exe's address in each name).
-#[cfg(test)]
-mod cutscene_tests {
-    use crate::math::Vec3;
-
-    /// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the action before it
-    /// (-1 for the first, 0x007DA2FF) and once after the last with 0x7FFFFFFF (0x007DA314): the gads' crossing is made going from 20
-    /// or below to above 20 (`CMP [EBP + 0xc], 0x14` at 0x007D862A), the offset's from 49 or below to above 49 (`CMP [EBP + 0xc], 0x32` at 0x007D872D).
+    /// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the
+    /// action before it (-1 for the first, 0x007DA2FF) and once after the last with 0x7FFFFFFF (0x007DA314): the gads'
+    /// crossing is made going from 20 or below to above 20 (`CMP [EBP + 0xc], 0x14` at 0x007D862A), the offset's from
+    /// 49 or below to above 49 (`CMP [EBP + 0xc], 0x32` at 0x007D872D).
     #[test]
     fn actor_advance_crosses_the_gads_at_20_and_the_offset_at_50() {
-        use crate::conversation::cutscene::actor::AFTER_LAST;
-        use crate::conversation::cutscene::actor::BEFORE_FIRST;
-        use crate::conversation::cutscene::actor::crossings;
         assert_eq!(crossings(BEFORE_FIRST, 20), (false, false));
         assert_eq!(crossings(20, 21), (true, false));
         assert_eq!(crossings(BEFORE_FIRST, 30), (true, false));
@@ -371,12 +369,10 @@ mod cutscene_tests {
         assert_eq!(crossings(10, 30), (true, false));
     }
 
-    /// UpdateBetweenCategories 0x007D8740..0x007D87F0: an actor with a camera target is turned to face it in the stage's frame, yaw
-    /// and pitch from the direction, its roll kept.
+    /// UpdateBetweenCategories 0x007D8740..0x007D87F0: an actor with a camera target is turned to face it in the
+    /// stage's frame, yaw and pitch from the direction, its roll kept.
     #[test]
     fn update_between_categories_turns_an_actor_toward_its_camera_target() {
-        use crate::conversation::cutscene::actor::camera_target_turn;
-        use crate::math::Quat;
         // Along +y: no yaw, no pitch.
         let turn = camera_target_turn(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0), Quat::IDENTITY);
         assert!(turn.rotate(Vec3::new(0.0, 1.0, 0.0)).y > 0.9999);
@@ -391,33 +387,25 @@ mod cutscene_tests {
         assert!((turn.roll() - 30.0).abs() < 1e-3, "{}", turn.roll());
     }
 
-    /// GetHeight 0x007CE5E0 (FLD [EAX+0x64] at 0x007CE5E9): an actor with an appearance record has the record's height, as
-    /// it is, whether above, below or at the default.
+    /// GetHeight 0x007CE5E0 (FLD [EAX+0x64] at 0x007CE5E9, FLD [0x00B0F44C] at 0x007CE5ED): an actor with an appearance
+    /// record has the record's height, as it is, whether above, below or at the default; one with no record is 1.75
+    /// tall.
     #[test]
-    fn get_height_0x007ce5e0_is_the_records_height() {
-        use crate::conversation::cutscene::actor::get_height;
+    fn get_height_0x007ce5e0_is_the_records_height_or_the_default() {
         for h in [2.25, 1.0, 1.75, 0.0] {
             assert_eq!(get_height(Some(h)), h);
         }
-    }
-
-    /// GetHeight 0x007CE5E0 (FLD [0x00B0F44C] at 0x007CE5ED): an actor with no appearance record is 1.75 tall.
-    #[test]
-    fn get_height_0x007ce5e0_without_a_record_is_the_default() {
-        use crate::conversation::cutscene::actor::DEFAULT_HEIGHT;
-        use crate::conversation::cutscene::actor::get_height;
         assert_eq!(DEFAULT_HEIGHT, 1.75);
         assert_eq!(get_height(None), DEFAULT_HEIGHT);
     }
 
-    /// ApplyLookAtPitch 0x007DE220 scales the camera's height over its A place by the A actor's GetHeight over 1.75: an actor
-    /// with no record scales it by one, so the camera rises by A's ground delta alone; one with a record of 3.5 doubles it.
+    /// ApplyLookAtPitch 0x007DE220 scales the camera's height over its A place by the A actor's GetHeight over 1.75: an
+    /// actor with no record scales it by one, so the camera rises by A's ground delta alone; one with a record of 3.5
+    /// doubles it.
     #[test]
     fn get_height_0x007ce5e0_an_actor_with_no_record_leaves_the_pitch_cameras_height_unscaled() {
         use crate::conversation::cutscene::actions::PitchPlaces;
         use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::get_height;
-        use crate::math::{Quat, Vec3};
         let places = |record| PitchPlaces {
             height_a: get_height(record),
             ground_delta_a: 0.25,
@@ -432,23 +420,14 @@ mod cutscene_tests {
         let (tall, _) = apply_look_at_pitch(at, Quat::IDENTITY, &places(Some(3.5)));
         assert!((tall.z - 5.25).abs() < 1e-6);
     }
-}
 
-#[cfg(test)]
-mod euler_tests {
-    use super::*;
-
-    /// `DispatchMappedCreatureAnimationSounds` (0x007CE560) dispatches a creature's clip sounds only for an actor mapped to
-    /// one (+0x1C0 not -1 and `GetMappedCreature` non-null); a figure's are never heard.
+    /// `DispatchMappedCreatureAnimationSounds` (0x007CE560) dispatches a creature's clip sounds only for an actor
+    /// mapped to one (+0x1C0 not -1 and `GetMappedCreature` non-null; a figure's are never heard), and the cut's
+    /// player's +0x11B gates it: unset, even a mapped creature's clip sounds are not dispatched.
     #[test]
-    fn only_a_mapped_creatures_clip_sounds_are_dispatched() {
+    fn only_a_mapped_creatures_clip_sounds_are_dispatched_and_the_players_flag_gates_them() {
         assert!(dispatch_mapped_sounds(true, true));
         assert!(!dispatch_mapped_sounds(false, true));
-    }
-
-    /// The cut's player's +0x11B gates the dispatch: unset, even a mapped creature's clip sounds are not dispatched.
-    #[test]
-    fn the_players_flag_gates_the_dispatch() {
         assert!(!dispatch_mapped_sounds(true, false));
         assert!(!dispatch_mapped_sounds(false, false));
     }

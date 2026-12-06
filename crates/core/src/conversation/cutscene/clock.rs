@@ -8,8 +8,8 @@
 //! 3. the frame shown is the nearest to the seconds, held at the last frame the first time it is reached (the cut has
 //!    ended), and the time shown is that frame over the frames a second.
 //!
-//! `CutscenePlayer::Update` 0x007E3D30, state 3; the fields are the player's +0x4, +0xC, +0x10, +0x14, +0x18, +0x114 and
-//! +0x1B0.
+//! `CutscenePlayer::Update` 0x007E3D30, state 3; the fields are the player's +0x4, +0xC, +0x10, +0x14, +0x18, +0x114
+//! and +0x1B0.
 
 /// A cut player's clock (`CutscenePlayer::Update` 0x007E3D30, state 3 while the area's chunk queue is empty).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,9 +44,9 @@ enum WarmUp {
     Running,
 }
 
-/// What one update of the clock answers: the seconds `Step` goes through, its `playAll` flag (0x007E43F8), and whether the
-/// update made a jump to a skip marker (every actor's actions stopped and the speaking count cleared first, 0x007E4306 not
-/// taken).
+/// What one update of the clock answers: the seconds `Step` goes through, its `playAll` flag (0x007E43F8), and whether
+/// the update made a jump to a skip marker (every actor's actions stopped and the speaking count cleared first,
+/// 0x007E4306 not taken).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClockStep {
     pub dt: f32,
@@ -55,8 +55,8 @@ pub struct ClockStep {
 }
 
 impl Clock {
-    /// The clock of a cut loaded (`CutscenePlayer::Load` 0x007E1910): the last frame is the frames a second times the run
-    /// time, truncated (`_ftol2_sse` at 0x007E1B27).
+    /// The clock of a cut loaded (`CutscenePlayer::Load` 0x007E1910): the last frame is the frames a second times the
+    /// run time, truncated (`_ftol2_sse` at 0x007E1B27).
     pub fn new(fps: f32, run_time: f32) -> Self {
         Clock {
             acc: 0.0,
@@ -89,11 +89,12 @@ impl Clock {
         self.fps
     }
 
-    /// One update (state 3, 0x007E42BB). From the second update on, a jump target above the seconds makes them the target and
-    /// steps with `playAll` clear; the target is then cleared (0x007E4377). The frame shown is the nearest to the seconds
-    /// (`ftol(acc * fps + 0.5)`, 0x007E438C); until the clock has ended a frame at or past the last is the last, and the
-    /// clock ends there (0x007E439F, 0x007E43A6). Once it has ended nothing clamps it: a cut held at its end (a line's) runs
-    /// on past its last frame. The step's seconds are the time shown less the time before (0x007E43C1).
+    /// One update (state 3, 0x007E42BB). From the second update on, a jump target above the seconds makes them the
+    /// target and steps with `playAll` clear; the target is then cleared (0x007E4377). The frame shown is the nearest
+    /// to the seconds (`ftol(acc * fps + 0.5)`, 0x007E438C); until the clock has ended a frame at or past the last is
+    /// the last, and the clock ends there (0x007E439F, 0x007E43A6). Once it has ended nothing clamps it: a cut held at
+    /// its end (a line's) runs on past its last frame. The step's seconds are the time shown less the time before
+    /// (0x007E43C1).
     pub fn update(&mut self, dt: f32) -> ClockStep {
         let dt = match self.warm_up {
             WarmUp::First => {
@@ -116,8 +117,8 @@ impl Clock {
             self.acc = self.jump_target;
         }
         self.jump_target = 0.0;
-        // `fld [acc]; fmul [fps]; fadd qword [0x00AE70F8]; call _ftol2_sse` (0x007E4386..0x007E4392): the product and the
-        // half on the x87 stack, never rounded to a float, the sum truncated.
+        // `fld [acc]; fmul [fps]; fadd qword [0x00AE70F8]; call _ftol2_sse` (0x007E4386..0x007E4392): the product and
+        // the half on the x87 stack, never rounded to a float, the sum truncated.
         let mut frame = (f64::from(self.acc) * f64::from(self.fps) + HALF_FRAME) as i32;
         if !self.ended && frame >= self.last_frame {
             frame = self.last_frame;
@@ -133,9 +134,9 @@ impl Clock {
         }
     }
 
-    /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the first marker (the skip markers' starts, in order) the seconds
-    /// have not reached (`acc < marker`, 0x007CF31A) becomes the jump target, and the next update goes there; false when there
-    /// is none, the target left as it was.
+    /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the first marker (the skip markers' starts, in order) the
+    /// seconds have not reached (`acc < marker`, 0x007CF31A) becomes the jump target, and the next update goes there;
+    /// false when there is none, the target left as it was.
     pub fn seek_to_next_skip_marker(&mut self, markers: &[f32]) -> bool {
         match markers.iter().copied().find(|&m| self.acc < m) {
             Some(m) => {
@@ -151,6 +152,8 @@ impl Clock {
 mod tests {
     use super::*;
     use crate::conversation::cutscene::DEFAULT_FPS;
+    use crate::conversation::cutscene::tests_support::FRAME;
+    use crate::conversation::cutscene::tests_support::SHORT;
 
     /// `Update` 0x007E4386..0x007E4392: the frame is ftol(acc * fps + 0.5) worked on the x87 stack. At 30 frames a second,
     /// 0.35 s (the float 0.3499999940395355) is 10.4999998 frames, so frame 10; worked in floats the product rounds to 10.5
@@ -163,8 +166,6 @@ mod tests {
         clock.update(0.35);
         assert_eq!(clock.time(), 10.0 / 30.0);
     }
-    use crate::conversation::cutscene::tests_support::FRAME;
-    use crate::conversation::cutscene::tests_support::SHORT;
 
     /// Fixture: no seconds.
     const NONE: f32 = 0.0;
@@ -209,8 +210,8 @@ mod tests {
         assert_eq!(clock.acc, 0.75);
     }
 
-    /// 0x007E4389-0x007E43C7: the frame is `ftol(seconds * fps + 0.5)`, so the nearest frame; the time shown is frame / fps,
-    /// and the step's seconds are that time less the one before.
+    /// 0x007E4389-0x007E43C7: the frame is `ftol(seconds * fps + 0.5)`, so the nearest frame; the time shown is frame /
+    /// fps, and the step's seconds are that time less the one before.
     #[test]
     fn the_time_shown_is_the_nearest_frame_and_the_step_goes_by_it() {
         let mut clock = Clock::new(10.0, 10.0);
@@ -226,8 +227,8 @@ mod tests {
         assert_eq!(third.dt, 0.0, "the same frame steps by none");
     }
 
-    /// 0x007E439F, 0x007E43A6: the clock ends at the last frame, clamped there once; once ended no clamp is made, so a cut
-    /// held at its end runs on past its last frame.
+    /// 0x007E439F, 0x007E43A6: the clock ends at the last frame, clamped there once; once ended no clamp is made, so a
+    /// cut held at its end runs on past its last frame.
     #[test]
     fn the_clock_runs_past_the_end_once_ended() {
         let mut clock = Clock::new(30.0, 1.0);
@@ -244,8 +245,8 @@ mod tests {
         assert!(clock.t > 1.5, "once ended the time shown goes on past the last frame");
     }
 
-    /// 0x007E4306, 0x007E436F: a jump target above the seconds becomes them, the step jumps with `playAll` clear, and the
-    /// target is cleared so the next update plays on. The first update never jumps (0x007E43CC).
+    /// 0x007E4306, 0x007E436F: a jump target above the seconds becomes them, the step jumps with `playAll` clear, and
+    /// the target is cleared so the next update plays on. The first update never jumps (0x007E43CC).
     #[test]
     fn a_jump_takes_the_clock_to_the_next_skip_marker() {
         let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
@@ -308,8 +309,8 @@ mod tests {
         assert_eq!(clock.jump_target, FIRST_MARKER, "the earlier target stays");
     }
 
-    /// 0x007E1B27: the last frame is truncated, not rounded: 0.99 s at 30 frames a second ends at frame 29, and 1.99 s at 24
-    /// at frame 47 (47.76).
+    /// 0x007E1B27: the last frame is truncated, not rounded: 0.99 s at 30 frames a second ends at frame 29, and 1.99 s
+    /// at 24 at frame 47 (47.76).
     #[test]
     fn the_last_frame_is_truncated() {
         let mut clock = Clock::new(30.0, 0.99);
@@ -337,7 +338,8 @@ mod tests {
         assert_eq!(clock.t, 0.0);
     }
 
-    /// 0x007E1AEB: a file without a rate runs at 30 frames a second: frame 29 of a one-second cut is not the last, frame 30 is.
+    /// 0x007E1AEB: a file without a rate runs at 30 frames a second: frame 29 of a one-second cut is not the last,
+    /// frame 30 is.
     #[test]
     fn a_file_without_a_rate_runs_at_30_frames_a_second() {
         let mut clock = Clock::new(DEFAULT_FPS as f32, 1.0);
@@ -350,8 +352,8 @@ mod tests {
         assert!((clock.t - 1.0).abs() < 1e-6);
     }
 
-    /// 0x007E4306 taken, 0x007E437E: a jump target at or below the seconds is no jump, and it is cleared all the same, so a
-    /// later update does not go back to it.
+    /// 0x007E4306 taken, 0x007E437E: a jump target at or below the seconds is no jump, and it is cleared all the same,
+    /// so a later update does not go back to it.
     #[test]
     fn a_jump_target_behind_the_seconds_is_cleared_without_a_jump() {
         let mut clock = Clock::new(10.0, 10.0);

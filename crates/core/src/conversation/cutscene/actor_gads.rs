@@ -4,9 +4,9 @@ use crate::conversation::cutscene::actor::get_stage_local_orientation;
 use crate::math::Quat;
 use crate::math::Vec3;
 
-/// A clip's travel kept on an actor's extended list at its end (`AddExtendedGadAtEnd` 0x007D9450), applied each step after the
-/// live clips: its stage-local `position`, its `orientation`, a blend `weight` (none for a direct entry, a negative word in
-/// the exe) and whether it sets ApplyFutureGads (+0x20).
+/// A clip's travel kept on an actor's extended list at its end (`AddExtendedGadAtEnd` 0x007D9450), applied each step
+/// after the live clips: its stage-local `position`, its `orientation`, a blend `weight` (none for a direct entry, a
+/// negative word in the exe) and whether it sets ApplyFutureGads (+0x20).
 #[derive(Clone, Copy, Debug)]
 pub struct Extended {
     pub position: Vec3,
@@ -15,9 +15,9 @@ pub struct Extended {
     pub future: bool,
 }
 
-/// `GetExtendedGadOrientation` (0x007D3A90): the product of the extended entries that are direct (a negative word) and set
-/// ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (0x007D3B80). An entry that does not set it
-/// still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
+/// `GetExtendedGadOrientation` (0x007D3A90): the product of the extended entries that are direct (a negative word) and
+/// set ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (0x007D3B80). An entry that
+/// does not set it still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
 pub fn get_extended_gad_orientation(extended: &[Extended]) -> Quat {
     extended
         .iter()
@@ -32,16 +32,17 @@ pub struct Placed {
     pub orientation: Quat,
 }
 
-/// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642, then
-/// `ApplyBlendGads` 0x007D8240 at 0x007D8649). Each extended entry in the order they were made: a stored weight of 0 or more
-/// goes on the blend list (0x007D8557..0x007D85F4), a negative one is added directly, its position as stored (turned by the
-/// stage's `stage_turn`) and its orientation multiplied onto the stage-local turn, `ext x local` (0x007D85B9), so the world
-/// turn becomes `stage x ext x conj(stage) x cur`. A weight that is NaN goes on the blend list too (`FCOMP` at 0x007D8559,
-/// `TEST AH, 0x41`: only a strictly negative weight is direct). Then the blend list `blend` (weight, position,
-/// orientation) is resolved and cleared ([`apply_blend_gads`] 0x007D8240). The extended entries follow the live clips on the
-/// list, in the order they were made (`AddExtendedGad` 0x007D81E0 pushes at the end, from `AddExtendedGadAtEnd` 0x007D9450 as an
-/// action ends), which is by stop, ties by the action vector's order (`Advance` 0x007DA1E0 updates the actions in it). `placed` is none for an actor
-/// not placed yet, which the blends then leave be. True when an entry moved the actor (the engine's `SetStagePlace` ran).
+/// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642,
+/// then `ApplyBlendGads` 0x007D8240 at 0x007D8649). Each extended entry in the order they were made: a stored weight of
+/// 0 or more goes on the blend list (0x007D8557..0x007D85F4), a negative one is added directly, its position as stored
+/// (turned by the stage's `stage_turn`) and its orientation multiplied onto the stage-local turn, `ext x local`
+/// (0x007D85B9), so the world turn becomes `stage x ext x conj(stage) x cur`. A weight that is NaN goes on the blend
+/// list too (`FCOMP` at 0x007D8559, `TEST AH, 0x41`: only a strictly negative weight is direct). Then the blend list
+/// `blend` (weight, position, orientation) is resolved and cleared ([`apply_blend_gads`] 0x007D8240). The extended
+/// entries follow the live clips on the list, in the order they were made (`AddExtendedGad` 0x007D81E0 pushes at the
+/// end, from `AddExtendedGadAtEnd` 0x007D9450 as an action ends), which is by stop, ties by the action vector's order
+/// (`Advance` 0x007DA1E0 updates the actions in it). `placed` is none for an actor not placed yet, which the blends
+/// then leave be. True when an entry moved the actor (the engine's `SetStagePlace` ran).
 pub fn cross_twenty(
     placed: &mut Option<Placed>,
     stage_turn: Quat,
@@ -58,7 +59,8 @@ pub fn cross_twenty(
                     // (CALL 0x007D859C): the world place gains the position turned by the stage.
                     p.position += stage_turn.rotate(e.position);
                     // The entry times the stage-local turn (`Multiply` CALL 0x007D85B9, the entry first), set back by
-                    // SetStageLocalOrientation (CALL 0x007D85C4): the world turn becomes `stage x ext x conj(stage) x cur`.
+                    // SetStageLocalOrientation (CALL 0x007D85C4): the world turn becomes `stage x ext x conj(stage) x
+                    // cur`.
                     let local = get_stage_local_orientation(p.orientation, stage_turn);
                     p.orientation = stage_turn * (e.orientation * local);
                 }
@@ -74,16 +76,17 @@ pub fn cross_twenty(
 /// 1e-6 the float sum is compared against, strictly: `TEST AH, 0x41` at 0x007D831E skips on less or equal).
 pub const BLEND_WEIGHT_MIN: f64 = 1e-6;
 
-/// `EC::Cutscene::Actor::ApplyBlendGads` (0x007D8240): the actor's blend list (+0x538; weight, position, orientation each)
-/// resolved and cleared. The weights are summed in order from 0 (0x007D82A3..0x007D8310, each sum kept as a float); with
-/// the sum W above [`BLEND_WEIGHT_MIN`], each entry in order has `s = w / W` (0x007D83C2) and moves the actor in the stage's
-/// frame: its stage-local place (`GetStageLocalPosition` CALL 0x007D842A) plus the position times `s` (0x007D83E2..0x007D843D)
-/// set back by `SetStagePlace` (CALL 0x007D8448), so the world place gains the position turned by `stage_turn`, times `s`;
-/// its stage-local turn (`GetStageLocalOrientation` CALL 0x007D8456) multiplied on the left by `Slerp(UnitW, quat, s)`
-/// (0x007D840C..0x007D8417, `Multiply` CALL 0x007D8469) and set back by `SetStageLocalOrientation` (CALL 0x007D8474), so the
-/// world turn becomes `stage x slerp x conj(stage) x cur`. The list is emptied whether or not (`_Tidy` CALL 0x007D8485).
-/// Alone, an entry applies whole at any weight above the minimum; entries of weight 0 alone change nothing. `placed` is
-/// none for an actor not placed yet, left be. True when an entry was applied.
+/// `EC::Cutscene::Actor::ApplyBlendGads` (0x007D8240): the actor's blend list (+0x538; weight, position, orientation
+/// each) resolved and cleared. The weights are summed in order from 0 (0x007D82A3..0x007D8310, each sum kept as a
+/// float); with the sum W above [`BLEND_WEIGHT_MIN`], each entry in order has `s = w / W` (0x007D83C2) and moves the
+/// actor in the stage's frame: its stage-local place (`GetStageLocalPosition` CALL 0x007D842A) plus the position times
+/// `s` (0x007D83E2..0x007D843D) set back by `SetStagePlace` (CALL 0x007D8448), so the world place gains the position
+/// turned by `stage_turn`, times `s`; its stage-local turn (`GetStageLocalOrientation` CALL 0x007D8456) multiplied on
+/// the left by `Slerp(UnitW, quat, s)` (0x007D840C..0x007D8417, `Multiply` CALL 0x007D8469) and set back by
+/// `SetStageLocalOrientation` (CALL 0x007D8474), so the world turn becomes `stage x slerp x conj(stage) x cur`. The
+/// list is emptied whether or not (`_Tidy` CALL 0x007D8485). Alone, an entry applies whole at any weight above the
+/// minimum; entries of weight 0 alone change nothing. `placed` is none for an actor not placed yet, left be. True when
+/// an entry was applied.
 pub fn apply_blend_gads(mut placed: Option<&mut Placed>, stage_turn: Quat, blend: &mut Vec<(f32, Vec3, Quat)>) -> bool {
     let list = std::mem::take(blend);
     let total = list.iter().fold(0.0f32, |sum, b| b.0 + sum);
@@ -115,9 +118,9 @@ mod tests {
         }
     }
 
-    /// 0x007D8312..0x007D8321: the float sum of the weights is compared with the double 1e-6 at 0x00B231B0, strictly; at
-    /// or below it nothing moves (a lone weight of 0, an empty list, a sum of the float nearest 1e-6, which is below the
-    /// double), above it the list applies.
+    /// 0x007D8312..0x007D8321: the float sum of the weights is compared with the double 1e-6 at 0x00B231B0, strictly;
+    /// at or below it nothing moves (a lone weight of 0, an empty list, a sum of the float nearest 1e-6, which is below
+    /// the double), above it the list applies.
     #[test]
     fn apply_blend_gads_0x007d8240_applies_only_above_the_minimum() {
         let entry = |w: f32| (w, Vec3::new(3.0, 0.0, 0.0), Quat::from_rotation_x(0.5));
@@ -162,8 +165,8 @@ mod tests {
         assert!((placed.position.x - big).abs() < 0.5, "{:?}", placed.position);
     }
 
-    /// FDIV at 0x007D83C2: each entry's share is its weight over the sum, so a lone entry of any weight applies whole and
-    /// entries split the move by their weights.
+    /// FDIV at 0x007D83C2: each entry's share is its weight over the sum, so a lone entry of any weight applies whole
+    /// and entries split the move by their weights.
     #[test]
     fn apply_blend_gads_0x007d8240_shares_by_weight_over_the_sum() {
         let mut placed = standing_at();
@@ -197,8 +200,9 @@ mod tests {
         ));
     }
 
-    /// 0x007D842A..0x007D8448: the share of the position is added to the stage-local place and set back by `SetStagePlace`,
-    /// so the world place gains the position turned by the stage's turn; the stored position is not turned before.
+    /// 0x007D842A..0x007D8448: the share of the position is added to the stage-local place and set back by
+    /// `SetStagePlace`, so the world place gains the position turned by the stage's turn; the stored position is not
+    /// turned before.
     #[test]
     fn apply_blend_gads_0x007d8240_moves_the_place_in_the_stage_frame() {
         let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -212,8 +216,8 @@ mod tests {
         );
     }
 
-    /// 0x007D8456..0x007D8474: the slerped turn multiplies the stage-local turn on the left and is set back stage-local, so
-    /// the world turn is `stage x slerp x conj(stage) x cur`, not `slerp x cur`.
+    /// 0x007D8456..0x007D8474: the slerped turn multiplies the stage-local turn on the left and is set back
+    /// stage-local, so the world turn is `stage x slerp x conj(stage) x cur`, not `slerp x cur`.
     #[test]
     fn apply_blend_gads_0x007d8240_turns_in_the_stage_frame() {
         let stage = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -266,8 +270,8 @@ mod tests {
         assert!(blend.is_empty());
     }
 
-    /// Clips that blend share the actor's turn by their weights, and a lone one applies whole (ApplyBlendGads 0x007D8240); a
-    /// direct extended entry turns the actor at once and leaves the blend list empty.
+    /// Clips that blend share the actor's turn by their weights, and a lone one applies whole (ApplyBlendGads
+    /// 0x007D8240); a direct extended entry turns the actor at once and leaves the blend list empty.
     #[test]
     fn blended_clips_share_the_move_by_weight() {
         let at = |x: f32| {
@@ -317,8 +321,8 @@ mod tests {
         }
     }
 
-    /// 0x007D8583..0x007D859C: a direct entry's stored position is added to the actor's stage-local place and set back by
-    /// SetStagePlace, so the world place gains it turned by the stage; the crossing answers that the actor moved.
+    /// 0x007D8583..0x007D859C: a direct entry's stored position is added to the actor's stage-local place and set back
+    /// by SetStagePlace, so the world place gains it turned by the stage; the crossing answers that the actor moved.
     #[test]
     fn apply_extended_gads_0x007d84a0_a_direct_entry_moves_the_actor_in_the_stages_frame() {
         let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -353,9 +357,9 @@ mod tests {
         assert!(near(world.rotate(Vec3::X), Vec3::Z), "{:?}", world.rotate(Vec3::X));
     }
 
-    /// FCOMP at 0x007D8559, TEST AH, 0x41 at 0x007D8560: an entry with a weight of 0 or more goes to AddBlendGad (0x007D85F4)
-    /// instead of moving the actor directly; a lone weight of 0 is then below the blend's minimum and moves nothing, and a
-    /// weight of 0 beside a live record takes no share of the move.
+    /// FCOMP at 0x007D8559, TEST AH, 0x41 at 0x007D8560: an entry with a weight of 0 or more goes to AddBlendGad
+    /// (0x007D85F4) instead of moving the actor directly; a lone weight of 0 is then below the blend's minimum and
+    /// moves nothing, and a weight of 0 beside a live record takes no share of the move.
     #[test]
     fn apply_extended_gads_0x007d84a0_a_weight_of_zero_or_more_goes_on_the_blend_list() {
         let entry = extended(Vec3::new(5.0, 0.0, 0.0), Quat::from_rotation_z(1.0), Some(0.0));
@@ -373,8 +377,9 @@ mod tests {
         assert!(p.is_some_and(|p| near(p, Vec3::new(10.0, 1.0, 1.0))), "{p:?}");
     }
 
-    /// FCOMP at 0x007D8559 with a NaN weight is unordered (C0 and C3 both set), so the JNZ at 0x007D8563 is taken: the entry
-    /// goes to AddBlendGad, never down the direct path, so the actor does not gain the entry's position as stored.
+    /// FCOMP at 0x007D8559 with a NaN weight is unordered (C0 and C3 both set), so the JNZ at 0x007D8563 is taken: the
+    /// entry goes to AddBlendGad, never down the direct path, so the actor does not gain the entry's position as
+    /// stored.
     #[test]
     fn apply_extended_gads_0x007d84a0_a_nan_weight_is_not_applied_directly() {
         let travel = Vec3::new(5.0, 0.0, 0.0);
@@ -387,8 +392,8 @@ mod tests {
         assert!(blend.is_empty(), "the crossing clears the list");
     }
 
-    /// 0x007D85C9: the direct entries are applied from the list's start to its end, each from where the one before left the
-    /// actor, so the second turn multiplies onto the first: `second x first x current` under an unturned stage.
+    /// 0x007D85C9: the direct entries are applied from the list's start to its end, each from where the one before left
+    /// the actor, so the second turn multiplies onto the first: `second x first x current` under an unturned stage.
     #[test]
     fn apply_extended_gads_0x007d84a0_direct_entries_apply_in_the_order_they_were_made() {
         let quarter = std::f32::consts::FRAC_PI_2;
@@ -411,7 +416,8 @@ mod tests {
         );
     }
 
-    /// 0x007D84B7..0x007D84D5 and 0x007D854F: an empty extended list (and an empty blend list) leaves the actor as it stands.
+    /// 0x007D84B7..0x007D84D5 and 0x007D854F: an empty extended list (and an empty blend list) leaves the actor as it
+    /// stands.
     #[test]
     fn apply_extended_gads_0x007d84a0_an_empty_list_leaves_the_actor() {
         let mut placed = Some(standing_at());
@@ -426,15 +432,10 @@ mod tests {
         assert_eq!(p.orientation, standing_at().orientation);
     }
 
-    /// `GetExtendedGadOrientation` (0x007D3A90): with no extended entries the answer is the identity (`UnitW`, 0x007D3A99),
-    /// the loop never entered (0x007D3AC4).
-    #[test]
-    fn get_extended_gad_orientation_of_no_entries_is_the_identity() {
-        assert_eq!(get_extended_gad_orientation(&[]), Quat::IDENTITY);
-    }
-
-    /// `GetExtendedGadOrientation` (0x007D3A90): only an entry that is direct (word below 0) and sets ApplyFutureGads (+0x20)
-    /// is multiplied in (0x007D3B65..0x007D3B74); one without the flag, or a blend one of any weight, even 0, is skipped.
+    /// `GetExtendedGadOrientation` (0x007D3A90): only an entry that is direct (word below 0) and sets ApplyFutureGads
+    /// (+0x20) is multiplied in (0x007D3B65..0x007D3B74); one without the flag, or a blend one of any weight, even 0,
+    /// is skipped; with no extended entries the answer is the identity (`UnitW`, 0x007D3A99), the loop never entered
+    /// (0x007D3AC4).
     #[test]
     fn get_extended_gad_orientation_takes_only_direct_entries_with_apply_future_gads() {
         let entry = |weight: Option<f32>, future: bool| Extended {
@@ -450,6 +451,7 @@ mod tests {
         assert_eq!(get_extended_gad_orientation(&[entry(None, false)]), Quat::IDENTITY);
         assert_eq!(get_extended_gad_orientation(&[entry(Some(0.0), true)]), Quat::IDENTITY);
         assert_eq!(get_extended_gad_orientation(&[entry(Some(1.0), true)]), Quat::IDENTITY);
+        assert_eq!(get_extended_gad_orientation(&[]), Quat::IDENTITY);
     }
 
     /// `GetExtendedGadOrientation` (0x007D3A90): in list order, each entry goes on the left of the product,
@@ -469,19 +471,14 @@ mod tests {
         // +x turned a quarter about z is +y; then a quarter about x takes +y to +z.
         assert!(near(product.rotate(Vec3::X), Vec3::Z), "{:?}", product.rotate(Vec3::X));
     }
-}
 
-/// Contracts of the cutscene player, through core's public API (the exe's address in each name).
-#[cfg(test)]
-mod cutscene_tests {
-
-    /// `GetExtendedGadOrientation` (0x007D3A90): an extended entry turns the clips after it only if it sets ApplyFutureGads,
-    /// and the later entry goes on the left, `entry x product`; an entry that does not still turns the actor itself.
+    /// `GetExtendedGadOrientation` (0x007D3A90): an extended entry turns the clips after it only if it sets
+    /// ApplyFutureGads, and the later entry goes on the left, `entry x product`; an entry that does not still turns the
+    /// actor itself.
     #[test]
     fn an_extended_turn_turns_later_clips_only_with_apply_future_gads_and_later_on_the_left() {
-        use crate::math::{Quat, Vec3};
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        let entry = |turn: Vec3, future: bool| super::Extended {
+        let entry = |turn: Vec3, future: bool| Extended {
             position: Vec3::ZERO,
             orientation: Quat::from_xyzw(turn.x * s, turn.y * s, turn.z * s, s),
             weight: None,
@@ -492,28 +489,19 @@ mod cutscene_tests {
         let v = Vec3::X;
         let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
         // Yaw then roll: roll x yaw, so yaw turns x to y, then roll turns y to z.
-        assert!(close(
-            super::get_extended_gad_orientation(&[yaw, roll]).rotate(v),
-            Vec3::Z
-        ));
+        assert!(close(get_extended_gad_orientation(&[yaw, roll]).rotate(v), Vec3::Z));
         // Roll then yaw: yaw x roll: roll leaves x, then yaw turns it to y.
-        assert!(close(
-            super::get_extended_gad_orientation(&[roll, yaw]).rotate(v),
-            Vec3::Y
-        ));
+        assert!(close(get_extended_gad_orientation(&[roll, yaw]).rotate(v), Vec3::Y));
         // An entry without ApplyFutureGads, or a blend one, is left out of the product.
-        let yaw_without = super::Extended { future: false, ..yaw };
+        let yaw_without = Extended { future: false, ..yaw };
         assert!(close(
-            super::get_extended_gad_orientation(&[yaw_without, roll]).rotate(v),
+            get_extended_gad_orientation(&[yaw_without, roll]).rotate(v),
             Vec3::X
         ));
-        let blended = super::Extended {
+        let blended = Extended {
             weight: Some(0.5),
             ..yaw
         };
-        assert!(close(
-            super::get_extended_gad_orientation(&[blended]).rotate(v),
-            Vec3::X
-        ));
+        assert!(close(get_extended_gad_orientation(&[blended]).rotate(v), Vec3::X));
     }
 }
