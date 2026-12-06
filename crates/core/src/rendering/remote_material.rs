@@ -10,7 +10,7 @@
 pub const REMOTE_TINT_CHANNEL: u32 = 0x21;
 /// What each later test takes from the channel left by the one before it (the `SUB EDX, 0x1` at 0x0054263B and at
 /// 0x00542640).
-pub const NEXT_CHANNEL_STEP: u32 = 0x1;
+const NEXT_CHANNEL_STEP: u32 = 0x1;
 /// The channel of the remote material's fresnel falloff, RemoteMaterialFresnelFalloff: one step past the tint's
 /// (0x00542636 then 0x0054263B).
 pub const REMOTE_FALLOFF_CHANNEL: u32 = REMOTE_TINT_CHANNEL + NEXT_CHANNEL_STEP;

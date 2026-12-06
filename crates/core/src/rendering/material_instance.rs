@@ -26,7 +26,7 @@ pub fn instance_draws(own_semantic_valid: bool) -> bool {
 
 /// The opacity at which `MaterialObjectInstance::Render` draws none of a faded instance's passes: the FLDZ at
 /// 0x004F58DD, compared for equality with the override's mml_fOpacityMultiplier (0x004F58DF to 0x004F58E6).
-pub const SKIPPED_OPACITY: f32 = 0.0;
+const SKIPPED_OPACITY: f32 = 0.0;
 
 /// `MaterialObjectInstance::Render` (0x004F5840): whether an instance with a semantic draws its technique's passes, the
 /// fade considered. `override_applied` is whether its `MaterialStateOverride` put its states on the passes this frame

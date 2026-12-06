@@ -74,7 +74,7 @@ pub const CLOTH_VARIANT: u8 = 9;
 /// `DaoCharacterParams::variant`'s x for the `multnt` shaders (Ch1MulTnt.psh and its Ch2, Alph and Em twins; listing of
 /// ch1multnt.psh from the install's shaders.erf, read against ch1notnt.psh and ch1.psh): Ch1ArmTnt's skin and tinted colours
 /// multiplied on the texture, `decal x skin x (1 + (tinted - 1) x (w.r + w.g + w.b))`, and Ch1's four-channel tinted highlight.
-pub const MULTNT_VARIANT: u8 = 10;
+const MULTNT_VARIANT: u8 = 10;
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt, 1 Ch1NoTnt, 5 Ch1
 /// (LerpedTint: helmets, weapons), 10 Ch1MulTnt. Each comes also as its Ch1Alph twin, which differs only in taking the
