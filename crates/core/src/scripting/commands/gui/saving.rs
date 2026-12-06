@@ -9,7 +9,7 @@ impl Functions<'_> {
     // InitializeCommands 0x00675210), 0x00660BE0: pops nothing; builds a SaveGameMessage (slot -1, kind 3, empty name)
     // and sends it through `ClientExoApp+0x150` (Messages::Send 0x004D20C0) to the save proxy, whose handler
     // (SaveLoadProxy::HandleMessage_SaveGameMessage 0x006D1C60) begins the save with `CClientExoApp::BeginSave`.
-    // Kind 3 passes the controller's gate (`save_allowed`); the host carries it out.
+    // Kind 3 passes the controller's gate (`save::ask::ask_for_save`); the host carries it out.
     pub(crate) fn save_game_post_campaign(&mut self) -> Result<(), String> {
         self.game.world.interface_mut().post_campaign_save_asked = true;
         Ok(())

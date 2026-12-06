@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
 /// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's
-/// `save::ask::save_allowed`: the handler 0x006D1C60 gates the message, and the write runs later in the loading mode,
+/// `save::ask::ask_for_save`: the handler 0x006D1C60 gates the message, and the write runs later in the loading mode,
 /// whose flag is off).
 pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     capture_any(world, paragon_core::save::ask::SaveKind::Manual.number())

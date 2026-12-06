@@ -47,7 +47,7 @@ pub struct UpdateTimers {
     /// The party byte (+0xC95, [`party_byte`]), as the statue block last made it.
     pub party_byte: bool,
     /// The hand items' stealth refresh is due (+0x7F8): set by `SetStealthEnabled`, cleared by
-    /// [`refresh_hand_item_stealth`].
+    /// [`crate::game::effects::hand_items::refresh_hand_item_stealth`].
     pub stealth_dirty: bool,
     /// The effects-dirty byte (+0xC3D): set by `MarkEffectsDirty` (0x0069EB30) as the effect list changes and by
     /// `InitMembers` (so a new creature starts with it set), cleared by [`refresh_pool_member_state`].
@@ -82,17 +82,8 @@ const FLAG_QUICKBAR_LOCK_SHIFT: u32 = 8;
 /// The effects' flag bit it reads for the equipment lock (`SHR EAX, 0x9` at 0x006BBD84).
 const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
 
-/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), as the client update runs it (`RefreshIsInParty` 0x006BD4D0, CALL
-/// at 0x006BD6DC, in the Combatant block): [`refresh_pool_member_state`] for a creature that gets into that block
-/// ([`client_update_combatant_block`]).
-pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
-    if client_update_combatant_block(world, id) {
-        refresh_pool_member_state(world, data, id);
-    }
-}
-
-/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), called by the client update
-/// ([`refresh_pool_member_state_in_update`]) and, for each member, by the party's GUI pass
+/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), called by the client update (`RefreshIsInParty` 0x006BD4D0,
+/// CALL at 0x006BD6DC, in its Combatant block: [`client_update`]) and, for each member, by the party's GUI pass
 /// (`CCParty::UpdateMemberGuiStats` 0x0062FD60, CALL at 0x0062FE2A, with no test of the creature's update): nothing
 /// unless the dirty byte (+0xC3D, tested at 0x006BBCE0) is set, which it clears (0x006BBCE6), a party exists
 /// (0x006BBD00) and the creature is in the party's pool (`IsInPartyPool` 0x006316F0, CALL 0x006BBD13). Then the
@@ -560,15 +551,6 @@ pub fn ambient_idle_row(
     (row != 0).then_some(row)
 }
 
-/// `CCCreature::RefreshHandItemStealth` (0x006BC420) for one creature, as the client update runs it (`RefreshIsInParty`
-/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute,
-/// [`client_update_combatant_block`]): see `crate::game::effects::refresh_hand_item_stealth`.
-pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
-    if client_update_combatant_block(world, id) {
-        world.with_installed_tables(|f| crate::game::effects::hand_items::refresh_hand_item_stealth(&mut f.game, id));
-    }
-}
-
 /// Property 15, the level: element 15 of the interface's attributes, which `GetLevel` (0x00630460) and the party's
 /// tracking read.
 pub const LEVEL: i32 = 15;
@@ -652,8 +634,7 @@ mod tests {
         assert!(client_update_combatant_block(&w, far));
         w.creature_data_mut(far).timers.effects_dirty = true;
         w.creature_data_mut(far).timers.stealth_dirty = true;
-        refresh_pool_member_state_in_update(&mut w, None, far);
-        refresh_hand_item_stealth(&mut w, far);
+        client_update(&mut w, None, far, None);
         let t = &w.creature_data(far).timers;
         assert!(!t.effects_dirty, "RefreshPoolMemberState ran (0x006BBCE6)");
         assert!(!t.stealth_dirty, "RefreshHandItemStealth ran");
@@ -668,8 +649,7 @@ mod tests {
         w.creature_data_mut(c).timers.effects_dirty = true;
         w.creature_data_mut(c).timers.stealth_dirty = true;
         assert!(!client_update_combatant_block(&w, c));
-        refresh_pool_member_state_in_update(&mut w, None, c);
-        refresh_hand_item_stealth(&mut w, c);
+        client_update(&mut w, None, c, None);
         let t = &w.creature_data(c).timers;
         assert!(t.effects_dirty && t.stealth_dirty);
     }

@@ -488,7 +488,7 @@ pub struct Interface {
     pub autosave_asked: bool,
     /// SaveGamePostCampaign (832, 0x00660BE0) sent the save proxy a `SaveGameMessage` of slot -1 and kind 3 (the
     /// post-campaign save); the host answers it once (`take_post_campaign_save`). The proxy's handler (0x006D1C60) takes kind 3
-    /// whatever the controller says (`save_allowed`), and goes on only where the post-campaign list's attribute (+0x9c,
+    /// whatever the controller says (`save::ask::ask_for_save`), and goes on only where the post-campaign list's attribute (+0x9c,
     /// `RefreshSaves` 0x006D1160) is 1 and a game runs.
     pub post_campaign_save_asked: bool,
     /// The kind of the loading request the loading mode (GM_LOADING, 9) runs, which is also its state: 2 a saved game's

@@ -8,7 +8,7 @@ use crate::gui::views::{HeroEntry, PartyHero, SaveEntry, SaveView};
 use crate::save::ask::{
     LoadGameAsk, LoadGameMessage, MANUAL_SAVE_CLICK, MANUAL_SAVE_SLOT_MAX, MODULE_PRESAVE, QUICK_SAVE_CLICK,
     SINGLE_SAVE_SLOT, ask_for_save, find_resume_path, load_game_message, module_presave_event, raise_module_presave,
-    resume_game, save_allowed, saving_enabled,
+    resume_game, saving_enabled,
 };
 use crate::scripting::machine::Script;
 use std::sync::Arc;
@@ -131,7 +131,11 @@ fn saving_is_enabled_by_the_mode_under_a_menu_and_off_in_training() {
         let mut w = world();
         w.interface_mut().training_mode = session;
         assert!(!saving_enabled(&w), "training session {session}");
-        assert!(!save_allowed(&w, SaveKind::Manual) && save_allowed(&w, SaveKind::Auto));
+        let mut ask = |kind: SaveKind| ask_for_save(&mut w, kind.number(), -1, 1, String::new()).is_some();
+        assert!(
+            !ask(SaveKind::Manual) && ask(SaveKind::Auto),
+            "training session {session}"
+        );
     }
 }
 

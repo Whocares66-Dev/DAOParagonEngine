@@ -1468,7 +1468,7 @@ mod tests {
             Some("glo_fly_fs/scuff/stone")
         );
         // Sword (1) against chain (armour material 12 is Armor-Chain).
-        let label = sound_tables::material_label(&data, 12).expect("a label");
+        let label = text("sound_item_materials", 12, "Label").expect("a label");
         assert!(label.eq_ignore_ascii_case("Armor-Chain"));
         assert_eq!(
             text("sound_weapon_hits", 1, &label).as_deref(),

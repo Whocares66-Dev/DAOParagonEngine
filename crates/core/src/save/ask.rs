@@ -137,12 +137,6 @@ pub fn saving_enabled(world: &World) -> bool {
     world.interface().saving_flag && world.interface().training_mode == 0
 }
 
-/// Whether a save of `kind` passes the proxy's two tests: the controller's gate unless it is a post-campaign save, and
-/// [`saving_enabled`] where the kind needs it.
-pub fn save_allowed(world: &World, kind: SaveKind) -> bool {
-    kind.ignores_gate() || crate::gui::may_autosave(world) && (!kind.needs_saving_enabled() || saving_enabled(world))
-}
-
 /// A save the proxy begins: its kind, its slot and the description it is written with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveAsked {

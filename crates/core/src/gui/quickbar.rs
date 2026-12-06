@@ -2487,7 +2487,7 @@ mod tests {
         w.creature_data_mut(member).profile.combatant = 1;
         w.creature_data_mut(member).timers.effects_dirty = true;
         w.creature_data_mut(member).gear.can_change_equipment = true;
-        crate::game::creature_update::refresh_pool_member_state_in_update(&mut w, None, member);
+        crate::game::creature_update::client_update(&mut w, None, member, None);
         assert!(dirty(&w, member), "the creature's own update does not get to it");
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(!dirty(&w, member));

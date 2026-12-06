@@ -173,12 +173,6 @@ impl Materials {
     }
 }
 
-/// The label of a `sound_item_materials` row, the column its materials name in the hit and body fall tables
-/// (`Armor-Chain`).
-pub fn material_label(data: &dyn Data, row: i32) -> Option<String> {
-    cell_text(data, "sound_item_materials", row, "Label")
-}
-
 /// The label `CCreature::PlayImpactSound` (0x006A0220) looks the hit up by for a creature target: slot 0's material type
 /// (`GetSlotMaterialType` 0x00747DB0, the chest's appearance slot; a slot nothing has written holds the appearance
 /// constructor's -1) turned to its SoundMatType by materialtypes (table 0x59, column 0xBB8AD13B; kept as it is where the
