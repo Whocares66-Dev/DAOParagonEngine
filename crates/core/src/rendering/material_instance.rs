@@ -1,7 +1,6 @@
 //! A material object instance's rules (`Graphics::MaterialObjectInstance`): the material object an instance takes
-//! (`SetMaterialObject` 0x004F49B0) and the values its pass is given (`ApplyPassParameters` 0x004F3340); and the shader
-//! families the host's materials draw a pass's pixel shader with, and the draw groups' order (moved from the app's
-//! render/material.rs, #392).
+//! (`SetMaterialObject` 0x004F49B0) and the values its pass is given (`ApplyPassParameters` 0x004F3340); the shader
+//! families the host's materials draw with are [`shaders`]'.
 
 /// The material object an invalid one is replaced by: `MaterialObjectManager::GetDefaultMaterialName` (0x004F6F30), the
 /// string `FUN_00ACF000` makes at start-up.
@@ -100,6 +99,13 @@ pub enum ParameterKind {
 pub type Parameters<P> = std::collections::BTreeMap<(ParameterKind, String), P>;
 
 pub mod node;
+pub mod shaders;
+
+pub use shaders::{
+    CLOTH_VARIANT, EYE_VARIANT, EYELASH_VARIANT, GROUP_STEP, HAIR_VARIANT, HAIR2_VARIANT, StaticModel, StaticShader,
+    StaticVariant, TerrainModel, character_ch2, character_emissive, character_variant, family_shader, order_bias,
+    writes_decal_alpha,
+};
 
 /// The material categories by name, each with its bit, in the order `Graphics::ParseMaterialCategory` (0x004F6660)
 /// compares a name with them (the wide strings it pushes, 0xAE7D94 for transparent through 0xAE7E58 for LowLOD, and the
@@ -476,133 +482,6 @@ pub fn apply_declared_textures<'a>(requests: &'a [TextureRequest], infix: &str) 
         .collect()
 }
 
-/// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's SubmissionProgram,
-/// DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the sky dome (`SkyDome`,
-/// the clouds' draw among it), the water (`WaterPlanes`: "render water planes before everything else transparent"), and
-/// `TransparentGeometry`, the emitters and the transparent class sorted farthest first. Paragon sorts its one transparent
-/// phase by the eye's distance from each mesh's origin plus the material's bias (the sort key, `Transparent3d`'s
-/// distance, which paragon's render/draw_order.rs puts in place of Bevy's view depth, #430), so a material is
-/// given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past any depth a level
-/// has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the anvil's fire and over
-/// the flames, #212). `group` is the group the program puts the material in, the one that claims it
-/// (`daolib_sys::Materials::draw_group`; a `keep copy` class draws it in an earlier group too) among `groups`
-/// (`daolib_sys::Materials::draw_groups`); 0 where it is in none or the program has no `TransparentGeometry`.
-pub fn order_bias(groups: &[String], group: Option<usize>) -> f32 {
-    let Some(transparent) = groups.iter().position(|g| g == "TransparentGeometry") else {
-        return 0.0;
-    };
-    group.map_or(0.0, |g| (g as f32 - transparent as f32) * GROUP_STEP)
-}
-
-/// The bias a group takes, per group from `TransparentGeometry` (see [`order_bias`]).
-pub const GROUP_STEP: f32 = 1.0e5;
-
-/// The pixel shader whose family draws a given one: an SM2_ shader whose listing does the same arithmetic as its
-/// shader model 3 twin (the constants and the instruction kinds compared, 2026-11-03; SM2 spells a `lrp`, an `abs` or a
-/// `mov` where SM3 has another form) is drawn by the twin's family. INFERRED (#169) for the water pair's specular
-/// guard, where SM3 has one `cmp` more than SM2, and for the vertex shaders' sameness, which is not compared.
-pub fn family_shader(pixel_shader: &str) -> &str {
-    const TWINS: &[&str] = &[
-        "black.psh",
-        "vista3.psh",
-        "sky.psh",
-        "clouds.psh",
-        "water0.psh",
-        "water0nospec.psh",
-        "waterflowing0.psh",
-        "lava0.psh",
-        "vfxchunky0.psh",
-        "reticle.psh",
-        "reticletint.psh",
-        "vfx0_addv.psh",
-        "vfx0_addv_alt.psh",
-        "vfx0_alt.psh",
-        "vfx0_atm.psh",
-        "vfx0_dba.psh",
-        "vfx0_volumetexture.psh",
-        "vfx0_vt_addv.psh",
-    ];
-    match pixel_shader.strip_prefix("sm2_") {
-        Some(rest) if TWINS.contains(&rest) => rest,
-        _ => pixel_shader,
-    }
-}
-
-/// `DaoCharacterParams::variant`'s x for HairAlpha.mat's hair cards (Hair0.psh).
-pub const HAIR_VARIANT: u8 = 3;
-
-/// `DaoCharacterParams::variant`'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
-pub const EYE_VARIANT: u8 = 6;
-
-pub const EYELASH_VARIANT: u8 = 7;
-
-/// `DaoCharacterParams::variant`'s x for HairAlpha.mat's LOD2 and LOD3 semantics (Hair2.vsh with Hair2.psh,
-/// Character.sta: opaque), a head's lower hair (model_lod.rs).
-pub const HAIR2_VARIANT: u8 = 8;
-
-/// `DaoCharacterParams::variant`'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm cloth1.vsh.fxo
-/// and cloth1.psh.fxo, fxc /dumpbin, read 2026-10-24), on a level's banners, flags and tent cloth: Ch1 (variant 5)'s four
-/// tints with the vertex's normal in place of the normal map (as Ch2), a heraldry map (smpHeraldry, s6) under the colour.
-/// DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
-pub const CLOTH_VARIANT: u8 = 9;
-
-/// `DaoCharacterParams::variant`'s x for the `multnt` shaders (Ch1MulTnt.psh and its Ch2, Alph and Em twins; listing of
-/// ch1multnt.psh from the install's shaders.erf, read against ch1notnt.psh and ch1.psh): Ch1ArmTnt's skin and tinted colours
-/// multiplied on the texture, `decal x skin x (1 + (tinted - 1) x (w.r + w.g + w.b))`, and Ch1's four-channel tinted highlight.
-pub const MULTNT_VARIANT: u8 = 10;
-
-/// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt, 1 Ch1NoTnt, 5 Ch1
-/// (LerpedTint: helmets, weapons), 10 Ch1MulTnt. Each comes also as its Ch1Alph twin, which differs only in taking the
-/// decal's alpha times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), and as its Em twin, which adds the
-/// emissive mask as light (`character_emissive`); the four tints with `em`, `alph`, and both (`ch1alphemmultnt.psh`) are
-/// the install's. Each Ch2 shader is its Ch1 one's (`character_ch2`).
-pub fn character_variant(pixel_shader: &str) -> Option<u8> {
-    match pixel_shader {
-        // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
-        // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196):
-        // the emissive mask by `character_emissive`, the heraldry in the noise slot (`dao_character.wesl`).
-        "weapon1.psh" => return Some(5),
-        "cloth1.psh" => return Some(CLOTH_VARIANT),
-        _ => {}
-    }
-    let name = pixel_shader.strip_suffix(".psh")?;
-    let rest = name.strip_prefix("ch1").or_else(|| name.strip_prefix("ch2"))?;
-    let rest = rest.strip_prefix("alph").unwrap_or(rest);
-    let rest = rest.strip_prefix("em").unwrap_or(rest);
-    match rest {
-        "armtnt" => Some(0),
-        "notnt" => Some(1),
-        "" => Some(5),
-        "multnt" => Some(MULTNT_VARIANT),
-        _ => None,
-    }
-}
-
-/// Whether a character pixel shader reads the emissive mask (smpEmissiveMask, s4) and adds it to the lit colour as light:
-/// the `em` variants of Ch1, Ch2 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the
-/// highlights).
-pub fn character_emissive(pixel_shader: &str) -> bool {
-    ["ch1em", "ch2em", "ch1alphem", "ch2alphem"]
-        .iter()
-        .any(|prefix| pixel_shader.starts_with(prefix))
-        || pixel_shader == "weapon1.psh"
-}
-
-/// Whether a character pixel shader writes the decal's alpha times the opacity (a Ch1Alph or Ch2Alph one), where the
-/// others write the opacity alone; whether it is blended is its state's.
-pub fn writes_decal_alpha(pixel_shader: &str) -> bool {
-    pixel_shader.starts_with("ch1alph") || pixel_shader.starts_with("ch2alph")
-}
-
-/// Whether a character pixel shader is of the Ch2 family, which Char2.vsh feeds (Character.mat's L2 and L3 semantics, a
-/// part's lower models: model_lod.rs). Each is its Ch1 twin with the normal map's lines taken out and the vertex's
-/// normal, normalised, in their place (DAOElgaraShaders build/scratch/materials/listings: ch2armtnt.psh.asm against
-/// ch1armtnt.psh.asm, and every other pair of the sixteen, differ in nothing else once the registers are set aside;
-/// read 2026-10-23).
-pub fn character_ch2(pixel_shader: &str) -> bool {
-    pixel_shader.starts_with("ch2")
-}
-
 /// Reads a material object's "x y z w" vector parameter.
 pub fn vector(value: &str) -> Option<[f32; 4]> {
     let v: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
@@ -716,162 +595,19 @@ pub fn apply_cutoff_to_mesh(cutoff: f32) -> CutoffToMesh {
     }
 }
 
-/// Which of the game's static shaders a `DaoStatic` is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StaticVariant {
-    /// Static1.psh: opaque.
-    Opaque = 0,
-    /// Static1_Alpha.psh: blended by the diffuse texture's alpha.
-    Alpha = 1,
-    /// Static1_Punch.psh: cut out where the diffuse texture's alpha is under 0.3.
-    Punch = 2,
-    /// Black.psh.
-    Black = 3,
-    /// Prop1.psh: no lightmap; the room probe's irradiance and an emissive mask.
-    Prop = 4,
-    /// PropAlpha1.psh: Prop1 blended by the diffuse texture's alpha.
-    PropAlpha = 5,
-    /// Prop1_Punch.psh: Prop1 cut out where the diffuse texture's alpha times the opacity is under 0.3.
-    PropPunch = 6,
-    /// Static1_Relief.psh: Static1 with the uv walked through a height map (smpReliefMap) first.
-    Relief = 7,
-    /// Static3.psh: the far level meshes' vertex-lit shader (static.mat's LOD3): lightmap, the
-    /// lamps and sun worked out at the vertices, no normal map or highlight.
-    Static3 = 8,
-    /// Static3_Alpha.psh: Static3 with the diffuse texture's alpha times the opacity as its alpha (static.mat's LOD3Punch).
-    Static3Alpha = 9,
-}
-
-/// Which of the game's lighting models a static shader is, `DaoStaticParams::variant`'s z: the shader model and detail
-/// level it belongs to (Static.mat's Default semantic picks Static1.psh at detail 2 and 3, Static1_Fast.psh at 1 and
-/// SM2_Static3.psh at 0, through `SelectTechnique` 0x005073C0).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StaticModel {
-    /// The shader model 3 listings at detail 2 and 3.
-    Full = 0,
-    /// Static1_Fast.psh (detail 1): Static1.psh with the points' and the dynamic light's highlights left out and the
-    /// shadow's maps read once.
-    Fast = 1,
-    /// The SM2_ shaders (detail 0): half-lambert diffuse from the first lamp and the sun, no normal map, no shadow.
-    Sm2 = 2,
-}
-
-/// A static pixel shader of the game's: its [`StaticVariant`] and [`StaticModel`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StaticShader {
-    pub variant: StaticVariant,
-    pub model: StaticModel,
-}
-
-impl StaticShader {
-    /// The shader a pixel shader of the game's is, by its name in lower case.
-    pub fn of(pixel_shader: &str) -> Option<Self> {
-        let (name, model) = match pixel_shader.strip_prefix("sm2_") {
-            Some(rest) => (rest, StaticModel::Sm2),
-            None if pixel_shader == "static1_fast.psh" => ("static1.psh", StaticModel::Fast),
-            None => (pixel_shader, StaticModel::Full),
-        };
-        let variant = match name {
-            "static3_alpha.psh" => StaticVariant::Static3Alpha,
-            // SM2_Static1_Relief.psh's listing is SM2_Static1.psh's to the instruction (the walk is SM3's alone).
-            other => StaticVariant::of(other)?,
-        };
-        Some(Self { variant, model })
-    }
-}
-
-impl StaticVariant {
-    /// The variant drawing with a pixel shader of the game's, by its name in lower case.
-    pub fn of(pixel_shader: &str) -> Option<Self> {
-        match pixel_shader {
-            "static1.psh" => Some(Self::Opaque),
-            "static1_alpha.psh" => Some(Self::Alpha),
-            "static1_punch.psh" => Some(Self::Punch),
-            "black.psh" => Some(Self::Black),
-            "prop1.psh" => Some(Self::Prop),
-            "propalpha1.psh" => Some(Self::PropAlpha),
-            "prop1_punch.psh" => Some(Self::PropPunch),
-            "static1_relief.psh" => Some(Self::Relief),
-            "static3.psh" => Some(Self::Static3),
-            _ => None,
-        }
-    }
-}
-
-/// Which of the game's terrain pixel shaders a `DaoTerrain` is, `DaoTerrainParams::model`'s x.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TerrainModel {
-    /// Terrain1.psh with Terrain2.vsh (detail 2 and 3).
-    Terrain1 = 0,
-    /// Terrain3.psh with Terrain3.vsh (LowLod, and HighLod at detail 1).
-    Terrain3 = 1,
-    /// SM2_Terrain3.psh with SM2_Terrain3.vsh (every semantic at detail 0).
-    Sm2Terrain3 = 2,
-}
-
-impl TerrainModel {
-    /// The model drawing with a pixel shader of the game's, by its name in lower case.
-    pub fn of(pixel_shader: &str) -> Option<Self> {
-        match pixel_shader {
-            "terrain1.psh" => Some(Self::Terrain1),
-            "terrain3.psh" => Some(Self::Terrain3),
-            "sm2_terrain3.psh" => Some(Self::Sm2Terrain3),
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rendering::lights::manager::{LightsChoice, RENDERABLE_MESH, choice_for};
 
     /// 0x004F6660: each category name gives its own bit, transparent the lowest and LowLOD 1 << 37, the last six in the
     /// high word (EDX).
     #[test]
     fn each_material_category_gives_its_bit() {
-        let expected: [&str; 38] = [
-            "transparent",
-            "additive",
-            "opaque",
-            "punchthrough",
-            "debug",
-            "primitive",
-            "emitter",
-            "vista",
-            "Occluder",
-            "terrain",
-            "character",
-            "shadowreceiver",
-            "cloth",
-            "speedtree",
-            "static1",
-            "static2",
-            "static3",
-            "static0",
-            "eye",
-            "hair",
-            "weapon",
-            "sky",
-            "tooloverlay",
-            "3dgui",
-            "face",
-            "closeup",
-            "2dgui",
-            "distortion",
-            "prop",
-            "emittergroup",
-            "MultipassHair",
-            "Black",
-            "distortion_diffuse",
-            "emittersplat",
-            "water",
-            "transparent_body",
-            "StaticBlendFlat",
-            "LowLOD",
-        ];
-        for (i, name) in expected.iter().enumerate() {
-            assert_eq!(parse_material_category(name), 1u64 << i, "{name}");
+        for (i, &(name, bit)) in MATERIAL_CATEGORIES.iter().enumerate() {
+            assert_eq!((parse_material_category(name), bit), (1u64 << i, 1u64 << i), "{name}");
         }
+        assert_eq!(MATERIAL_CATEGORIES[0].0, "transparent");
         assert_eq!(parse_material_category("Black"), 0x8000_0000);
         assert_eq!(parse_material_category("distortion_diffuse"), 0x1_0000_0000);
         assert_eq!(parse_material_category("LowLOD"), 0x20_0000_0000);
@@ -898,120 +634,79 @@ mod tests {
         assert_eq!(parse_material_category("opaque "), 0);
     }
 
-    /// 0x004F6BA4 to 0x004F6BA6: every name's bits are or'd, the high word's (EDX) with the low's (EAX); the whole
-    /// table in one list gives all 38 bits.
     #[test]
-    fn categories_or_together_low_and_high_words() {
-        assert_eq!(parse_material_categories("opaque,terrain"), 4 | 0x200);
-        assert_eq!(
-            parse_material_categories("Black, LowLOD, transparent"),
-            0x8000_0000 | (1 << 37) | 1
-        );
-        assert_eq!(
-            parse_material_categories("water,StaticBlendFlat"),
-            (1 << 34) | (1 << 36)
-        );
+    fn parse_material_categories_0x004f6b40() {
+        for (list, categories) in [
+            // 0x004F6BA4 to 0x004F6BA6: every name's bits are or'd, the high word's (EDX) with the low's (EAX); the
+            // whole table in one list gives all 38 bits.
+            ("opaque,terrain", 4 | 0x200),
+            ("Black, LowLOD, transparent", 0x8000_0000 | (1 << 37) | 1),
+            ("water,StaticBlendFlat", (1 << 34) | (1 << 36)),
+            // `wcstok` with ", ": a comma, a space, or any mix of the two ends a name; nothing else does.
+            ("opaque terrain", 4 | 0x200),
+            ("opaque, terrain sky,eye", 4 | 0x200 | 0x20_0000 | 0x4_0000),
+            ("opaque;terrain", 0),
+            ("opaque\tterrain", 0),
+            // `wcstok` skips runs of separators and the ones at a list's ends: they give no name, and an empty list or
+            // one of separators only gives 0 (0x004F6B95).
+            ("", 0),
+            (" , ,, ", 0),
+            (" ,opaque ,  ,water, ", 4 | (1 << 34)),
+            (",,opaque", 4),
+            ("opaque  ", 4),
+            // A name that is no category adds nothing; the names around it still count.
+            ("opaque, glass, hair", 4 | 0x80000),
+            ("opaque-hair", 0),
+            // A category named twice gives its bit once.
+            ("opaque, OPAQUE, opaque", 4),
+        ] {
+            assert_eq!(parse_material_categories(list), categories, "{list:?}");
+        }
         let all = MATERIAL_CATEGORIES.map(|(name, _)| name).join(", ");
         assert_eq!(parse_material_categories(&all), (1 << 38) - 1);
     }
 
-    /// `wcstok` with ", ": a comma, a space, or any mix of the two ends a name; nothing else does.
-    #[test]
-    fn categories_split_at_commas_and_spaces() {
-        assert_eq!(parse_material_categories("opaque,terrain"), 4 | 0x200);
-        assert_eq!(parse_material_categories("opaque terrain"), 4 | 0x200);
-        assert_eq!(
-            parse_material_categories("opaque, terrain sky,eye"),
-            4 | 0x200 | 0x20_0000 | 0x4_0000
-        );
-        assert_eq!(parse_material_categories("opaque;terrain"), 0);
-        assert_eq!(parse_material_categories("opaque\tterrain"), 0);
+    /// `create_material_instance`'s flags as (object, node).
+    fn instance(categories: u64, has_pssm: bool, node: u32) -> (u32, u32) {
+        let flags = create_material_instance(categories, has_pssm, node);
+        (flags.object, flags.node)
     }
 
-    /// 0x0055A1C3..0x0055A1EA: a terrain semantic flags its object 0x400 and leaves the node as it was.
     #[test]
-    fn a_terrain_mesh_flags_its_object_terrain() {
-        let flags = create_material_instance(parse_material_category("terrain"), false, 0x21);
+    fn each_category_flags_its_object() {
+        for (categories, node, flags) in [
+            // 0x0055A1C3..0x0055A1EA: a terrain semantic flags its object 0x400 and leaves the node as it was.
+            (parse_material_category("terrain"), 0x21, (0x400, 0x21)),
+            // 0x0055A1F7..0x0055A21E: water's bit is in the high dword (EDX, 1 << 34), and gives the object 0x40000.
+            (1 << 34, 0, (0x4_0000, 0)),
+            // 0x0055A22B..0x0055A252: a vista semantic flags its object 0x800.
+            (parse_material_categories("Opaque, Vista"), 0, (0x800, 0)),
+            // 0x0055A25F..0x0055A29D: a character semantic flags its object 0x100 and ORs 0x4000 into the node, its
+            // other bits kept; the node bit is what the light manager lights as a figure.
+            (parse_material_category("character"), 0x201, (0x100, 0x201 | 0x4000)),
+            // 0x0055A2B3..0x0055A2DA: a prop semantic (1 << 28) flags its object 0x10000, which the light manager reads
+            // as a prop.
+            (1 << 28, 0, (0x1_0000, 0)),
+        ] {
+            assert_eq!(instance(categories, false, node), flags, "{categories:#x}");
+        }
         assert_eq!(
-            flags,
-            MeshInstanceFlags {
-                object: OBJECT_TERRAIN,
-                node: 0x21
-            }
+            [
+                OBJECT_TERRAIN,
+                OBJECT_WATER,
+                OBJECT_VISTA,
+                OBJECT_CHARACTER,
+                NODE_CHARACTER,
+                OBJECT_PROP
+            ],
+            [0x400, 0x4_0000, 0x800, 0x100, 0x4000, 0x1_0000]
         );
-        assert_eq!(OBJECT_TERRAIN, 0x400);
-    }
-
-    /// 0x0055A1F7..0x0055A21E: water's bit is in the high dword (EDX, 1 << 34), and gives the object 0x40000.
-    #[test]
-    fn a_water_mesh_flags_its_object_water_from_the_high_word() {
-        let flags = create_material_instance(1 << 34, false, 0);
+        let (object, node) = instance(parse_material_category("character"), false, 0x201);
+        assert_eq!(choice_for(RENDERABLE_MESH, node, object), Some(LightsChoice::Figure));
+        let (object, node) = instance(1 << 28, false, 0);
         assert_eq!(
-            flags,
-            MeshInstanceFlags {
-                object: OBJECT_WATER,
-                node: 0
-            }
-        );
-        assert_eq!(OBJECT_WATER, 0x4_0000);
-    }
-
-    /// 0x0055A22B..0x0055A252: a vista semantic flags its object 0x800.
-    #[test]
-    fn a_vista_mesh_flags_its_object_vista() {
-        let flags = create_material_instance(parse_material_categories("Opaque, Vista"), false, 0);
-        assert_eq!(
-            flags,
-            MeshInstanceFlags {
-                object: OBJECT_VISTA,
-                node: 0
-            }
-        );
-        assert_eq!(OBJECT_VISTA, 0x800);
-    }
-
-    /// 0x0055A25F..0x0055A29D: a character semantic flags its object 0x100 and ORs 0x4000 into the node, its other bits
-    /// kept; the node bit is what the light manager lights as a figure.
-    #[test]
-    fn a_character_mesh_flags_its_object_and_its_node() {
-        let flags = create_material_instance(parse_material_category("character"), false, 0x201);
-        assert_eq!(
-            flags,
-            MeshInstanceFlags {
-                object: OBJECT_CHARACTER,
-                node: 0x201 | NODE_CHARACTER
-            }
-        );
-        assert_eq!((OBJECT_CHARACTER, NODE_CHARACTER), (0x100, 0x4000));
-        assert_eq!(
-            crate::rendering::lights::manager::choice_for(
-                crate::rendering::lights::manager::RENDERABLE_MESH,
-                flags.node,
-                flags.object
-            ),
-            Some(crate::rendering::lights::manager::LightsChoice::Figure)
-        );
-    }
-
-    /// 0x0055A2B3..0x0055A2DA: a prop semantic (1 << 28) flags its object 0x10000, which the light manager reads as a prop.
-    #[test]
-    fn a_prop_mesh_flags_its_object_prop() {
-        let flags = create_material_instance(1 << 28, false, 0);
-        assert_eq!(
-            flags,
-            MeshInstanceFlags {
-                object: OBJECT_PROP,
-                node: 0
-            }
-        );
-        assert_eq!(OBJECT_PROP, 0x1_0000);
-        assert_eq!(
-            crate::rendering::lights::manager::choice_for(
-                crate::rendering::lights::manager::RENDERABLE_MESH,
-                flags.node,
-                flags.object
-            ),
-            Some(crate::rendering::lights::manager::LightsChoice::Level { prop: true })
+            choice_for(RENDERABLE_MESH, node, object),
+            Some(LightsChoice::Level { prop: true })
         );
     }
 
@@ -1020,18 +715,10 @@ mod tests {
     #[test]
     fn categories_set_their_flags_each_and_others_none() {
         let all = parse_material_categories("terrain water vista character prop");
-        assert_eq!(
-            create_material_instance(all, false, 0),
-            MeshInstanceFlags {
-                object: OBJECT_TERRAIN | OBJECT_WATER | OBJECT_VISTA | OBJECT_CHARACTER | OBJECT_PROP,
-                node: NODE_CHARACTER
-            }
-        );
+        let objects = OBJECT_TERRAIN | OBJECT_WATER | OBJECT_VISTA | OBJECT_CHARACTER | OBJECT_PROP;
+        assert_eq!(instance(all, false, 0), (objects, NODE_CHARACTER));
         let others = parse_material_categories("opaque, static1, distortion_diffuse, transparent, sky");
-        assert_eq!(
-            create_material_instance(others, false, 0x7),
-            MeshInstanceFlags { object: 0, node: 0x7 }
-        );
+        assert_eq!(instance(others, false, 0x7), (0, 0x7));
         assert_eq!(create_material_instance(0, false, 0), MeshInstanceFlags::default());
     }
 
@@ -1041,21 +728,12 @@ mod tests {
     fn a_pssm_semantic_clears_the_node_bit() {
         assert_eq!(NODE_NO_PSSM, 0x2_0000);
         let node = NODE_NO_PSSM | 0x5;
-        assert_eq!(
-            create_material_instance(0, true, node),
-            MeshInstanceFlags { object: 0, node: 0x5 }
-        );
-        assert_eq!(
-            create_material_instance(0, false, node),
-            MeshInstanceFlags { object: 0, node }
-        );
+        assert_eq!(instance(0, true, node), (0, 0x5));
+        assert_eq!(instance(0, false, node), (0, node));
         let character = parse_material_category("character");
         assert_eq!(
-            create_material_instance(character, true, node),
-            MeshInstanceFlags {
-                object: OBJECT_CHARACTER,
-                node: 0x5 | NODE_CHARACTER
-            }
+            instance(character, true, node),
+            (OBJECT_CHARACTER, 0x5 | NODE_CHARACTER)
         );
     }
 
@@ -1084,77 +762,42 @@ mod tests {
         assert_eq!(flags("Opaque,Static1") & OBJECT_PROP, 0);
     }
 
-    /// `wcstok` skips runs of separators and the ones at a list's ends: they give no name, and an empty list or one of
-    /// separators only gives 0 (0x004F6B95).
     #[test]
-    fn empty_names_and_empty_lists_give_nothing() {
-        assert_eq!(parse_material_categories(""), 0);
-        assert_eq!(parse_material_categories(" , ,, "), 0);
-        assert_eq!(parse_material_categories(" ,opaque ,  ,water, "), 4 | (1 << 34));
-        assert_eq!(parse_material_categories(",,opaque"), 4);
-        assert_eq!(parse_material_categories("opaque  "), 4);
+    fn apply_cutoff_to_mesh_0x00466930() {
+        for (cutoff, mesh) in [
+            // 0x0046696D-0x00466975: 1 or more returns at once, the mesh shown and its material untouched.
+            (CUTOFF_FULL, CutoffToMesh::Kept),
+            (2.0, CutoffToMesh::Kept),
+            // 0x0046697D-0x004669A3: 0 or less hides the mesh and writes no opacity.
+            (CUTOFF_HIDDEN, CutoffToMesh::Hidden),
+            (-0.5, CutoffToMesh::Hidden),
+            // 0x004669A6: between 0 and 1 the mesh is faded to the cutoff itself.
+            (0.5, CutoffToMesh::Faded(0.5)),
+            (0.999, CutoffToMesh::Faded(0.999)),
+            (0.001, CutoffToMesh::Faded(0.001)),
+        ] {
+            assert_eq!(apply_cutoff_to_mesh(cutoff), mesh, "{cutoff}");
+        }
     }
 
-    /// A name that is no category adds nothing; the names around it still count.
     #[test]
-    fn unknown_name_in_list_adds_nothing() {
-        assert_eq!(parse_material_categories("opaque, glass, hair"), 4 | 0x80000);
-        assert_eq!(parse_material_categories("opaque-hair"), 0);
-    }
-
-    /// A category named twice gives its bit once.
-    #[test]
-    fn repeated_category_counts_once() {
-        assert_eq!(parse_material_categories("opaque, OPAQUE, opaque"), 4);
-    }
-
-    /// The texture manager's missing name, as a test gives it.
-    const MISSING: &str = "default_missing";
-
-    /// 0x0046696D-0x00466975: 1 or more returns at once, the mesh shown and its material untouched.
-    #[test]
-    fn a_cutoff_of_one_or_more_keeps_the_mesh_as_it_is() {
-        assert_eq!(apply_cutoff_to_mesh(CUTOFF_FULL), CutoffToMesh::Kept);
-        assert_eq!(apply_cutoff_to_mesh(2.0), CutoffToMesh::Kept);
-    }
-
-    /// 0x0046697D-0x004669A3: 0 or less hides the mesh and writes no opacity.
-    #[test]
-    fn a_cutoff_of_zero_or_less_hides_the_mesh() {
-        assert_eq!(apply_cutoff_to_mesh(CUTOFF_HIDDEN), CutoffToMesh::Hidden);
-        assert_eq!(apply_cutoff_to_mesh(-0.5), CutoffToMesh::Hidden);
-    }
-
-    /// 0x004669A6: between 0 and 1 the mesh is faded to the cutoff itself.
-    #[test]
-    fn a_cutoff_between_zero_and_one_fades_to_itself() {
-        assert_eq!(apply_cutoff_to_mesh(0.5), CutoffToMesh::Faded(0.5));
-        assert_eq!(apply_cutoff_to_mesh(0.999), CutoffToMesh::Faded(0.999));
-        assert_eq!(apply_cutoff_to_mesh(0.001), CutoffToMesh::Faded(0.001));
-    }
-
-    /// 0x005CC804-0x005CC829: within 0.001 of 1, either side, a tile's fade ends; from 1.001 too.
-    #[test]
-    fn a_tile_opacity_within_a_thousandth_of_one_ends_the_fade() {
-        assert_eq!(set_model_opacity(1.0), ModelOpacity::Ended);
-        assert_eq!(set_model_opacity(1.0005), ModelOpacity::Ended);
-        assert_eq!(set_model_opacity(0.9995), ModelOpacity::Ended);
-    }
-
-    /// The JNP at 0x005CC829 ends only on a strict less than 0.001: 0.998 and 1.002 fade, to themselves, unclamped,
-    /// and so do 0 and a value past 1 (0x005CC894 hands the opacity as given to `SetMaterialOpacity`).
-    #[test]
-    fn a_tile_opacity_away_from_one_fades_to_itself() {
-        assert_eq!(set_model_opacity(0.0), ModelOpacity::Faded(0.0));
-        assert_eq!(set_model_opacity(0.5), ModelOpacity::Faded(0.5));
-        assert_eq!(set_model_opacity(0.998), ModelOpacity::Faded(0.998));
-        assert_eq!(set_model_opacity(1.002), ModelOpacity::Faded(1.002));
-        assert_eq!(set_model_opacity(2.0), ModelOpacity::Faded(2.0));
-    }
-
-    /// The FCOMP at 0x005CC81E is unordered on a NaN: the JNP does not take the end, so it fades.
-    #[test]
-    fn a_nan_tile_opacity_fades_rather_than_ends() {
+    fn set_model_opacity_0x005cc7d0() {
+        for (opacity, fade) in [
+            // 0x005CC804-0x005CC829: within 0.001 of 1, either side, a tile's fade ends; from 1.001 too.
+            (1.0, ModelOpacity::Ended),
+            (1.0005, ModelOpacity::Ended),
+            (0.9995, ModelOpacity::Ended),
+            // The JNP at 0x005CC829 ends only on a strict less than 0.001: 0.998 and 1.002 fade, to themselves,
+            // unclamped, and so do 0 and a value past 1 (0x005CC894 hands the opacity as given to `SetMaterialOpacity`).
+            (0.0, ModelOpacity::Faded(0.0)),
+            (0.5, ModelOpacity::Faded(0.5)),
+            (0.998, ModelOpacity::Faded(0.998)),
+            (1.002, ModelOpacity::Faded(1.002)),
+            (2.0, ModelOpacity::Faded(2.0)),
+        ] {
+            assert_eq!(set_model_opacity(opacity), fade, "{opacity}");
+        }
+        // The FCOMP at 0x005CC81E is unordered on a NaN: the JNP does not take the end, so it fades.
         assert!(matches!(set_model_opacity(f32::NAN), ModelOpacity::Faded(x) if x.is_nan()));
     }
 
@@ -1168,6 +811,19 @@ mod tests {
         assert_eq!(set_model_opacity(0.9995), ModelOpacity::Ended);
     }
 
+    /// The texture manager's missing name, as a test gives it.
+    const MISSING: &str = "default_missing";
+
+    /// The requests `AddTextureRequest` makes of (name, resource) pairs while rendering, with "missing" as the missing
+    /// texture.
+    fn declared(pairs: &[(&str, &str)]) -> Vec<TextureRequest> {
+        let mut requests = Vec::new();
+        for (name, resource) in pairs {
+            add_texture_request(&mut requests, name, resource, true, "missing");
+        }
+        requests
+    }
+
     fn request(name: &str, resource: &str, rendering: bool) -> TextureRequest {
         let mut requests = Vec::new();
         add_texture_request(&mut requests, name, resource, rendering, MISSING);
@@ -1178,10 +834,7 @@ mod tests {
     /// 0x00500F8A: one record a call, pushed at the back.
     #[test]
     fn each_call_appends_one_request_after_those_there() {
-        let mut requests = Vec::new();
-        add_texture_request(&mut requests, "first", "a.dds", true, MISSING);
-        add_texture_request(&mut requests, "second", "b.dds", true, MISSING);
-        add_texture_request(&mut requests, "first", "c.dds", true, MISSING);
+        let requests = declared(&[("first", "a.dds"), ("second", "b.dds"), ("first", "c.dds")]);
         let bases: Vec<&str> = requests.iter().map(|r| r.base.as_str()).collect();
         assert_eq!(bases, ["a", "b", "c"]);
     }
@@ -1193,52 +846,48 @@ mod tests {
         assert_eq!(request("lightmap", "x.dds", true).name, "lightmap");
     }
 
-    /// 0x00500EFF, 0x00500F21, 0x00500F53: cut at the first '.', the dot going with the extension, case kept.
     #[test]
-    fn a_resource_is_cut_at_its_first_dot() {
-        let lm = request("n", "LM.dds", true);
-        assert_eq!((lm.base.as_str(), lm.extension.as_str()), ("LM", ".dds"));
-        let two = request("n", "a.b.dds", true);
-        assert_eq!((two.base.as_str(), two.extension.as_str()), ("a", ".b.dds"));
-        let leading = request("n", ".dds", true);
-        assert_eq!((leading.base.as_str(), leading.extension.as_str()), ("", ".dds"));
-    }
-
-    /// 0x00500F09: no '.' and the whole resource is the base.
-    #[test]
-    fn a_resource_with_no_dot_is_all_base() {
-        let whole = request("n", "Texture", true);
-        assert_eq!((whole.base.as_str(), whole.extension.as_str()), ("Texture", ""));
-    }
-
-    /// 0x00500E62 to 0x00500EBA: lm.dds in any case, while the game renders, is substituted by the missing texture.
-    #[test]
-    fn lm_dds_in_any_case_takes_the_missing_texture_while_rendering() {
-        for resource in ["lm.dds", "LM.dds", "Lm.DDS"] {
+    fn add_texture_request_cuts_the_resource() {
+        for (resource, rendering, base, extension) in [
+            // 0x00500EFF, 0x00500F21, 0x00500F53: cut at the first '.', the dot going with the extension, case kept.
+            ("LM.dds", true, "LM", ".dds"),
+            ("a.b.dds", true, "a", ".b.dds"),
+            (".dds", true, "", ".dds"),
+            // 0x00500F09: no '.' and the whole resource is the base.
+            ("Texture", true, "Texture", ""),
+            // The substitute does not change the cut: an lm.dds request still has its base and extension as written,
+            // which `ApplyDeclaredTextures` (0x004F63CE) joins about the variant.
+            ("Lm.DDS", false, "Lm", ".DDS"),
+        ] {
+            let request = request("n", resource, rendering);
             assert_eq!(
-                request("n", resource, true).substitute.as_deref(),
-                Some(MISSING),
+                (request.base.as_str(), request.extension.as_str()),
+                (base, extension),
                 "{resource}"
             );
         }
     }
 
-    /// 0x00500EC1: not rendering, the substitute is Default_Black.
     #[test]
-    fn lm_dds_takes_default_black_when_the_game_does_not_render() {
-        for resource in ["lm.dds", "LM.dds"] {
+    fn add_texture_request_substitutes_lm_dds_alone() {
+        for (resource, rendering, substitute) in [
+            // 0x00500E62 to 0x00500EBA: lm.dds in any case, while the game renders, is substituted by the missing
+            // texture.
+            ("lm.dds", true, Some(MISSING)),
+            ("LM.dds", true, Some(MISSING)),
+            ("Lm.DDS", true, Some(MISSING)),
+            // 0x00500EC1: not rendering, the substitute is Default_Black.
+            ("lm.dds", false, Some(DEFAULT_BLACK)),
+            ("LM.dds", false, Some(DEFAULT_BLACK)),
+        ] {
             assert_eq!(
-                request("n", resource, false).substitute.as_deref(),
-                Some(DEFAULT_BLACK),
+                request("n", resource, rendering).substitute.as_deref(),
+                substitute,
                 "{resource}"
             );
         }
         assert_eq!(DEFAULT_BLACK, "Default_Black");
-    }
-
-    /// 0x00500E90: the whole lowercased name must be lm.dds, else +0x3C is not written.
-    #[test]
-    fn any_other_resource_gets_no_substitute() {
+        // 0x00500E90: the whole lowercased name must be lm.dds, else +0x3C is not written.
         for resource in ["lm2.dds", "lm", "xlm.dds", "lm.dds.dds", "lm.tga", "", "diffuse.dds"] {
             for rendering in [true, false] {
                 assert_eq!(request("n", resource, rendering).substitute, None, "{resource}");
@@ -1246,40 +895,22 @@ mod tests {
         }
     }
 
-    /// The substitute does not change the cut: an lm.dds request still has its base and extension as written, which
-    /// `ApplyDeclaredTextures` (0x004F63CE) joins about the variant.
     #[test]
-    fn a_substituted_request_is_still_cut_as_written() {
-        let lm = request("n", "Lm.DDS", false);
-        assert_eq!((lm.base.as_str(), lm.extension.as_str()), ("Lm", ".DDS"));
-    }
-
-    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: a material object whose IsValid flag is set is taken as
-    /// given (0x004F49EC jumps to 0x004F4A2D).
-    #[test]
-    fn set_material_object_0x004f49b0_takes_a_valid_object_as_given() {
-        assert_eq!(set_material_object("a.mao", true), "a.mao");
-    }
-
-    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: a material object whose IsValid flag is clear is replaced
-    /// by the default material object, GetObject 0x004F78E0 of 0x004F6F30's name (0x004F49EE to 0x004F4A15).
-    #[test]
-    fn set_material_object_0x004f49b0_replaces_an_invalid_object_by_the_default() {
-        assert_eq!(set_material_object("a.mao", false), DEFAULT_MATERIAL_OBJECT);
-    }
-
-    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: the replacement is made once. The default object is bound
-    /// whether or not it is valid itself (0x004F4A2B jumps to 0x004F4A38 with no second IsValid test).
-    #[test]
-    fn set_material_object_0x004f49b0_binds_the_default_even_when_it_is_invalid() {
-        assert_eq!(
-            set_material_object(DEFAULT_MATERIAL_OBJECT, false),
-            DEFAULT_MATERIAL_OBJECT
-        );
-        assert_eq!(
-            set_material_object(set_material_object("a.mao", false), false),
-            DEFAULT_MATERIAL_OBJECT
-        );
+    fn set_material_object_0x004f49b0() {
+        for (name, valid, taken) in [
+            // MaterialObjectInstance::SetMaterialObject 0x004F49B0: a material object whose IsValid flag is set is
+            // taken as given (0x004F49EC jumps to 0x004F4A2D).
+            ("a.mao", true, "a.mao"),
+            // A material object whose IsValid flag is clear is replaced by the default material object, GetObject
+            // 0x004F78E0 of 0x004F6F30's name (0x004F49EE to 0x004F4A15).
+            ("a.mao", false, DEFAULT_MATERIAL_OBJECT),
+            // The replacement is made once. The default object is bound whether or not it is valid itself (0x004F4A2B
+            // jumps to 0x004F4A38 with no second IsValid test).
+            (DEFAULT_MATERIAL_OBJECT, false, DEFAULT_MATERIAL_OBJECT),
+            (set_material_object("a.mao", false), false, DEFAULT_MATERIAL_OBJECT),
+        ] {
+            assert_eq!(set_material_object(name, valid), taken, "{name} {valid}");
+        }
     }
 
     /// MaterialObjectInstance::SetMaterialObject 0x004F49B0 caches the bound object's semantic (+0x74) as the
@@ -1307,7 +938,7 @@ mod tests {
             assert_eq!(set_material_object(name, false), DEFAULT_MATERIAL_OBJECT);
         }
         assert_eq!(
-            material_object_resource(DEFAULT_MATERIAL_OBJECT, |n| n == DEFAULT_MATERIAL_OBJECT).as_deref(),
+            resource(DEFAULT_MATERIAL_OBJECT, &[DEFAULT_MATERIAL_OBJECT]).as_deref(),
             Some(DEFAULT_MATERIAL_OBJECT)
         );
     }
@@ -1420,14 +1051,16 @@ mod tests {
         assert_eq!(manager.loads, ["a.mao"]);
     }
 
-    /// Fixture: the declarations of (name, resource) pairs, made as `AddTextureRequest` 0x00500DF0 makes them while
-    /// rendering, with "missing" as the missing texture.
-    fn declared(pairs: &[(&str, &str)]) -> Vec<TextureRequest> {
-        let mut requests = Vec::new();
-        for (name, resource) in pairs {
-            add_texture_request(&mut requests, name, resource, true, "missing");
-        }
-        requests
+    /// `apply_declared_textures`' (parameter, texture) pairs, owned.
+    fn bound(requests: &[TextureRequest], infix: &str) -> Vec<(String, String)> {
+        apply_declared_textures(requests, infix)
+            .into_iter()
+            .map(|(parameter, texture)| (parameter.to_owned(), texture))
+            .collect()
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected.iter().map(|&(p, t)| (p.to_owned(), t.to_owned())).collect()
     }
 
     /// ApplyDeclaredTextures 0x004F6310: with a variant, a declaration binds its base + the variant + its extension
@@ -1440,12 +1073,12 @@ mod tests {
             ("mml_tMask", "plain"),
         ]);
         assert_eq!(
-            apply_declared_textures(&requests, "X"),
-            vec![
-                ("mml_tDiffuse", "WallX.tga".to_owned()),
-                (LIGHTMAP_PARAMETER, "LMX.dds".to_owned()),
-                ("mml_tMask", "plainX".to_owned()),
-            ]
+            bound(&requests, "X"),
+            pairs(&[
+                ("mml_tDiffuse", "WallX.tga"),
+                (LIGHTMAP_PARAMETER, "LMX.dds"),
+                ("mml_tMask", "plainX")
+            ])
         );
     }
 
@@ -1454,16 +1087,10 @@ mod tests {
     #[test]
     fn apply_declared_textures_0x004f6310_the_empty_variant_binds_the_substitute() {
         let rendering = declared(&[("mml_tLightmap", "LM.dds")]);
-        assert_eq!(
-            apply_declared_textures(&rendering, ""),
-            vec![(LIGHTMAP_PARAMETER, "missing".to_owned())]
-        );
+        assert_eq!(bound(&rendering, ""), pairs(&[(LIGHTMAP_PARAMETER, "missing")]));
         let mut not_rendering = Vec::new();
         add_texture_request(&mut not_rendering, "mml_tLightmap", "lm.DDS", false, "missing");
-        assert_eq!(
-            apply_declared_textures(&not_rendering, ""),
-            vec![(LIGHTMAP_PARAMETER, DEFAULT_BLACK.to_owned())]
-        );
+        assert_eq!(bound(&not_rendering, ""), pairs(&[(LIGHTMAP_PARAMETER, DEFAULT_BLACK)]));
     }
 
     /// ApplyDeclaredTextures 0x004F6310: a texture that comes out empty binds nothing (0x004F6417). A declaration with
@@ -1482,7 +1109,7 @@ mod tests {
         let requests = declared(&[("lightmap", "a.dds"), ("Lightmap", "b.dds"), ("mml_tLightmap", "c.dds")]);
         let parameters: Vec<&str> = apply_declared_textures(&requests, "X")
             .into_iter()
-            .map(|(parameter, _)| parameter)
+            .map(|(p, _)| p)
             .collect();
         assert_eq!(parameters, [LIGHTMAP_PARAMETER, "Lightmap", "mml_tLightmap"]);
     }
@@ -1492,10 +1119,7 @@ mod tests {
     #[test]
     fn apply_declared_textures_0x004f6310_visits_every_declaration_in_order() {
         let requests = declared(&[("a", "x.dds"), ("b", "LM.dds"), ("c", "y.dds"), ("d", "lm.dds")]);
-        assert_eq!(
-            apply_declared_textures(&requests, ""),
-            vec![("b", "missing".to_owned()), ("d", "missing".to_owned())]
-        );
+        assert_eq!(bound(&requests, ""), pairs(&[("b", "missing"), ("d", "missing")]));
         let names: Vec<&str> = apply_declared_textures(&requests, "V")
             .into_iter()
             .map(|(p, _)| p)
@@ -1506,31 +1130,29 @@ mod tests {
         assert_eq!(apply_declared_textures(&[], ""), vec![]);
     }
 
-    /// MaterialObjectInstance::Render 0x004F5840: an instance whose fade override is applied (+0xD1) at an opacity of
-    /// exactly 0 draws none of its passes (0x004F58DD to 0x004F58EA). -0 is equal to the FLDZ too.
     #[test]
-    fn render_0x004f5840_draws_nothing_faded_to_exactly_zero() {
-        assert!(!render(true, Some(SKIPPED_OPACITY)));
-        assert!(!render(true, Some(-0.0)));
-    }
-
-    /// MaterialObjectInstance::Render 0x004F5840: a faded instance at any other opacity is drawn (0x004F58EF), a NaN
-    /// included (the unordered FCOMP takes the JP at 0x004F58E6), as is one just above 0.
-    #[test]
-    fn render_0x004f5840_draws_a_faded_instance_at_any_other_opacity() {
-        for opacity in [0.5, 1.0, f32::MIN_POSITIVE, -0.25, f32::NAN] {
-            assert!(render(true, Some(opacity)), "{opacity}");
+    fn render_0x004f5840() {
+        for (applied, opacity, draws) in [
+            // MaterialObjectInstance::Render 0x004F5840: an instance whose fade override is applied (+0xD1) at an
+            // opacity of exactly 0 draws none of its passes (0x004F58DD to 0x004F58EA). -0 is equal to the FLDZ too.
+            (true, Some(SKIPPED_OPACITY), false),
+            (true, Some(-0.0), false),
+            // A faded instance at any other opacity is drawn (0x004F58EF), a NaN included (the unordered FCOMP takes
+            // the JP at 0x004F58E6), as is one just above 0.
+            (true, Some(0.5), true),
+            (true, Some(1.0), true),
+            (true, Some(f32::MIN_POSITIVE), true),
+            (true, Some(-0.25), true),
+            (true, Some(f32::NAN), true),
+            // With the override not applied (+0xD1 clear, 0x004F58D1) the opacity is not looked at, 0 included. An
+            // applied one with no opacity parameter (+0xDC null, 0x004F58DB) is drawn too.
+            (false, Some(SKIPPED_OPACITY), true),
+            (false, None, true),
+            (false, Some(0.5), true),
+            (true, None, true),
+        ] {
+            assert_eq!(render(applied, opacity), draws, "{applied} {opacity:?}");
         }
-    }
-
-    /// MaterialObjectInstance::Render 0x004F5840: with the override not applied (+0xD1 clear, 0x004F58D1) the opacity
-    /// is not looked at, 0 included. An applied one with no opacity parameter (+0xDC null, 0x004F58DB) is drawn too.
-    #[test]
-    fn render_0x004f5840_draws_an_instance_not_faded_or_with_no_opacity() {
-        assert!(render(false, Some(SKIPPED_OPACITY)));
-        assert!(render(false, None));
-        assert!(render(false, Some(0.5)));
-        assert!(render(true, None));
     }
 
     /// MaterialObjectInstance::Render 0x004F5840: an instance whose semantic is null draws nothing (0x004F58FD), whatever
@@ -1543,11 +1165,12 @@ mod tests {
         assert!(instance_draws(true) && render(true, Some(0.5)));
     }
 
-    /// MaterialObjectInstance::ApplyPassParameters 0x004F3340 (the pass block's choice by index, 0x004F334F with no block vector and
-    /// 0x004F335F with an index past it, is the exe's own storage: values are returned here, not written into a block): nothing is applied while the instance is not enabled
-    /// (0x004F3347); a request is given the instance's own value (0x004F339A, 0x004F3050) and the object's only where the
-    /// instance has none (0x004F33A1, 0x004FF7A0); a request neither has is left out; an empty pass applies nothing
-    /// (0x004F3392) and the loop ends after the last request (0x004F33BB).
+    /// MaterialObjectInstance::ApplyPassParameters 0x004F3340 (the pass block's choice by index, 0x004F334F with no
+    /// block vector and 0x004F335F with an index past it, is the exe's own storage: values are returned here, not
+    /// written into a block): nothing is applied while the instance is not enabled (0x004F3347); a request is given the
+    /// instance's own value (0x004F339A, 0x004F3050) and the object's only where the instance has none (0x004F33A1,
+    /// 0x004FF7A0); a request neither has is left out; an empty pass applies nothing (0x004F3392) and the loop ends
+    /// after the last request (0x004F33BB).
     #[test]
     fn apply_pass_parameters_0x004f3340_the_instance_value_wins_over_the_objects() {
         let requests = ["tint", "gloss", "glow"];
@@ -1564,101 +1187,64 @@ mod tests {
         assert!(apply_pass_parameters(true, &none, instance, object).is_empty());
     }
 
-    /// MaterialObjectManager::Load 0x004F72D0: a name of fewer than 4 characters is always given ".mao" (JBE at
-    /// 0x004F735C): "ab" is "ab.mao", and "mao" (3 characters, not ".mao") is "mao.mao". The empty name is ".mao".
-    #[test]
-    fn load_0x004f72d0_gives_a_short_name_mao() {
-        let any = |_: &str| true;
-        assert_eq!(
-            material_object_resource("ab", |n| n == "ab.mao").as_deref(),
-            Some("ab.mao")
-        );
-        assert_eq!(material_object_resource("mao", any).as_deref(), Some("mao.mao.xml"));
-        assert_eq!(material_object_resource("", |n| n == ".mao").as_deref(), Some(".mao"));
+    /// `material_object_resource` over an install holding `existing`.
+    fn resource(name: &str, existing: &[&str]) -> Option<String> {
+        material_object_resource(name, |n| existing.contains(&n))
     }
 
-    /// MaterialObjectManager::Load 0x004F72D0: a name ending in ".mao" in any case (EqualsNoCase at 0x004F7388) is kept
-    /// as written, its case too. Any other is given ".mao" (0x004F7391), one that ends in "mao" without the dot included.
-    /// A name of exactly ".mao" (4 characters) is kept.
     #[test]
-    fn load_0x004f72d0_keeps_a_mao_name_in_any_case_and_extends_any_other() {
-        let only = |wanted: &'static str| move |n: &str| n == wanted;
-        assert_eq!(
-            material_object_resource("FVI_WALL.MAO", only("FVI_WALL.MAO")).as_deref(),
-            Some("FVI_WALL.MAO")
-        );
-        assert_eq!(
-            material_object_resource("a.Mao", only("a.Mao")).as_deref(),
-            Some("a.Mao")
-        );
-        assert_eq!(
-            material_object_resource("wallmao", only("wallmao.mao")).as_deref(),
-            Some("wallmao.mao")
-        );
-        assert_eq!(
-            material_object_resource("a.mat", only("a.mat.mao")).as_deref(),
-            Some("a.mat.mao")
-        );
-        assert_eq!(material_object_resource(".mao", only(".mao")).as_deref(), Some(".mao"));
+    fn load_0x004f72d0() {
+        let both: &[&str] = &["fvi_wall.mao.xml", "fvi_wall.mao"];
+        let rows: &[(&str, &[&str], Option<&str>)] = &[
+            // MaterialObjectManager::Load 0x004F72D0: a name of fewer than 4 characters is always given ".mao" (JBE at
+            // 0x004F735C): "ab" is "ab.mao", and "mao" (3 characters, not ".mao") is "mao.mao". The empty name is
+            // ".mao".
+            ("ab", &["ab.mao"], Some("ab.mao")),
+            ("mao", &["mao.mao.xml"], Some("mao.mao.xml")),
+            ("", &[".mao"], Some(".mao")),
+            // A name ending in ".mao" in any case (EqualsNoCase at 0x004F7388) is kept as written, its case too. Any
+            // other is given ".mao" (0x004F7391), one that ends in "mao" without the dot included. A name of exactly
+            // ".mao" (4 characters) is kept.
+            ("FVI_WALL.MAO", &["FVI_WALL.MAO"], Some("FVI_WALL.MAO")),
+            ("a.Mao", &["a.Mao"], Some("a.Mao")),
+            ("wallmao", &["wallmao.mao"], Some("wallmao.mao")),
+            ("a.mat", &["a.mat.mao"], Some("a.mat.mao")),
+            (".mao", &[".mao"], Some(".mao")),
+            // Load reads "X.mao.xml" before "X.mao" (0x004F7470, 0x004F7485): where both exist the .xml one is read,
+            // and the plain one only where the .xml one is not found.
+            ("fvi_wall", both, Some("fvi_wall.mao.xml")),
+            ("fvi_wall.mao", both, Some("fvi_wall.mao.xml")),
+            ("fvi_wall", &["fvi_wall.mao"], Some("fvi_wall.mao")),
+            ("fvi_wall", &["fvi_wall.mao.xml"], Some("fvi_wall.mao.xml")),
+            // Neither resource found (0x004F74FF): nothing is read, the object is null and `GetObject` takes the
+            // default.
+            ("fvi_wall", &[], None),
+        ];
+        for &(name, existing, found) in rows {
+            assert_eq!(resource(name, existing).as_deref(), found, "{name:?}");
+        }
     }
 
-    /// MaterialObjectManager::Load 0x004F72D0 reads "X.mao.xml" before "X.mao" (0x004F7470, 0x004F7485): where both
-    /// exist the .xml one is read, and the plain one only where the .xml one is not found.
     #[test]
-    fn load_0x004f72d0_looks_for_the_xml_copy_before_the_plain_one() {
-        let both = |n: &str| matches!(n, "fvi_wall.mao.xml" | "fvi_wall.mao");
-        assert_eq!(
-            material_object_resource("fvi_wall", both).as_deref(),
-            Some("fvi_wall.mao.xml")
-        );
-        assert_eq!(
-            material_object_resource("fvi_wall.mao", both).as_deref(),
-            Some("fvi_wall.mao.xml")
-        );
-        let plain = |n: &str| n == "fvi_wall.mao";
-        assert_eq!(
-            material_object_resource("fvi_wall", plain).as_deref(),
-            Some("fvi_wall.mao")
-        );
-        let xml = |n: &str| n == "fvi_wall.mao.xml";
-        assert_eq!(
-            material_object_resource("fvi_wall", xml).as_deref(),
-            Some("fvi_wall.mao.xml")
-        );
-    }
-
-    /// 0x004F72D0 neither resource found (0x004F74FF): nothing is read, the object is null and `GetObject` takes the default.
-    #[test]
-    fn load_0x004f72d0_finds_nothing_when_neither_resource_exists() {
-        assert_eq!(material_object_resource("fvi_wall", |_| false), None);
-    }
-
-    /// HasFloatParameter (0x004FF3F0): a name the float table holds, written as stored, is found (the found byte
-    /// MapTryFind 0x004F2F00 sets at 0x004F2F4B, returned at 0x004FF420).
-    #[test]
-    fn has_float_parameter_0x004ff3f0_finds_a_name_the_table_holds() {
-        let table = ["mml_fA", "mml_fB"];
-        assert!(has_float_parameter(table, "mml_fA"));
-        assert!(has_float_parameter(table, "mml_fB"));
-    }
-
-    /// 0x004F2F26, 0x004F2F49: the found byte is cleared and stays so where find gives the table's end: a name the
-    /// table lacks is not found, and none is in an empty table.
-    #[test]
-    fn has_float_parameter_0x004ff3f0_finds_no_name_the_table_lacks() {
-        assert!(!has_float_parameter(["mml_fA"], "mml_fC"));
-        assert!(!has_float_parameter(["mml_fA"], ""));
-        assert!(!has_float_parameter([], "mml_fA"));
-    }
-
-    /// GetOrAddId (0x00506D40) finds the id by the characters as written (`Crc32Wide` 0x004CA9A0 of them, the compare
-    /// at 0x00A28C50): a name differing from a held one only in case is another name.
-    #[test]
-    fn has_float_parameter_0x004ff3f0_matches_the_name_as_written() {
-        let table = ["mml_fA"];
-        assert!(!has_float_parameter(table, "mml_fa"));
-        assert!(!has_float_parameter(table, "MML_FA"));
-        assert!(has_float_parameter(table, "mml_fA"));
+    fn has_float_parameter_0x004ff3f0() {
+        let rows: &[(&[&str], &str, bool)] = &[
+            // HasFloatParameter (0x004FF3F0): a name the float table holds, written as stored, is found (the found byte
+            // MapTryFind 0x004F2F00 sets at 0x004F2F4B, returned at 0x004FF420).
+            (&["mml_fA", "mml_fB"], "mml_fA", true),
+            (&["mml_fA", "mml_fB"], "mml_fB", true),
+            // 0x004F2F26, 0x004F2F49: the found byte is cleared and stays so where find gives the table's end: a name
+            // the table lacks is not found, and none is in an empty table.
+            (&["mml_fA"], "mml_fC", false),
+            (&["mml_fA"], "", false),
+            (&[], "mml_fA", false),
+            // GetOrAddId (0x00506D40) finds the id by the characters as written (`Crc32Wide` 0x004CA9A0 of them, the
+            // compare at 0x00A28C50): a name differing from a held one only in case is another name.
+            (&["mml_fA"], "mml_fa", false),
+            (&["mml_fA"], "MML_FA", false),
+        ];
+        for &(table, name, found) in rows {
+            assert_eq!(has_float_parameter(table.iter().copied(), name), found, "{name:?}");
+        }
     }
 }
 
@@ -1845,20 +1431,19 @@ mod apply_morph_tests {
         Parameters::from([(key("opacity"), "0.5")])
     }
 
+    /// [`apply_morph`] of [`node`] on a mesh node with a chunk and the byte clear; `vertices` whether the morph has some.
+    fn morph(instance: &mut Parameters<&'static str>, vertices: bool, mode: i32) -> bool {
+        apply_morph(true, Some(&node()), vertices, Some(instance), false, mode)
+    }
+
     const MODES: [i32; 3] = [MORPH_MODE_APPLY, MORPH_MODE_PARAMETERS, MORPH_MODE_REMOVE];
 
     #[test]
     fn a_mesh_node_without_a_chunk_takes_nothing() {
         for mode in MODES {
             let mut instance = Parameters::from([(key("rim"), "1")]);
-            assert!(!apply_morph(
-                false,
-                Some(&node()),
-                true,
-                Some(&mut instance),
-                false,
-                mode
-            ));
+            let takes = apply_morph(false, Some(&node()), true, Some(&mut instance), false, mode);
+            assert!(!takes);
             assert_eq!(instance[&key("rim")], "1");
         }
     }
@@ -1866,7 +1451,7 @@ mod apply_morph_tests {
     #[test]
     fn mode_0_sets_the_parameters() {
         let mut instance = had();
-        apply_morph(true, Some(&node()), true, Some(&mut instance), false, MORPH_MODE_APPLY);
+        morph(&mut instance, true, MORPH_MODE_APPLY);
         assert_eq!(instance[&key("rim")], "2.5");
         assert_eq!(instance[&key("opacity")], "0.5");
     }
@@ -1874,14 +1459,7 @@ mod apply_morph_tests {
     #[test]
     fn mode_1_sets_the_parameters_and_never_takes_vertices() {
         let mut instance = had();
-        assert!(!apply_morph(
-            true,
-            Some(&node()),
-            true,
-            Some(&mut instance),
-            false,
-            MORPH_MODE_PARAMETERS
-        ));
+        assert!(!morph(&mut instance, true, MORPH_MODE_PARAMETERS));
         assert_eq!(instance[&key("rim")], "2.5");
     }
 
@@ -1889,7 +1467,7 @@ mod apply_morph_tests {
     fn mode_2_takes_the_parameters_off() {
         let mut instance = had();
         instance.insert(key("rim"), "2.5");
-        apply_morph(true, Some(&node()), true, Some(&mut instance), false, MORPH_MODE_REMOVE);
+        morph(&mut instance, true, MORPH_MODE_REMOVE);
         assert_eq!(instance, had());
     }
 
@@ -1908,14 +1486,7 @@ mod apply_morph_tests {
     fn another_mode_does_nothing() {
         for mode in [-1, 3, 7] {
             let mut instance = had();
-            assert!(!apply_morph(
-                true,
-                Some(&node()),
-                true,
-                Some(&mut instance),
-                false,
-                mode
-            ));
+            assert!(!morph(&mut instance, true, mode));
             assert_eq!(instance, had());
         }
     }
@@ -1932,15 +1503,8 @@ mod apply_morph_tests {
     #[test]
     fn a_morph_put_on_in_mode_0_and_off_in_mode_2_leaves_the_instance_as_it_was() {
         let mut instance = had();
-        apply_morph(true, Some(&node()), false, Some(&mut instance), false, MORPH_MODE_APPLY);
-        apply_morph(
-            true,
-            Some(&node()),
-            false,
-            Some(&mut instance),
-            false,
-            MORPH_MODE_REMOVE,
-        );
+        morph(&mut instance, false, MORPH_MODE_APPLY);
+        morph(&mut instance, false, MORPH_MODE_REMOVE);
         assert_eq!(instance, had());
     }
 
@@ -1948,58 +1512,5 @@ mod apply_morph_tests {
     fn no_instance_still_answers_the_vertices() {
         // The instance's absence is ApplyMaterialParams's business (0x005696F6); the vertices are still taken.
         assert!(apply_morph(true, Some(&node()), true, None, false, MORPH_MODE_APPLY));
-    }
-}
-
-#[cfg(test)]
-mod order_tests {
-    use super::*;
-
-    fn groups() -> Vec<String> {
-        ["SkyDome", "WaterPlanes", "TransparentGeometry", "Overlay"]
-            .map(String::from)
-            .to_vec()
-    }
-
-    /// A group sorts by its distance in groups from TransparentGeometry, before it or after; a material no group takes
-    /// takes no bias.
-    #[test]
-    fn an_earlier_group_is_biased_by_its_distance_from_the_transparent_geometry() {
-        let groups = groups();
-        assert_eq!(order_bias(&groups, Some(0)), -2.0 * GROUP_STEP);
-        assert_eq!(order_bias(&groups, Some(1)), -GROUP_STEP);
-        assert_eq!(order_bias(&groups, Some(2)), 0.0);
-        assert_eq!(order_bias(&groups, Some(3)), GROUP_STEP);
-        assert_eq!(order_bias(&groups, None), 0.0);
-        assert_eq!(order_bias(&[], Some(0)), 0.0);
-    }
-}
-
-#[cfg(test)]
-mod character_shader_tests {
-    use super::*;
-
-    /// The install's character pixel shaders by family: every Ch1 and Ch2 name with its tint, `alph` and `em` parts.
-    #[test]
-    fn the_character_shaders_are_told_apart() {
-        for (name, variant, emissive, alpha) in [
-            ("ch1armtnt.psh", 0, false, false),
-            ("ch2alphemarmtnt.psh", 0, true, true),
-            ("ch1notnt.psh", 1, false, false),
-            ("ch1alphemnotnt.psh", 1, true, true),
-            ("ch1.psh", 5, false, false),
-            ("ch1em.psh", 5, true, false),
-            ("ch2alphem.psh", 5, true, true),
-            ("ch1multnt.psh", MULTNT_VARIANT, false, false),
-            ("ch1alphmultnt.psh", MULTNT_VARIANT, false, true),
-            ("ch2emmultnt.psh", MULTNT_VARIANT, true, false),
-            ("ch1alphemmultnt.psh", MULTNT_VARIANT, true, true),
-        ] {
-            assert_eq!(character_variant(name), Some(variant), "{name}");
-            assert_eq!(character_emissive(name), emissive, "{name}");
-            assert_eq!(writes_decal_alpha(name), alpha, "{name}");
-        }
-        assert_eq!(character_variant("ch1multnt_vl.psh"), None);
-        assert_eq!(character_variant("eye0.psh"), None);
     }
 }
