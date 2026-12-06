@@ -12,6 +12,7 @@
 //!   the switch (crate::modes).
 
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
@@ -121,14 +122,9 @@ pub fn effect_groups(world: &mut World) {
     if !rules::has_rules(world) {
         return;
     }
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
-    let data = install
-        .as_deref()
-        .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-    rules::rules_mut(world)
-        .refresh_input_effect_groups(data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data));
+    let install = crate::world::level::Install::of(world);
+    let data = InstallData::of(install.as_deref());
+    rules::rules_mut(world).refresh_input_effect_groups(as_data(&data));
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the

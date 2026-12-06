@@ -16,7 +16,11 @@
 
 use bevy::ecs::world::World;
 use daolib_sys::save::{Meta, Save, SavedCreature, SavedItem, find_save};
+use paragon_core::game::abilities::gate::CURRENT_CLASS;
+use paragon_core::game::creature_update::LEVEL;
 use paragon_core::game::items::saved::tag_of;
+use paragon_core::gui::hero_stats::BACKGROUND;
+use paragon_core::world::properties::PropertyValue;
 use std::path::{Path, PathBuf};
 
 fn item_quirks(items: &mut [SavedItem]) {
@@ -351,9 +355,8 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
 use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 
 /// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name,
-/// the class by property 27, the level by 15 (`GetLevel` 0x00630460, its total truncated), the race and gender of the
-/// hero, the background by 37; `ui/saves.rs`
-/// `write_meta` keeps the same for Paragon's own).
+/// the class, the level (`GetLevel` 0x00630460, its total truncated), the race and gender of the hero, the
+/// background; `ui/saves.rs` `write_meta` keeps the same for Paragon's own).
 ///
 /// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the
 /// player gave it, else its string id's text, empty where it has neither. The module list and the override list are the
@@ -396,11 +399,11 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         character,
         name: String::new(),
         seconds_played: w.play_time() as i32,
-        level: w.property(h, 15, paragon_core::world::properties::PropertyValue::Total) as i32,
-        class: w.property(h, 27, paragon_core::world::properties::PropertyValue::Total) as i32,
+        level: w.property(h, LEVEL, PropertyValue::Total) as i32,
+        class: w.property(h, CURRENT_CLASS, PropertyValue::Total) as i32,
         gender: paragon_core::world::creature::appearance::gender(w.creature(h)),
         race: w.creature(h).map_or(0, |o| o.identity.race),
-        background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
+        background: w.property(h, BACKGROUND, PropertyValue::Total) as i32,
         story: Some(w.plots().journal.story_text)
             .filter(|&id| id != u32::MAX)
             .zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())

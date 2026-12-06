@@ -53,6 +53,7 @@ use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
 use crate::input::controls::UnderCursor;
 use crate::input::cursor::ResetCursor;
+use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::{Naming, named};
 use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
@@ -281,7 +282,7 @@ pub fn make(
     bones: &HashMap<String, Entity>,
     _seed: u32,
 ) -> Option<LookAt> {
-    let data = crate::scripting::install_data::InstallData::new(install, None);
+    let data = InstallData::new(install, None);
     let config = PartConfig::load_all(&data)?;
     let globals = Globals::load(&data);
     // A part has its clips where the creature has its centre clip (`StartClips` 0x007F5A20 asks `HasAnimationById` of
@@ -545,9 +546,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
         return;
     }
     let install = crate::world::level::Install::of(world);
-    let data = install
-        .as_deref()
-        .map(|i| crate::scripting::install_data::InstallData::new(i, None));
+    let data = InstallData::of(install.as_deref());
     let (dt, player, talking, line, tracks, figures) = {
         let Ok(f) = frame.get(world) else { return };
         let w = rules::rules(world);

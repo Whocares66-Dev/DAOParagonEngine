@@ -4,6 +4,7 @@ use crate::save::capture::audio_state::AudioNow;
 use crate::save::capture::game_record::capture_of_kind;
 use crate::save::capture::{save_file, saves_dir, write};
 use crate::save::savegame;
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use bevy::prelude::*;
 use daolib_sys::save::Save;
@@ -32,7 +33,7 @@ pub fn capture_any(
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
     let live = crate::scripting::commands::live_of(world);
     let install = world.get_resource::<crate::world::level::Install>();
-    let data = install.map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+    let data = InstallData::of(install.map(|i| &*i.0));
     let mut save = capture_of_kind(
         script,
         base.as_deref(),
@@ -40,7 +41,7 @@ pub fn capture_any(
         &fixtures,
         &live,
         save_kind,
-        data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
+        as_data(&data),
     )?;
     // The sound objects and audio regions, which the audio host holds (the shown area's; the others of the list in
     // memory are their loads', and those of other lists the tree's).

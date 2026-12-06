@@ -14,6 +14,7 @@ use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::game::abilities::gate::CURRENT_CLASS;
 use paragon_core::game::creature_update::LEVEL;
+use paragon_core::gui::hero_stats::BACKGROUND;
 use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
 use paragon_core::gui::tree::{HeroEntry, SaveEntry};
 use paragon_core::world::properties::PropertyValue;
@@ -841,7 +842,7 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         level: w.property(h, LEVEL, PropertyValue::Total) as i32,
         race: w.creature(h).map_or(0, |o| o.identity.race),
         gender: paragon_core::world::creature::appearance::gender(w.creature(h)),
-        background: w.property(h, 37, PropertyValue::Total) as i32,
+        background: w.property(h, BACKGROUND, PropertyValue::Total) as i32,
     };
     if let Ok(json) = serde_json::to_vec(&meta) {
         let _ = std::fs::write(meta_path(&file_stem(name)), json);

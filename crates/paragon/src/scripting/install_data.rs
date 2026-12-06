@@ -80,6 +80,17 @@ impl<'a> InstallData<'a> {
             files: paragon_data::install_data::InstallData::new(install, talks.map(std::ops::Deref::deref)),
         }
     }
+
+    /// The data of the install a world holds (`crate::world::level::Install::of`), none before it is read; core's
+    /// rules take it through [`as_data`].
+    pub(crate) fn of(install: Option<&'a daolib_sys::Index>) -> Option<Self> {
+        install.map(|install| Self::new(install, None))
+    }
+}
+
+/// An install's data where there is one ([`InstallData::of`]), as core's rules take it.
+pub(crate) fn as_data<'d>(data: &'d Option<InstallData<'_>>) -> Option<&'d dyn Data> {
+    data.as_ref().map(|d| d as &dyn Data)
 }
 
 impl paragon_core::world::game::Data for InstallData<'_> {

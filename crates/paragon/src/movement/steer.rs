@@ -8,6 +8,7 @@
 //! 0x0073C600 is 0), and faces more than 90 degrees (0x00B00618) from the camera's way, it is turned to that way by
 //! command 0x29 (0x006ADE40 → 0x006A22D0).
 
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
@@ -164,10 +165,8 @@ pub(crate) fn drive_leader(
             *steering_reset = true;
         }
         let install = crate::world::level::Install::of(world);
-        let data = install
-            .as_deref()
-            .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-        let tables = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+        let data = InstallData::of(install.as_deref());
+        let tables = as_data(&data);
         // `ReadInput` (0x00763A00): the controlled creature's effects' flags (`GetEffectsFlags` 0x00A64740), none
         // without a script object; input 14 is the act button as `look` reads it.
         let flags = object.map_or(0, |o| paragon_core::game::effects::queries::effects_flags(w, tables, o));
@@ -237,10 +236,8 @@ pub(crate) fn drive_leader(
                     let w = rules::rules_mut(world);
                     paragon_core::ai::drive::steer_drive(w, object, walker.facing(), steer);
                     if w.orders(object).is_some_and(|o| o.current.is_none()) {
-                        let tables: &dyn paragon_core::world::game::Data = match &data {
-                            Some(d) => d,
-                            None => &paragon_core::game::NoTables,
-                        };
+                        let tables: &dyn paragon_core::world::game::Data =
+                            as_data(&data).unwrap_or(&paragon_core::game::NoTables);
                         w.start_next(object, tables);
                     }
                 }

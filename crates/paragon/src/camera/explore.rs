@@ -12,7 +12,7 @@ use super::orbit::hold_cursor;
 use super::tactical::ground_under;
 use super::{CameraTarget, CameraZoomedIn, GameCamera, RoofTest};
 use crate::input::KeyMessage;
-use crate::scripting::install_data::InstallData;
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::camera_controller::free_camera::FreeCameraState;
@@ -198,7 +198,7 @@ pub(super) fn update_camera(
         .as_ref()
         .map(|install| InstallData::new(&install.0, None));
     let space_of = |id: u32| {
-        let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+        let data = as_data(&data);
         paragon_core::game::combat::attack::reach::per_space_of(
             data.unwrap_or(&paragon_core::game::NoTables),
             world.model_state(id).map_or(0, |o| o.appearance),

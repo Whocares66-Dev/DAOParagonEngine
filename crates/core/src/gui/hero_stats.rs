@@ -23,7 +23,7 @@ const LEVEL: i32 = 15;
 /// The class's property, whose base `CCCreatureStats::GetClass` (0x0071B010) truncates.
 const CLASS: i32 = 27;
 /// The background's property, whose base `CCCreatureStats::GetBackground` (0x0071AFB0, `PUSH 0x25`) truncates.
-const BACKGROUND: i32 = 37;
+pub const BACKGROUND: i32 = 37;
 
 /// The experience table, which the exe finds by its name `exptable` (0x00B21CBC, `GdaStore::FindTableByName` 0x004E0590
 /// at 0x007B9284): m2da_base's row 164, the table `CCParty::CCParty` reads the level cap from by that number.

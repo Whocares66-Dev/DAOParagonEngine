@@ -31,6 +31,7 @@ pub(crate) mod word;
 
 pub use bindings::{ActionKeys, Inputs, KeyMessage};
 
+use crate::scripting::install_data::{InstallData, as_data};
 use bevy::prelude::*;
 
 /// The input's two steps, in `PreUpdate` after Bevy's input.
@@ -133,17 +134,10 @@ mod game_mode_explore {
             paragon_core::input::explore::update_explore_input(f, seconds)
         });
         // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
-        let install = world
-            .get_resource::<crate::world::level::Install>()
-            .map(|i| i.0.clone());
-        let data = install
-            .as_deref()
-            .map(|i| crate::scripting::install_data::InstallData::new(i, None));
+        let install = crate::world::level::Install::of(world);
+        let data = InstallData::of(install.as_deref());
         let rules = rules::rules_mut(world);
-        paragon_core::gui::explore_target_marker::update_selected_target_marker(
-            rules,
-            data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
-        );
+        paragon_core::gui::explore_target_marker::update_selected_target_marker(rules, as_data(&data));
         // The controlled creature's attack target kept as the pending target (+0xBC, 0x007130E4).
         rules.store_pending_target();
         if pausing {

@@ -607,23 +607,7 @@ mod tests {
     use crate::render::render_path::{PathMaterials, Vanilla};
     use crate::render::state::{Draw, FadeMode};
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::render::render_resource::{CompareFunction, Face};
     use paragon_core::rendering::material_instance::MODEL_OPACITY_FLOOR;
-
-    /// Fixture: a pass's own state, opaque and depth-written.
-    fn pass() -> Draw {
-        Draw {
-            depth_test: true,
-            depth_write: true,
-            depth_compare: CompareFunction::LessEqual,
-            cull: Some(Face::Back),
-            blend: None,
-            color_write_mask: 0xF,
-            depth_bias: 0,
-            slope_bias: 0,
-            alpha_test: None,
-        }
-    }
 
     fn world() -> World {
         let mut world = World::new();
@@ -653,7 +637,7 @@ mod tests {
             brow_stubble_normal: default(),
             gore: default(),
             remote_decal: default(),
-            state: pass(),
+            state: Draw::opaque(),
             order: 0.0,
             after_opaque: false,
         })
@@ -705,7 +689,7 @@ mod tests {
         let material = material(&mut world, 0.5);
         let part = part(&mut world, Vanilla::Character(material.clone()));
         fade(&mut world, part, 0.25);
-        assert_eq!(drawn(&world, part), (0.25, pass().faded(FadeMode::Model)));
+        assert_eq!(drawn(&world, part), (0.25, Draw::opaque().faded(FadeMode::Model)));
         assert_eq!(
             world
                 .resource::<Assets<DaoCharacter>>()
@@ -730,11 +714,11 @@ mod tests {
             fade(&mut world, part, alpha);
             let (opacity, state) = drawn(&world, part);
             assert_eq!(opacity, MODEL_OPACITY_FLOOR);
-            assert_eq!(state, pass().faded(FadeMode::Model).skipped());
+            assert_eq!(state, Draw::opaque().faded(FadeMode::Model).skipped());
             assert!(!state.depth_write && state.color_write_mask == 0);
         }
         fade(&mut world, part, 0.01);
-        assert_eq!(drawn(&world, part), (0.01, pass().faded(FadeMode::Model)));
+        assert_eq!(drawn(&world, part), (0.01, Draw::opaque().faded(FadeMode::Model)));
     }
 
     /// 1 or more ends it (End 0x004F3200): multiplier 1 and the pass's own state, unblended, whether faded before or
@@ -745,13 +729,13 @@ mod tests {
         let material = material(&mut world, 0.5);
         let at_once = part(&mut world, Vanilla::Character(material.clone()));
         fade(&mut world, at_once, 1.0);
-        assert_eq!(drawn(&world, at_once), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, at_once), (ENDED_MULTIPLIER, Draw::opaque()));
         let after = part(&mut world, Vanilla::Character(material));
         fade(&mut world, after, 0.5);
         fade(&mut world, after, 1.0);
-        assert_eq!(drawn(&world, after), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, after), (ENDED_MULTIPLIER, Draw::opaque()));
         fade(&mut world, after, 0.25);
-        assert_eq!(drawn(&world, after), (0.25, pass().faded(FadeMode::Model)));
+        assert_eq!(drawn(&world, after), (0.25, Draw::opaque().faded(FadeMode::Model)));
     }
 
     /// A NaN ends the fade (the unordered FCOMP at 0x00A61346).
@@ -762,7 +746,7 @@ mod tests {
         let part = part(&mut world, Vanilla::Character(material));
         fade(&mut world, part, 0.5);
         fade(&mut world, part, f32::NAN);
-        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
     }
 
     /// Every part of the model at the same opacity (0x00A61371-0x00A6143A), each on its own copy of a shared material.

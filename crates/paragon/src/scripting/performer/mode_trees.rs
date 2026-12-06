@@ -71,7 +71,7 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
         drawn.into_iter().unzip()
     };
     let drawn: std::collections::HashSet<u32> = creatures.iter().map(|&(_, id)| id).collect();
-    let data = install.as_deref().map(|i| InstallData::new(i, None));
+    let data = InstallData::of(install.as_deref());
     // The creature's orders for the host taken, every frame and nearly always none. A weapon trees' move takes the
     // creature's wielded trees as they are now.
     let asked: Vec<Option<Vec<(TreeOrder, Option<paragon_core::animation::trees::WieldTrees>)>>> = {

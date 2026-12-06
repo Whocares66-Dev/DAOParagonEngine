@@ -17,6 +17,7 @@ use crate::movement::walk::start_stop::{
     MoveClips, clear_transition, enter_start, enter_stop, hands_back_to_pause, move_nodes, next_animation_clip,
     played_seconds, stop_row_of, transition_clip,
 };
+use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::{Draws, named};
 use crate::scripting::performer::MOVE_BLEND;
 use crate::scripting::rules;
@@ -541,9 +542,7 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     };
     let ground = Ground::walk_of(world).cloned();
     let install = world.get_resource::<Install>().cloned();
-    let data = install
-        .as_ref()
-        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+    let data = InstallData::of(install.as_ref().map(|i| &*i.0));
     let Ok(drawn_walkers) = walkers.get(world) else {
         return;
     };

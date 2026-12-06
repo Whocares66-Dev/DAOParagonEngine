@@ -13,6 +13,7 @@
 //! conversation's or a cutscene's end), and carried out by the mode's update ([`update_loading_mode`]); the area's load
 //! steps end it.
 
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, LevelRoot, StartAt};
@@ -289,13 +290,8 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
             // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0):
             // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
             // reachable 1, snap 1, no creature check, a least radius of 0; over the area's scene.
-            let data = install
-                .as_deref()
-                .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-            let tables: &dyn paragon_core::world::game::Data = match &data {
-                Some(d) => d,
-                None => &paragon_core::game::NoTables,
-            };
+            let data = InstallData::of(install.as_deref());
+            let tables: &dyn paragon_core::world::game::Data = as_data(&data).unwrap_or(&paragon_core::game::NoTables);
             let probe = paragon_core::world::placement::safe_probe(script, tables, member, false);
             let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
                 min_radius: 0.0,

@@ -42,6 +42,7 @@
 
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::{Draws, rules};
 use crate::world::level::creature_spawn::DrawnAs;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -167,9 +168,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
         })
         .unwrap_or_default();
     let install = crate::world::level::Install::of(world);
-    let data = install
-        .as_deref()
-        .map(|i| crate::scripting::install_data::InstallData::new(i, None));
+    let data = InstallData::of(install.as_deref());
     let w = rules::rules(world);
     let held = w.world_held();
     let world_timer = w.world_timer();
@@ -248,7 +247,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
             let darkness = world
                 .get_resource::<crate::world::rooms::RoomVisibility>()
                 .map_or(Some(0.0), |r| r.darkness_of_room(room));
-            let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+            let data = as_data(&data);
             if paragon_core::game::creature_update::client_update(rules::rules_mut(world), data, object, darkness)
                 && let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity)
             {

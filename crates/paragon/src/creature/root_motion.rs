@@ -26,6 +26,7 @@
 //! which the drawing follows.
 
 use crate::movement::ground::Ground;
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
@@ -274,13 +275,8 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
     }
     let Ok(placed) = frame.get(world) else { return };
     let (creatures, install) = placed.read();
-    let data = install
-        .as_deref()
-        .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-    let tables: &dyn Data = match &data {
-        Some(d) => d,
-        None => &paragon_core::game::NoTables,
-    };
+    let data = InstallData::of(install.as_deref());
+    let tables: &dyn Data = as_data(&data).unwrap_or(&paragon_core::game::NoTables);
     // Where each creature stands, for the controller's step to meet them.
     let mut positions: std::collections::HashMap<u32, CoreVec3> =
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
@@ -428,7 +424,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                     crate::movement::walk::walk_system::controller_move(
                         &ground,
                         rules::rules_mut(world),
-                        data.as_ref().map(|d| d as &dyn Data),
+                        as_data(&data),
                         object,
                         &positions,
                         at,
@@ -485,13 +481,8 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
     }
     let Ok(placed) = frame.get(world) else { return };
     let (creatures, install) = placed.read();
-    let data = install
-        .as_deref()
-        .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-    let tables: &dyn Data = match &data {
-        Some(d) => d,
-        None => &paragon_core::game::NoTables,
-    };
+    let data = InstallData::of(install.as_deref());
+    let tables: &dyn Data = as_data(&data).unwrap_or(&paragon_core::game::NoTables);
     let mut positions: std::collections::HashMap<u32, CoreVec3> =
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
     for creature in creatures {
@@ -534,7 +525,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
                     crate::movement::walk::walk_system::controller_move(
                         &ground,
                         rules::rules_mut(world),
-                        data.as_ref().map(|d| d as &dyn Data),
+                        as_data(&data),
                         object,
                         &positions,
                         start,

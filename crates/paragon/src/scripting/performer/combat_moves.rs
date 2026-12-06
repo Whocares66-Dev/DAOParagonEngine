@@ -1,7 +1,7 @@
 //! The performer's combat moves: overlays, additive animations, the evade.
 
 use crate::creature::clipset::ClipSet;
-use crate::scripting::install_data::InstallData;
+use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::objects::{Naming, named_in};
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::stops::hard_stop;
@@ -93,7 +93,7 @@ pub(in crate::scripting) fn additive_animations(
             .collect()
     };
     // The animation table's states decide a request; with no install there is no table to read them from.
-    let data = install.as_deref().map(|install| InstallData::new(install, None));
+    let data = InstallData::of(install.as_deref());
     let Ok((mut creatures, objects, bodies, _)) = creatures.get_mut(world) else {
         return;
     };
@@ -231,7 +231,7 @@ pub(in crate::scripting) fn evade(
     }
     let install = crate::world::level::Install::of(world);
     // The tables the target's ranged weapon and the attacker's reach are read from.
-    let data = install.as_deref().map(|install| InstallData::new(install, None));
+    let data = InstallData::of(install.as_deref());
     let asked: Vec<(u32, u32)> = {
         let Ok((mut creatures, _, objects)) = bodies.get_mut(world) else {
             return;
@@ -269,7 +269,7 @@ pub(in crate::scripting) fn evade(
         };
         let evaded = {
             let mut functions = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
-            functions.game.tables = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+            functions.game.tables = as_data(&data);
             paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, has_clip, || {
                 paragon_core::game::performing::xorshift(&mut rng)
             })
