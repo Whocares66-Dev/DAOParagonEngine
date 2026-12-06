@@ -980,7 +980,7 @@ Animation,0x00a6a090,33770,MovementAnimController::`scalar deleting destructor',
 Animation,0x00a6a0b0,33771,MovementAnimController::ComputeMoveFlags,ported,crates/core/src/ai/movement.rs,,
 Animation,0x00a6a2b0,33772,MovementAnimController::ClearTransition,ported,crates/core/src/ai/movement/anim_controller.rs,,
 Animation,0x00a6a300,33773,MovementAnimController::PlayTransition,ported,crates/core/src/ai/movement/frame_update.rs,,
-Animation,0x00a6a7e0,33774,MovementAnimController::ComputeMotionClass,ported,crates/core/src/ai/movement/motion.rs,yes,
+Animation,0x00a6a7e0,33774,MovementAnimController::ComputeMotionClass,not-needed,,yes,"MovementAnimController::ComputeMotionClass: it only writes the controller's motionClass (+0x58), which nothing in the exe reads (its other writer is the constructor 0x00A69EC0; no function reads the field), so UpdateMotion's call (0x00A6BD80) has no effect to port."
 Animation,0x00a6a830,33775,MovementAnimController::OnEnterMotionMode,replaced,crates/core/src/ai/movement/anim_controller.rs,yes,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs) (the mode 2 enter: Motion 1, Transition 0 at the blend)"
 Animation,0x00a6a9a0,33776,MovementAnimController::ComputeRunLean,ported,crates/core/src/ai/movement.rs,yes,
 Animation,0x00a6aa70,33777,MovementAnimController::ComputePlayRate,replaced,crates/core/src/ai/movement.rs,yes,"the play rate of the movement leaves: core movement.rs move_rate, called from movement/walk.rs"
@@ -5145,10 +5145,10 @@ GUI,0x00629690,12091,Notifications::AddMoney,ported,crates/core/src/gui.rs,yes,
 GUI,0x00629770,12092,Notifications::SetLevelUp,ported,crates/core/src/gui.rs,yes,
 GUI,0x00629870,12093,Notifications::AddTacticsSlotAlert,ported,crates/core/src/gui.rs,yes,
 GUI,0x006298f0,12094,Notifications::AddApprovalChange,ported,crates/core/src/gui.rs,yes,
-GUI,0x00629ab0,12095,Notifications::AddOfferAlert,ported,crates/core/src/gui.rs,yes,
-GUI,0x00629b20,12096,Notifications::AddConnectionLostAlert,ported,crates/core/src/gui.rs,yes,
+GUI,0x00629ab0,12095,Notifications::AddOfferAlert,not-needed,,yes,"Notifications::AddOfferAlert: its only caller, OfferManager::Update (0x0049B310), is not-needed (Paragon has no DLC store), so no offer alert (type 9) is ever made."
+GUI,0x00629b20,12096,Notifications::AddConnectionLostAlert,not-needed,,yes,"Notifications::AddConnectionLostAlert: its only caller, GUI::GUILogin::HandleLoginState (0x0061CEB0), is the login screen of the online services, not-needed; no connection-lost alert (type 12) is ever made."
 GUI,0x00629b90,12097,Notifications::GetOrCreateByType,ported,crates/core/src/gui/panels/approval.rs,yes,
-GUI,0x00629c20,12098,Notifications::AddScreenshotAlert,ported,crates/core/src/gui.rs,yes,
+GUI,0x00629c20,12098,Notifications::AddScreenshotAlert,not-needed,,yes,"Notifications::AddScreenshotAlert: its only caller, ScriptCommand::TAKESCREENSHOT (0x00653700), is not-needed (it acts only under the online AutoScreenshots options); no screenshot alert (type 0) is ever made."
 GUI,0x00629ca0,12099,Notifications::AddJournalAlert,ported,crates/core/src/gui.rs,yes,
 GUI,0x00629d00,12100,Notifications::AddCodexAlert,ported,crates/core/src/gui/panels/approval.rs,yes,
 GUI,0x00629dc0,12101,Notifications::AddAbilityAlert,ported,crates/core/src/gui/panels/approval.rs,yes,

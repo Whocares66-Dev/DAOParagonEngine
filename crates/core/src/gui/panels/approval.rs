@@ -23,16 +23,15 @@ pub const ALERT_LEVEL_UP: i32 = 4;
 /// add-ins' list scripts hand their items over (DAOLib dev/LOAD_EVENTS.md "The add-ins' list scripts (PRCSCR)").
 const ALERT_ITEMS_RECEIVED: i32 = 3;
 
-/// The alert types the other `Notifications::Add*` functions make (the type is the Alert's first member, +0x58): 0 the
-/// screenshot's (`AddScreenshotAlert` 0x00629C20), 5 money (`AddMoney` 0x00629690), 6 a tactics slot gained
-/// (`AddTacticsSlotAlert` 0x00629870), 7 an ability learned (`AddAbilityAlert` 0x00629DC0, `AddUberAbilityAlert`
-/// 0x006291C0), 9 an offer (`AddOfferAlert` 0x00629AB0), 12 the connection lost (`AddConnectionLostAlert` 0x00629B20).
-const ALERT_SCREENSHOT: i32 = 0;
+/// The alert types the other `Notifications::Add*` functions make (the type is the Alert's first member, +0x58): 5 money
+/// (`AddMoney` 0x00629690), 6 a tactics slot gained (`AddTacticsSlotAlert` 0x00629870), 7 an ability learned
+/// (`AddAbilityAlert` 0x00629DC0, `AddUberAbilityAlert` 0x006291C0). The screenshot's 0 (`AddScreenshotAlert`
+/// 0x00629C20), the offer's 9 (`AddOfferAlert` 0x00629AB0) and the connection lost's 12 (`AddConnectionLostAlert`
+/// 0x00629B20) are not made: their only callers, the online options' TakeScreenshot, the DLC store's
+/// `OfferManager::Update` and the login screen, are not needed (dev/ledger_notes.csv).
 const ALERT_MONEY: i32 = 5;
 const ALERT_TACTICS_SLOT: i32 = 6;
 const ALERT_ABILITY: i32 = 7;
-pub const ALERT_OFFER: i32 = 9;
-pub const ALERT_CONNECTION_LOST: i32 = 12;
 /// 10 an area unlocked (`ShowAreaUnlockedNotification`), 11 a specialization unlocked (`ShowSpecUnlockedNotification`).
 pub const ALERT_AREA_UNLOCKED: i32 = 10;
 pub const ALERT_SPEC_UNLOCKED: i32 = 11;
@@ -331,31 +330,6 @@ impl Alerts {
             amount: tactics,
             ..AlertView::of(ALERT_TACTICS_SLOT)
         });
-        self.notify();
-    }
-
-    /// Part of `Notifications::AddOfferAlert`: `Notifications::AddOfferAlert` (0x00629AB0) and `AddConnectionLostAlert`
-    /// (0x00629B20) are one rule over two types (9 and 12): nothing in the loading mode; a new alert of the type if the
-    /// party has none, the list notified.
-    pub fn add_plain_alert(&mut self, mode: GameMode, kind: i32) {
-        if mode == GameMode::Loading || self.list.iter().any(|a| a.kind == kind) {
-            return;
-        }
-        self.list.push(AlertView::of(kind));
-        self.notify();
-    }
-
-    /// `Notifications::AddScreenshotAlert` (0x00629C20): nothing in the loading mode; the party's one type 0 alert
-    /// (made if none, `GetOrCreateByType` 0x00629B90) given the text (+0x100), the icon (+0x128) and the flag (+0x170,
-    /// `WasUber`), the list notified once.
-    pub fn add_screenshot_alert(&mut self, mode: GameMode, text: &str, icon: &str, flag: bool) {
-        if mode == GameMode::Loading {
-            return;
-        }
-        let a = self.get_or_create_by_type(ALERT_SCREENSHOT);
-        a.custom_text = text.to_owned();
-        a.custom_icon = icon.to_owned();
-        a.was_uber = flag;
         self.notify();
     }
 
@@ -1203,20 +1177,17 @@ mod tests {
         assert_eq!(kinds, [ALERT_ABILITY]);
     }
 
-    /// One alert of a type at a time: a second tactics slot, offer or connection-lost notice makes none (0x00629870,
-    /// 0x00629AB0, 0x00629B20), while an ability alert is rewritten in place (0x00629DC0) and an uber one appended
-    /// (0x006291C0).
+    /// One alert of a type at a time: a second tactics slot notice makes none (0x00629870), while an ability alert is
+    /// rewritten in place (0x00629DC0) and an uber one appended (0x006291C0).
     #[test]
     fn one_alert_per_type_except_uber_abilities() {
         let mut alerts = Alerts::default();
         alerts.add_tactics_slot_alert(3, 2);
         alerts.add_tactics_slot_alert(4, 3);
-        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
-        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
         alerts.add_ability_alert(3, Some(10), false);
         alerts.add_ability_alert(4, Some(11), true);
         alerts.add_ability_alert(4, None, true);
-        assert_eq!(alerts.list.len(), 3);
+        assert_eq!(alerts.list.len(), 2);
         let tactics = alerts.list.iter().find(|a| a.kind == ALERT_TACTICS_SLOT).unwrap();
         assert_eq!((tactics.object, tactics.amount), (3, 2));
         let ability = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
@@ -1453,93 +1424,6 @@ mod tests {
         assert_eq!(alerts.list[0].amount, i32::MIN + 1);
     }
 
-    /// The two plain alerts, one rule over two types (`add_plain_alert`): type 9, `AddOfferAlert` (0x00629AB0), and
-    /// type 12, `AddConnectionLostAlert` (0x00629B20). In the loading mode nothing is made and nothing notified
-    /// (0x00629ABF, 0x00629B32). With none there, a new alert of the type is appended as `Alert::Alert` leaves it,
-    /// behind the alerts of other types (`FindByType` 0x0062854C compares the type alone; 0x00629AD2 to 0x00629B0E,
-    /// 0x00629B48 to 0x00629B6E), `Alerts` notified once (0x00629B7E); `UberAlerts` untouched. With one there, played
-    /// or not, nothing is made, changed or notified (0x00629AD0, 0x00629B40).
-    #[test]
-    fn add_offer_alert_0x00629ab0_and_connection_lost_alert_0x00629b20_append_one_new_alert() {
-        for (kind, other) in [
-            (ALERT_OFFER, ALERT_CONNECTION_LOST),
-            (ALERT_CONNECTION_LOST, ALERT_OFFER),
-        ] {
-            let mut alerts = Alerts::default();
-            alerts.add_plain_alert(GameMode::Loading, kind);
-            assert!(alerts.list.is_empty(), "{kind}");
-            assert_eq!(alerts.notified, 0);
-            alerts.add_approval_change(7, "A".into(), 2);
-            alerts.add_plain_alert(GameMode::Explore, other);
-            alerts.add_plain_alert(GameMode::Explore, kind);
-            let kinds: Vec<_> = alerts.list.iter().map(|a| a.kind).collect();
-            assert_eq!(kinds, [ALERT_APPROVAL, other, kind]);
-            assert_eq!(alerts.notified, 3, "{kind}");
-            assert_eq!(get(&[], &alerts, &["Alerts", "2", "Type"]), Some(kind.to_string()));
-            assert_fresh_but(&alerts, "Alerts", "2", &[]);
-            assert!(set(&mut alerts, "Party.Alerts.2.New", "0"));
-            alerts.add_plain_alert(GameMode::Explore, kind);
-            assert_eq!((alerts.list.len(), alerts.notified), (3, 3), "{kind}");
-            assert!(!alerts.list[2].new);
-            assert!(alerts.uber.is_empty());
-            assert_eq!(alerts.uber_notified, 0);
-        }
-    }
-
-    /// `AddScreenshotAlert` 0x00629C20: in the loading mode (0x00629C31) nothing made or changed and nothing notified.
-    /// With no type 0 alert (`GetOrCreateByType(0)` 0x00629B90 missing) a new one, as `Alert::Alert` leaves it, is
-    /// appended behind the alerts of other types; one there is rewritten in place (0x00629BE2), its `New` as the movie
-    /// left it, the arguments in order to CustomText, CustomIcon and WasUber (0x00629C49, 0x00629C5F, 0x00629C75), a
-    /// rewrite replacing all three. `Alerts` (+0x68) is notified once a call, a rewrite too (0x00629C8E); `UberAlerts`
-    /// untouched.
-    #[test]
-    fn add_screenshot_alert_0x00629c20_makes_or_rewrites_the_one_alert() {
-        let mut alerts = Alerts::default();
-        alerts.add_screenshot_alert(GameMode::Loading, "a", "b", true);
-        assert!(alerts.list.is_empty());
-        assert_eq!(alerts.notified, 0);
-        alerts.add_approval_change(7, "A".into(), 2);
-        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
-        alerts.add_screenshot_alert(GameMode::Explore, "a", "b", true);
-        let kinds: Vec<_> = alerts.list.iter().map(|a| a.kind).collect();
-        assert_eq!(kinds, [ALERT_APPROVAL, ALERT_OFFER, ALERT_SCREENSHOT]);
-        let read = |alerts: &Alerts, f: &str| get(&[], alerts, &["Alerts", "2", f]);
-        assert_eq!(read(&alerts, "Type").as_deref(), Some("0"));
-        assert_eq!(read(&alerts, "CustomText").as_deref(), Some("a"));
-        assert_eq!(read(&alerts, "CustomIcon").as_deref(), Some("b"));
-        assert_eq!(read(&alerts, "WasUber").as_deref(), Some("1"));
-        assert_fresh_but(&alerts, "Alerts", "2", &["CustomText", "CustomIcon", "WasUber"]);
-        assert_eq!(alerts.notified, 3);
-        alerts.add_screenshot_alert(GameMode::Loading, "c", "d", false);
-        assert_eq!(
-            (read(&alerts, "CustomText").as_deref(), alerts.notified),
-            (Some("a"), 3)
-        );
-        assert_eq!(
-            read(&alerts, "CustomIcon").as_deref(),
-            Some("b"),
-            "the loading call changes no icon"
-        );
-        assert_eq!(
-            read(&alerts, "WasUber").as_deref(),
-            Some("1"),
-            "the loading call changes no WasUber"
-        );
-
-        assert!(set(&mut alerts, "Party.Alerts.2.New", "0"));
-        let digest = get(&[], &alerts, &["Alerts"]);
-        alerts.add_screenshot_alert(GameMode::Explore, "c", "d", false);
-        assert_eq!(alerts.list.len(), 3);
-        assert!(!alerts.list[2].new);
-        assert_eq!(read(&alerts, "CustomText").as_deref(), Some("c"));
-        assert_eq!(read(&alerts, "CustomIcon").as_deref(), Some("d"));
-        assert_eq!(read(&alerts, "WasUber").as_deref(), Some("0"));
-        assert_eq!(alerts.notified, 4);
-        assert_ne!(get(&[], &alerts, &["Alerts"]), digest);
-        assert!(alerts.uber.is_empty());
-        assert_eq!(alerts.uber_notified, 0);
-    }
-
     /// `Alert::Alert` 0x00627DD0 makes a record New (0x00627F3B, not yet shown), about no creature (ObjectID
     /// 0xFFFFFFFF, 0x00627E40), with IntegerArg 0, QuestCompleted and WasUber false (0x00627F50, 0x00627ED2,
     /// 0x00627F64) and Portrait, QuestResRef, QuestName, CustomText and CustomIcon empty (0x00627E64 to 0x00627F1D).
@@ -1547,10 +1431,10 @@ mod tests {
     /// is made with, 0 the screenshot's.
     #[test]
     fn alert_0x00627dd0_makes_a_new_record_about_no_creature_of_the_kind_given() {
-        let alerts = new_record(ALERT_OFFER);
+        let alerts = new_record(ALERT_MONEY);
         assert_eq!(alerts.list[0].object, 0xFFFF_FFFF);
         assert_fresh_but(&alerts, "Alerts", "0", &[]);
-        assert_eq!(AlertView::of(ALERT_SCREENSHOT).kind, 0);
+        assert_eq!(AlertView::of(0).kind, 0);
         let alerts = new_record(ALERT_SPEC_UNLOCKED);
         assert_eq!(get(&[], &alerts, &["Alerts", "0", "Type"]).as_deref(), Some("11"));
         let alerts = new_record(ALERT_AREA_UNLOCKED);

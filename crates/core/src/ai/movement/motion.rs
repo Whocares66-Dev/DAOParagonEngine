@@ -142,30 +142,6 @@ pub fn compute_run_lean(
     lean.update(ms, heading)
 }
 
-/// The motion class (`ComputeMotionClass`, 0x00A6A7E0), what the controller's moving is called: backward 3; forward
-/// running (the blend above 0.5, 0x00AE7104) 1, else walking 2; neither, 0.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MotionClass {
-    None = 0,
-    Run = 1,
-    Walk = 2,
-    Backward = 3,
-}
-
-pub fn motion_class(forward: bool, backward: bool, blend: f32) -> MotionClass {
-    if backward {
-        MotionClass::Backward
-    } else if forward {
-        if blend > 0.5 {
-            MotionClass::Run
-        } else {
-            MotionClass::Walk
-        }
-    } else {
-        MotionClass::None
-    }
-}
-
 /// A full lean at a turn of about 90 degrees a second: the double at 0x00B59BF0 (bytes 0x3FF921FA20000000), which is
 /// pi / 2 cut to a float's 24 bits, 1.5707952, not `FRAC_PI_2` (1.5707964; `LeanController::Update` 0x00A6DEE0 divides the
 /// angle by this times the frame's seconds).
@@ -618,87 +594,6 @@ mod tests {
         assert_eq!(run_lean(&mut lean, &f, false, true, 2.0, heading_at(0.01)), 0.0);
         // Back at the run, the heading held since: a turn from +y.
         assert!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.01)) < 0.0);
-    }
-
-    /// `ComputeMotionClass` (0x00A6A7E0) as the exe runs it: the move flags, then `ComputeRunBlend` of the anim speed
-    /// (walk 1.5, run 4.0) with the same flags and the combat byte.
-    fn compute_motion_class(f: &MoveFlags, combat: bool, speed: f32) -> MotionClass {
-        motion_class(f.forward, f.backward, run_blend(speed, 1.5, 4.0, combat, f.backward))
-    }
-
-    /// 0x00A6A7E5..0x00A6A7F2: the backward bit is class 3, whatever the forward bit, the speed or combat.
-    #[test]
-    fn motion_class_backward_is_backward_whatever_else() {
-        for forward in [false, true] {
-            for combat in [false, true] {
-                for speed in [0.0, 3.0, 8.0] {
-                    assert_eq!(
-                        compute_motion_class(&flags(forward, true, false, false), combat, speed),
-                        MotionClass::Backward
-                    );
-                }
-            }
-        }
-        assert_eq!(motion_class(true, true, 1.0), MotionClass::Backward);
-    }
-
-    /// 0x00A6A815: forward with a blend strictly above 0.5 is class 1.
-    #[test]
-    fn motion_class_forward_above_half_a_blend_runs() {
-        assert_eq!(motion_class(true, false, 0.51), MotionClass::Run);
-        assert_eq!(motion_class(true, false, 1.5), MotionClass::Run);
-    }
-
-    /// 0x00A6A810: a blend of 0.5 or under is class 2.
-    #[test]
-    fn motion_class_forward_at_or_below_half_a_blend_walks() {
-        assert_eq!(motion_class(true, false, 0.5), MotionClass::Walk);
-        assert_eq!(motion_class(true, false, 0.25), MotionClass::Walk);
-        assert_eq!(motion_class(true, false, 0.0), MotionClass::Walk);
-    }
-
-    /// 0x00A6A810: an unordered compare (a NaN blend) is class 2.
-    #[test]
-    fn motion_class_of_a_nan_blend_walks() {
-        assert_eq!(motion_class(true, false, f32::NAN), MotionClass::Walk);
-    }
-
-    /// 0x00A69B65: in combat the blend is 1, so forward is class 1 at any speed, even 0.
-    #[test]
-    fn motion_class_forward_in_combat_runs_at_any_speed() {
-        for speed in [0.0, 1.0, 3.0] {
-            assert_eq!(
-                compute_motion_class(&flags(true, false, false, false), true, speed),
-                MotionClass::Run
-            );
-        }
-    }
-
-    /// Out of combat the blend is speed / run only past the walk speed: Run past both the walk speed and half the run speed.
-    #[test]
-    fn motion_class_forward_out_of_combat_runs_past_half_the_run_speed() {
-        let forward = flags(true, false, false, false);
-        assert_eq!(compute_motion_class(&forward, false, 1.0), MotionClass::Walk);
-        assert_eq!(compute_motion_class(&forward, false, 1.5), MotionClass::Walk);
-        // Past the walk speed, the blend 0.5 at half the run speed: still a walk.
-        assert_eq!(compute_motion_class(&forward, false, 2.0), MotionClass::Walk);
-        assert_eq!(compute_motion_class(&forward, false, 2.5), MotionClass::Run);
-        // A walk speed past half the run speed: a walk until past the walk speed, then a run at once.
-        let past_walk = |speed| motion_class(true, false, run_blend(speed, 3.0, 4.0, false, false));
-        assert_eq!(past_walk(3.0), MotionClass::Walk);
-        assert_eq!(past_walk(3.1), MotionClass::Run);
-    }
-
-    /// 0x00A6A825: neither forward nor backward (a strafe or turn bit alone) is class 0.
-    #[test]
-    fn motion_class_without_forward_or_backward_is_none() {
-        let mut strafe = flags(false, false, true, true);
-        strafe.strafe_left = true;
-        strafe.strafe_right = true;
-        for combat in [false, true] {
-            assert_eq!(compute_motion_class(&strafe, combat, 3.0), MotionClass::None);
-            assert_eq!(compute_motion_class(&MoveFlags::NONE, combat, 3.0), MotionClass::None);
-        }
     }
 
     /// A lean controller holding `value` with the step `rate`, no heading yet.

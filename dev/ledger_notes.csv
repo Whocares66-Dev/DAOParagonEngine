@@ -6739,6 +6739,9 @@ gog,decision,note
 0x00629430,not-needed,AlertPool::AlertPool: AlertPool is a memory pool of alerts; the party's alerts are a Vec of AlertView
 0x006294c0,replaced,"AlertPool::NewAlert: A new Alert is AlertView::of (core interface/panels/approval.rs), kept in a Vec"
 0x00629600,not-needed,Notifications::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x00629ab0,not-needed,"Notifications::AddOfferAlert: its only caller, OfferManager::Update (0x0049B310), is not-needed (Paragon has no DLC store), so no offer alert (type 9) is ever made."
+0x00629b20,not-needed,"Notifications::AddConnectionLostAlert: its only caller, GUI::GUILogin::HandleLoginState (0x0061CEB0), is the login screen of the online services, not-needed; no connection-lost alert (type 12) is ever made."
+0x00629c20,not-needed,"Notifications::AddScreenshotAlert: its only caller, ScriptCommand::TAKESCREENSHOT (0x00653700), is not-needed (it acts only under the online AutoScreenshots options); no screenshot alert (type 0) is ever made."
 0x00629f90,replaced,CreatureAbilities::GetInstanceList: The creature's ability instance lists by type: party/item_abilities.rs and combat/modal.rs find an instance by ability and item tag.
 0x00629fd0,not-needed,"QuickslotEntry::QuickslotEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x0062a040,replaced,"Gff4::Block::WriteByte: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -15200,6 +15203,7 @@ gog,decision,note
 0x00a69ec0,not-needed,constructor of engine plumbing with no behaviour of its own: the movement anim controller's fields; Paragon's are the Walker's
 0x00a6a090,not-needed,"MovementAnimController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00a6a2d2,left,"MovementAnimController::ClearTransition: RootMotion::Reset (0x00A65CF0) zeroes the clip pointer +0x40, the clip time, the end time and the flags +0x68..+0x6A, and keeps the rest; with +0x40 zero RootMotion::Update (0x00A65ED0) answers the creature's own place, and the lerp's target and yaw that stay are used only under the flags +0x68..+0x6A, which every writer of them (StartRootMotionLunge 0x006A3C50, the placements) sets with the target, so nothing reads the kept fields after the reset."
+0x00a6a7e0,not-needed,"MovementAnimController::ComputeMotionClass: it only writes the controller's motionClass (+0x58), which nothing in the exe reads (its other writer is the constructor 0x00A69EC0; no function reads the field), so UpdateMotion's call (0x00A6BD80) has no effect to port."
 0x00a6a830,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs) (the mode 2 enter: Motion 1, Transition 0 at the blend)"
 0x00a6aa70,replaced,"the play rate of the movement leaves: core movement.rs move_rate, called from movement/walk.rs"
 0x00a6b180,replaced,"the controller's per-frame input (position, directions, speed, target speed, distance): the Walker's fields set in movement/walk.rs"
