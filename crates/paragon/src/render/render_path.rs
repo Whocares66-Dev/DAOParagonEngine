@@ -3,7 +3,13 @@
 //! the mesh's `MeshMaterial3d` (the game's shader where its family is ported, a Bevy stand-in otherwise), and the camera
 //! made the game's: its 8-bit gamma frame, forward, no tonemapping.
 
-use crate::render::material::static_mesh::DaoStatic;
+use crate::render::material::character::DaoCharacter;
+use crate::render::material::distortion::DaoDistortion;
+use crate::render::material::sky::{DaoClouds, DaoCloudsParams, DaoSky, DaoSkyParams};
+use crate::render::material::static_mesh::{DaoStatic, StaticInstance};
+use crate::render::material::terrain::{DaoTerrain, DaoVista};
+use crate::render::material::tree::DaoTree;
+use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
 use bevy::camera::{CameraMainTextureUsages, CompositingSpace};
 use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
@@ -58,11 +64,11 @@ pub struct AreaLook {
     /// Colour, intensity (per metre) and cap.
     pub fog: Option<(Vec3, f32, f32)>,
     /// The sky's constants, where the level has a sky dome.
-    pub sky: Option<crate::render::material::sky::DaoSkyParams>,
+    pub sky: Option<DaoSkyParams>,
     /// The clouds' constants, where the level has a sky dome.
-    pub clouds: Option<crate::render::material::sky::DaoCloudsParams>,
+    pub clouds: Option<DaoCloudsParams>,
     /// The sky constants the water reads (mml_vSkyParams), whether or not the level has a dome.
-    pub water_sky: crate::render::material::sky::DaoSkyParams,
+    pub water_sky: DaoSkyParams,
     /// mml_vWaterFogParams: x the density, y the least kept.
     pub water_fog: Vec4,
 }
@@ -118,8 +124,8 @@ fn script_atmosphere(
     mut applied: Local<Vec<(i32, [f32; 3])>>,
     mut look: ResMut<AreaLook>,
     mut redraw: ResMut<SkyRedraw>,
-    mut skies: ResMut<Assets<crate::render::material::sky::DaoSky>>,
-    mut clouds: ResMut<Assets<crate::render::material::sky::DaoClouds>>,
+    mut skies: ResMut<Assets<DaoSky>>,
+    mut clouds: ResMut<Assets<DaoClouds>>,
 ) {
     let Some(sets) = sets else { return };
     let sets = sets.as_slice();
@@ -169,11 +175,11 @@ fn update_sky(
     look: Res<AreaLook>,
     mut redraw: ResMut<SkyRedraw>,
     mut statics: ResMut<Assets<DaoStatic>>,
-    mut terrains: ResMut<Assets<crate::render::material::terrain::DaoTerrain>>,
-    mut vistas: ResMut<Assets<crate::render::material::terrain::DaoVista>>,
-    mut trees: ResMut<Assets<crate::render::material::tree::DaoTree>>,
-    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
-    mut skies: ResMut<Assets<crate::render::material::sky::DaoSky>>,
+    mut terrains: ResMut<Assets<DaoTerrain>>,
+    mut vistas: ResMut<Assets<DaoVista>>,
+    mut trees: ResMut<Assets<DaoTree>>,
+    mut characters: ResMut<Assets<DaoCharacter>>,
+    mut skies: ResMut<Assets<DaoSky>>,
 ) {
     // A new area's look matters only while an override stands (the materials are made with the area's own otherwise).
     let mut changed = look.is_changed() && over.0.is_some();
@@ -233,16 +239,16 @@ fn update_sky(
 #[derive(Clone, Debug)]
 pub enum Vanilla {
     Static(Handle<DaoStatic>),
-    Character(Handle<crate::render::material::character::DaoCharacter>),
-    Terrain(Handle<crate::render::material::terrain::DaoTerrain>),
-    Sky(Handle<crate::render::material::sky::DaoSky>),
-    Clouds(Handle<crate::render::material::sky::DaoClouds>),
-    Vista(Handle<crate::render::material::terrain::DaoVista>),
-    Distortion(Handle<crate::render::material::distortion::DaoDistortion>),
-    Water(Handle<crate::render::material::water::DaoWater>),
-    FlowingWater(Handle<crate::render::material::water::DaoFlowingWater>),
-    Lava(Handle<crate::render::material::water::DaoLava>),
-    Tree(Handle<crate::render::material::tree::DaoTree>),
+    Character(Handle<DaoCharacter>),
+    Terrain(Handle<DaoTerrain>),
+    Sky(Handle<DaoSky>),
+    Clouds(Handle<DaoClouds>),
+    Vista(Handle<DaoVista>),
+    Distortion(Handle<DaoDistortion>),
+    Water(Handle<DaoWater>),
+    FlowingWater(Handle<DaoFlowingWater>),
+    Lava(Handle<DaoLava>),
+    Tree(Handle<DaoTree>),
     Standard(Handle<StandardMaterial>),
 }
 
@@ -284,22 +290,20 @@ fn apply_materials(
         }
         entity.remove::<(
             MeshMaterial3d<DaoStatic>,
-            MeshMaterial3d<crate::render::material::character::DaoCharacter>,
-            MeshMaterial3d<crate::render::material::terrain::DaoTerrain>,
-            MeshMaterial3d<crate::render::material::sky::DaoSky>,
-            MeshMaterial3d<crate::render::material::sky::DaoClouds>,
-            MeshMaterial3d<crate::render::material::terrain::DaoVista>,
+            MeshMaterial3d<DaoCharacter>,
+            MeshMaterial3d<DaoTerrain>,
+            MeshMaterial3d<DaoSky>,
+            MeshMaterial3d<DaoClouds>,
+            MeshMaterial3d<DaoVista>,
             crate::render::distortion_mask::DistortionDraw,
-            MeshMaterial3d<crate::render::material::water::DaoWater>,
-            MeshMaterial3d<crate::render::material::water::DaoFlowingWater>,
-            MeshMaterial3d<crate::render::material::water::DaoLava>,
-            MeshMaterial3d<crate::render::material::tree::DaoTree>,
+            MeshMaterial3d<DaoWater>,
+            MeshMaterial3d<DaoFlowingWater>,
+            MeshMaterial3d<DaoLava>,
+            MeshMaterial3d<DaoTree>,
             MeshMaterial3d<StandardMaterial>,
         )>();
         if let Some(row) = materials.instance {
-            entity.insert(bevy::mesh::MeshTag::with_type::<
-                crate::render::material::static_mesh::StaticInstance,
-            >(row));
+            entity.insert(bevy::mesh::MeshTag::with_type::<StaticInstance>(row));
         }
         match &materials.vanilla {
             Vanilla::Static(m) => entity.insert(MeshMaterial3d(m.clone())),
@@ -351,9 +355,7 @@ fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>
 mod tests {
     use super::*;
 
-    /// `Graphics::SetFogOverride` 0x005389B0: a record sets the override flag (0x005389BE) and the atmosphere shows it over the
-    /// area's own fog; none clears the flag and the area's fog shows again.
-    /// Fixture: the area's fog intensity and cap.
+    /// Fixture: the area's fog intensity.
     const AREA_INTENSITY: f32 = 0.5;
     /// Fixture: the area fog's cap.
     const AREA_CAP: f32 = 0.25;
@@ -364,6 +366,8 @@ mod tests {
     /// Fixture: the record's zenith in degrees.
     const RECORD_ZENITH: f32 = 30.0;
 
+    /// `Graphics::SetFogOverride` 0x005389B0: a record sets the override flag (0x005389BE) and the atmosphere shows it over the
+    /// area's own fog; none clears the flag and the area's fog shows again.
     #[test]
     fn set_fog_override_puts_its_record_over_the_areas_fog() {
         let area = Some((Vec3::X, AREA_INTENSITY, AREA_CAP));
@@ -371,14 +375,8 @@ mod tests {
             fog: area,
             ..Default::default()
         };
-        let record = FogRecord {
-            colour: Vec3::Y,
-            intensity: RECORD_INTENSITY,
-            cap: RECORD_CAP,
-            zenith: RECORD_ZENITH,
-        };
         assert_eq!(
-            look.fog_now(&FogOverride(Some(record))),
+            look.fog_now(&FogOverride(Some(record()))),
             Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP))
         );
         assert_eq!(look.fog_now(&FogOverride(None)), area);
@@ -396,11 +394,11 @@ mod tests {
         .init_resource::<SkyRedraw>()
         .add_message::<SetFogOverride>()
         .insert_resource(Assets::<DaoStatic>::default())
-        .insert_resource(Assets::<crate::render::material::terrain::DaoTerrain>::default())
-        .insert_resource(Assets::<crate::render::material::terrain::DaoVista>::default())
-        .insert_resource(Assets::<crate::render::material::tree::DaoTree>::default())
-        .insert_resource(Assets::<crate::render::material::character::DaoCharacter>::default())
-        .insert_resource(Assets::<crate::render::material::sky::DaoSky>::default())
+        .insert_resource(Assets::<DaoTerrain>::default())
+        .insert_resource(Assets::<DaoVista>::default())
+        .insert_resource(Assets::<DaoTree>::default())
+        .insert_resource(Assets::<DaoCharacter>::default())
+        .insert_resource(Assets::<DaoSky>::default())
         .add_systems(Update, update_sky);
         app
     }

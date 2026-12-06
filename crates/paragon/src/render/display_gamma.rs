@@ -108,6 +108,7 @@ pub fn give_cameras_the_ramp(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
     use paragon_core::app::screenshot::gamma_of_slider;
 
     /// The ramp on the game's camera after a frame; none where the picture is left as it is.
@@ -140,41 +141,14 @@ mod tests {
         assert_eq!(ramp_after_a_frame(&mut app, camera), None);
     }
 
-    use bevy::ecs::system::RunSystemOnce;
-
-    fn world_with(gamma: f32) -> World {
-        let mut world = World::new();
-        world.insert_resource(GammaOption(gamma));
-        world
-    }
-
-    fn run(world: &mut World) {
-        world.run_system_once(give_cameras_the_ramp).unwrap();
-    }
-
-    fn ramps(world: &mut World) -> Vec<DisplayGamma> {
-        world.query::<&DisplayGamma>().iter(world).copied().collect()
-    }
-
     #[test]
     fn with_no_device_nothing_is_set() {
         // SetGammaRamp: device at +0x100 null skips the call.
-        let mut world = world_with(2.0);
-        let other = world.spawn_empty().id();
-        run(&mut world);
-        assert!(ramps(&mut world).is_empty());
-        assert!(world.get::<DisplayGamma>(other).is_none());
-    }
-
-    #[test]
-    fn the_ramp_is_handed_to_the_device_as_given() {
-        let mut world = world_with(2.0);
-        let camera = world.spawn(PathCamera).id();
-        run(&mut world);
-        assert_eq!(
-            world.get::<DisplayGamma>(camera).copied(),
-            Some(DisplayGamma::of_gamma(2.0))
-        );
+        let mut world = World::new();
+        world.insert_resource(GammaOption(2.0));
+        world.spawn_empty();
+        world.run_system_once(give_cameras_the_ramp).unwrap();
+        assert_eq!(world.query::<&DisplayGamma>().iter(&world).count(), 0);
     }
 
     /// The camera's table holds `apply_brightness_contrast_gamma`'s entry i at `ramp[i / 4][i % 4]`, where the shader reads it.
@@ -194,34 +168,5 @@ mod tests {
         let shader = include_str!("shaders/dao_display_gamma.wesl");
         assert!(shader.contains("gamma.ramp[i >> 2u][i & 3u] >> 8u"));
         assert!(shader.contains("shown(byte.r), shown(byte.g), shown(byte.b)"));
-    }
-
-    #[test]
-    fn gamma_one_makes_no_pass() {
-        let mut world = world_with(1.0);
-        world.spawn(PathCamera);
-        run(&mut world);
-        assert!(ramps(&mut world).is_empty());
-    }
-
-    #[test]
-    fn the_ramp_stays_until_it_is_set_again() {
-        let mut world = world_with(2.0);
-        let camera = world.spawn(PathCamera).id();
-        run(&mut world);
-        run(&mut world);
-        assert_eq!(
-            world.get::<DisplayGamma>(camera).copied(),
-            Some(DisplayGamma::of_gamma(2.0))
-        );
-        world.insert_resource(GammaOption(0.5));
-        run(&mut world);
-        assert_eq!(
-            world.get::<DisplayGamma>(camera).copied(),
-            Some(DisplayGamma::of_gamma(0.5))
-        );
-        world.insert_resource(GammaOption(1.0));
-        run(&mut world);
-        assert!(world.get::<DisplayGamma>(camera).is_none());
     }
 }
