@@ -413,10 +413,10 @@ pub fn credits_file_name(name: &str, language: &str) -> String {
 }
 
 /// The carriage return a credits newline starts with, compared at 0x0071F8D0 (`CMP word ptr [ESI + ECX*0x2], 0xd`).
-pub const CREDITS_NEWLINE_CR: u16 = 0xD;
+const CREDITS_NEWLINE_CR: u16 = 0xD;
 
 /// The line feed a credits newline ends with, compared at 0x0071F8D7 (`CMP word ptr [ESI + ECX*0x2 + 0x2], 0xa`).
-pub const CREDITS_NEWLINE_LF: u16 = 0xA;
+const CREDITS_NEWLINE_LF: u16 = 0xA;
 
 /// The credits text's CR LF pairs (`GUI::GUICredits::CountNewlines` 0x0071F8B0, `GUICredits.CreditsNewlines`): each
 /// position below the last (0x0071F8CA, 0x0071F8E5) whose unit is a CR (0x0071F8D0) and whose next is an LF

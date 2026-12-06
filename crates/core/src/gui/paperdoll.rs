@@ -111,7 +111,7 @@ pub fn update_runs(tree: &Tree) -> bool {
 /// speed [`TURN_SPEED`] (+0x11C, `FMUL float` at 0x007B2327) and by the double 0.001 at 0x00AE7118 ([`SECONDS_PER_MS`],
 /// `FMUL double` at 0x007B233A) on the x87 stack, rounded to a float once (`FSTP float` at 0x007B2340). `Right`
 /// (0x007B23A0) negates the time first (`FCHS` at 0x007B23B7): its turn is this of the negated time.
-pub fn button_turn(frame_ms: f32) -> f32 {
+fn button_turn(frame_ms: f32) -> f32 {
     (f64::from(frame_ms) * f64::from(TURN_SPEED) * SECONDS_PER_MS) as f32
 }
 
@@ -124,13 +124,13 @@ fn twitch_wait(draw: u32) -> f32 {
 /// The paperdoll's first turn from its waypoint's (Setup 0x007BB890, at 0x007BB9D6): `Quaternion::FromYawPitchRoll`
 /// (0x004EE200) of the waypoint's orientation vector (+0x130, +0x134, +0x138: its facing, the y axis of its turn), taken
 /// as yaw, pitch and roll in degrees.
-pub fn first_turn(waypoint: Vec3) -> Quat {
+fn first_turn(waypoint: Vec3) -> Quat {
     Quat::from_yaw_pitch_roll(waypoint.x, waypoint.y, waypoint.z)
 }
 
 /// The appearance slots whose weapons `SetModelParts3And4Flag` (0x007B2D80) walks: from 3 (`MOV ESI,0x3` at 0x007B2DA7)
 /// while below 5 (`CMP ESI,0x5` at 0x007B2DD9); `AnimBaseWield::GetWeapon` (0x00A66B40) gives none outside them.
-pub const HIDDEN_SLOTS: std::ops::Range<i32> = 3..5;
+const HIDDEN_SLOTS: std::ops::Range<i32> = 3..5;
 
 /// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the weapons wielded, given as their appearance slots,
 /// that are hidden (the weapon model's slot +0xA0 called with 1 at 0x007B2DD4): those in slots 3 and 4, each on its own;
@@ -333,7 +333,7 @@ pub struct Paperdoll {
 
 /// What `UpdateCharGenScreenshot` (0x007C0190) names its render target by before the count (the wide string at
 /// 0x00B21F10, `PUSH` at 0x007C0213).
-pub const CHAR_GEN_SCREENSHOT_NAME: &str = "CharGenScreenshot";
+const CHAR_GEN_SCREENSHOT_NAME: &str = "CharGenScreenshot";
 
 /// The screenshot's render target in pixels, across and down: `PUSH 0x100` at 0x007C0275 and `PUSH 0x200` at 0x007C0270,
 /// the width and the height `CreateRenderTarget` (0x00847330) is given.
@@ -581,7 +581,7 @@ impl Paperdoll {
 /// What follows the hero's folder in the name of the portrait `PortraitRenderer::SavePortraitImage` (0x007F3AB0) writes
 /// when it is given no name (the string at 0x00B21CA4, appended at 0x007F3B7F); its `.png` goes with the request's
 /// format 3 (`PUSH 0x3` at 0x007F3C5E).
-pub const PORTRAIT_FILE_SUFFIX: &str = "_portrait";
+const PORTRAIT_FILE_SUFFIX: &str = "_portrait";
 
 /// The hero's pictures `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0) has its renderers write, each queued on its
 /// renderer and written at once from that renderer's own surface ([`crate::app::screenshot::Save::Surface`]).

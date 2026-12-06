@@ -137,11 +137,11 @@ pub struct Waiting {
 pub const TUTORIAL_EVENT_SCRIPT: &str = "genev_tutorial";
 
 /// The movie of scene 0x1E, the popup layer, the scene `RefreshPopup` calls into (the id pushed at 0x00693246).
-pub const POPUP_LAYER_MOVIE: &str = "popuplayer";
+const POPUP_LAYER_MOVIE: &str = "popuplayer";
 
 /// The object and the method `RefreshPopup` calls in that movie: `PopupLayer.RefreshTrainingTutorial` (the string at
 /// 0x00B0E8B0, pushed at 0x00693221).
-pub const REFRESH_TRAINING_TUTORIAL: (&str, &str) = ("PopupLayer", "RefreshTrainingTutorial");
+const REFRESH_TRAINING_TUTORIAL: (&str, &str) = ("PopupLayer", "RefreshTrainingTutorial");
 
 /// `TutorialControl::RefreshPopup` (0x006931E0): with a GUI system (`[ClientExoApp+0x158]`, tested at 0x0069320F), the
 /// popup layer's movie (scene 0x1E) is told to run `PopupLayer.RefreshTrainingTutorial` with the empty string as its one

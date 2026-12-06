@@ -3,7 +3,7 @@
 use crate::scripting::commands::Functions;
 
 /// EVENT_TYPE_GIFT_ITEM (script.ldf).
-pub const GIFT_ITEM: i32 = 82;
+const GIFT_ITEM: i32 = 82;
 
 /// The gift screen's give (GiftItemMessage, GameModeGUI::HandleMessage 0x00718210): an EVENT_TYPE_GIFT_ITEM (0x52, the store at
 /// 0x0071828C), the item its object 0, from the hero to the follower, and nothing else, no check of the item or the follower:

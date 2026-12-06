@@ -17,7 +17,7 @@ use crate::world::World;
 /// Left: the scratch vector reserved to 9 (0x007122DC-0x007122EB, freed at 0x00712431), never read; the `s_default`
 /// element for an index past the list (0x00712319), the index being under the list's own size (0x00712425); the skip of
 /// a member id with no creature (0x00712330), [`crate::game::party::membership::members`] holding only creatures that exist.
-pub fn rebuild_drag_selection(
+fn rebuild_drag_selection(
     world: &World,
     start: [i32; 2],
     cursor: [i32; 2],
@@ -45,7 +45,7 @@ pub fn rebuild_drag_selection(
 
 /// The most twice the select hold's horizontal distance from its start may be without a box (`UpdateDragSelect`
 /// 0x00712450: `CMP EAX, 0x7` at 0x00712589, `JLE` past the call at 0x0071258C).
-pub const DRAG_SELECT_BEGIN: i32 = 7;
+const DRAG_SELECT_BEGIN: i32 = 7;
 
 /// Whether the select hold, begun at `start` (`s_dragSelectStart` 0x00C36010) and now at `cursor`
 /// (`AxisPair(CursorPosition)` at 0x00712575), begins the box: `UpdateDragSelect` (0x00712450) calls
@@ -56,14 +56,14 @@ pub const DRAG_SELECT_BEGIN: i32 = 7;
 ///
 /// Left: the moved flag 0x00C35E76 it clears (0x0070BDBC), read only to set itself (0x007126B4-0x007126DF); the null box
 /// test (0x0070BDD5), its one caller having returned on a null box (0x00712470).
-pub fn begin_drag_select(start: [i32; 2], cursor: [i32; 2]) -> bool {
+fn begin_drag_select(start: [i32; 2], cursor: [i32; 2]) -> bool {
     (cursor[0] - start[0]).abs() * 2 > DRAG_SELECT_BEGIN
 }
 
 /// The drag box's corners while it lasts (`UpdateDragSelect` 0x00712450, 0x0071267C-0x007126BF, handed
 /// `SelectionBox::SetCorners` 0x00554E80 at 0x007126F2): the least and the greatest of the drag's `start` and the `cursor`
 /// on each axis, top-left then bottom-right.
-pub fn drag_select_corners(start: [i32; 2], cursor: [i32; 2]) -> ([i32; 2], [i32; 2]) {
+fn drag_select_corners(start: [i32; 2], cursor: [i32; 2]) -> ([i32; 2], [i32; 2]) {
     (
         [start[0].min(cursor[0]), start[1].min(cursor[1])],
         [start[0].max(cursor[0]), start[1].max(cursor[1])],
@@ -73,7 +73,7 @@ pub fn drag_select_corners(start: [i32; 2], cursor: [i32; 2]) -> ([i32; 2], [i32
 /// The drag's start while it has none (`UpdateDragSelect::s_noDragStart`, 0x00C361D0 and 0x00C361D4, both set to -1 at
 /// 0x007124EB on the first call). A cursor at it (`AxisPair(CursorPosition)` with no pointer) is no start either
 /// (0x0071251B-0x0071252E).
-pub const NO_DRAG_START: [i32; 2] = [-1, -1];
+const NO_DRAG_START: [i32; 2] = [-1, -1];
 
 /// The explore mode's box select between frames (`GameModeExplore`'s statics): the drag's start (`s_dragSelectStart`
 /// 0x00C36010), the dragging flag (`s_dragSelecting` 0x00C35E75), the list (`s_dragSelection` 0x00C36018) and whether

@@ -428,7 +428,7 @@ impl Tree {
 pub const NO_PREGAME_SCENE: i32 = -1;
 
 /// The theme `GameModePregame::Enter` (0x0064CB50) sets: the string at 0x00B06C0C, `SetTheme` with false at 0x0064CC91.
-pub const PREGAME_THEME: &str = "music/_menu";
+const PREGAME_THEME: &str = "music/_menu";
 
 #[cfg(test)]
 mod tests {

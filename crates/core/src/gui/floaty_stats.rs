@@ -87,18 +87,18 @@ pub fn creature_stats_floaty(i: StatsInputs) -> bool {
 }
 
 /// The stats flag every creature's plate has, its name (`StatsFloaty::Update` 0x00764E40: the 1 stored at 0x00764EB0).
-pub const STATS_NAME: i32 = 1;
+const STATS_NAME: i32 = 1;
 /// The flags a hostile, a party member's or an in-combat creature's plate has instead, its name and health bar (the 3
 /// stored at 0x00764FAB).
-pub const STATS_NAME_AND_HEALTH: i32 = 3;
+const STATS_NAME_AND_HEALTH: i32 = 3;
 /// The class's mana (`CCCreatureStats::ClassHasMana` 0x0071A060, the 8 at 0x00764FCF).
-pub const STATS_MANA: i32 = 8;
+const STATS_MANA: i32 = 8;
 /// Dead (the cached IsDead byte +0x508, the 0x10 at 0x00764FF9).
-pub const STATS_DEAD: i32 = 0x10;
+const STATS_DEAD: i32 = 0x10;
 /// Hostile (the cached IsHostile byte +0x4E8, the 0x20 at 0x0076500D).
-pub const STATS_HOSTILE: i32 = 0x20;
+const STATS_HOSTILE: i32 = 0x20;
 /// In the party (the in-party byte +0x4F8, the 0x40 at 0x00764FE7).
-pub const STATS_IN_PARTY: i32 = 0x40;
+const STATS_IN_PARTY: i32 = 0x40;
 
 /// What `StatsFloaty::Update` (0x00764E40) reads of a creature for its plate's flags.
 #[derive(Clone, Copy, Debug, Default)]
@@ -192,13 +192,13 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
 }
 
 /// `GUIFloatyLayer::s_depthNear` (0x00C00B1C): the depth, in metres, to which a floaty keeps [`FLOATY_SCALE_NEAR`].
-pub const FLOATY_DEPTH_NEAR: f32 = 5.0;
+const FLOATY_DEPTH_NEAR: f32 = 5.0;
 /// `GUIFloatyLayer::s_depthFar` (0x00C00B24): the depth, in metres, from which a floaty has [`FLOATY_SCALE_FAR`].
-pub const FLOATY_DEPTH_FAR: f32 = 30.0;
+const FLOATY_DEPTH_FAR: f32 = 30.0;
 /// `GUIFloatyLayer::s_scaleNear` (0x00C00B18): a near floaty's scale, full size.
-pub const FLOATY_SCALE_NEAR: f32 = 1.0;
+const FLOATY_SCALE_NEAR: f32 = 1.0;
 /// `GUIFloatyLayer::s_scaleFar` (0x00C00B20): a far floaty's scale, two thirds (0x3F2AAAAB).
-pub const FLOATY_SCALE_FAR: f32 = 2.0 / 3.0;
+const FLOATY_SCALE_FAR: f32 = 2.0 / 3.0;
 
 /// `CalcDistanceScale` (0x0063BFA0): `Math::InverseLerp` (0x0063BF80) of the depth over [`FLOATY_DEPTH_NEAR`] to
 /// [`FLOATY_DEPTH_FAR`], clamped to 0..1 (0 at or below 0, 1 at or above 1), then `Math::Lerp` (0x0063BF60) from

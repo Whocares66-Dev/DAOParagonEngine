@@ -131,7 +131,7 @@ const GUI_MOVIE_MAX_TIME_SCALE: f32 = 5.0;
 /// `GuiMovie::SetTimeScale` 0x005184E0: the scale is stored (+0x30, 0x005184E4), then where it is above 5.0 (`FCOM` of the
 /// limit with it: C0 alone, 0x005184F6) the limit is stored over it (0x005184F8). Anything else stays as given: a scale of 5.0
 /// or under, 0 and negatives included, and a NaN (unordered, C0 and C2 both set, the jump taken).
-pub fn gui_movie_set_time_scale(scale: f32) -> f32 {
+fn gui_movie_set_time_scale(scale: f32) -> f32 {
     if scale > GUI_MOVIE_MAX_TIME_SCALE {
         GUI_MOVIE_MAX_TIME_SCALE
     } else {
@@ -193,7 +193,7 @@ const GUI_MOVIE_MAX_ADVANCE_FRAMES: i32 = 2;
 
 /// The time an `AdvanceFrame` steps its movie by: `FLDZ` at 0x0051CCFA, passed as the view's `Advance` delta (slot +0x78,
 /// 0x0051CD11, its catch-up count the 0 pushed at 0x0051CD03).
-pub const GUI_FS_COMMAND_ADVANCE_FRAME_DT: f32 = 0.0;
+const GUI_FS_COMMAND_ADVANCE_FRAME_DT: f32 = 0.0;
 
 /// `GuiFSCommand::AdvanceFrame` 0x0051CCC0, a movie's (its argument unread): while the movie's count of them (`advanced`,
 /// `GuiMovie` +0x104, 0 as the movie is made, `GuiMovie::GuiMovie` 0x0051A186) is under 2, the movie's view
@@ -562,7 +562,7 @@ pub fn handle_message_show_container_gui_message(w: &crate::world::World) -> Opt
 }
 
 /// The steps `FirstPrereqOf` gives `FindPrereqRoot` (`PUSH 0x14` at 0x00716029).
-pub const FIRST_PREREQ_OF_STEPS: i32 = 20;
+const FIRST_PREREQ_OF_STEPS: i32 = 20;
 
 /// `GuiFSCommand::FirstPrereqOf` 0x00715F70, "<ability>": the base of the ability's line,
 /// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`crate::game::combat::prereq_root`]), the unsigned id the movie gets
@@ -676,7 +676,7 @@ pub fn targeted_player(value: i64) -> Option<u32> {
 
 /// The kind of hit test `MoviesUnderPoint` asks of a movie's view: 3, `GFxMovie::HitTest_ShapesNoInvisible`, a visible
 /// shape at the point (the PUSH at 0x00515603).
-pub const MOVIES_UNDER_POINT_HIT_TEST: u32 = 3;
+const MOVIES_UNDER_POINT_HIT_TEST: u32 = 3;
 
 /// `GUI::ScaleformManager::MoviesUnderPoint` 0x00515560: the movies of the manager's set (+0x70, walked in its order by
 /// `DefaultSet::Begin` 0x006AD480 and `Next` 0x006AD4D0) that are active (the record's byte +0x28, 0x005155D7) and whose

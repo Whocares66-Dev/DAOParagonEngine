@@ -17,19 +17,19 @@ pub const NEAR: f32 = 0.1;
 pub const FAR: f32 = 200.0;
 
 /// The margin over the distance that fits the subject (`s_fitMargin` 0x00C0FD64).
-pub const FIT_MARGIN: f32 = 1.1;
+const FIT_MARGIN: f32 = 1.1;
 
 /// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, the double at 0x00AFEDB0, FMUL at 0x007B3C36).
-pub const SUBJECT_SCALE: f32 = 1.1;
+const SUBJECT_SCALE: f32 = 1.1;
 
 /// Shale's subject height (`s_shaleSubjectHeight` 0x00B219C0).
-pub const SHALE_SUBJECT_HEIGHT: f32 = 2.1;
+const SHALE_SUBJECT_HEIGHT: f32 = 2.1;
 
 /// The offset the look point takes for Shale (0x00B0839C).
-pub const SHALE_OFFSET: f32 = -0.1;
+const SHALE_OFFSET: f32 = -0.1;
 
 /// The subject height of appearance type 0xE (0x00B219BC).
-pub const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
+const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
 
 /// What `GUIPaperdoll::UpdateCamera` (0x007B38A0, preset 0, outside creation) works out of the subject: half its height (the look
 /// point's height over the feet), the look point's own offset, and the camera's distance from it: half the height over the
@@ -108,7 +108,7 @@ pub fn member_tint(background: Option<f32>, row: impl FnOnce() -> i32) -> i32 {
 }
 
 /// The row index Render's static-portrait search starts at: `MOV EBP, 0x1` (0x007F47A7), so row 0 is never examined.
-pub const OVERRIDE_START_INDEX: usize = 1;
+const OVERRIDE_START_INDEX: usize = 1;
 
 /// A creature's static portrait, the override check of `PortraitRenderer::Render` (0x007F46E0, 0x007F4775-0x007F4803): the
 /// first of the table's rows from index 1 (`EBP = 1`, 0x007F47A7) whose Appearance is the creature's appearance type (+0x58,
@@ -129,7 +129,7 @@ pub fn static_portrait<R: Copy>(
 }
 
 /// The hero's tag (`g_TagPlayer` 0x00C39060).
-pub const TAG_PLAYER: &str = "player";
+const TAG_PLAYER: &str = "player";
 
 /// The paper creature's tag (`g_TagPaperdoll` 0x00C3907C).
 pub const TAG_PAPERDOLL: &str = "paperdoll";
@@ -137,7 +137,7 @@ pub const TAG_PAPERDOLL: &str = "paperdoll";
 /// The portraits row a renderer starts with, and where `ReadPortraitRow` (0x007F3740) and PlaceCamera's appearance search
 /// (0x007F31DC) start: the constructor (0x007F3D80) sets +0xD48 to 1, and both searches count from `EBX`/`EDI` = 1, so row 0
 /// is never examined.
-pub const RENDERER_START_INDEX: usize = 1;
+const RENDERER_START_INDEX: usize = 1;
 
 /// The value PlaceCamera's callers pass where the row is to give it: 65505.0 (0x477FE100: Render 0x007F46E0 passes it for
 /// every value of a creature framed by its row, and for the lights of the hero and the paper creature; PlaceCamera compares
@@ -146,12 +146,12 @@ pub const UNSET: f32 = 65505.0;
 
 /// The appearance type PlaceCamera never searches the table for when the renderer's row is the start row: 15, Human
 /// (apr_base; `CMP word ptr [EAX + 0x58], 0xf`, 0x007F31A9).
-pub const APPEARANCE_HUMAN: i32 = 15;
+const APPEARANCE_HUMAN: i32 = 15;
 
 /// The renderer's row (+0xD48), as `ReadPortraitRow` (0x007F3740) sets it when the renderer is made: the first row index from
 /// 1 whose Tag, lower-cased (`String::ToLowerAscii`), is the creature's tag lower-cased; else the start row. The hero's tag
 /// (the tags differ, 0x004C0E50, is false) skips the search: its row is the start row whatever the table has.
-pub fn renderer_row(row_count: usize, tag_of: impl Fn(usize) -> Option<String>, tag: &str) -> usize {
+fn renderer_row(row_count: usize, tag_of: impl Fn(usize) -> Option<String>, tag: &str) -> usize {
     if tag == TAG_PLAYER {
         return RENDERER_START_INDEX;
     }
@@ -163,13 +163,13 @@ pub fn renderer_row(row_count: usize, tag_of: impl Fn(usize) -> Option<String>, 
 
 /// The Label of the portraits row character creation copies the paper creature's camera from (the narrow string at
 /// 0x00AEA918, `PUSH 0xaea918` at 0x00739EE4).
-pub const DEFAULT_LABEL: &str = "default";
+const DEFAULT_LABEL: &str = "default";
 
 /// The row index `GUICharGen::HandleMessage_CharGenStartAppearanceSceneMessage` (0x00739D20) copies the paper creature's
 /// portrait record from: the first, from index 0 (`XOR EBX,EBX` at 0x00739EB9), whose Label (the column of hash
 /// 0xB49CA166, 0x00739EDA; not the Tag) is [`DEFAULT_LABEL`] without regard to case (`EqualsNoCase` 0x004C0A50 at
 /// 0x00739EFF; `MOV EBP,EBX` at 0x00739F2B); with none, [`DEFAULT_ROW_ELSE`].
-pub fn default_row(row_count: usize, label_of: impl Fn(usize) -> Option<String>) -> usize {
+fn default_row(row_count: usize, label_of: impl Fn(usize) -> Option<String>) -> usize {
     (0..row_count)
         .find(|&i| label_of(i).is_some_and(|l| l.eq_ignore_ascii_case(DEFAULT_LABEL)))
         .unwrap_or(DEFAULT_ROW_ELSE)
@@ -177,7 +177,7 @@ pub fn default_row(row_count: usize, label_of: impl Fn(usize) -> Option<String>)
 
 /// The row index [`default_row`] gives where no Label is [`DEFAULT_LABEL`]: EBP, still the 1 of 0x00739DA5 at the reads
 /// (`PUSH EBP`, 0x00739F52 on).
-pub const DEFAULT_ROW_ELSE: usize = 1;
+const DEFAULT_ROW_ELSE: usize = 1;
 
 /// PlaceCamera's forcing flag (0x007F3130, 0x007F3175-0x007F31D1): never for the paper creature (0x007F317A); otherwise set
 /// when the appearance type (+0x58) is not the original type (+0x5A, `SETNZ` at 0x007F319B), or when the renderer's row is
@@ -195,7 +195,7 @@ pub fn camera_forced(tag: &str, renderer_row: usize, appearance: i32, original: 
 /// The row PlaceCamera reads (0x007F3130): the renderer's, but where the flag is set, the first row index from 1 whose
 /// Appearance cell (`0x052BEA01`, read at 0x007F3202; a failed read is passed over, 0x007F3204) is the appearance type
 /// (0x007F3218; 0x007F3229 takes the index), else still the renderer's (0x007F322D).
-pub fn camera_row(
+fn camera_row(
     renderer_row: usize,
     forced: bool,
     row_count: usize,
@@ -213,7 +213,7 @@ pub fn camera_row(
 /// One of PlaceCamera's eight values (pitch, turn, distance, up, sideways, the lights' X, Y, Z; 0x007F3231-0x007F3381): the
 /// row's where it was passed [`UNSET`] or the flag is set, else the value passed. A cell that cannot be read leaves the
 /// value passed (the read writes nothing).
-pub fn camera_value(passed: f32, forced: bool, row: impl FnOnce() -> Option<f32>) -> f32 {
+fn camera_value(passed: f32, forced: bool, row: impl FnOnce() -> Option<f32>) -> f32 {
     if passed == UNSET || forced {
         row().unwrap_or(passed)
     } else {
@@ -223,11 +223,11 @@ pub fn camera_value(passed: f32, forced: bool, row: impl FnOnce() -> Option<f32>
 
 /// The bias PlaceCamera adds to the camera's distance before scaling it (`s_cameraDistanceBias` 0x00C39054, `FLD` at
 /// 0x007F3393): 0.0.
-pub const PORTRAIT_DISTANCE_BIAS: f32 = 0.0;
+const PORTRAIT_DISTANCE_BIAS: f32 = 0.0;
 
 /// What PlaceCamera scales the biased distance by before dividing it by the view (the double 30.0 at 0x00AF7068, `FMUL` at
 /// 0x007F33A0), so the camera stands 30 / [`PORTRAIT_FOV`] times the row's distance off the head.
-pub const PORTRAIT_DISTANCE_SCALE: f64 = 30.0;
+const PORTRAIT_DISTANCE_SCALE: f64 = 30.0;
 
 /// The portrait camera's view in degrees (`s_fovDegrees` 0x00C11C4C): the distance is divided by it (`FDIV` at 0x007F33A6)
 /// and the camera is given it in radians (0x007F36A6-0x007F36C5).
@@ -291,7 +291,7 @@ pub fn figure_facing(rotation: f32) -> Vec3 {
 
 /// What `PortraitRenderer::Setup` names a renderer's target by before the creature's tag (`Setup::s_namePrefix`, the pointer
 /// at 0x00C11C48 to the wide string at 0x00B246B4, pushed at 0x007F3F30).
-pub const PORTRAIT_NAME_PREFIX: &str = "portrait_";
+const PORTRAIT_NAME_PREFIX: &str = "portrait_";
 
 /// The side of a portrait in pixels: `PUSH 0x92` twice for the driver's viewport (0x007F3E91, 0x007F3E96, from the corner
 /// (0, 0) with depths 0.0 to 1.0) and twice for the target `CreateRenderTarget` (0x00847330) makes (0x007F3F8A, 0x007F3F8F).
@@ -358,17 +358,17 @@ pub fn setup(counter: &mut u32, tag: &str, appearance: i32, gender: i32) -> Setu
 }
 
 /// The portrait expression clip of a male figure: anim_base 677 (`MOV EBP, 0x2A5`, 0x007F48D3).
-pub const EXPRESSION_CLIP_MALE: i32 = 0x2A5;
+const EXPRESSION_CLIP_MALE: i32 = 0x2A5;
 
 /// The portrait expression clip of a female figure (gender 2): anim_base 678 (`MOV EBP, 0x2A6`, 0x007F48E1).
-pub const EXPRESSION_CLIP_FEMALE: i32 = 0x2A6;
+const EXPRESSION_CLIP_FEMALE: i32 = 0x2A6;
 
 /// The gender byte that takes the female clip (`CMP AL, 0x2`, 0x007F48DD).
 pub const GENDER_FEMALE: i32 = 2;
 
 /// The expression clip Render (0x007F46E0) poses a figure of `gender` by (0x007F48D3-0x007F48E1): the female one for gender 2,
 /// the male one for any other.
-pub fn expression_clip(gender: i32) -> i32 {
+fn expression_clip(gender: i32) -> i32 {
     if gender == GENDER_FEMALE {
         EXPRESSION_CLIP_FEMALE
     } else {
@@ -381,7 +381,7 @@ pub fn expression_clip(gender: i32) -> i32 {
 /// handed to `CAppearance::SetSlotBaseItem` (0x00747D10) with 0xFFFF, no base item, and to `SetSlotVariation`
 /// (0x00747D50) with 0xFF, no variation. They are the head's, the main hand's and the off hand's
 /// ([`crate::animation::character::slot_of_inventory_slot`]).
-pub const CLONE_BARE_SLOTS: [u8; 3] = [5, 3, 4];
+const CLONE_BARE_SLOTS: [u8; 3] = [5, 3, 4];
 
 /// What `PortraitRenderer::RefreshClone` (0x007F4440) makes of the renderer's clone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -438,7 +438,7 @@ pub fn refresh_clone<T>(
 }
 
 /// The Background slider's id, as `CharGenStartAppearanceScene` adds it to the screen (`PUSH 0x38`, 0x0073A438).
-pub const BACKGROUND_SLIDER: u8 = 0x38;
+const BACKGROUND_SLIDER: u8 = 0x38;
 
 /// Of the paper moves, those whose setters end in `CCCreature::RenderPortrait` (0x0069ED50), so the paper creature's
 /// portrait is made again when they change: every portrait slider's but the Background's, whose setter
@@ -604,7 +604,7 @@ impl Pose {
 /// Whether Render (0x007F46E0) frames a creature of `tag` by its own record: the paperdoll's (`g_TagPaperdoll` 0x00C3907C,
 /// 0x007F494F) and the hero's (`g_TagPlayer` 0x00C39060, 0x007F4969); any other is framed by its row (every parameter the
 /// unset marker, 0x007F4977).
-pub fn framed_by_record(tag: &str) -> bool {
+fn framed_by_record(tag: &str) -> bool {
     tag.eq_ignore_ascii_case(TAG_PLAYER) || tag.eq_ignore_ascii_case(TAG_PAPERDOLL)
 }
 

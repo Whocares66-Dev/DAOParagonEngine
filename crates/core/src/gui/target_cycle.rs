@@ -136,7 +136,7 @@ pub fn get_targeting_start_object_id(
 
 /// The text `SelectTarget` (0x0070D030) puts after an object's name in the line it sends the console
 /// (`std::operator+(name, L" targeted")` at 0x0070D0D6, the string at 0x00B166D4).
-pub const TARGETED: &str = " targeted";
+const TARGETED: &str = " targeted";
 
 /// `GameModeExplore::SelectTarget` (0x0070D030): `g_selectedTarget` (0x00C06794, `selected`) becomes `id`. The same id
 /// changes nothing and answers `None` (`CMP ESI, [0x00C06794] / JZ 0x0070D159`). A change is stored whether or not its

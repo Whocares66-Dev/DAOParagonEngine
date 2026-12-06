@@ -22,11 +22,11 @@ pub const LOAD_FAILED_TEXT: i32 = 0x5B697;
 
 /// The string `LoadModule` formats its missing module's box with (`PUSH 0x590B9` at 0x005DA37E, `ECString::Format` at
 /// 0x005DA3CF): TLK 0x590B9, `The module "%ls" is missing.`, its `%ls` the module's name.
-pub const MODULE_MISSING_TEXT: i32 = 0x590B9;
+const MODULE_MISSING_TEXT: i32 = 0x590B9;
 
 /// The label of that box's one button (`PUSH 0x4F76C` at 0x005DA40C, set on the `PopupData`'s first button string, +0x28):
 /// TLK 0x4F76C, "Cancel".
-pub const MODULE_MISSING_BUTTON: i32 = 0x4F76C;
+const MODULE_MISSING_BUTTON: i32 = 0x4F76C;
 
 /// The message that box's button sends (the string at 0x00B00844, assigned at 0x005DA431), with no number:
 /// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30) then only closes the box.
@@ -37,7 +37,7 @@ pub const GUI_DIALOG_RESULT: &str = "CClientExoApp.GUIDialogResult";
 /// fields after English's: French 0x4026, Italian 0x4027, German 0x4028, Spanish 0x4029, Polish 0x402A, Russian 0x402B,
 /// the pseudo-localised 0x402C, Czech 0x402D and Hungarian 0x402E (`AND EAX, 9; ADD EAX, 0x4025` at 0x00647430); any other
 /// is English's, 0x4025.
-pub const ADD_IN_NAME_LANGUAGES: [&str; 9] = [
+const ADD_IN_NAME_LANGUAGES: [&str; 9] = [
     "fr-fr", "it-it", "de-de", "es-es", "pl-pl", "ru-ru", "pseudo", "cs-cz", "hu-hu",
 ];
 
@@ -45,7 +45,7 @@ pub const ADD_IN_NAME_LANGUAGES: [&str; 9] = [
 /// options' language: compared in lower case, English's (0) for one not in [`ADD_IN_NAME_LANGUAGES`]. The names are the
 /// save's fields 0x4025 to 0x402E in order, English's first, after the uid's 0x4024 (`PUSH 0x4024` at 0x006474EE), so the
 /// field read is 0x4025 and this place.
-pub fn add_in_name_index(language: &str) -> usize {
+fn add_in_name_index(language: &str) -> usize {
     let language = language.to_ascii_lowercase();
     ADD_IN_NAME_LANGUAGES
         .iter()
@@ -79,7 +79,7 @@ pub fn load_add_in_names<'a>(
 /// app's loaded save, +0x14C) gives the first of the save's add-ins whose uid is the module's (`std::operator==`, with
 /// case, at 0x005DA305; the name assigned over the module's at 0x005DA359). `add_ins` is none for a load that is not a
 /// saved game's.
-pub fn missing_module_name(module: &str, add_ins: Option<&[(String, String)]>) -> String {
+fn missing_module_name(module: &str, add_ins: Option<&[(String, String)]>) -> String {
     add_ins
         .and_then(|list| list.iter().find(|(uid, _)| uid == module))
         .map_or_else(|| module.to_owned(), |(_, name)| name.clone())

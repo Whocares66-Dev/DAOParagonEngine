@@ -6,7 +6,7 @@ use crate::world::game::Data;
 
 /// The effects flag `GameModeExplore::UpdateSelectedTargetMarker` (0x00712700) leaves a selected member out for
 /// (`CCParty::GetSelectionFiltered(0x80, ..)`, `PUSH 0x80` at 0x00712747).
-pub const MARKER_FILTER: i32 = 0x80;
+const MARKER_FILTER: i32 = 0x80;
 
 /// `GameModeExplore::AttackTarget` (0x0070B980): a creature's attack target (`[[creature+0xC60]+4]`), -1 (none here) for a dead one.
 pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
@@ -21,7 +21,7 @@ pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
 /// that [`MARKER_FILTER`] bars left out (0x00712747), the first member's `attack_target_unless_dead` (0x00712787), none (-1)
 /// as soon as any other's differs (0x007127A6), a dead member's counting as -1 so that it breaks the agreement; none with no
 /// member left or no party.
-pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
+fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
     let members = selection_filtered(world, data.unwrap_or(&crate::game::NoTables), MARKER_FILTER);
     let first = attack_target(world, *members.first()?);
     if members.iter().all(|&m| attack_target(world, m) == first) {

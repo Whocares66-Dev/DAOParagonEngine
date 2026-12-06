@@ -26,7 +26,7 @@ use crate::scripting::commands::Functions;
 pub const ATTRIBUTE_POINTS: i32 = 34;
 pub const SKILL_POINTS: i32 = 35;
 pub const TALENT_POINTS: i32 = 36;
-pub const SPECIALIZATION_POINTS: i32 = 38;
+const SPECIALIZATION_POINTS: i32 = 38;
 
 /// The attributes, properties 1 to 6 (strength, dexterity, willpower, magic, cunning, constitution).
 pub const ATTRIBUTES: std::ops::RangeInclusive<i32> = 1..=6;

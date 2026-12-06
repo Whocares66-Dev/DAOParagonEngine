@@ -77,7 +77,7 @@ pub fn gui_fs_command_play_gui_sound(args: &str) -> (i32, &str) {
 
 /// The row of `sound_gui` `GUIManager::PlayGUISound` (0x00522C30) asks for where the row it was given has no sound in the
 /// column (`PUSH 0x0` at 0x00522D4E).
-pub const PLAY_GUI_SOUND_FALLBACK_ROW: i32 = 0;
+const PLAY_GUI_SOUND_FALLBACK_ROW: i32 = 0;
 
 /// `GUI::GUIManager::PlayGUISound` (0x00522C30): the FMOD event path an interface sound of `sound_gui` (table 0x98,
 /// `GdaStore::FindTable` at 0x00522C8D) plays, by its row's ID and a column; none where nothing plays. A negative row plays

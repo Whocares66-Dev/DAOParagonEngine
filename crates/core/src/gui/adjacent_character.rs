@@ -6,14 +6,14 @@ use crate::world::World;
 
 /// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` at 0x0060EFE4, `CMP EAX, 0x3` at
 /// 0x0060EFE9): script.ldf's `FOLLOWER_STATE_UNAVAILABLE`.
-pub const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
+const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
 
 /// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (`SelectAdjacentCharacter`
 /// 0x0060EE60). A step lands again on the next when the entry is one of the party's summons (`VectorContains` of `summons`, the
 /// party's +0x100, 0x0060EF64); an entry of -1 is taken only when it is the selected creature (0x0060EFBB) or its follower
 /// state is [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EFE9), any other entry at once (0x0060EF8A). The exe loops until one is
 /// taken (back to 0x0060EF34), for ever where none is; the walk here goes round the list once and gives none.
-pub fn adjacent_member(
+fn adjacent_member(
     members: &[u32],
     from: u32,
     next: bool,
@@ -38,7 +38,7 @@ pub fn adjacent_member(
 /// script.ldf's `EVENT_TYPE_CHAR_RECORD_OPENED`: the event `SelectAdjacentCharacter` sends with the record up
 /// (`MOV dword ptr [EBX + 0x20], 0x5f` at 0x0060F07D) and the record's `OnShow` sends as it shows
 /// (`MOV dword ptr [EDI + 0x20], 0x5f` at 0x0073C2AD).
-pub const CHAR_RECORD_OPENED: i32 = 0x5F;
+const CHAR_RECORD_OPENED: i32 = 0x5F;
 
 /// `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` (0x0060EE60): the creature the screens' arrows select from `from`, the
 /// one selected (+0x15C). In camp (`IsInCamp` 0x0062F250) the walk is the party's pool (+0x244), else the active party in
