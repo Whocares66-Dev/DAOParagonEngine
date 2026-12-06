@@ -12,7 +12,8 @@ use paragon_formats::template::Template;
 #[derive(Clone, Default)]
 struct TemplateTexts {
     name: Option<String>,
-    icon: String,
+    /// The template's Icon cut at its last '.', where the Icon is not empty ([`icon_stem`]).
+    icon: Option<String>,
     description: Option<String>,
 }
 
@@ -44,17 +45,14 @@ pub struct ItemCache {
 /// The table of base items (bitm_base), as `CRules` numbers it.
 const BASE_ITEMS: i32 = 6;
 
-/// An item's icon (`CItem::iconName`, +0x3C of the item's data, published as the tree's `Icon`): its template's Icon
-/// where that is not empty (`CCItem::ReadFields` 0x007572D0, after the variation is set), else the IconName of its
-/// variation's row in its base item's Variation_Worksheet, else its base item's DefaultIcon
-/// (`Items::GetVariationNames` 0x00A665C0: the variation's read at the column hash 0xBADA7B0E, the default taken while
-/// the name is still empty).
-fn icon_of(template: &str, variation: &str, default: &str) -> String {
-    [template, variation, default]
-        .into_iter()
-        .find(|icon| !icon.is_empty())
-        .unwrap_or_default()
-        .to_owned()
+/// An item's icon (`CItem::iconName`, +0x3C of the item's data, published as the tree's `Icon`): its template's Icon,
+/// cut, where the Icon is not empty (`CCItem::ReadFields` 0x007572D0 tests its size before the cut, after the variation
+/// is set: an Icon that is all extension leaves the name empty), else the IconName of its variation's row in its base
+/// item's Variation_Worksheet, else its base item's DefaultIcon (`Items::GetVariationNames` 0x00A665C0: the variation's
+/// read at the column hash 0xBADA7B0E, the default taken while the name is still empty).
+fn icon_of(template: Option<&str>, variation: &str, default: &str) -> String {
+    let fallback = || if variation.is_empty() { default } else { variation };
+    template.unwrap_or_else(fallback).to_owned()
 }
 
 /// A template's Icon as the item keeps it: cut at its last '.', whatever follows (`Left(rfind('.'))` in
@@ -74,8 +72,8 @@ impl ItemCache {
                 icon: item
                     .as_ref()
                     .and_then(|g| g.icon())
-                    .map(|i| icon_stem(&i).to_owned())
-                    .unwrap_or_default(),
+                    .filter(|i| !i.is_empty())
+                    .map(|i| icon_stem(&i).to_owned()),
                 description: item.as_ref().and_then(|g| talks.text_of(g.description())),
             }
         })
@@ -169,7 +167,7 @@ pub fn item_view(
     let base = cache.base(install, talks, data.base_item).clone();
     let name = template.name.or(base.name).unwrap_or_else(|| o.tag.clone());
     let variation_icon = cache.variation_icon(install, data.base_item, data.variation).to_owned();
-    let icon = icon_of(&template.icon, &variation_icon, &base.icon);
+    let icon = icon_of(template.icon.as_deref(), &variation_icon, &base.icon);
     let restrictions = data
         .props
         .properties
@@ -232,7 +230,7 @@ pub fn gone_item_view(
         id,
         tag: copy.tag.clone(),
         name: template.name.unwrap_or_else(|| copy.tag.clone()),
-        icon: template.icon,
+        icon: template.icon.unwrap_or_default(),
         stack: 0,
         ability: paragon_core::game::items::can_use::NO_ITEM_ABILITY,
         ..Default::default()
@@ -244,8 +242,9 @@ mod tests {
     use super::{icon_of, icon_stem};
 
     /// When an item's icon is asked, the item shall answer its template's Icon cut at its last '.', where the template
-    /// names one; else its variation's IconName; else its base item's DefaultIcon. [`CCItem::ReadFields` 0x007572D0;
-    /// `Items::GetVariationNames` 0x00A665C0: the column hash 0xBADA7B0E, the default at 0xA980657E]
+    /// names one (even one the cut leaves empty); else its variation's IconName; else its base item's DefaultIcon.
+    /// [`CCItem::ReadFields` 0x007572D0; `Items::GetVariationNames` 0x00A665C0: the column hash 0xBADA7B0E, the default
+    /// at 0xA980657E]
     #[test]
     fn an_items_icon_is_its_templates_then_its_variations_then_its_base_items() {
         // (case, the template's Icon, the variation's IconName, the base item's DefaultIcon, the icon)
@@ -273,9 +272,17 @@ mod tests {
             ),
             ("neither: the base item's", "", "", "ico_base", "ico_base"),
             ("none at all", "", "", "", ""),
+            (
+                "an Icon all extension: tested before the cut, so empty",
+                ".dds",
+                "ico_var",
+                "ico_base",
+                "",
+            ),
         ];
         for (case, template, variation, default, icon) in cases {
-            assert_eq!(icon_of(icon_stem(template), variation, default), icon, "{case}");
+            let template = (!template.is_empty()).then(|| icon_stem(template));
+            assert_eq!(icon_of(template, variation, default), icon, "{case}");
         }
     }
 }
