@@ -353,10 +353,10 @@ mod tests {
         }
     }
 
-    /// At x = 0 the cosine is 1 and the weight on the second value 0: the first value comes back whole. At x = 1 the angle
-    /// is pi's float, whose cosine stored as a float is -1: the second value comes back. At x = 0.5 the weights are a half
-    /// each (to what pi's float leaves): the mean. x is not clamped: past 1 the cosine goes on, back to the first value at
-    /// 2 through the mean at 1.5. At 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
+    /// At x = 0 the cosine is 1 and the weight on the second value 0: the first value comes back whole. At x = 1 the
+    /// angle is pi's float, whose cosine stored as a float is -1: the second value comes back. At x = 0.5 the weights
+    /// are a half each (to what pi's float leaves): the mean. x is not clamped: past 1 the cosine goes on, back to the
+    /// first value at 2 through the mean at 1.5. At 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
     #[test]
     fn the_interpolation_runs_from_the_first_value_to_the_second_and_on() {
         for (x, want, slack) in [

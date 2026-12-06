@@ -424,9 +424,9 @@ mod tests {
         assert_eq!(with_end(1.5, 0.5), [TIME], "an end at time, once");
     }
 
-    /// `CutscenePlayer::GetStageBounds` (0x007D2CA0): with no stage file it answers false (0x007D2CE8) and writes nothing,
-    /// and a stage file with no place or camera gets false from `Stage::GetBounds`, which it passes on (0x007D2CE5): the
-    /// box `ShowLine` keeps walkers out of stands as it was.
+    /// `CutscenePlayer::GetStageBounds` (0x007D2CA0): with no stage file it answers false (0x007D2CE8) and writes
+    /// nothing, and a stage file with no place or camera gets false from `Stage::GetBounds`, which it passes on
+    /// (0x007D2CE5): the box `ShowLine` keeps walkers out of stands as it was.
     #[test]
     fn get_stage_bounds_without_a_stage_or_its_places_leaves_the_box() {
         let mut keep = KeepOut::default();
@@ -462,8 +462,8 @@ mod tests {
     }
 
     /// `Actor::CollectDependencies` (0x007D7180): after the camera target, each action is asked in order (0x007D71B4..
-    /// 0x007D7206), a LinkToActor adding the actor of its target id (`ActionLinkToActor::CollectDependencies` 0x007D7210,
-    /// +0x28), so the links follow the camera target in action order.
+    /// 0x007D7206), a LinkToActor adding the actor of its target id (`ActionLinkToActor::CollectDependencies`
+    /// 0x007D7210, +0x28), so the links follow the camera target in action order.
     #[test]
     fn collect_dependencies_puts_the_camera_target_before_the_links_in_action_order() {
         let ids = [1, 2, 3, 4];
@@ -594,9 +594,9 @@ mod tests {
         assert_eq!(max, Vec3::new(70001.0, -65504.0, 1.0));
     }
 
-    /// `FindActorByTag` (0x007D0510) returns at the first actor whose name is the tag (0x007D0586), in the array's order,
-    /// the names compared by `std::operator==` (0x004C0DE0, a `wstring::compare`): exact, with case and whitespace. No
-    /// actor named the tag, or no actors at all, is no actor (the null at 0x007D059E).
+    /// `FindActorByTag` (0x007D0510) returns at the first actor whose name is the tag (0x007D0586), in the array's
+    /// order, the names compared by `std::operator==` (0x004C0DE0, a `wstring::compare`): exact, with case and
+    /// whitespace. No actor named the tag, or no actors at all, is no actor (the null at 0x007D059E).
     #[test]
     fn find_actor_by_tag_0x007d0510_finds_the_first_named_actor() {
         assert_eq!(find_actor_by_tag(&["a", "b", "b", "a"], "b"), Some(1));
@@ -699,8 +699,8 @@ mod tests {
         assert_eq!(bind_order(&tags, &[true, false, false, false, true]), [1, 3, 2, 4, 0]);
     }
 
-    /// 0x007E0D72, 0x007E0DA5: an actor whose id (+0x1C) is -1 is destroyed and none is answered. The file's id is unsigned
-    /// (`CutsceneActor::id`); its all-ones value is the -1 the exe compares against.
+    /// 0x007E0D72, 0x007E0DA5: an actor whose id (+0x1C) is -1 is destroyed and none is answered. The file's id is
+    /// unsigned (`CutsceneActor::id`); its all-ones value is the -1 the exe compares against.
     #[test]
     fn add_actor_0x007e0d20_drops_an_actor_of_id_minus_one() {
         assert!(!actor_kept(-1));
@@ -814,9 +814,9 @@ mod cutscene_tests {
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(3));
     }
 
-    /// FindActorById 0x007D0470: the actor whose id (+0x1C, compared at 0x007D04BE) is the one asked for, by its position;
-    /// the walk runs from the list's front and stops at the first match (0x007D04C1), so of actors sharing an id the first
-    /// answers; an id no actor has, or an empty list, answers none (0x007D04FB).
+    /// FindActorById 0x007D0470: the actor whose id (+0x1C, compared at 0x007D04BE) is the one asked for, by its
+    /// position; the walk runs from the list's front and stops at the first match (0x007D04C1), so of actors sharing an
+    /// id the first answers; an id no actor has, or an empty list, answers none (0x007D04FB).
     #[test]
     fn find_actor_by_id_answers_the_actor_of_that_id() {
         let ids = [4, -3, 9, 0];

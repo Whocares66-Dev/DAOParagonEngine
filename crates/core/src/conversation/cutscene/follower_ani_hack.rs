@@ -504,8 +504,8 @@ mod tests {
         assert_eq!(deps[0], vec![1, 1]);
     }
 
-    /// 0x007E0D7D, 0x007E0D8A: any other id is pushed onto the list (as `Load` adds them, so in the file's order), 0 and
-    /// other negatives too.
+    /// 0x007E0D7D, 0x007E0D8A: any other id is pushed onto the list (as `Load` adds them, so in the file's order), 0
+    /// and other negatives too.
     #[test]
     fn add_actor_0x007e0d20_keeps_every_other_id() {
         for id in [0, 1, 7, -2, i32::MIN, i32::MAX] {

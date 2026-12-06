@@ -888,8 +888,8 @@ mod tests {
             DOG
         ));
         let refused = [
-            // The `JZ` at 0x007E31C5: a `wstring::compare`, so a tag that differs in case alone, is longer, or is only the
-            // tag's beginning does not take it.
+            // The `JZ` at 0x007E31C5: a `wstring::compare`, so a tag that differs in case alone, is longer, or is only
+            // the tag's beginning does not take it.
             ("GEN00FL_DOG", None, DOG, ObjectType::Creature),
             ("Gen00fl_dog", None, DOG, ObjectType::Creature),
             ("gen00fl_dog2", None, DOG, ObjectType::Creature),
@@ -1446,9 +1446,9 @@ mod tests {
         assert!(starts(&actors, &[1.0], 1.0, 1.0, true, &mut started).is_empty());
     }
 
-    /// `ActionPlayMovie::Stop` (0x007CE880) clears the started byte (+0x44 = 0, 0x007CE909): after the stop at the length,
-    /// a run in the start window again (the cut's clock back at the action's start; Update's test at 0x007CE77C) starts
-    /// the movie again.
+    /// `ActionPlayMovie::Stop` (0x007CE880) clears the started byte (+0x44 = 0, 0x007CE909): after the stop at the
+    /// length, a run in the start window again (the cut's clock back at the action's start; Update's test at
+    /// 0x007CE77C) starts the movie again.
     #[test]
     fn a_stopped_movie_starts_again_in_a_later_window() {
         let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
@@ -1628,8 +1628,8 @@ mod tests {
     }
 
     /// `CutscenePlayer::IsFinished` (0x007CD290): a cut that waits on its voice is not finished while a line speaks: a
-    /// begun line's voice holds the speaking count (`ActionSpeakLine::Update` 0x007CF840: +0xE8, ADD at 0x007CFA05) until
-    /// it is over (0x007CFC07).
+    /// begun line's voice holds the speaking count (`ActionSpeakLine::Update` 0x007CF840: +0xE8, ADD at 0x007CFA05)
+    /// until it is over (0x007CFC07).
     #[test]
     fn is_finished_0x007cd290_waits_on_the_voice_only_for_a_play_until_vo_cut() {
         assert!(!is_finished(false, false, false));
@@ -1733,8 +1733,9 @@ mod tests {
         assert!((late - KEYS[1]).abs() < 1e-6, "{late}");
     }
 
-    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at 0x007D1261)
-    /// and slot 4 by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by its own call, so both hands come back undrawn.
+    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at
+    /// 0x007D1261) and slot 4 by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by its own call, so both hands
+    /// come back undrawn.
     #[test]
     fn action_draw_weapon_reset_0x007d1260_sheathes_both_hands() {
         assert_eq!(action_draw_weapon_reset(), (false, false));
