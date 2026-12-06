@@ -131,7 +131,12 @@ pub const DARK_HIDDEN: f32 = 1.0;
 /// `CRoom::ApplyDarknessLevel` (0x005D2800), which keeps it as the room's darkness (+0x364) and calls `Show` (slot +0x7C,
 /// 0x005D2360) with it not [`DARK_HIDDEN`]. So a room is hidden only once its darkness is exactly 1: a never-seen room
 /// fading toward black stays drawn until the fade ends, and one fading out of black is drawn from its first step. The
-/// room's fade switch (+0x2F4, 0 making the darkness 0) is set by the constructor (0x005D370B) and nothing here clears it.
+/// room's fade switch (+0x2F4, 0 making the applied darkness 0 whatever the fade holds, 0x005D2DF0) is set by the
+/// constructor (0x005D370B), cleared for every room as a cut suspends the area (`CCArea::SuspendForCutscene`
+/// 0x0067C980, `CRoom::SetFadeEnabled(false)` 0x005D2100) and set again as the area resumes (`ResumeAfterCutscene`
+/// 0x0067CAD0). It is not kept: the suspension also puts each room in view with its fade settled at 0
+/// ([`RoomVisibility::suspend_rooms_for_cutscene`]), so a room's darkness is 0 through the cut either way, and the
+/// fade's own level is what shows after it.
 pub fn room_shown(darkness: f32) -> bool {
     darkness != DARK_HIDDEN
 }
