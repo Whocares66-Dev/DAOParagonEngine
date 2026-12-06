@@ -518,6 +518,61 @@ mod tests {
     }
 
     #[test]
+    fn too_many_corpses_cut_the_delay_to_nothing() {
+        let mut w = World::default();
+        // Graphics detail 0: a limit of 5 (GetCorpseLimit 0x007C4BD0).
+        w.interface_mut().graphics_detail_level = 0;
+        let all: Vec<u32> = (0..8).map(|_| corpse(&mut w, 0)).collect();
+        // The first update fills the pending list; the corpses seen over the limit are cut.
+        run(&mut w, 1.0, 1);
+        let cut = all
+            .iter()
+            .filter(|&&c| w.creature(c).is_some_and(|o| o.decay.delay_set))
+            .count();
+        assert_eq!(cut, 2);
+        run(&mut w, 1.0, 3);
+        assert!(all.iter().filter(|&&c| w.get(c).is_none()).count() >= 2);
+    }
+
+    #[test]
+    fn a_living_creature_is_left_as_it_is_and_a_bag_outlives_its_creature() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        run(&mut w, 1.0, 5);
+        let before = w.creature_data(c).decay.clone();
+        w.set_dead_for_test(c, false);
+        run(&mut w, 1.0, 1);
+        // UpdateCorpseDecay returns for the living (0x006BC67F): only the health handler resets the clock.
+        assert_eq!(w.creature_data(c).decay, before);
+        w.set_dead_for_test(c, true);
+        let area = w.place(c).unwrap().area;
+        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
+        w.creature_data_mut(c).corpse.body_bag = Some(bag);
+        if let Some(h) = w.placeable_mut(bag) {
+            h.container.lootable_object = Some(c);
+        }
+        crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
+        // The test's data reads an appearance as its DecayBehaviour: 3 decays.
+        w.model_state_mut(c).unwrap().appearance = DECAYING_APPEARANCE;
+        run(&mut w, 1.0, 62);
+        // The decay cleared the bag's flag (CALL 0x0075276D), so the creature's destructor left the bag (0x006BB17F)
+        // and its link to the creature as it was.
+        assert!(w.get(c).is_none() && w.get(bag).is_some());
+        assert_eq!(w.placeable(bag).map(|h| h.container.is_body_bag), Some(0));
+        assert_eq!(
+            w.placeable(bag)
+                .and_then(|h| h.container.lootable_object.map(|o| o as i32))
+                .as_ref(),
+            Some(&(c as i32))
+        );
+        // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
+        assert_eq!(
+            w.placeable(bag).map(|h| h.container.body_bag_appearance).as_ref(),
+            Some(&DECAYING_APPEARANCE)
+        );
+    }
+
+    #[test]
     fn a_non_combatant_corpse_never_decays_unless_a_delay_was_set() {
         // CanCorpseDecay 0x006A3AD0: the template's Combatant (+0xBD4) refuses before the behaviour is asked.
         let mut w = World::default();
@@ -628,6 +683,9 @@ mod tests {
         let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
         let high = Vec3::new(4.0, 0.0, 9.0);
         let dying = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, high);
+        if let Some(h) = w.placeable_mut(dying) {
+            h.container.lootable_object = Some(c);
+        }
         for p in [bag, plain] {
             if let Some(h) = w.placeable_mut(p) {
                 h.container.lootable_object = Some(c);
@@ -854,6 +912,21 @@ mod tests {
             assert!(crate::world::destroy::due_at(&w, c).is_some(), "{case}");
             assert_eq!(w.money(c), PURSE, "{case}");
         }
+    }
+
+    /// With no bag (-1) after 15 s, `GetPlaceableById(-1)` is null: the creature goes with its loot.
+    #[test]
+    fn decay_corpse_with_no_bag_destroys_the_creature_with_its_loot() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.creature_data_mut(c).decay.dead_ms = NO_BAG_WAIT_MS;
+        w.set_money(c, PURSE);
+        decay_corpse(&mut w, c, true);
+        assert!(stepped(&w, c));
+        assert_eq!(w.money(c), PURSE);
+        assert_eq!(crate::world::destroy::due_at(&w, c), Some(w.world_ms()));
+        w.destroy_due();
+        assert!(w.get(c).is_none());
     }
 
     /// A host whose placeables offer Loot (3) as their primary action in every state, and whose creatures all decay.

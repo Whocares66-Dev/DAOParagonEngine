@@ -136,7 +136,7 @@ fn remove_death_effects_takes_only_the_death_duration() {
 }
 
 /// IsMoving (0x00666550): a creature is moving when its mover's state (+0xB20) is not 0 (0x0066658D), a move command or
-/// not.
+/// not; one object popped (0x00666563) and one int pushed (0x0066659F).
 #[test]
 fn is_moving_reads_the_movers_state_not_the_command() {
     let mut w = World::default();
@@ -293,6 +293,20 @@ fn appearance_gender_race_gore_and_death_effect() {
     assert!(w.effects(c).unwrap().iter().all(|e| e.invalid));
 }
 
+/// `ScriptCommand::SETMAXHEALTH` (0x0065A330) pops its object and its integer (0x0065A33D, 0x0065A35C) and pushes
+/// nothing, whatever the object is: a creature, a placeable, another kind, or none.
+#[test]
+fn set_max_health_0x0065a330_takes_its_two_arguments_and_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.place(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    for o in [c, p, item, OBJECT_INVALID] {
+        assert!(call(&mut w, c, SET_MAX_HEALTH, &[O(o), I(7)]).is_empty(), "object {o}");
+    }
+}
+
 /// `ScriptCommand::SETMAXHEALTH` (0x0065A330) hands the object its integer's low 16 bits, sign-extended (the MOVSX at
 /// 0x0065A378): read back from a placeable, whose slot stores it as given (0x00750F70).
 #[test]
@@ -319,7 +333,7 @@ fn set_max_health_0x0065a330_passes_the_low_sixteen_bits_sign_extended() {
 
 /// `ScriptCommand::SETMAXHEALTH` (0x0065A330) on a creature is `CCCreature::SetHealth` (0x006AB5B0): the health's
 /// current set within its minimum and its total (the depletable's SetCurrent, 0x0079C8D0), the base and the total as
-/// they were.
+/// they were; the integer's low 16 bits (the MOVSX at 0x0065A378), on a creature too.
 #[test]
 fn set_max_health_0x0065a330_sets_a_creatures_current_health_within_its_total() {
     let mut w = World::default();
@@ -330,7 +344,7 @@ fn set_max_health_0x0065a330_sets_a_creatures_current_health_within_its_total() 
         SET_CREATURE_PROPERTY,
         &[O(c), I(HEALTH), F(50.0), I(BASE.number())],
     );
-    for (given, current) in [(30, 30), (80, 50), (50, 50), (-5, 0), (1, 1)] {
+    for (given, current) in [(30, 30), (80, 50), (50, 50), (-5, 0), (1, 1), (65536 + 20, 20)] {
         call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(given)]);
         assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(current)], "given {given}");
         assert_eq!(
@@ -523,7 +537,8 @@ fn set_max_health_0x0065a330_of_no_object_writes_nothing() {
 }
 
 /// GetHealth (0x0065A1E0): a creature's slot +0x120 (0x0065A21E) answers its health's current truncated toward
-/// zero; with none stored, the properties' default 1.
+/// zero; with none stored, the properties' default 1. It pops its one object (0x0065A1EB) and pushes one int
+/// (0x0065A229): the stack holds the answer alone.
 #[test]
 fn get_health_of_a_creature_is_its_current_truncated() {
     let mut w = World::default();
@@ -611,6 +626,9 @@ fn is_dead_0x0065a3a0_of_another_object_is_its_slot_at_or_below_0() {
     for o in [OBJECT_INVALID, 0x7FFF_0000] {
         assert_eq!(call(&mut w, c, IS_DEAD, &[O(o)]), [I(0)], "no object {o:#x}");
     }
+    // The world's own reads agree: the living creature is not dead; an item is no dead creature, but dead by its slot.
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    assert!(!w.creature_dead(c) && !w.creature_dead(item) && w.is_dead(item));
 }
 
 /// SetDead has no handler in the exe: the calling script aborts (-642), as for 649 and 650.
@@ -623,11 +641,14 @@ fn set_dead_aborts_the_script() {
 }
 
 /// GetCreatureManaOrStamina (0x0066CC30) answers property 8's current (slot +0x24, 0x0066CCBC), not its total,
-/// truncated toward zero (`_ftol2_sse` at 0x0066CCCA): 7.9 answers 7, by either command.
+/// truncated toward zero (`_ftol2_sse` at 0x0066CCCA): 7.9 answers 7, by either command. Mana is held to its total:
+/// 0 before a maximum is given.
 #[test]
 fn get_creature_mana_or_stamina_0x0066cc30_answers_the_current_truncated_not_the_total() {
     let mut w = World::default();
     let c = creature(&mut w);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(15)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(0)], "no maximum");
     call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(40)]);
     call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(12)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(12)]);
@@ -1068,6 +1089,23 @@ fn spawn_body_bag_0x0065e3a0_ignores_an_object_not_a_creature() {
     assert_eq!(bags(&w), 0);
 }
 
+/// SpawnBodyBag gives the bag its creature's orientation vector as it stands (`SetOrientation` 0x00694CE0 copies the
+/// four words at +0x130 whole, no normalising): a tilted vector of length 2 stays tilted and of length 2.
+#[test]
+fn set_orientation_0x00694ce0_the_body_bag_takes_the_creatures_vector_whole() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let facing = Vec3::new(0.0, 1.6, 1.2);
+    w.place_mut(c).unwrap().orientation = facing;
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
+        panic!()
+    };
+    assert_eq!(w.place(bag).unwrap().orientation, facing);
+}
+
 /// The new bag: a placeable `gen_ip_bodybag` in the creature's area at its place, its orientation vector copied as it
 /// is (`SetOrientation` 0x00694CE0), plot, interactive, a body bag, named as the creature; each linked to the other.
 #[test]
@@ -1216,7 +1254,7 @@ fn an_item_with_its_droppable_byte_clear_is_no_loot() {
 }
 
 /// `HasLootableItems` (0x006A90D0): money above 0 in the purse (+0xBF0 -> +0x28 -> +0x90, the signed JLE at
-/// 0x006A90FA) is loot with no droppable item; none, or a purse below 0, is not.
+/// 0x006A90FA) is loot with no droppable item, and with no item at all; none, or a purse below 0, is not.
 #[test]
 fn has_lootable_items_0x006a90d0_money_above_zero_alone_is_loot() {
     let mut w = World::default();
@@ -1226,6 +1264,13 @@ fn has_lootable_items_0x006a90d0_money_above_zero_alone_is_loot() {
         w.set_money(c, money);
         assert_eq!(super::body_bag::has_loot(&w, w.get(c).unwrap()), loot, "money {money}");
     }
+    let bare = creature(&mut w);
+    assert!(
+        !super::body_bag::has_loot(&w, w.get(bare).unwrap()),
+        "no item and no money"
+    );
+    w.set_money(bare, 1);
+    assert!(super::body_bag::has_loot(&w, w.get(bare).unwrap()), "no item, money 1");
 }
 
 /// `HasLootableItems` (0x006A90D0) reads the creature's +0xBF0 inventory, which a pool member shares with the party:
@@ -1447,7 +1492,8 @@ fn can_die_permanently(w: &mut World, caller: u32, o: u32) -> Vec<Value> {
     call(w, caller, GET_CAN_DIE_PERMANENTLY, &[O(o)])
 }
 
-/// A creature outside the pool with NoPermDeath (+0xBD8) 0, or none given, answers 1.
+/// A creature outside the pool with NoPermDeath (+0xBD8) 0, or none given, answers 1. GetCanDiePermanently (0x006645A0)
+/// pops one object (0x006645B7) and leaves exactly one integer (0x00664620).
 #[test]
 fn get_can_die_permanently_a_creature_outside_the_pool_without_no_perm_death_can() {
     let mut w = World::default();
@@ -1481,7 +1527,8 @@ fn get_can_die_permanently_the_hero_cannot() {
     assert_eq!(can_die_permanently(&mut w, c, hero), [I(0)]);
 }
 
-/// Every pool state answers 0; a follower taken out of the pool (state 0) answers 1 again.
+/// A pool member answers 0 though its NoPermDeath is 0 (`CCParty::IsInPartyPool` 0x006316F0 nonzero): every pool state
+/// answers 0; a follower taken out of the pool (state 0) answers 1 again.
 #[test]
 fn get_can_die_permanently_every_pool_state_cannot_and_out_of_it_can() {
     use crate::game::party::membership::ACTIVE;
@@ -1491,6 +1538,7 @@ fn get_can_die_permanently_every_pool_state_cannot_and_out_of_it_can() {
     use crate::game::party::membership::UNAVAILABLE;
     let mut w = World::default();
     let c = creature(&mut w);
+    w.creature_data_mut(c).profile.no_permanent_death = false;
     for state in [ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE] {
         crate::game::party::membership::set_follower_state(&mut w, c, state);
         assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "state {state}");
@@ -1670,6 +1718,39 @@ fn creature_in_group(w: &mut World, group: i32) -> u32 {
     let c = creature(w);
     w.standing_mut(c).unwrap().allegiance.group = group;
     c
+}
+
+/// 0x0064B90C, 0x0064B914: a side that is no creature (its pointer null) is never hostile, the groups' hostility aside;
+/// two creatures of hostile groups are.
+#[test]
+fn is_creature_hostile_needs_two_creatures() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 0);
+    let b = creature_in_group(&mut w, 1);
+    assert!(crate::game::combat::hostile_to(&w, a, b));
+    let area = w.place(a).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.standing_mut(p).unwrap().allegiance.group = 1;
+    assert!(!crate::game::combat::hostile_to(&w, a, p));
+    assert!(!crate::game::combat::hostile_to(&w, p, a));
+    assert!(!crate::game::combat::hostile_to(&w, a, b + 1000));
+    assert!(!crate::game::combat::hostile_to(&w, b + 1000, a));
+}
+
+/// 0x0064B95C: of different groups, an override of 0 and none on the other side is not hostile, hostile groups or not,
+/// either way round; once ResetReaction takes it off, the matrix answers again.
+#[test]
+fn is_creature_hostile_an_override_of_zero_beats_hostile_groups() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 3);
+    let b = creature_in_group(&mut w, 4);
+    w.set_group_hostility(3, 4, 1);
+    assert!(crate::game::combat::hostile_to(&w, a, b));
+    call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(0)]);
+    assert!(!crate::game::combat::hostile_to(&w, a, b));
+    assert!(!crate::game::combat::hostile_to(&w, b, a));
+    call(&mut w, a, crate::scripting::commands::names::RESET_REACTION, &[O(a)]);
+    assert!(crate::game::combat::hostile_to(&w, a, b));
 }
 
 /// 0x0064B948: within one group the override is not asked (the jump to the matrix, 0x0064B966), and the matrix never
@@ -1967,7 +2048,8 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_minus_1_for_anything_not_
 }
 
 /// The helper's jump table (0x0066CFEF): 1 the total (0x006435C0), 2 the base (0x006436B0), 3 the current (0x006437A0),
-/// 4 the modifier (0x00643890).
+/// 4 the modifier (0x00643890). GetCreatureAttribute (0x0066D0A0) pops the object, the property, then the value type
+/// (0x0066CF6E, 0x0066CF8C, 0x0066CFA8 in the helper 0x0066CF60) and pushes one int (0x0066D0C7).
 #[test]
 fn get_creature_attribute_0x0066d0a0_answers_total_base_current_modifier_by_type() {
     use crate::world::properties::MODIFIER;
@@ -2076,7 +2158,8 @@ fn get_creature_attribute_0x0066d0a0_is_the_int_of_get_creature_property() {
 }
 
 /// On a creature, property 8's base becomes the int (FILD at 0x0066CEEA, the property's SetBase, slot +0x10, at
-/// 0x0066CF3A); the modifier held stays and adds to the total.
+/// 0x0066CF3A); the modifier held stays and adds to the total. SetCreatureMaxManaOrStamina (0x0066CE90) pops the object
+/// (0x0066CE9D), then the int (0x0066CEBC), and pushes nothing.
 #[test]
 fn set_creature_max_mana_or_stamina_0x0066ce90_sets_the_base_and_keeps_the_modifier() {
     use crate::world::properties::MODIFIER;
@@ -2587,6 +2670,22 @@ fn update_creature_property_0x006699c0_of_another_kind_neither_writes_nor_notifi
     assert_eq!(death_effects(&w, c), 0);
 }
 
+/// The pops are object, property, delta, kind (0x006699CE to 0x00669A1C), and nothing is pushed (0x00669A9D): the
+/// property named second is the one changed, by the float third, and the stack is left empty.
+#[test]
+fn update_creature_property_0x006699c0_pops_its_four_arguments_in_order_and_pushes_nothing() {
+    let (mut w, c) = set_modifier_world();
+    let stack = call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(MANA_STAMINA), F(-7.0), I(CURRENT.number())],
+    );
+    assert!(stack.is_empty());
+    assert_eq!(current(&mut w, c, MANA_STAMINA), 23.0);
+    assert_eq!(current(&mut w, c, HEALTH), 50.0);
+}
+
 /// Kind 3 (`AddToCurrent` 0x0071B370, at 0x00669A97) adds the delta to the current; the base and modifier stay.
 #[test]
 fn update_creature_property_0x006699c0_kind_current_adds_to_the_current() {
@@ -3071,16 +3170,28 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
 /// A creature just made (`CCCreature::InitMembers` 0x006B4070 builds its stats with `CCCreatureStats::CCCreatureStats`
 /// 0x0071E940), nothing set on it since: its perception range (+0x68) 0.0 (`FLDZ`, `FSTP` at 0x0071E970..0x0071E976),
 /// no range of its own; its race (+0xB0) 0 (0x0071E9F5..0x0071E9F9); its properties freshly made
-/// (`CreatureProperties::CreatureProperties` 0x00796AD0 at 0x0071EA7D), nothing stored; no party data (+0x1B4 = 0 at
-/// 0x0071EA89), so no quickbars until it enters the pool (the quickbar cursor, +0x1BC, 0 at 0x0071EA99); uses-mana
-/// (+0x6C) false (0x0071E9B6) until a class is set (`SetClass` 0x0071B070 into 0x0071A070).
+/// (`CreatureProperties::CreatureProperties` 0x00796AD0 at 0x0071EA7D), nothing stored, so each reads its default, as
+/// one set and cleared again would not; no party data (+0x1B4 = 0 at 0x0071EA89), so no quickbars until it enters the
+/// pool; the quickbar cursor (+0x1BC) 0 (0x0071EA99): no entry, which answers 0; uses-mana (+0x6C) false (0x0071E9B6)
+/// until a class is set (`SetClass` 0x0071B070 into 0x0071A070).
 #[test]
 fn creature_stats_0x0071e940_start_empty() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
     assert_eq!(w.creature_data(c).perception.range(), 0.0);
     assert!(w.properties(c).unwrap().is_empty());
+    let mut w2 = World::default();
+    let d = w2.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    assert_eq!(w.property(c, HEALTH, BASE), w2.property(d, HEALTH, BASE));
+    call(
+        &mut w2,
+        d,
+        SET_CREATURE_PROPERTY,
+        &[O(d), I(HEALTH), F(40.0), I(BASE.number())],
+    );
+    assert_ne!(w.property(c, HEALTH, BASE), w2.property(d, HEALTH, BASE));
     assert!(!w.interface().quickbars.contains_key(&c));
+    assert_eq!(w.interface().quickbar_cursor.get(&c).copied().unwrap_or(0), 0);
     let class = |w: &World| w.property(c, 27, BASE) as i32;
     assert!(!crate::game::abilities::gate::uses_mana(&MANA_CLASSES, class(&w)));
     assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(0)]);
@@ -3206,6 +3317,17 @@ fn switch(w: &mut World, c: u32, o: u32, set: i32) -> Vec<Value> {
         2,
     )
     .unwrap()
+}
+
+/// The handler answers 0 with nothing pushed (0x0065CD14), switched or not, for a creature, another object or none.
+#[test]
+fn switch_weapon_set_0x0065ccc0_pushes_nothing() {
+    let (mut w, c, ..) = two_sets();
+    let area = w.place(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
+    for (o, set) in [(c, 1), (c, 5), (p, 0), (OBJECT_INVALID, 0)] {
+        assert!(switch(&mut w, c, o, set).is_empty(), "{o} {set}");
+    }
 }
 
 /// A creature with a sword in hand in set 0 and another stored in set 1: (world, creature, first, second).
@@ -3554,7 +3676,10 @@ fn set_appearance_type_0x00674c80_a_taken_row_and_minus_one_call_set_appearance(
     );
 }
 
-/// GetPerceivedCreatureList's answer: the object array it pushed.
+/// GetPerceivedCreatureList's answer: the object array it pushed. GetPerceivedCreatureList (0x00670D40) pops the
+/// object (0x00670D6F), then the filter (0x00670D9B), and pushes one object array (0x00670E46), which every test through
+/// this asserts (a stack of anything else panics); no object's answer is an array too
+/// (`get_perceived_creature_list_0x00670d40_is_empty_for_anything_not_a_creature`).
 fn perceived_list(w: &mut World, caller: u32, o: u32, filter: i32) -> Vec<Value> {
     match &call(w, caller, GET_PERCEIVED_CREATURE_LIST, &[O(o), I(filter)])[..] {
         [Value::Array(OBJECTS, ids)] => ids.to_vec(),

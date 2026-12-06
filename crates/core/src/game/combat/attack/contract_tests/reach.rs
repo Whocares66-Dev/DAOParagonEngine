@@ -125,13 +125,10 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
     let (mut w, _, a, spider) = scripted(HIT, 0);
     let area = w.place(a).unwrap().area;
     let chest = w.add(ObjectType::Placeable, "c", "c", area, Vec3::X);
-    let wolf = w.add(ObjectType::Creature, "w", "w", area, Vec3::X);
-    for o in [chest, wolf] {
-        w.model_state_mut(o).unwrap().appearance = WOLF;
-    }
+    w.model_state_mut(chest).unwrap().appearance = WOLF;
     let mut f = crate::scripting::delivery::functions(&mut w);
     // (case, tables, attacker, target, the reach)
-    let cases: [(&str, Option<&dyn Data>, u32, u32, f32); 5] = [
+    let cases: [(&str, Option<&dyn Data>, u32, u32, f32); 3] = [
         ("no tables", None, a, spider, 2.0 * APPEARANCE_RADIUS + MELEE_REACH),
         (
             "a human at a giant spider",
@@ -141,8 +138,6 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
             0.35 + 0.7 + MELEE_REACH,
         ),
         ("at a placeable", Some(&WOLVES), a, chest, 0.35 + MELEE_REACH),
-        ("at a wolf", Some(&WOLVES), a, wolf, 0.35 + 0.45 + MELEE_REACH),
-        ("a placeable's", Some(&WOLVES), chest, wolf, 0.45 + MELEE_REACH),
     ];
     for (case, data, attacker, target, expected) in cases {
         f.game.tables = data;
@@ -151,6 +146,58 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
             "{case}"
         );
     }
+    // The fight's own target given the wolf's appearance.
+    f.game.world.model_state_mut(spider).unwrap().appearance = WOLF;
+    assert!(
+        (reach(f.game.world, f.game.tables(), a, spider) - (0.35 + 0.45 + MELEE_REACH)).abs() < TOLERANCE,
+        "at a wolf"
+    );
+    assert!(
+        (reach(f.game.world, f.game.tables(), chest, spider) - (0.45 + MELEE_REACH)).abs() < TOLERANCE,
+        "a placeable's"
+    );
+}
+
+/// When a ranged attack asks its reach, the attack command shall immediately answer true for a target whose ground
+/// distance is at least both spaces and at most the weapon's range. [the ranged approach's arrival 0x007AA200;
+/// PersonalSpaces 0x00695320] The band is the approach's first run, `WithinBand` (0x007A3090, its 0.05 m slack) of the
+/// target's place from the range down to both spaces ([`crate::game::approach::Approach::ranged_over`], the spaces
+/// [`ranged_spaces`] as `AttackStart` 0x00742FD0 gives them).
+#[test]
+fn a_ranged_reach_is_a_band_on_the_ground() {
+    use crate::game::combat::melee_ring::within_band;
+    /// Fixture: the weapon's range.
+    const RANGE: f32 = 45.0;
+    let in_band = |w: &World, tables: &dyn Data, a: u32, t: u32, range: f32| {
+        let (here, there) = (w.place(a).unwrap().position, w.place(t).unwrap().position);
+        within_band(here.xy(), there.xy(), range, ranged_spaces(w, tables, a, t))
+    };
+    // (case, the target's place, in reach)
+    let cases = [
+        ("2 m out", Vec3::new(2.0, 0.0, 0.0), true),
+        ("45 m out, high above", Vec3::new(45.0, 0.0, 9.0), true),
+        ("46 m out", Vec3::new(46.0, 0.0, 0.0), false),
+        ("inside both spaces", Vec3::new(0.5, 0.0, 0.0), false),
+    ];
+    for (case, at, expected) in cases {
+        let (mut w, _, a, t) = scripted(HIT, 0);
+        w.place_mut(t).unwrap().position = at;
+        let f = crate::scripting::delivery::functions(&mut w);
+        assert_eq!(in_band(f.game.world, f.game.tables(), a, t, RANGE), expected, "{case}");
+    }
+    // A placeable's space is 0, whichever end it is.
+    let (mut w, _, a, t) = scripted(HIT, 0);
+    w.model_state_mut(t).unwrap().appearance = WOLF;
+    let area = w.place(a).unwrap().area;
+    let at = w.place(t).unwrap().position;
+    let lever = w.add(ObjectType::Placeable, "l", "l", area, Vec3::new(at.x + 0.6, at.y, at.z));
+    w.model_state_mut(lever).unwrap().appearance = WOLF;
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&WOLVES);
+    assert!(
+        in_band(f.game.world, f.game.tables(), lever, t, 10.0)
+            && in_band(f.game.world, f.game.tables(), t, lever, 10.0)
+    );
 }
 
 /// When a swing asks its striking reach, the attack command shall immediately answer true for a target no creature, or

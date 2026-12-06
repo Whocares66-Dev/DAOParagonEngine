@@ -29,7 +29,8 @@ enum Scene {
     TargetDestroyed,
     TargetGone,
     TargetDead,
-    TargetPlaceableNoHealth,
+    /// A placeable with no health, where the case puts it.
+    TargetPlaceableNoHealth(Vec3),
     TargetAt(Vec3),
     NoSight,
 }
@@ -60,7 +61,7 @@ impl Scene {
             }
             Scene::TargetGone => t = OBJECT_INVALID,
             Scene::TargetDead => set_health(w, t, 0.0),
-            Scene::TargetPlaceableNoHealth => t = placeable(w, area, TWO_AHEAD, 0),
+            Scene::TargetPlaceableNoHealth(at) => t = placeable(w, area, at, 0),
             Scene::TargetAt(at) => w.place_mut(t).unwrap().position = at,
             Scene::NoSight => sight = false,
         }
@@ -85,7 +86,7 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
         ("disabled, the target gone: disabled first", Scene::AttackerDisabledTargetGone, Err(DISABLED)),
         ("a target gone", Scene::TargetDestroyed, Err(TARGET_DESTROYED)),
         ("a dead target", Scene::TargetDead, Err(TARGET_DESTROYED)),
-        ("a placeable with no health", Scene::TargetPlaceableNoHealth, Err(TARGET_DESTROYED)),
+        ("a placeable with no health", Scene::TargetPlaceableNoHealth(Vec3::X), Err(TARGET_DESTROYED)),
         ("out of striking reach", Scene::TargetAt(Vec3::new(30.0, 0.0, 0.0)), Err(FAILED)),
         ("59 degrees up", Scene::TargetAt(Vec3::new(2.0, 0.0, height(59.0))), Ok(())),
         ("61 degrees up", Scene::TargetAt(Vec3::new(2.0, 0.0, height(61.0))), Err(FAILED)),
@@ -196,7 +197,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
         ("a disabled shooter", Scene::AttackerDisabled, Err(DISABLED)),
         ("a target that is no object", Scene::TargetGone, Err(TARGET_DESTROYED)),
         ("a dead target", Scene::TargetDead, Err(TARGET_DESTROYED)),
-        ("a placeable with no health", Scene::TargetPlaceableNoHealth, Err(TARGET_DESTROYED)),
+        ("a placeable with no health", Scene::TargetPlaceableNoHealth(TWO_AHEAD), Err(TARGET_DESTROYED)),
     ];
     for (case, scene, expected) in cases {
         let (mut w, mut scripts, a, t) = turn_scene(TWO_AHEAD, result_is(1));

@@ -599,8 +599,8 @@ fn class(name: &'static str, id: i32, class: i32) -> Class {
 }
 
 /// When a script asks a property's type, the properties shall immediately answer its class's number in the set the id
-/// routes to (attribute 1, simple 2, depletable 3, derived 4; none 0). [`ForScript_GetCreaturePropertyType` 0x0066C770:
-/// 0x0066C7AD, 0x0066C7D3, 0x0066C806, 0x0066C823, 0x0066C862]
+/// routes to (attribute 1, simple 2, depletable 3, derived 4; none 0), 0 for a property it has not, or no creature.
+/// [`ForScript_GetCreaturePropertyType` 0x0066C770: 0x0066C7AD, 0x0066C7D3, 0x0066C806, 0x0066C823, 0x0066C862]
 #[test]
 fn a_propertys_type_is_its_class() {
     #[rustfmt::skip]
@@ -629,4 +629,10 @@ fn a_propertys_type_is_its_class() {
         let answer = int(&mut w, c, GET_CREATURE_PROPERTY_TYPE, &[O(c), I(case.id)]);
         assert_eq!(answer, case.class, "{}", case.name);
     }
+    let p = placeable(&mut w, area, Vec3::ZERO);
+    assert_eq!(
+        int(&mut w, c, GET_CREATURE_PROPERTY_TYPE, &[O(p), I(HEALTH)]),
+        0,
+        "no creature: a placeable asked a depletable"
+    );
 }
