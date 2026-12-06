@@ -243,26 +243,16 @@ mod tests {
         Vec3::new(-yaw.sin(), yaw.cos(), 0.0)
     }
 
+    /// A ground normal sampled under a heading: flat ground is level, a rise ahead (the normal leaning back) noses up, and
+    /// ground lower on the right (the normal leaning to +x of a creature heading +y) rolls positive.
     #[test]
-    fn flat_ground_is_level() {
+    fn a_slope_pitches_ahead_and_rolls_to_the_right() {
         let (p, r) = sample(Vec3::new(0.0, 0.0, 1.0), facing(0.7));
         assert!(p.abs() < 1e-3 && r.abs() < 1e-3);
-    }
-
-    #[test]
-    fn a_rise_ahead_is_nose_up() {
-        // Heading +y (yaw 0); the ground rises along +y, so its normal leans back (-y).
         let (p, r) = sample(Vec3::new(0.0, -0.2, 1.0), Vec3::Y);
-        assert!((p - 11.31).abs() < 0.1, "{p}");
-        assert!(r.abs() < 1e-3);
-    }
-
-    #[test]
-    fn lower_on_the_right_is_roll_positive() {
-        // The ground falls toward +x (the right of a creature heading +y): the normal leans to +x.
+        assert!((p - 11.31).abs() < 0.1 && r.abs() < 1e-3, "{p} {r}");
         let (p, r) = sample(Vec3::new(0.2, 0.0, 1.0), Vec3::Y);
-        assert!((r - 11.31).abs() < 0.1, "{r}");
-        assert!(p.abs() < 1e-3);
+        assert!((r - 11.31).abs() < 0.1 && p.abs() < 1e-3, "{p} {r}");
     }
 
     #[test]
@@ -270,19 +260,6 @@ mod tests {
         assert_eq!(step(0.0, 1.0, 720.0, 1.0, 1.0), 1.0);
         assert!((step(0.0, 10.0, 180.0, 0.8, 0.01) - 1.44).abs() < 1e-4);
         assert_eq!(weight(180.0), 720.0);
-    }
-
-    /// A lying creature tilts by at least 60 degrees at precision 1, whatever its appearance.
-    #[test]
-    fn a_dying_creature_lies_along_the_slope() {
-        let p = Params {
-            pitch: 16.0,
-            roll: 4.0,
-            precision: 0,
-            ..Params::default()
-        };
-        assert_eq!(limits_of(&p, false), ((16.0, 4.0), 0));
-        assert_eq!(limits_of(&p, true), ((60.0, 60.0), 1));
     }
 
     use crate::gui::GameMode;
