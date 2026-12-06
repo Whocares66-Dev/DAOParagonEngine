@@ -712,10 +712,11 @@ impl Stage {
         });
     }
 
-    /// `o`'s events go to a [`recorder`] with `tail`.
+    /// `o`'s events go to a [`recorder`] with `tail`, the names it keeps declared on `o`.
     pub(crate) fn listen(&mut self, o: u32, tail: Vec<Op>) {
         let name = format!("{RECORDER}{o}");
         self.w.script_state_mut(o).unwrap().script = name.clone();
+        crate::test_support::declare_recorded(&mut self.w, o);
         self.scripts.get_or_insert_with(Book::default).put(name, recorder(tail));
     }
 

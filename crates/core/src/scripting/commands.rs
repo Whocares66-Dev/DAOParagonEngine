@@ -359,11 +359,12 @@ fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
 }
 
-/// A local variable set as the backends' setters do (create 0, 0x00703BF0): the name's record must already be there when
-/// `declared_first`; otherwise the name is made. A variable of the five saved types goes in as a setter's store (the changed byte set, [`crate::world::state::script_variables::Vars`]); an event,
-/// effect or command variable is not saved.
-pub(crate) fn store<T, V: VarTable<T>>(vars: &mut V, name: String, value: T, declared_first: bool) {
-    if !declared_first || vars.has(&name) {
+/// A local variable set as the backends' setters do (`FindOrCreateVariable` 0x00703BF0 with create 0): the name's record
+/// must already be there, made by the object's template, area or campaign file, or a load; a name the table lacks is
+/// left alone. A variable of the five saved types goes in as a setter's store (the changed byte set,
+/// [`crate::world::state::script_variables::Vars`]); an event, effect or command variable is not saved.
+pub(crate) fn store<T, V: VarTable<T>>(vars: &mut V, name: String, value: T) {
+    if vars.has(&name) {
         vars.put(name, value);
     }
 }
@@ -510,13 +511,11 @@ mod tests {
     /// 0x00703C06 skips the create), whether or not the table may create.
     #[test]
     fn find_or_create_variable_0x00703bf0_writes_a_found_record() {
-        for declared_first in [true, false] {
-            let mut l = crate::world::state::script_variables::Locals::default();
-            l.ints.declare("N".into(), 1);
-            store(&mut l.ints, "N".into(), 7, declared_first);
-            assert_eq!(l.ints.get("N"), Some(&7));
-            assert_eq!(l.ints.len(), 1);
-        }
+        let mut l = crate::world::state::script_variables::Locals::default();
+        l.ints.declare("N".into(), 1);
+        store(&mut l.ints, "N".into(), 7);
+        assert_eq!(l.ints.get("N"), Some(&7));
+        assert_eq!(l.ints.len(), 1);
     }
 
     /// FindOrCreateVariable (0x00703BF0) with create 0 (the setters' `PUSH 0x0`, e.g. 0x0066E520): a name the table
@@ -524,23 +523,23 @@ mod tests {
     #[test]
     fn find_or_create_variable_0x00703bf0_makes_nothing_with_create_0() {
         let mut l = crate::world::state::script_variables::Locals::default();
-        store(&mut l.ints, "MISSING".into(), 7, true);
+        store(&mut l.ints, "MISSING".into(), 7);
         store(
             &mut l.commands,
             "MISSING".into(),
             crate::game::commands::CommandData::default(),
-            true,
         );
         assert!(!l.ints.contains_key("MISSING"));
         assert!(l.commands.is_empty());
     }
 
-    /// FindOrCreateVariable (0x00703BF0) with create set: a name the table lacks is made (CreateVariable 0x00703A00 at
+    /// FindOrCreateVariable (0x00703BF0) with create set, as the readers of a template's, an area's, a campaign's or a
+    /// save's table call the setters (`Vars::set_local`): a name the table lacks is made (CreateVariable 0x00703A00 at
     /// 0x00703C12) and holds the value.
     #[test]
     fn find_or_create_variable_0x00703bf0_makes_a_missing_name_with_create() {
         let mut l = crate::world::state::script_variables::Locals::default();
-        store(&mut l.floats, "NEW".into(), 2.5, false);
+        l.floats.set_local("NEW".into(), 2.5, true);
         assert_eq!(l.floats.get("NEW"), Some(&2.5));
     }
 
@@ -551,7 +550,7 @@ mod tests {
     fn find_or_create_variable_0x00703bf0_finds_by_type_alone() {
         let mut l = crate::world::state::script_variables::Locals::default();
         l.ints.declare("N".into(), 3);
-        store(&mut l.floats, "N".into(), 1.5, true);
+        store(&mut l.floats, "N".into(), 1.5);
         assert!(!l.floats.contains_key("N"));
         assert_eq!(l.ints.get("N"), Some(&3));
     }
@@ -1291,7 +1290,7 @@ mod tests {
 #[cfg(test)]
 mod script_command_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::machine::tests_support::script_command_tests::{Declared, run_command, text};
+    use crate::scripting::commands::machine::tests_support::script_command_tests::{run_command, text};
     use crate::scripting::commands::names::{
         GET_AUTO_LEVEL_UP, GET_COMMAND_TYPE, GET_FACING_FROM_LOCATION, GET_LOCAL_COMMAND, GET_LOCAL_LOCATION,
         READ_INI_ENTRY, SET_AUTO_LEVEL_UP, SET_LOCAL_PLAYER,
@@ -1507,9 +1506,9 @@ mod script_command_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = hero;
-            let mut functions = crate::scripting::delivery::functions(&mut w);
-            functions.game.tables = Some(&Declared);
-            machine.run(&script, &mut functions).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .unwrap();
         }
         assert_eq!(w.script_state(hero).unwrap().locals.players.get("P"), Some(&given));
         assert_eq!(w.script_state(party).unwrap().locals.players.get("P"), Some(&before));

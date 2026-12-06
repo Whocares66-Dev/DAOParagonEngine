@@ -432,6 +432,7 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
         "sel", ops,
     )));
     w.script_state_mut(a).unwrap().script = "sel".into();
+    crate::test_support::declare_ints(&mut w, a, &["picked"]);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut table);
     assert!(select(&mut f.game, a, false));
@@ -789,6 +790,10 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
             set_leader(&mut w, other);
         }
         crate::test_support::install_scripts(&mut w, Tutorial(tutorial.clone()), None);
+        // What genev_tutorial keeps, declared on both as their templates declare their variables.
+        for o in [hero, other] {
+            crate::test_support::declare_ints(&mut w, o, &["kind", "int0"]);
+        }
         w.interface_mut().training_mode = 2;
         w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
@@ -802,8 +807,8 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
         set_selection(&mut w, leader, false);
         assert_eq!(
             [heard(&w, hero), heard(&w, other)],
-            [(None, None); 2],
-            "{case}: the leader"
+            [(Some(0), Some(0)); 2],
+            "{case}: the leader: nothing heard, the declared values"
         );
         let before = controlled(w.party_state());
         set_selection(&mut w, another, false);

@@ -395,6 +395,7 @@ fn the_current_event_is_the_running_objects_own() {
     let a = area(&mut w);
     let me = object_in(&mut w, a, ObjectType::Creature, "me", "handler");
     let other = object_in(&mut w, a, ObjectType::Creature, "other", "");
+    crate::test_support::declare_ints(&mut w, me, &["own", "other"]);
     // IsEventValid(GetCurrentEvent()) kept on `me` as `name`.
     let keep_valid = |name: &str| {
         let mut ops = vec![

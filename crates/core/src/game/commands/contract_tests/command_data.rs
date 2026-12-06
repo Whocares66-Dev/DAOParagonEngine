@@ -1743,38 +1743,21 @@ fn a_script_command_with_a_wrong_or_missing_argument_fails_the_script() {
     assert!(f.w.holdings(c).unwrap().equipped.is_empty(), "nothing equipped");
 }
 
-/// Script data whose locals are declared first, as the shipped game's are not: each set writes a declared name only.
-struct Declared;
-
-impl crate::world::game::Data for Declared {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn locals_declared_first(&self) -> bool {
-        true
-    }
-}
-
-/// SetLocalCommand(object, name, command), run as `caller` with `data`.
-fn set_local(
-    w: &mut World,
-    caller: u32,
-    object: u32,
-    name: &str,
-    v: &Value,
-    data: Option<&dyn crate::world::game::Data>,
-) {
+/// SetLocalCommand(object, name, command), run as `caller`.
+fn set_local(w: &mut World, caller: u32, object: u32, name: &str, v: &Value) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
     let args = [O(object), Value::String(name.into()), v.clone()];
     let (ran, stack) = run_with(&mut f, caller, &[], SET_LOCAL_COMMAND, &args, 3);
     assert!(ran && stack.is_empty(), "{stack:?}");
+}
+
+/// `object`'s local command `name` declared, as its template declares one (SetLocalCommand keeps a declared name alone).
+fn declare(w: &mut World, object: u32, name: &str) {
+    w.script_state_mut(object)
+        .unwrap()
+        .locals
+        .commands
+        .insert(name.into(), CommandData::default());
 }
 
 /// GetLocalCommand(object, name) run as `caller`: the command pushed.
@@ -1804,11 +1787,12 @@ fn a_local_command_set_is_read_back_as_the_last_set() {
     for (case, object) in [("a creature", c), ("an area", area), ("the module", module)] {
         let first = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
         let second = made(&mut f.w, c, COMMAND_WAIT, &[F(4.0)]);
-        set_local(&mut f.w, c, object, "CMD", &first, None);
+        declare(&mut f.w, object, "CMD");
+        set_local(&mut f.w, c, object, "CMD", &first);
         let got = get_local(&mut f.w, c, object, "CMD");
         assert_eq!(record(&got), record(&first), "{case}");
         assert_eq!(held(&got).id, held(&first).id, "{case}: its number");
-        set_local(&mut f.w, c, object, "CMD", &second, None);
+        set_local(&mut f.w, c, object, "CMD", &second);
         let got = get_local(&mut f.w, c, object, "CMD");
         assert_eq!(record(&got), rec(WAIT).ints(&[4000]).0, "{case}: the last set");
     }
@@ -1835,7 +1819,8 @@ fn a_local_command_is_a_copy_both_ways() {
     let mut f = fixture();
     let (c, t) = (f.c, f.t);
     let v = made(&mut f.w, c, COMMAND_MOVE_TO_OBJECT, &[O(t), I(0), F(1.0), I(0), F(3.0)]);
-    set_local(&mut f.w, c, c, "CMD", &v, None);
+    declare(&mut f.w, c, "CMD");
+    set_local(&mut f.w, c, c, "CMD", &v);
     let stored = local_record(&f.w, c, "CMD");
     made(&mut f.w, c, SET_COMMAND_FLOAT, &[v, F(9.0), I(0)]);
     assert_eq!(local_record(&f.w, c, "CMD"), stored, "the script's command changed");
@@ -1894,20 +1879,16 @@ fn set_local_command_keeps_nothing_on_the_party_or_no_object() {
     let c = f.c;
     let party = f.w.party();
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    f.w.script_state_mut(party)
-        .unwrap()
-        .locals
-        .commands
-        .insert("CMD".into(), CommandData::default());
-    set_local(&mut f.w, c, party, "CMD", &wait, Some(&Declared));
-    set_local(&mut f.w, c, party, "OTHER", &wait, None);
+    declare(&mut f.w, party, "CMD");
+    set_local(&mut f.w, c, party, "CMD", &wait);
+    set_local(&mut f.w, c, party, "OTHER", &wait);
     assert_eq!(
         local_record(&f.w, party, "CMD"),
         Some(rec(0).0),
         "the party's declared name"
     );
     assert_eq!(local_record(&f.w, party, "OTHER"), None, "the party's new name");
-    set_local(&mut f.w, c, NO_OBJECT, "CMD", &wait, None);
+    set_local(&mut f.w, c, NO_OBJECT, "CMD", &wait);
     assert!(f.w.get(NO_OBJECT).is_none());
     assert!(
         f.w.script_state(c).unwrap().locals.commands.is_empty(),
@@ -1915,34 +1896,22 @@ fn set_local_command_keeps_nothing_on_the_party_or_no_object() {
     );
 }
 
-/// If the locals are declared first, then SetLocalCommand shall immediately write a declared name only, an undeclared
-/// one left unset; otherwise it shall make the name. [SETLOCALCOMMAND 0x0066E3F0: create 0 at 0x0066E520;
-/// FindOrCreateVariable 0x00703BF0; ForScript_SetLocalCommand 0x00704020 at 0x00704080, 0x00704096]
+/// When a script sets a local command, SetLocalCommand shall immediately write a name the object declares, and leave a
+/// name it does not declare unset. [SETLOCALCOMMAND 0x0066E3F0: create 0 at 0x0066E520; FindOrCreateVariable
+/// 0x00703BF0; ForScript_SetLocalCommand 0x00704020 at 0x00704080, 0x00704096]
 #[test]
-fn set_local_command_writes_only_a_declared_name_when_locals_are_declared_first() {
-    // (case, declared first, the name, whether the name holds the wait after)
+fn set_local_command_writes_only_a_declared_name() {
+    // (case, the name, whether the name holds the wait after)
     let cases = [
-        ("a declared name is written", true, "KNOWN", true),
-        ("an undeclared name is left unset", true, "NEW", false),
-        (
-            "a name is made when the locals are not declared first",
-            false,
-            "NEW",
-            true,
-        ),
-        ("a declared name is written over", false, "KNOWN", true),
+        ("a declared name is written", "KNOWN", true),
+        ("an undeclared name is left unset", "NEW", false),
     ];
-    for (case, declared, name, kept) in cases {
+    for (case, name, kept) in cases {
         let mut f = fixture();
         let c = f.c;
-        f.w.script_state_mut(c)
-            .unwrap()
-            .locals
-            .commands
-            .insert("KNOWN".into(), CommandData::default());
+        declare(&mut f.w, c, "KNOWN");
         let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-        let data: Option<&dyn crate::world::game::Data> = if declared { Some(&Declared) } else { None };
-        set_local(&mut f.w, c, c, name, &wait, data);
+        set_local(&mut f.w, c, c, name, &wait);
         let want = kept.then(|| rec(WAIT).ints(&[1000]).0);
         assert_eq!(local_record(&f.w, c, name), want, "{case}");
     }

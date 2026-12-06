@@ -826,7 +826,11 @@ fn the_check_walks_nothing_but_a_creature() {
         ask(true, 0, false),
     );
     assert!(modes(&w, p).is_empty());
-    assert_eq!(local_int(&w, p, "i1"), None, "no event");
+    assert_eq!(
+        local_int(&w, p, "i1"),
+        Some(0),
+        "no event: the declared value as it was"
+    );
     assert!(queued(&w, p).is_empty() && trees_off_at_once(&mut w, p).is_empty());
 }
 

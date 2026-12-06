@@ -56,6 +56,7 @@ fn an_event_a_drained_script_queues_is_delivered_in_that_drain_after_those_due()
 fn an_event_the_objects_update_queues_waits_for_the_next_frames_drain() {
     let mut w = world();
     let c = creature(&mut w, "rec");
+    crate::test_support::declare_ints(&mut w, c, &["GOT"]);
     let mut book = Book::default().with("rec", [keep_type("GOT"), vec![Op::Retn]].concat());
     let mut stepped = 0;
     let during = {
@@ -74,7 +75,7 @@ fn an_event_the_objects_update_queues_waits_for_the_next_frames_drain() {
         ran(&during).iter().all(|r| r.2 != SCRIPTS_OWN),
         "not inside the update pass"
     );
-    assert_eq!(local_int(&w, c, "GOT"), None);
+    assert_eq!(local_int(&w, c, "GOT"), Some(0), "the declared value as it was");
     let for_c: Vec<(u32, i32)> = queued(&w).into_iter().filter(|(to, _)| *to == c).collect();
     assert_eq!(for_c, [(c, SCRIPTS_OWN)], "queued for the next drain");
     let next = frame_drain(&mut w, &mut book);
@@ -122,6 +123,7 @@ fn the_frames_drain_comes_after_the_client_pass() {
     let mut w = world();
     w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
     let c = creature(&mut w, "rec");
+    crate::test_support::declare_ints(&mut w, c, &["LEFT"]);
     w.abilities_mut(c)
         .unwrap()
         .cooldowns_mut()
@@ -320,9 +322,11 @@ fn keep_type(name: &str) -> Vec<Op> {
     ]
 }
 
-/// A creature in an area whose script "recv" keeps its event's type as its local GOT; "own" sets its local OWN to 1.
+/// A creature in an area whose script "recv" keeps its event's type as its local GOT; "own" sets its local OWN to 1;
+/// both declared at 0, as its template declares its variables.
 fn receiver(w: &mut World) -> (u32, Book) {
     let c = creature(w, "recv");
+    crate::test_support::declare_ints(w, c, &["GOT", "OWN"]);
     let own = vec![i(1), s("OWN"), Op::SelfObject, action(SET_LOCAL_INT, 3), Op::Retn];
     (
         c,
@@ -427,7 +431,7 @@ fn delay_event_queues_its_event_its_seconds_on() {
         assert_eq!(queued(&w).len(), 1, "{case}: queued");
         assert_eq!(
             (local_int(&w, c, "GOT"), local_int(&w, c, "OWN")),
-            (None, None),
+            (Some(0), Some(0)),
             "{case}: nothing ran inside"
         );
         if seconds > 0.0 {
@@ -439,9 +443,9 @@ fn delay_event_queues_its_event_its_seconds_on() {
         }
         drain(&mut w, &mut book);
         let want = if sets == "GOT" {
-            (Some(5), None)
+            (Some(5), Some(0))
         } else {
-            (None, Some(1))
+            (Some(0), Some(1))
         };
         assert_eq!((local_int(&w, c, "GOT"), local_int(&w, c, "OWN")), want, "{case}");
     }

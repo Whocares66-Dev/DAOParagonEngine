@@ -690,7 +690,10 @@ impl Bench {
 
 impl<T: Data> Bench<T> {
     /// A bench over a world and tables of a test's own, with the scripts "rec" and "genev_tutorial".
-    pub(crate) fn over(w: World, area: u32, data: T) -> Self {
+    pub(crate) fn over(mut w: World, area: u32, data: T) -> Self {
+        // The module's "kind", declared as the campaign declares the module's variables, for the tutorial's script.
+        let module = w.module();
+        crate::test_support::declare_ints(&mut w, module, &["kind"]);
         let mut scripts = Named::default();
         scripts.add("rec", recorder_ops());
         scripts.add("genev_tutorial", tutorial_ops(w.module()));
@@ -962,7 +965,7 @@ impl<T: Data> Bench<T> {
         self.w.backpack(creature).contains(&item)
     }
 
-    /// The type of the last event the tutorial's script ran for, if it ran.
+    /// The type of the last event the tutorial's script ran for, if it ran (no event's type is the declared 0).
     pub(crate) fn tutorial_heard(&self) -> Option<i32> {
         self.w
             .script_state(self.w.module())
@@ -971,6 +974,7 @@ impl<T: Data> Bench<T> {
             .ints
             .get("kind")
             .copied()
+            .filter(|kind| *kind != 0)
     }
 
     /// Where the quickbar's usable walk of the creature stands.

@@ -72,6 +72,7 @@ fn can_use_item_with_an_object_that_does_not_fit_pushes_0_and_runs_no_restrictio
     let (c, item) = stranger_and_item(&mut g, "sword");
     let placeable = g.chest();
     g.data(item).props.properties = vec![RESTRICTION_PROPERTY];
+    crate::test_support::declare_ints(&mut g.w, item, &["ran"]);
     let mut ops = vec![
         Op::Const(I(1)),
         Op::Const(s("ran")),
@@ -97,8 +98,8 @@ fn can_use_item_with_an_object_that_does_not_fit_pushes_0_and_runs_no_restrictio
     }
     assert_eq!(
         g.w.script_state(item).unwrap().locals.ints.get("ran"),
-        None,
-        "no script ran"
+        Some(&0),
+        "no script ran: the declared value as it was"
     );
 }
 

@@ -216,6 +216,9 @@ pub(super) struct Scene {
 pub(super) fn scene(role: Role) -> Scene {
     let mut stage = Stage::new();
     stage.give_open_ground();
+    // The module's sequence counter, declared as the campaign declares the module's variables.
+    let module = stage.w.module();
+    crate::test_support::declare_ints(&mut stage.w, module, &[SEQUENCE]);
     let hero = stage.w.hero();
     stage.w.activity_mut(hero).expect("the hero").active = true;
     stage.w.place_mut(hero).expect("the hero").position = START;

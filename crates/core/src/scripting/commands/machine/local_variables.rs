@@ -49,9 +49,8 @@ impl Functions<'_> {
     ) -> Result<(), String> {
         // ForScript_SetLocalInt (0x00703DB0), Float (0x00703DF0), String (0x00703E30), Object (0x00703E70): the
         // handler asks for no creation (`create` 0), so a name the object's template did not declare under this
-        // type, which makes FindOrCreateVariable answer null (the `JZ` at 0x00703E03 then writes nothing), is left alone (DAOLib dev/script_commands/vars.md). That holds where the host says its objects'
-        // locals are declared first (`Data::locals_declared_first`); until then a set makes the name.
-        let declared_first = self.game.tables().locals_declared_first();
+        // type, which makes FindOrCreateVariable answer null (the `JZ` at 0x00703E03 then writes nothing), is left
+        // alone (DAOLib dev/script_commands/vars.md).
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
         // The value's typed pop comes before the object is looked up (SETLOCALINT 0x00656120: StackPopInteger at
@@ -71,10 +70,10 @@ impl Functions<'_> {
             // The setters' flag argument is 1 (0x0065685C): the variable's changed byte is set, which every
             // write through `Vars` does.
             match value {
-                Value::Int(v) => store(&mut l.ints, name, v, declared_first),
-                Value::Float(v) => store(&mut l.floats, name, v, declared_first),
-                Value::String(v) => store(&mut l.strings, name, v.to_string(), declared_first),
-                Value::Object(v) => store(&mut l.objects, name, v, declared_first),
+                Value::Int(v) => store(&mut l.ints, name, v),
+                Value::Float(v) => store(&mut l.floats, name, v),
+                Value::String(v) => store(&mut l.strings, name, v.to_string()),
+                Value::Object(v) => store(&mut l.objects, name, v),
                 _ => unreachable!("matched above"),
             }
         }
@@ -116,9 +115,8 @@ impl Functions<'_> {
         // a set over an event already held: CScriptEvent::operator= (0x00702650) copies the popped event's array
         // pointers, not the arrays, and the handler then frees the popped event (0x006574CA), so the exe's
         // stored event is left on freed memory; here the stored event is the value given.
-        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            store(&mut o.locals.events, name, e, declared_first);
+            store(&mut o.locals.events, name, e);
         }
         Ok(())
     }

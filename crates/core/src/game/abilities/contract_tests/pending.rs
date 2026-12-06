@@ -206,7 +206,7 @@ fn the_pending_step_allows_only_a_command_result_of_1() {
         });
         assert_eq!(got, row.answer, "{}", row.case);
         assert_eq!(
-            local_int(&w, caster, "i1").is_some(),
+            local_int(&w, caster, "i1").is_some_and(|ability| ability != 0),
             row.creature,
             "{}: the event ran",
             row.case
@@ -320,7 +320,11 @@ fn a_cast_start_or_launch_switched_off_is_not_run() {
                 projectile_launched(&mut f.game, caster, Some(&record));
             }
         });
-        assert!(local_event(&w, caster, "e").is_none(), "{off} switched off: not run");
+        assert_eq!(
+            local_event(&w, caster, "e").map(|e| e.kind),
+            Some(0),
+            "{off} switched off: not run, the declared event as it was"
+        );
     }
 }
 

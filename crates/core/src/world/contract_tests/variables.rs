@@ -522,9 +522,26 @@ fn a_save_writes_the_five_types_as_held() {
         Written { name: "the invalid object, unsigned", set: SET_LOCAL_OBJECT, value: Value::Object(OBJECT_INVALID), saved: Some(SavedVar::Object(OBJECT_INVALID)) },
         Written { name: "a player", set: SET_LOCAL_PLAYER, value: Value::Engine(Engine::player(9)), saved: None },
     ];
+    // `name` declared on `c` in the table of the setter `set`, as a template declares a variable.
+    let declare = |w: &mut World, c: u32, set: u16, name: &str| {
+        let l = &mut w.script_state_mut(c).expect("the object").locals;
+        let name = name.to_owned();
+        match set {
+            SET_LOCAL_INT => _ = l.ints.declare(name, 0),
+            SET_LOCAL_FLOAT => _ = l.floats.declare(name, 0.0),
+            SET_LOCAL_STRING => _ = l.strings.declare(name, String::new()),
+            SET_LOCAL_RESOURCE => _ = l.resources.declare(name, String::new()),
+            SET_LOCAL_OBJECT => _ = l.objects.declare(name, OBJECT_INVALID),
+            SET_LOCAL_PLAYER => _ = l.players.insert(name, Value::Engine(Engine::player(0))),
+            SET_LOCAL_LOCATION => _ = l.locations.insert(name, crate::game::commands::Location::empty()),
+            SET_LOCAL_EVENT => _ = l.events.insert(name, crate::scripting::events::EventData::new(0)),
+            _ => unreachable!("a setter of the test's"),
+        }
+    };
     for row in rows {
         let (mut w, c) = declared_creature();
         let name = "pLaCe_name";
+        declare(&mut w, c, row.set, name);
         call(&mut w, c, row.set, &[Value::Object(c), text(name), row.value.clone()]);
         let written: Vec<_> = saved_vars(&w, c)
             .into_iter()
@@ -535,6 +552,7 @@ fn a_save_writes_the_five_types_as_held() {
     }
     // One name an int and a float apart: an int set under the float RATE's name is written as an int alone.
     let (mut w, c) = declared_creature();
+    declare(&mut w, c, SET_LOCAL_INT, "RATE");
     call(
         &mut w,
         c,
@@ -547,6 +565,8 @@ fn a_save_writes_the_five_types_as_held() {
     let hero = w.hero();
     let area = area_of(&w, c);
     let at = location_command(&mut w, hero, area, Vec3::ZERO, 0.0);
+    declare(&mut w, c, SET_LOCAL_LOCATION, "L");
+    declare(&mut w, c, SET_LOCAL_EVENT, "E");
     call(
         &mut w,
         c,
@@ -593,6 +613,7 @@ fn a_local_is_found_by_exactly_its_name() {
         "EIGHT__8",
         "A_MUCH_LONGER_VARIABLE_NAME_THAN_THE_BUFFER",
     ];
+    crate::test_support::declare_ints(&mut w, c, &names);
     for (i, name) in names.iter().enumerate() {
         call(
             &mut w,
@@ -613,6 +634,11 @@ fn a_local_is_found_by_exactly_its_name() {
         );
     }
     let player = |id| Value::Engine(Engine::player(id));
+    w.script_state_mut(c)
+        .unwrap()
+        .locals
+        .players
+        .insert("P".into(), player(0));
     call(&mut w, c, SET_LOCAL_PLAYER, &[Value::Object(c), text("P"), player(9)]);
     assert_eq!(
         call(&mut w, c, GET_LOCAL_PLAYER, &[Value::Object(c), text("P")]),
@@ -657,6 +683,11 @@ fn a_location_local_is_a_value() {
     let here = area_of(&w, c);
     let other = area(&mut w, "other");
     let at = location_command(&mut w, hero, here, Vec3::new(1.0, 2.0, 0.0), 90.0);
+    w.script_state_mut(c)
+        .unwrap()
+        .locals
+        .locations
+        .insert("L".into(), crate::game::commands::Location::empty());
     call(
         &mut w,
         c,

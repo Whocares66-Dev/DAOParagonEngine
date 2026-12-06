@@ -1024,8 +1024,11 @@ mod items_tests {
 
     impl Rig {
         fn new() -> Self {
-            let (w, area) = world();
+            let (mut w, area) = world();
             let module = w.module();
+            // What genev_tutorial keeps, declared as the campaign declares the module's variables.
+            crate::test_support::declare_ints(&mut w, module, &["kind", "int0"]);
+            crate::test_support::declare_objects(&mut w, module, &["target", "creator"]);
             Rig {
                 w,
                 area,
@@ -1083,6 +1086,7 @@ mod items_tests {
             hero
         }
 
+        /// The module's int `name` as genev_tutorial kept it: none where it holds the declared 0, as no event's type is.
         fn module_int(&self, name: &str) -> Option<i32> {
             self.w
                 .script_state(self.w.module())
@@ -1091,6 +1095,7 @@ mod items_tests {
                 .ints
                 .get(name)
                 .copied()
+                .filter(|v| *v != 0)
         }
 
         fn module_object(&self, name: &str) -> Option<u32> {

@@ -344,6 +344,7 @@ fn a_party_members_item_impact_runs_inside_the_use_and_others_are_queued() {
     for row in rows {
         let (mut w, area) = world();
         let c = living(&mut w, area);
+        crate::test_support::declare_recorded(&mut w, c);
         if row.member {
             set_follower_state(&mut w, c, 1);
         }
@@ -366,7 +367,7 @@ fn a_party_members_item_impact_runs_inside_the_use_and_others_are_queued() {
         let queued = impacts_queued(&mut w);
         assert_eq!(queued.is_empty(), row.ran_inside, "{}", row.case);
         assert_eq!(
-            local_object(&w, c, "o0").is_some(),
+            local_object(&w, c, "o0").is_some_and(|o| o != OBJECT_INVALID),
             row.ran_inside,
             "{}: ability_core ran",
             row.case

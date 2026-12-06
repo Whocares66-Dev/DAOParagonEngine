@@ -58,13 +58,6 @@ pub trait Data {
     fn list_scripts(&self) -> Vec<(i32, String, String)> {
         Vec::new()
     }
-    /// Whether every object's locals are declared before a script runs (the template loader 0x00704240 makes the records
-    /// from the .utc/.utp/... `VarTable`, the area's and the module's from their files), so `SetLocal*` of another name
-    /// does nothing, as the exe's setters (create 0) do. Off until the host loads the declarations (DAOLib
-    /// dev/script_commands/vars.md).
-    fn locals_declared_first(&self) -> bool {
-        false
-    }
     /// Whether a conversation of that name opens (`Conversation::Open` 0x007EF310: a name, its `.dlg` found, and a
     /// conversation's header, [`crate::conversation::file::has_conv_header`]). Without the install, none does.
     fn conversation_opens(&self, _name: &str) -> bool {

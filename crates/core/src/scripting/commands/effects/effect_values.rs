@@ -132,9 +132,8 @@ impl Functions<'_> {
         // ForScript_SetLocalEffect (0x007040C0): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0065792D), as the other setters; the effect stored as a copy
         // (`CGameEffect_copy` 0x00A65130 into a new one, `operator=` 0x007023D0 over one already there).
-        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            commands::store(&mut o.locals.effects, name, e, declared_first);
+            commands::store(&mut o.locals.effects, name, e);
         }
         Ok(())
     }
@@ -2626,24 +2625,6 @@ mod tests {
         use crate::world::state::engine_structures::EngineData;
         use crate::world::state::object::ObjectType;
 
-        /// Game data whose objects' locals are declared first (`Data::locals_declared_first`), as the host's are.
-        struct Declared;
-
-        impl crate::world::game::Data for Declared {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn locals_declared_first(&self) -> bool {
-                true
-            }
-        }
-
         /// An effect: type 1000, id 7, creator 5, ints [3].
         fn effect() -> EffectData {
             EffectData {
@@ -2673,14 +2654,18 @@ mod tests {
             }
         }
 
-        /// SetLocalEffect(object, name, effect) run with `data`, a 7 pushed under its arguments: the stack left.
-        fn set(
-            w: &mut World,
-            object: u32,
-            name: &str,
-            effect: &Value,
-            data: Option<&dyn crate::world::game::Data>,
-        ) -> Vec<Value> {
+        /// `object`'s local effect `name` declared, as its template declares one (SetLocalEffect keeps a declared name
+        /// alone).
+        fn declare(w: &mut World, object: u32, name: &str) {
+            w.script_state_mut(object)
+                .unwrap()
+                .locals
+                .effects
+                .insert(name.into(), EffectData::default());
+        }
+
+        /// SetLocalEffect(object, name, effect) run, a 7 pushed under its arguments: the stack left.
+        fn set(w: &mut World, object: u32, name: &str, effect: &Value) -> Vec<Value> {
             let ops = vec![
                 Op::Const(I(7)),
                 Op::Const(effect.clone()),
@@ -2696,7 +2681,6 @@ mod tests {
             let mut m = Machine::default();
             m.caller = w.hero();
             let mut f = crate::scripting::delivery::functions(w);
-            f.game.tables = data;
             m.run(&script, &mut f).unwrap();
             m.stack().to_vec()
         }
@@ -2714,7 +2698,8 @@ mod tests {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             let e = handle(effect());
-            assert_eq!(set(&mut w, c, "E", &e, None), [I(7)]);
+            declare(&mut w, c, "E");
+            assert_eq!(set(&mut w, c, "E", &e), [I(7)]);
             assert_eq!(w.script_state(c).unwrap().locals.effects["E"], effect());
         }
 
@@ -2726,7 +2711,7 @@ mod tests {
             let unknown = 0x0012_3456;
             assert!(w.get(unknown).is_none());
             let e = handle(effect());
-            assert_eq!(set(&mut w, unknown, "E", &e, None), [I(7)]);
+            assert_eq!(set(&mut w, unknown, "E", &e), [I(7)]);
             assert!(w.get(unknown).is_none());
             for id in w.ids() {
                 assert!(w.script_state(id).unwrap().locals.effects.is_empty(), "{id}");
@@ -2741,13 +2726,9 @@ mod tests {
             let e = handle(effect());
             for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
                 let o = w.add(kind, "o", "o", area, Vec3::ZERO);
-                w.script_state_mut(o)
-                    .unwrap()
-                    .locals
-                    .effects
-                    .insert("E".into(), EffectData::default());
-                set(&mut w, o, "E", &e, Some(&Declared));
-                set(&mut w, o, "OTHER", &e, None);
+                declare(&mut w, o, "E");
+                set(&mut w, o, "E", &e);
+                set(&mut w, o, "OTHER", &e);
                 let locals = &w.script_state(o).unwrap().locals.effects;
                 assert_eq!(locals["E"], EffectData::default(), "{kind:?}");
                 assert!(!locals.contains_key("OTHER"), "{kind:?}");
@@ -2755,33 +2736,29 @@ mod tests {
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             let module = w.module();
             for o in [area, module, c] {
-                set(&mut w, o, "E", &e, None);
+                declare(&mut w, o, "E");
+                set(&mut w, o, "E", &e);
                 assert_eq!(get(&mut w, o, "E"), effect(), "{o}");
             }
         }
 
-        /// Create 0 (`PUSH 0x0` at 0x0065792D) to `FindOrCreateVariable` (0x00703BF0): with the locals declared first, an
-        /// undeclared name is left alone and a declared one written; set again, the new value replaces the old
+        /// Create 0 (`PUSH 0x0` at 0x0065792D) to `FindOrCreateVariable` (0x00703BF0): an undeclared name is left alone and a declared one written; set again, the new value replaces the old
         /// (`operator=` 0x007023D0). The changed byte (0x00704142) is not kept: a save writes no effect variable
         /// (`Locals`, `GetSaveLabelForType` 0x007024A0).
         #[test]
         fn set_local_effect_0x00657800_writes_only_a_declared_name() {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.script_state_mut(c)
-                .unwrap()
-                .locals
-                .effects
-                .insert("KNOWN".into(), EffectData::default());
+            declare(&mut w, c, "KNOWN");
             let e = handle(effect());
-            set(&mut w, c, "NEW", &e, Some(&Declared));
-            set(&mut w, c, "KNOWN", &e, Some(&Declared));
+            set(&mut w, c, "NEW", &e);
+            set(&mut w, c, "KNOWN", &e);
             let locals = &w.script_state(c).unwrap().locals.effects;
             assert!(!locals.contains_key("NEW"));
             assert_eq!(locals["KNOWN"], effect());
             let second = EffectData { id: 8, ..effect() };
             let e2 = handle(second.clone());
-            set(&mut w, c, "KNOWN", &e2, Some(&Declared));
+            set(&mut w, c, "KNOWN", &e2);
             assert_eq!(w.script_state(c).unwrap().locals.effects["KNOWN"], second);
         }
 
@@ -2792,7 +2769,8 @@ mod tests {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             let e = handle(effect());
-            set(&mut w, c, "E", &e, None);
+            declare(&mut w, c, "E");
+            set(&mut w, c, "E", &e);
             let hero = w.hero();
             call(&mut w, hero, SET_EFFECT_INTEGER, &[e, I(0), I(99)]);
             assert_eq!(get(&mut w, c, "E").script.ints(), [3]);
@@ -2824,7 +2802,8 @@ mod tests {
             };
             full.engine.set_ints(vec![0, 0, 8]);
             let e = handle(full.clone());
-            set(&mut w, c, "E", &e, None);
+            declare(&mut w, c, "E");
+            set(&mut w, c, "E", &e);
             assert_eq!(w.script_state(c).unwrap().locals.effects["E"], full);
             assert_eq!(get(&mut w, c, "E"), full);
         }
@@ -2845,38 +2824,27 @@ mod tests {
                 ..effect()
             };
             let first = handle(old);
-            set(&mut w, c, "E", &first, None);
+            declare(&mut w, c, "E");
+            set(&mut w, c, "E", &first);
             let new = EffectData {
                 id: 20,
                 kind: 1001,
                 ..EffectData::default()
             };
             let second = handle(new.clone());
-            set(&mut w, c, "E", &second, None);
+            set(&mut w, c, "E", &second);
             assert_eq!(get(&mut w, c, "E"), new);
         }
 
-        /// ForScript_SetLocalEffect (0x007040C0): without the locals declared first, FindOrCreateVariable (0x00703BF0)
-        /// makes a new name, and the effect is stored under it.
-        #[test]
-        fn set_local_effect_0x007040c0_makes_a_new_name_when_not_declared_first() {
-            let (mut w, area) = world();
-            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            assert!(w.script_state(c).unwrap().locals.effects.is_empty());
-            let e = handle(effect());
-            set(&mut w, c, "NEW", &e, None);
-            assert_eq!(w.script_state(c).unwrap().locals.effects["NEW"], effect());
-        }
-
         /// ForScript_SetLocalEffect (0x007040C0): the effect table alone (type 10, `PUSH 0xa` at 0x007040EA). An int of
-        /// the same name is no declared effect, so with the locals declared first nothing is stored, and the int stays.
+        /// the same name is no declared effect, so nothing is stored, and the int stays.
         #[test]
         fn set_local_effect_0x007040c0_writes_the_effect_table_alone() {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             w.script_state_mut(c).unwrap().locals.ints.declare("E".into(), 9);
             let e = handle(effect());
-            set(&mut w, c, "E", &e, Some(&Declared));
+            set(&mut w, c, "E", &e);
             let hero = w.hero();
             assert!(!w.script_state(c).unwrap().locals.effects.contains_key("E"));
             assert_eq!(

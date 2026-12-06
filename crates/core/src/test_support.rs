@@ -111,6 +111,63 @@ pub(crate) fn set_health(w: &mut World, c: u32, health: f32) {
         .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, health);
 }
 
+/// `names` declared on `o`'s variable table as ints of 0, as its template's VarTable declares a variable: a script's
+/// SetLocalInt of a name keeps it only where the name is declared (`FindOrCreateVariable` 0x00703BF0 asked with create
+/// 0 by every script setter).
+pub(crate) fn declare_ints(w: &mut World, o: u32, names: &[&str]) {
+    let l = &mut w.script_state_mut(o).expect("an object with a variable table").locals;
+    for name in names {
+        l.ints.declare((*name).to_owned(), 0);
+    }
+}
+
+/// [`declare_ints`] of object variables, each OBJECT_INVALID.
+pub(crate) fn declare_objects(w: &mut World, o: u32, names: &[&str]) {
+    let l = &mut w.script_state_mut(o).expect("an object with a variable table").locals;
+    for name in names {
+        l.objects
+            .declare((*name).to_owned(), crate::scripting::value::OBJECT_INVALID);
+    }
+}
+
+/// [`declare_ints`] of event variables, each the empty event (type 0), as `CreateVariable` (0x00703A00) makes one.
+pub(crate) fn declare_events(w: &mut World, o: u32, names: &[&str]) {
+    let l = &mut w.script_state_mut(o).expect("an object with a variable table").locals;
+    for name in names {
+        l.events
+            .insert((*name).to_owned(), crate::scripting::events::EventData::new(0));
+    }
+}
+
+/// The numbered int locals a test's recording script keeps are the decimal names below this: an event's int 1 under its
+/// type, the count of its events under the type plus 1000, the flows' sequence under the type plus 2000; the engine's
+/// event types run to 1026 (`ambient_continue`) and the tests' own to 1066, all below 2000.
+pub(crate) const RECORDED_NUMBERS: i32 = 4000;
+
+/// The ints a test's recording script keeps by name: the event's ints 0 to 3, its type, the current and previous
+/// command's types, the queue's size and what a handler queued.
+const RECORDED_INTS: [&str; 9] = ["i0", "i1", "i2", "i3", "kind", "cur", "prev", "queued", "held"];
+
+/// The objects a test's recording script keeps: the event's objects 0 to 3, its creator, its target and an order's.
+const RECORDED_OBJECTS: [&str; 7] = ["o0", "o1", "o2", "o3", "creator", "target", "order target"];
+
+/// The events a test's recording script keeps: the event it runs on.
+const RECORDED_EVENTS: [&str; 1] = ["e"];
+
+/// Every local a test's recording script (the commands' stage's `recorder`, `pending_turn_recorder`, the abilities'
+/// `recorder` and `keeper`) keeps, declared on
+/// `o` as its template would declare them: a script's set of an undeclared name keeps nothing (`FindOrCreateVariable`
+/// 0x00703BF0 with create 0).
+pub(crate) fn declare_recorded(w: &mut World, o: u32) {
+    declare_ints(w, o, &RECORDED_INTS);
+    declare_objects(w, o, &RECORDED_OBJECTS);
+    declare_events(w, o, &RECORDED_EVENTS);
+    let l = &mut w.script_state_mut(o).expect("an object with a variable table").locals;
+    for n in 0..RECORDED_NUMBERS {
+        l.ints.declare(n.to_string(), 0);
+    }
+}
+
 /// A script command run by `caller` with `args`, as a script's ACTION runs it; what it leaves on the stack.
 pub(crate) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
     call_counted(w, caller, command, args, args.len() as u8)

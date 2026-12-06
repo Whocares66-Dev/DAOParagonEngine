@@ -39,9 +39,8 @@ impl Functions<'_> {
         // name only. The table is GetLocalResource's: the module's, an area's or a CCObject's; the party, a world map and
         // a pin have none (slot 0x18 null, the `JZ` at 0x00657C37) and are left alone, as is an id `GetGameObjectById`
         // (0x00657BFC) does not find.
-        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.kept_script_state_mut(o) {
-            commands::store(&mut o.locals.resources, name, r, declared_first);
+            commands::store(&mut o.locals.resources, name, r);
         }
         Ok(())
     }
@@ -78,9 +77,8 @@ impl Functions<'_> {
         // setters. The table is GetLocalLocation's: the module's, an area's or a CCObject's; the party, a world map and a
         // pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id `GetGameObjectById`
         // (0x00656E1B) does not find.
-        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.kept_script_state_mut(o) {
-            commands::store(&mut o.locals.locations, name, l, declared_first);
+            commands::store(&mut o.locals.locations, name, l);
         }
         Ok(())
     }
@@ -113,22 +111,18 @@ impl Functions<'_> {
     pub(crate) fn set_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let declared_first = self.game.tables().locals_declared_first();
         let v = m.pop()?;
         if !matches!(&v, Value::Engine(e) if e.kind == PLAYER) {
             return Err(format!("SetLocalPlayer given {v:?}"));
         }
         // 0x00657166: an object whose class has no variable table (the party, a world map, a pin) is left alone.
         if let Some(o) = self.game.world.kept_script_state_mut(o) {
-            let map = &mut o.locals.players;
-            // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, which
-            // `Data::locals_declared_first` makes of every host's objects, as for the other setters. (The entry's flag byte, +0x10, which
+            // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, as for
+            // the other setters. (The entry's flag byte, +0x10, which
             // the call's last argument sets at 0x00703F71, is not kept: a player-typed variable is neither saved nor
             // read back, `GetSaveLabelForType` 0x007024A0 and `WriteValueField` 0x00702BC0 handling the five saved
             // types alone; a `left` row in dev/ledger_notes.csv says so.)
-            if !declared_first || map.contains_key(&name) {
-                map.insert(name, v);
-            }
+            commands::store(&mut o.locals.players, name, v);
         }
         Ok(())
     }
@@ -357,32 +351,17 @@ mod get_local_location_tests {
     // `ScriptCommand::SETLOCALLOCATION` (0x00656D60): the object, the name, then the location popped; the same table as
     // GetLocalLocation's, written by `ForScript_SetLocalLocation` (0x00703EB0) with create 0.
 
-    /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
-    struct Declared;
-
-    impl crate::world::game::Data for Declared {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn locals_declared_first(&self) -> bool {
-            true
-        }
+    /// `o`'s local location `name` declared, as its template declares one (SetLocalLocation keeps a declared name alone).
+    fn declare_location(w: &mut World, o: u32, name: &str) {
+        w.script_state_mut(o)
+            .unwrap()
+            .locals
+            .locations
+            .insert(name.to_owned(), Location::empty());
     }
 
-    /// SetLocalLocation(o, name, the location handle `l`) run by the hero over `host`; the stack it leaves.
-    fn set_local_location(
-        w: &mut World,
-        o: u32,
-        name: &str,
-        l: Value,
-        host: Option<&dyn crate::world::game::Data>,
-    ) -> Vec<Value> {
+    /// SetLocalLocation(o, name, the location handle `l`) run by the hero; the stack it leaves.
+    fn set_local_location(w: &mut World, o: u32, name: &str, l: Value) -> Vec<Value> {
         let ops = vec![
             Op::Const(l),
             Op::Const(Value::String(Arc::from(name))),
@@ -397,7 +376,6 @@ mod get_local_location_tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = host;
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -414,7 +392,8 @@ mod get_local_location_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let l = handle(stored(area));
-        assert_eq!(set_local_location(&mut w, c, "SPOT", l, None), []);
+        declare_location(&mut w, c, "SPOT");
+        assert_eq!(set_local_location(&mut w, c, "SPOT", l), []);
         let v = get_local_location(&mut w, c, "SPOT");
         assert_eq!(held(&v), Some(stored(area)));
     }
@@ -447,6 +426,7 @@ mod get_local_location_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let l = handle(stored(area));
         let name = Value::String(Arc::from("SPOT"));
+        declare_location(&mut w, c, "SPOT");
         let stack = set_local_location_over(&mut w, Value::Object(c), name, l).unwrap();
         assert_eq!(stack, [Value::Int(5)]);
         assert_eq!(
@@ -464,10 +444,15 @@ mod get_local_location_tests {
         let l = handle(stored(area));
         let name = || Value::String(Arc::from("SPOT"));
         let o = Value::Object(c);
+        declare_location(&mut w, c, "SPOT");
         assert!(set_local_location_over(&mut w, name(), o.clone(), l.clone()).is_none());
         assert!(set_local_location_over(&mut w, o.clone(), l, name()).is_none());
         assert!(set_local_location_over(&mut w, o, name(), Value::Int(1)).is_none());
-        assert!(w.script_state(c).unwrap().locals.locations.is_empty());
+        assert_eq!(
+            w.script_state(c).unwrap().locals.locations.get("SPOT"),
+            Some(&Location::empty()),
+            "the declared name as it was"
+        );
     }
 
     /// 0x00656E29..0x00656E47: the module (type byte 4) and an area (type byte 3) take the location into tables of their own.
@@ -475,10 +460,12 @@ mod get_local_location_tests {
     fn set_local_location_writes_the_module_and_an_areas_own_tables() {
         let (mut w, area) = world();
         let module = w.module();
+        declare_location(&mut w, module, "SPOT");
+        declare_location(&mut w, area, "SPOT");
         let l = handle(stored(area));
-        set_local_location(&mut w, module, "SPOT", l, None);
+        set_local_location(&mut w, module, "SPOT", l);
         let l = handle(stored(module));
-        set_local_location(&mut w, area, "SPOT", l, None);
+        set_local_location(&mut w, area, "SPOT", l);
         let v = get_local_location(&mut w, module, "SPOT");
         assert_eq!(held(&v), Some(stored(area)));
         let v = get_local_location(&mut w, area, "SPOT");
@@ -491,13 +478,14 @@ mod get_local_location_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let first = handle(stored(area));
-        set_local_location(&mut w, c, "SPOT", first, None);
+        declare_location(&mut w, c, "SPOT");
+        set_local_location(&mut w, c, "SPOT", first);
         let later = Location {
             position: Vec3::new(9.0, 8.0, 7.0),
             ..stored(OBJECT_INVALID)
         };
         let second = handle(later);
-        set_local_location(&mut w, c, "SPOT", second, None);
+        set_local_location(&mut w, c, "SPOT", second);
         let v = get_local_location(&mut w, c, "SPOT");
         assert_eq!(held(&v), Some(later));
     }
@@ -509,7 +497,8 @@ mod get_local_location_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let l = handle(stored(area));
-        set_local_location(&mut w, c, "SPOT", l.clone(), None);
+        declare_location(&mut w, c, "SPOT");
+        set_local_location(&mut w, c, "SPOT", l.clone());
         let hero = w.hero();
         let moved = call_counted(
             &mut w,
@@ -529,14 +518,10 @@ mod get_local_location_tests {
     fn set_local_location_makes_no_undeclared_name() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.script_state_mut(c)
-            .unwrap()
-            .locals
-            .locations
-            .insert("DECLARED".to_owned(), Location::empty());
+        declare_location(&mut w, c, "DECLARED");
         let l = handle(stored(area));
-        set_local_location(&mut w, c, "UNDECLARED", l.clone(), Some(&Declared));
-        set_local_location(&mut w, c, "DECLARED", l, Some(&Declared));
+        set_local_location(&mut w, c, "UNDECLARED", l.clone());
+        set_local_location(&mut w, c, "DECLARED", l);
         let locals = &w.script_state(c).unwrap().locals.locations;
         assert!(!locals.contains_key("UNDECLARED"));
         assert_eq!(locals.get("DECLARED"), Some(&stored(area)));
@@ -556,12 +541,13 @@ mod get_local_location_tests {
         x.locals.strings.insert("SPOT".to_owned(), "text".to_owned());
         x.locals.resources.insert("SPOT".to_owned(), "r".to_owned());
         let l = handle(stored(area));
-        set_local_location(&mut w, c, "SPOT", l.clone(), Some(&Declared));
+        set_local_location(&mut w, c, "SPOT", l.clone());
         assert!(
             !w.script_state(c).unwrap().locals.locations.contains_key("SPOT"),
             "no location declared"
         );
-        set_local_location(&mut w, c, "SPOT", l, None);
+        declare_location(&mut w, c, "SPOT");
+        set_local_location(&mut w, c, "SPOT", l);
         let x = w.script_state(c).unwrap();
         assert_eq!(x.locals.locations.get("SPOT"), Some(&stored(area)));
         assert_eq!(x.locals.ints.get("SPOT"), Some(&7));
@@ -577,7 +563,7 @@ mod get_local_location_tests {
         for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
             let o = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
             let l = handle(stored(area));
-            set_local_location(&mut w, o, "SPOT", l, None);
+            set_local_location(&mut w, o, "SPOT", l);
             assert!(w.script_state(o).unwrap().locals.locations.is_empty(), "{kind:?}");
             let v = get_local_location(&mut w, o, "SPOT");
             assert_eq!(held(&v), None, "{kind:?}");
@@ -592,7 +578,7 @@ mod get_local_location_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let gone = c + 1000;
         let l = handle(stored(area));
-        assert_eq!(set_local_location(&mut w, gone, "SPOT", l, None), []);
+        assert_eq!(set_local_location(&mut w, gone, "SPOT", l), []);
         assert!(w.script_state(c).unwrap().locals.locations.is_empty());
         assert!(w.get(gone).is_none());
     }
@@ -785,24 +771,6 @@ mod set_local_player_tests {
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
-    /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
-    struct Declared;
-
-    impl crate::world::game::Data for Declared {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn locals_declared_first(&self) -> bool {
-            true
-        }
-    }
-
     fn player(id: u64) -> Value {
         Value::Engine(Engine::player(id))
     }
@@ -811,11 +779,10 @@ mod set_local_player_tests {
         Value::String(Arc::from(n))
     }
 
-    /// SetLocalPlayer run by the hero with the value, the name and the object pushed (the object on top) above an int 5,
-    /// over the `Declared` host where `declared`; the run's result and the stack it leaves.
+    /// SetLocalPlayer run by the hero with the value, the name and the object pushed (the object on top) above an int 5;
+    /// the run's result and the stack it leaves.
     fn set_local_player(
         w: &mut World,
-        declared: bool,
         object: Value,
         name: Value,
         value: Value,
@@ -835,9 +802,6 @@ mod set_local_player_tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         let mut f = crate::scripting::delivery::functions(w);
-        if declared {
-            f.game.tables = Some(&Declared);
-        }
         let result = machine.run(&script, &mut f);
         (result, machine.stack().to_vec())
     }
@@ -860,14 +824,14 @@ mod set_local_player_tests {
         let hero = w.hero();
         for o in [c, p] {
             declare(&mut w, o, "P");
-            set_local_player(&mut w, true, Value::Object(o), name("P"), player(9))
+            set_local_player(&mut w, Value::Object(o), name("P"), player(9))
                 .0
                 .unwrap();
             assert_eq!(
                 call(&mut w, hero, GET_LOCAL_PLAYER, &[Value::Object(o), name("P")]),
                 [player(9)]
             );
-            set_local_player(&mut w, true, Value::Object(o), name("P"), player(12))
+            set_local_player(&mut w, Value::Object(o), name("P"), player(12))
                 .0
                 .unwrap();
             assert_eq!(
@@ -886,10 +850,10 @@ mod set_local_player_tests {
         let module = w.module();
         declare(&mut w, area, "P");
         declare(&mut w, module, "P");
-        set_local_player(&mut w, true, Value::Object(area), name("P"), player(3))
+        set_local_player(&mut w, Value::Object(area), name("P"), player(3))
             .0
             .unwrap();
-        set_local_player(&mut w, true, Value::Object(module), name("P"), player(4))
+        set_local_player(&mut w, Value::Object(module), name("P"), player(4))
             .0
             .unwrap();
         assert_eq!(w.script_state(area).unwrap().locals.players.get("P"), Some(&player(3)));
@@ -899,8 +863,7 @@ mod set_local_player_tests {
         );
     }
 
-    /// Create 0 (`PUSH 0x0` at 0x0065719F): with the locals declared first, a name the player table does not hold is not
-    /// made, one declared as an int alone neither, and a declared one is overwritten.
+    /// Create 0 (`PUSH 0x0` at 0x0065719F): a name the player table does not hold is not made, one declared as an int alone neither, and a declared one is overwritten.
     #[test]
     fn set_local_player_0x00657070_creates_no_variable() {
         let (mut w, area) = world();
@@ -908,12 +871,12 @@ mod set_local_player_tests {
         declare(&mut w, c, "KNOWN");
         w.script_state_mut(c).unwrap().locals.ints.insert("INT".to_owned(), 1);
         for n in ["NEW", "INT"] {
-            set_local_player(&mut w, true, Value::Object(c), name(n), player(9))
+            set_local_player(&mut w, Value::Object(c), name(n), player(9))
                 .0
                 .unwrap();
             assert!(!w.script_state(c).unwrap().locals.players.contains_key(n), "{n}");
         }
-        set_local_player(&mut w, true, Value::Object(c), name("KNOWN"), player(9))
+        set_local_player(&mut w, Value::Object(c), name("KNOWN"), player(9))
             .0
             .unwrap();
         assert_eq!(w.script_state(c).unwrap().locals.players.get("KNOWN"), Some(&player(9)));
@@ -927,7 +890,7 @@ mod set_local_player_tests {
         for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
             let o = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
             declare(&mut w, o, "P");
-            let (r, _) = set_local_player(&mut w, true, Value::Object(o), name("P"), player(9));
+            let (r, _) = set_local_player(&mut w, Value::Object(o), name("P"), player(9));
             assert!(r.is_ok(), "{kind:?}");
             assert_eq!(
                 w.script_state(o).unwrap().locals.players.get("P"),
@@ -936,7 +899,7 @@ mod set_local_player_tests {
             );
         }
         for o in [0xDEAD, OBJECT_INVALID] {
-            let (r, _) = set_local_player(&mut w, false, Value::Object(o), name("P"), player(9));
+            let (r, _) = set_local_player(&mut w, Value::Object(o), name("P"), player(9));
             assert!(r.is_ok(), "{o:x}");
         }
         assert!(w.get(0xDEAD).is_none());
@@ -952,7 +915,7 @@ mod set_local_player_tests {
         l.ints.insert("V".to_owned(), 3);
         l.strings.insert("V".to_owned(), "s".to_owned());
         l.objects.insert("V".to_owned(), area);
-        set_local_player(&mut w, true, Value::Object(c), name("V"), player(9))
+        set_local_player(&mut w, Value::Object(c), name("V"), player(9))
             .0
             .unwrap();
         let l = &w.script_state(c).unwrap().locals;
@@ -979,7 +942,7 @@ mod set_local_player_tests {
             (Value::Object(0xDEAD), name("P"), Value::Int(9), "no object, an int"),
         ];
         for (object, n, value, what) in cases {
-            assert!(set_local_player(&mut w, true, object, n, value).0.is_err(), "{what}");
+            assert!(set_local_player(&mut w, object, n, value).0.is_err(), "{what}");
         }
         assert_eq!(w.script_state(c).unwrap().locals.players.get("P"), Some(&player(0)));
     }
@@ -990,7 +953,7 @@ mod set_local_player_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         declare(&mut w, c, "P");
-        let (r, stack) = set_local_player(&mut w, true, Value::Object(c), name("P"), player(9));
+        let (r, stack) = set_local_player(&mut w, Value::Object(c), name("P"), player(9));
         assert!(r.is_ok());
         assert_eq!(stack, [Value::Int(5)]);
     }
@@ -1005,7 +968,7 @@ mod set_local_player_tests {
         for o in [a, b, area] {
             declare(&mut w, o, "P");
         }
-        set_local_player(&mut w, true, Value::Object(a), name("P"), player(9))
+        set_local_player(&mut w, Value::Object(a), name("P"), player(9))
             .0
             .unwrap();
         assert_eq!(w.script_state(a).unwrap().locals.players.get("P"), Some(&player(9)));
@@ -1205,29 +1168,11 @@ mod set_local_resource_tests {
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
-    /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
-    struct Declared;
-
-    impl crate::world::game::Data for Declared {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn locals_declared_first(&self) -> bool {
-            true
-        }
-    }
-
     fn resource(r: &str) -> Value {
         Value::Resource(Arc::from(r))
     }
 
-    /// SetLocalResource(o, name, r) run by the hero over the `Declared` host, above an int 5; the stack it leaves.
+    /// SetLocalResource(o, name, r) run by the hero, above an int 5; the stack it leaves.
     fn set_local_resource(w: &mut World, o: u32, name: &str, r: &str) -> Vec<Value> {
         let ops = vec![
             Op::Const(Value::Int(5)),
@@ -1244,7 +1189,6 @@ mod set_local_resource_tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&Declared);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }

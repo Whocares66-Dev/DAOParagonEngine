@@ -234,7 +234,7 @@ pub(crate) fn command_result(result: i32) -> Vec<Op> {
 }
 
 /// An owner creature at the origin with the orientation vector +y (its right +x), whose script records COMMAND_PENDING
-/// and then runs `tail`; a creature target at `at`.
+/// and then runs `tail`, the names it keeps declared; a creature target at `at`.
 pub(crate) fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -242,6 +242,7 @@ pub(crate) fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
     let target = world.add(ObjectType::Creature, "target", "target", area, at);
     world.place_mut(owner).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
     world.script_state_mut(owner).unwrap().script = "owner_core".into();
+    crate::test_support::declare_recorded(&mut world, owner);
     world.orders_mut(owner).unwrap().command_result = 0;
     let scripts = Table(HashMap::from([("owner_core".to_owned(), pending_turn_recorder(tail))]));
     (world, scripts, owner, target)
@@ -253,9 +254,16 @@ pub(crate) fn turn(world: &mut World, scripts: &mut Table, owner: u32, target: u
     attack_pending_turn(&mut f.game, owner, target)
 }
 
-/// Whether COMMAND_PENDING ran on `o`'s script (the recorder stores the event's type).
+/// Whether COMMAND_PENDING ran on `o`'s script (the recorder stores the event's type, which no event has 0 for, over
+/// the declared 0).
 pub(crate) fn pending_ran(world: &World, o: u32) -> bool {
-    world.script_state(o).unwrap().locals.ints.contains_key("kind")
+    world
+        .script_state(o)
+        .unwrap()
+        .locals
+        .ints
+        .get("kind")
+        .is_some_and(|kind| *kind != 0)
 }
 
 /// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of `PerSpace` 0,

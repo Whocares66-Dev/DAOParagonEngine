@@ -711,25 +711,7 @@ pub(super) fn found_as_object(w: &World, id: u32) -> bool {
     w.object(id).is_some()
 }
 
-/// A host whose objects' variables are declared by their templates before any script runs, as the game's are.
-pub(super) struct Declared;
-
-impl crate::world::game::Data for Declared {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn locals_declared_first(&self) -> bool {
-        true
-    }
-}
-
-/// A script command run by the module against [`Declared`]'s data; what it leaves on the stack.
+/// A script command run by the module; what it leaves on the stack.
 pub(super) fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
     use crate::scripting::machine::{Machine, Op};
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
@@ -741,9 +723,7 @@ pub(super) fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = w.module();
-    let mut f = functions(w);
-    f.game.tables = Some(&Declared);
-    machine.run(&script, &mut f).expect("the command runs");
+    machine.run(&script, &mut functions(w)).expect("the command runs");
     machine.stack().to_vec()
 }
 

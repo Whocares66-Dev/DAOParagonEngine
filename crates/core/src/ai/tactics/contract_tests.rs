@@ -359,6 +359,7 @@ fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
     ));
     rec.push(Op::Retn);
     w.script_state_mut(a).unwrap().script = "rec".into();
+    crate::test_support::declare_ints(&mut w, a, &["type", "id", "command"]);
     let mut scripts = Named(vec![("rec".into(), Arc::new(Script::assemble("rec", rec)))]);
     let mut preset = |w: &mut World, id: i32| {
         let code = vec![
@@ -379,8 +380,8 @@ fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
     preset(&mut w, 7);
     assert_eq!(
         w.script_state(a).unwrap().locals.ints.get("type"),
-        None,
-        "an id not added does nothing"
+        Some(&0),
+        "an id not added does nothing: the declared value stands"
     );
     assert_eq!(row_ints(&mut w, a, 1)[2], 2);
     call(&mut w, a, ADD_TACTIC_PRESET_ID, &[O(a), I(7)]);

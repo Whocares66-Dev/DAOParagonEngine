@@ -148,15 +148,23 @@ struct Heard {
     creator: u32,
 }
 
-/// The event the recorder kept on `o` since the last look, taken.
+/// The recorder's locals declared on `o`, as its template declares them.
+fn declare_heard(w: &mut World, o: u32) {
+    crate::test_support::declare_ints(w, o, &["kind"]);
+    crate::test_support::declare_objects(w, o, &["creator"]);
+}
+
+/// The event the recorder kept on `o` since the last look, taken: the declared values put back, none where they stand.
 fn heard(w: &mut World, o: u32) -> Vec<Heard> {
     let Some(x) = w.script_state_mut(o) else {
         return Vec::new();
     };
-    let (Some(kind), Some(creator)) = (x.locals.ints.remove("kind"), x.locals.objects.remove("creator")) else {
-        return Vec::new();
-    };
-    vec![Heard { kind, creator }]
+    let kind = x.locals.ints.declare("kind".into(), 0).unwrap_or(0);
+    let creator = x.locals.objects.declare("creator".into(), OBJECT_INVALID);
+    match creator {
+        Some(creator) if kind != 0 => vec![Heard { kind, creator }],
+        _ => Vec::new(),
+    }
 }
 
 /// DEATH as the recorder keeps it, created by `creator`.
@@ -178,6 +186,7 @@ fn victim() -> (World, u32, u32) {
     let mut w = World::default();
     let killer = drawn(&mut w, "");
     let v = drawn(&mut w, "recorder");
+    declare_heard(&mut w, v);
     (w, killer, v)
 }
 
@@ -841,6 +850,7 @@ fn own_death(w: &mut World, v: u32) -> u32 {
 fn placeable_death(w: &mut World, killer: u32) -> u32 {
     let p = placeable(w);
     w.script_state_mut(p).unwrap().script = "recorder".into();
+    declare_heard(w, p);
     apply_by(w, None, killer, p, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     p
 }

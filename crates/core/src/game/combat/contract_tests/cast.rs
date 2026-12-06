@@ -52,15 +52,19 @@ fn keeper() -> Table {
     Table(HashMap::from([(ABILITY_CORE.to_owned(), keeper)]))
 }
 
-/// The event `o`'s `ability_core` last kept, taken.
+/// The event `o`'s `ability_core` last kept, taken: the declared empty event put back, none where it holds that.
 fn kept(w: &mut World, o: u32) -> Option<EventData> {
-    w.script_state_mut(o).unwrap().locals.events.remove("e")
+    let events = &mut w.script_state_mut(o).unwrap().locals.events;
+    let e = events.insert("e".into(), EventData::new(0))?;
+    (e.kind != 0).then_some(e)
 }
 
-/// A caster using Arcane Bolt on a target 10 m away, the use under way: the world, the caster and the target.
+/// A caster using Arcane Bolt on a target 10 m away, the use under way, the event [`keeper`] keeps declared on it: the
+/// world, the caster and the target.
 fn using() -> (World, u32, u32) {
     let mut w = World::default();
     let caster = in_area(&mut w, Vec3::ZERO);
+    crate::test_support::declare_events(&mut w, caster, &["e"]);
     let target = beside(&mut w, caster, Vec3::new(10.0, 0.0, 0.0));
     w.add_command(caster, use_of(ARCANE_BOLT, target, None, Vec3::ZERO));
     w.start_next(caster, &crate::game::NoTables);

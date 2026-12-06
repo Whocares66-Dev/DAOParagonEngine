@@ -1134,6 +1134,8 @@ mod tests {
             crate::game::party::selection::set_selection(&mut w, hero, false);
             w.interface_mut().quickbars.insert(hero, Quickbar::default());
             let module = w.module();
+            // The module's "kind", declared as the campaign declares the module's variables.
+            crate::test_support::declare_ints(&mut w, module, &["kind"]);
             let ops = vec![
                 // SetLocalInt(module, "kind", GetEventType(GetCurrentEvent()))
                 Op::Action {
@@ -1263,6 +1265,7 @@ mod tests {
             self.w.orders(self.hero).unwrap().commands.len()
         }
 
+        /// The type of the event genev_tutorial ran for: none where "kind" holds the declared 0, as no event's type is.
         fn heard(&self) -> Option<i32> {
             self.w
                 .script_state(self.w.module())
@@ -1271,6 +1274,7 @@ mod tests {
                 .ints
                 .get("kind")
                 .copied()
+                .filter(|kind| *kind != 0)
         }
 
         fn training(&mut self) {

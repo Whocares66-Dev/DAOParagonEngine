@@ -304,9 +304,11 @@ pub(super) fn queue_wait(w: &mut World, c: u32) {
     );
 }
 
-/// `c`'s own script named `name`, as its template gives it.
+/// `c`'s own script named `name`, as its template gives it, with the locals the tests' recording scripts keep declared
+/// as the template declares its variables.
 pub(super) fn with_script(w: &mut World, c: u32, name: &str) {
     w.script_state_mut(c).unwrap().script = name.into();
+    crate::test_support::declare_recorded(w, c);
 }
 
 /// `c`'s appearance, the apr_base row its template names.

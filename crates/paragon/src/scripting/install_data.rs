@@ -109,10 +109,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.model_takes_appearance(first, new)
     }
 
-    fn locals_declared_first(&self) -> bool {
-        self.files.locals_declared_first()
-    }
-
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
         self.files.placeable_state(appearance, state)
     }

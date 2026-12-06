@@ -1091,8 +1091,8 @@ mod cast_end_tests {
         }
     }
 
-    /// Installs [`KeepsEventInts`] and gives `object` a script, so an event delivered to it inside a call (a command's
-    /// COMMAND_COMPLETE at its end) leaves its type and status in the object's locals.
+    /// Installs [`KeepsEventInts`] and gives `object` a script and the two locals it keeps, so an event delivered to it
+    /// inside a call (a command's COMMAND_COMPLETE at its end) leaves its type and status in the object's locals.
     fn keep_event_ints(world: &mut World, object: u32) {
         use paragon_core::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_INTEGER, SET_LOCAL_INT};
         use paragon_core::scripting::machine::{Op, Script};
@@ -1121,7 +1121,12 @@ mod cast_end_tests {
         world.set_script_host(std::sync::Arc::new(KeepsEventInts(std::sync::Arc::new(
             Script::assemble("keeps", ops),
         ))));
-        world.script_state_mut(object).unwrap().script = "keeps".into();
+        let state = world.script_state_mut(object).unwrap();
+        state.script = "keeps".into();
+        // The two ints declared, as the object's template declares its variables: SetLocalInt keeps a declared name alone.
+        for i in 0..2 {
+            state.locals.ints.declare(format!("i{i}"), 0);
+        }
     }
 
     /// The ints 0 and 1 of the event `object`'s script last handled ([`keep_event_ints`]).

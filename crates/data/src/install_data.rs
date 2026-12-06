@@ -239,14 +239,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.install.model_takes_appearance(first, new)
     }
 
-    /// Every object's declarations are loaded before a script runs: a creature's, item's, placeable's, store's and trigger's
-    /// template `VarTable` (`template_script`), an area's and a waypoint's own and the module's campaign variables
-    /// (`declared_locals`, crates/paragon's scripting.rs). So `SetLocalInt`/`Float`/`String`/`Object` of a name no table declares do nothing, as
-    /// the exe's setters do (create 0: 0x00703DB0, 0x00703DF0, 0x00703E30, 0x00703E70; only the template loader creates).
-    fn locals_declared_first(&self) -> bool {
-        true
-    }
-
     /// A placeable state controller's row (`PlaceableStateTable::GetBlockVis` 0x00A3BAC0 is its BlockVis; the table by name is
     /// `PlaceableStateTableCache::Acquire` 0x00A3BE40): placeable_types' StateController names the table
     /// (statecnt_door, ...), read by its file as the exe reads it by name.
