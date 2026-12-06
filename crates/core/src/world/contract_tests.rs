@@ -6,11 +6,7 @@
 //! switch, [`frame`]; the AI master's drain, [`drain`]), as an area's load or a transition does, or as a save's load
 //! does, and reads what a script reads, an event a script hears, what the host is told or what a save writes.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table. Timings over updates are asserted with [`crate::test_support::trace`]. Every test is set up and reads the
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). Every test is set up and reads the
 //! world through this file (its set-ups, its calls and its readers), so a change to what a rule is given or how the
 //! world is held is made here.
 //!

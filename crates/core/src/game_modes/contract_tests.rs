@@ -7,11 +7,8 @@
 //! GetGameMode answers, the events the module hears, the pause, the saving flag, the screens' state and what the host
 //! is told to show.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table, its rows' fields named. Timings over updates are asserted with [`crate::test_support::trace`].
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A case table's rows have their
+//! fields named.
 //!
 //! # Components
 //!

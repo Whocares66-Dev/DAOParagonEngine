@@ -8,13 +8,9 @@
 //! flags set, the journal, the game mode, who stands still, the events told, the lines and replies shown, the barks the
 //! host is asked to play, the save's list.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The components are the exe's: the conversation (`Conversation`), the
-//! dialogue mode (`GameModeDialog`), the bark manager (`CAmbientDialogManager`) and the script commands. The timing is one
-//! of: `immediately` (inside the call, before it returns), `at the next update`, `within N updates` or `within N ms`,
-//! `for`, `until`, `before`, `after`, `never`, `in this order`; a continuous value carries its tolerance. Several cases of
-//! one requirement are one test with a named case table. Timings over updates are asserted with
-//! [`crate::test_support::trace`].
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). The components are the exe's: the
+//! conversation (`Conversation`), the dialogue mode (`GameModeDialog`), the bark manager (`CAmbientDialogManager`) and
+//! the script commands.
 //!
 //! # Open list
 //!

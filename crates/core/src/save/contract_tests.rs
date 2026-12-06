@@ -6,10 +6,8 @@
 //! and its slot, the clicks heard, the events the scripts hear and their order, the marks the holders read, the mode the
 //! game is handed back in, the ids, the clocks.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates`, `until`, `before`, `after`, `never`, `in this order`. Several cases
-//! of one requirement are one test with a named case table, its rows' fields named.
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A case table's rows have their
+//! fields named.
 //!
 //! # Components
 //!

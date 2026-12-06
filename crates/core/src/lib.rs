@@ -16,6 +16,17 @@
 //! - [`math`], [`random`], [`msvc_sort`]: the exe's own arithmetic, random numbers and sort, kept exact.
 //!
 //! The table numbers the rules read and the engine's string helpers follow the modules, at the root.
+//!
+//! # Contract tests
+//!
+//! Each subsystem's `contract_tests` states its requirements as tests. Each requirement is one sentence, `[scope]
+//! [condition] the <component> shall <timing> <response>.`, with the exe functions it stands for in brackets at its
+//! end. The timing is one of: `immediately` (inside the call, before it returns), `at the next update`, `within N
+//! updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in this order`; a continuous value carries
+//! its tolerance. Several cases of one requirement are one test with a named case table. Timings over updates are
+//! asserted with `test_support::trace`. A test that states Paragon's own side of an item of an area's open list begins
+//! "Open item N:". A sentence that states what nothing outside the area can observe begins its evidence bracket with
+//! `internal;`. The flows' requirements (`flows::contract_tests`) span areas and have a form of their own.
 
 pub mod ai;
 pub mod animation;

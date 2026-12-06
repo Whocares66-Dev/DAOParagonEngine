@@ -6,8 +6,7 @@
 //! event a command, a script or a save is given. The approach ending -5 with no place and the shared end's release are
 //! also asked through a whole attack (`rings/approach.rs`, `rings/release.rs`).
 //!
-//! Each requirement is one sentence in the form `contract_tests.rs` gives. A test that states Paragon's own side of an
-//! item of the open list begins "Open item N:".
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)).
 //!
 //! # Components
 //!

@@ -5,11 +5,8 @@
 //! (the stack it left, the event current on its object, what it printed), what the drain ran and in which order, and
 //! what a save writes of the queue.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update` (here: at the next frame's drain), `within N updates`, `for`, `until`, `before`,
-//! `after`, `never`, `in this order`; a continuous value carries its tolerance. Several cases of one requirement are
-//! one test with a named case table.
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). Here `at the next update` is at
+//! the next frame's drain.
 //!
 //! # Components
 //!

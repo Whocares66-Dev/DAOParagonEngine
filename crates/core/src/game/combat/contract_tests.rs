@@ -9,11 +9,7 @@
 //! to 5) are `attack/contract_tests.rs`'s; the ground's (the melee rings, the area-of-effect object) are
 //! `ground_contract_tests.rs`'s.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table.
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)).
 //!
 //! # Components
 //!

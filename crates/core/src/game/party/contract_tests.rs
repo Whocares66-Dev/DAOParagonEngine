@@ -3,11 +3,7 @@
 //! the player does (a click's select, the keys' cycling, a group move), as the controlled creature's update does (the
 //! party's tick), or as a load does, and reads what a script, the player, the interface or a save is given.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table. Timings over updates are asserted with [`crate::test_support::trace`].
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)).
 //!
 //! # Open list
 //!

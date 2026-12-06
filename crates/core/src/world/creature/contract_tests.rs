@@ -5,11 +5,7 @@
 //! [`crate::frame::update_creatures`], as `World_Update` 0x0064B010 runs them, the host's rooms and sight a test's), or
 //! as a load does, and reads what a script, the creature's event queue, the host or a save is given.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table. Timings over updates are asserted with [`crate::test_support::trace`]. Every test is set up through this
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). Every test is set up through this
 //! file's [`world`] and [`creature`] (and the few set-ups beside them), so a change to what a rule is given is made
 //! here.
 //!

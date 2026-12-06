@@ -3,10 +3,9 @@
 //! the store's records (the script commands, the save, the load). A test trades as the screen's messages do ([`buy`],
 //! [`sell`], [`close`]) or as a script does, and reads what a script, the player, the interface or a save is given.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end; its variations are the test's named cases. A price is an integer and
-//! the rest are memberships and counts, so every requirement here is exact. The area's open list is the items' contract
-//! file's head (crates/core/src/game/items/contract_tests.rs).
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A price is an integer and the rest
+//! are memberships and counts, so every requirement here is exact. The area's open list is the items' contract file's
+//! head (crates/core/src/game/items/contract_tests.rs).
 
 use super::visit::{close, open};
 use super::*;

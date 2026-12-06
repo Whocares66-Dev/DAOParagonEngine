@@ -5,11 +5,8 @@
 //! messages: equip, take, buy, sell, close, craft), as a load does, and reads what a script, the player, the interface
 //! or a save is given.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates`, `for`, `until`, `before`, `after`, `never`, `in this order`.
-//! Several cases of one requirement are one test with a table of named rows. A group's constants and named situations
-//! are one Fixtures section at the top of its root file; the set-up is this file's alone (below).
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A group's constants and named
+//! situations are one Fixtures section at the top of its root file; the set-up is this file's alone (below).
 //!
 //! The components, a closed list, each the exe's owner of the rule: the inventory (`Inventory`, `Backpack`, `Money`),
 //! the item location (`ItemLocation`, `ListItemLocation`), the equipment (`Equipment`), the creature (`CCCreature`'s

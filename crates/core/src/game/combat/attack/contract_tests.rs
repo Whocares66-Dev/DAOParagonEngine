@@ -7,11 +7,7 @@
 //! sight ray), and reads what a script, the host or the next step is given. The deathblow (property 12), its row of
 //! table 102 and its sync place included, is one file of the combat page's: `contract_tests/deathblow.rs`.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table.
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)).
 //!
 //! # Components
 //!

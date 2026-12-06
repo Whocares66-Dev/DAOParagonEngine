@@ -7,12 +7,8 @@
 //! script commands), as the world's update does (the owner's step, [`Stage::frame`]), as the player does (a player's
 //! command) or as a load does, and reads what a script reads, an event a script hears or a save writes.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update` (the owner's next step), `within N updates` or `within N ms`, `for`, `until`,
-//! `before`, `after`, `never`, `in this order`; a continuous value carries its tolerance. Several cases of one
-//! requirement are one test with a named case table. Timings over updates are asserted with
-//! [`crate::test_support::trace`].
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). Here `at the next update` is the
+//! owner's next step.
 //!
 //! The owner's body is the bare one of the command step's own tests ([`Bare`]: no level), and an attack's carrier is
 //! run as the app's performer runs it ([`Stage::frame`]): those two calls are the steps the app holds. A creature the

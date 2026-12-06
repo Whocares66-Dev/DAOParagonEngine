@@ -6,14 +6,11 @@
 //! equip handler, the party's pack, a template's or a save's lists), or as the creature's client update does
 //! ([`client_update`]), and reads what a script, the creature's event queue, the host or a save is given.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance (amounts and times to 1e-4: float bits do not matter, a
-//! comparison, a truncation or an order does). Several cases of one requirement are one test with a named case table.
-//! Every test is set up through this file's [`world`] and [`creature`] (and the named set-ups beside them), calls the
-//! game through [`run`], [`rule`] and [`client_update`], and reads it through this file's readers, so a change to what
-//! a rule is given, or to the world's shape, is made here.
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). Amounts and times are compared to
+//! 1e-4: float bits do not matter, a comparison, a truncation or an order does. Every test is set up through this
+//! file's [`world`] and [`creature`] (and the named set-ups beside them), calls the game through [`run`], [`rule`] and
+//! [`client_update`], and reads it through this file's readers, so a change to what a rule is given, or to the world's
+//! shape, is made here.
 //!
 //! # Components
 //!

@@ -5,12 +5,7 @@
 //! script, the host, the walk grid or a save is given. The walk grid's own requirements are
 //! [`crate::ai::pathfinding`]'s (its `contract_tests`).
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table. A test that states Paragon's own side of an item of the open list begins "Open item N:". A sentence
-//! that states what nothing outside the area can observe begins its evidence bracket with `internal;`.
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)).
 //!
 //! # Components
 //!

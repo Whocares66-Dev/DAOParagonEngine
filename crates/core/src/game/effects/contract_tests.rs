@@ -4,11 +4,9 @@
 //! the top animation and the sync pairs, the death, the visuals, the hand items, the model rebuilds, the paperdoll, the
 //! projectiles.
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end: one trigger and one response; further conditions are the test's
-//! named case rows. The timing is one of: `immediately` (inside the call, before it returns), `at the next update`,
-//! `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in this order`; a continuous value
-//! carries its tolerance. Timings over updates are asserted with [`crate::test_support::trace`] or the holder's update.
+//! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A requirement has one trigger and
+//! one response; further conditions are the test's named case rows. Timings over updates are asserted with
+//! [`crate::test_support::trace`] or the holder's update.
 //!
 //! # Components
 //!
