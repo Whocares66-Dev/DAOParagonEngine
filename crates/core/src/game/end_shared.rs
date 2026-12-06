@@ -17,10 +17,15 @@ use crate::world::World;
 /// or a turn zeroing its facing (`Commands::TurnEnd` 0x00746E10, [`MovementController::turn_end`] where `turn_end`),
 /// then the shared end's stop unless the keys drive it (`EndShared` 0x00746A0C-0x00746A4C: `+0xF4`, creature +0xB24;
 /// [`MovementController::stop_movement`] and the move target, +0xD0, +0xF7, +0xC0..+0xC8, +0xF8, dropped in the same
-/// branch; `SelectPrimaryPath` 0x00A632C0 runs always, `mc.current_path = mc.primary_path`). The state 0 either leaves
-/// clears the drive where it changes the state (`SetState` 0x00A63800 does nothing for a state already 0), so the
-/// shared end after it stops, and finding the state 0 asks no stop clip: a walk cleared mid-way stands where it is,
-/// with no stop clip's slide.
+/// branch). `SelectPrimaryPath` (0x00A632C0, `path = primaryPath`), which the exe runs at every end whether driven or
+/// not, has no call here: the two path slots are the walk through places' own ([`crate::ai::multi_move::PathSlots`],
+/// the one sub-action that makes the alternate current, 0x007A9BD0), let go with the sub-action list at the end, and
+/// the next walk's slots begin on the primary. The alternate is current at an end only after a look-ahead search that
+/// failed (its -4 or -9 clears the slot), so the controller holds an empty path where the exe's holds the primary's
+/// waypoints; nothing walks them before a new move's search clears them (`MovementController::Update` 0x00A644E0 steps
+/// a driven controller's position and follows no path in a stop). The state 0 either leaves clears the drive where it
+/// changes the state (`SetState` 0x00A63800 does nothing for a state already 0), so the shared end after it stops, and
+/// finding the state 0 asks no stop clip: a walk cleared mid-way stands where it is, with no stop clip's slide.
 ///
 /// [`MovementController::drop_walk`]: crate::ai::movement::movement_controller::MovementController::drop_walk
 /// [`MovementController::turn_end`]: crate::ai::movement::movement_controller::MovementController::turn_end
