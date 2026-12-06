@@ -1,7 +1,7 @@
 //! `EC::Cutscene::Curve`: a curve's vertices and slope.
 
-/// A vertex of a curve (`EC::Cutscene::Curve`, `GetVertexTime`/`GetVertexValue` 0x007D02C0/0x007D0310): its time and value,
-/// the transition to the next (0 bezier, 1 linear, 2 step) and the bezier's two controls as (time, value).
+/// A vertex of a curve (`EC::Cutscene::Curve`, `GetVertexTime`/`GetVertexValue` 0x007D02C0/0x007D0310): its time and
+/// value, the transition to the next (0 bezier, 1 linear, 2 step) and the bezier's two controls as (time, value).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vertex {
     pub time: f32,
@@ -13,18 +13,19 @@ pub struct Vertex {
 
 /// A segment no longer than this has no slope (`Curve::SlopeAt`, the float at 0x00B23128 compared at 0x007D2851).
 pub const SLOPE_MIN_SPAN: f32 = 1e-6;
-/// `Bezier::SolveParameter` (0x007CCDF0) stops once its time curve is this near the time (the float at 0x00B23124, 0x007CCEA8).
+/// `Bezier::SolveParameter` (0x007CCDF0) stops once its time curve is this near the time (the float at 0x00B23124,
+/// 0x007CCEA8).
 pub const SOLVE_PARAMETER_TOLERANCE: f32 = 1e-5;
 /// `Bezier::SolveParameter` (0x007CCDF0) halves its interval at most this many times (`CMP DL, 0x14` at 0x007CCED0).
 pub const SOLVE_PARAMETER_STEPS: u32 = 20;
 
-/// A curve's slope at a time (`Curve::SlopeAt` 0x007D2760): 0 under two vertices; the time put at the first vertex's where
-/// it is not past it, else at the last's where it is not before it (0x007D2783 to 0x007D27EA); the segment that of the
-/// first vertex after the first whose time is not before it, the first segment where none is (0x007D27F3 to 0x007D282B);
-/// 0 where the segment is no longer than `SLOPE_MIN_SPAN` or its transition (field 0x1504) is a step (2) or unknown.
-/// Linear (1): the rise over the span. Bezier (0): dV/ds of the segment's value curve at the s where its time curve
-/// reaches the time (`Bezier::DerivativeAt` 0x007CCF90, bisection 0x007CCDF0), divided by the span, not by dT/ds (so true
-/// only for evenly spaced controls).
+/// A curve's slope at a time (`Curve::SlopeAt` 0x007D2760): 0 under two vertices; the time put at the first vertex's
+/// where it is not past it, else at the last's where it is not before it (0x007D2783 to 0x007D27EA); the segment that
+/// of the first vertex after the first whose time is not before it, the first segment where none is (0x007D27F3 to
+/// 0x007D282B); 0 where the segment is no longer than `SLOPE_MIN_SPAN` or its transition (field 0x1504) is a step (2)
+/// or unknown. Linear (1): the rise over the span. Bezier (0): dV/ds of the segment's value curve at the s where its
+/// time curve reaches the time (`Bezier::DerivativeAt` 0x007CCF90, bisection 0x007CCDF0), divided by the span, not by
+/// dT/ds (so true only for evenly spaced controls).
 pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
     if v.len() < 2 {
         return 0.0;
@@ -53,8 +54,8 @@ pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
                     + 3.0 * u * s * s * a.control2[0]
                     + s * s * s * b.time
             };
-            // 0x007CCDF0: bisection on [0, 1] until |x(s) - t| is within the tolerance; the upper end moves only where x(s)
-            // is past the time (0x007CCEB5 to 0x007CCEC4), the lower one otherwise.
+            // 0x007CCDF0: bisection on [0, 1] until |x(s) - t| is within the tolerance; the upper end moves only where
+            // x(s) is past the time (0x007CCEB5 to 0x007CCEC4), the lower one otherwise.
             let (mut lo, mut hi) = (0.0f32, 1.0f32);
             let mut s = 0.5;
             for _ in 0..SOLVE_PARAMETER_STEPS {
@@ -104,16 +105,16 @@ mod tests {
         ]
     }
 
-    /// `Curve::GetVertexCount` (0x007CF2D0): a curve answers its vertices' number (0x007CF2D7), and `SlopeAt` takes a real
-    /// segment once that is two.
+    /// `Curve::GetVertexCount` (0x007CF2D0): a curve answers its vertices' number (0x007CF2D7), and `SlopeAt` takes a
+    /// real segment once that is two.
     #[test]
     fn get_vertex_count_0x007cf2d0_counts_the_curves_vertices() {
         let v = [slope_vertex(0.0, 0.0, 1), slope_vertex(2.0, 4.0, 1)];
         assert_eq!(slope_at(&v, 1.0), 2.0);
     }
 
-    /// `Curve::GetVertexCount` (0x007CF2D0): a curve with no vertex array (+0x4 null) answers 0 (0x007CF2DA), so `SlopeAt`
-    /// answers 0 at any time.
+    /// `Curve::GetVertexCount` (0x007CF2D0): a curve with no vertex array (+0x4 null) answers 0 (0x007CF2DA), so
+    /// `SlopeAt` answers 0 at any time.
     #[test]
     fn get_vertex_count_0x007cf2d0_of_a_curve_with_no_array_is_zero() {
         for time in [-1.0, 0.0, 5.0] {
@@ -159,9 +160,9 @@ mod tests {
         assert_eq!(slope_at(&v, 2.0), 0.0);
     }
 
-    /// `Curve::GetVertexValue` (0x007D0310): the vertex at an index answers its own value (field 0x14FB of that element,
-    /// 0x007D031E to 0x007D034E), not its time and not a neighbour's, so `SlopeAt` takes each segment's rise from the
-    /// values of the two vertices that bound it.
+    /// `Curve::GetVertexValue` (0x007D0310): the vertex at an index answers its own value (field 0x14FB of that
+    /// element, 0x007D031E to 0x007D034E), not its time and not a neighbour's, so `SlopeAt` takes each segment's rise
+    /// from the values of the two vertices that bound it.
     #[test]
     fn get_vertex_value_0x007d0310_answers_each_vertex_its_own_value() {
         let v = [
@@ -193,8 +194,8 @@ mod tests {
         assert_eq!(slope_at(&v, 1.5), 4.0);
     }
 
-    /// `Curve::GetVertexValue` (0x007D0310): a vertex with no value field answers 0.0 (`FLDZ` at 0x007D0317, returned by
-    /// `ReadFloat` 0x004EBF70 at 0x004EBFAE), so `SlopeAt` takes it as a vertex of value 0.
+    /// `Curve::GetVertexValue` (0x007D0310): a vertex with no value field answers 0.0 (`FLDZ` at 0x007D0317, returned
+    /// by `ReadFloat` 0x004EBF70 at 0x004EBFAE), so `SlopeAt` takes it as a vertex of value 0.
     #[test]
     fn get_vertex_value_0x007d0310_of_a_vertex_with_no_value_is_zero() {
         let unset = |time: f32| Vertex {
@@ -291,29 +292,30 @@ mod tests {
         // Time controls at thirds: x(s) = 3s, so the time 1.5 is s = 0.5; values s³ give dV/ds = 3s² = 0.75, over 3.
         let cubic = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
         assert!((slope_at(&cubic, 1.5) - 0.25).abs() < 1e-6);
-        // Time curve s³ (span 1): the time 0.125 is s = 0.5; values at thirds give dV/ds = 1. The slope is that over the
-        // span, 1, not over dT/ds (0.75), which would be 4/3.
+        // Time curve s³ (span 1): the time 0.125 is s = 0.5; values at thirds give dV/ds = 1. The slope is that over
+        // the span, 1, not over dT/ds (0.75), which would be 4/3.
         let eased = slope_bezier([0.0, 0.0, 0.0, 1.0], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
         assert!((slope_at(&eased, 0.125) - 1.0).abs() < 1e-5);
     }
 
-    /// The parameter Bezier::SolveParameter (0x007CCDF0) found for a segment with these times at `time`, read back through
-    /// `slope_at`: with the values 0, 0, 0, 1 the slope is 3s² over the span.
+    /// The parameter Bezier::SolveParameter (0x007CCDF0) found for a segment with these times at `time`, read back
+    /// through `slope_at`: with the values 0, 0, 0, 1 the slope is 3s² over the span.
     fn solved_parameter(times: [f32; 4], time: f32) -> f32 {
         let span = times[3] - times[0];
         let slope = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 1.0]), time);
         (slope * span / 3.0).sqrt()
     }
 
-    /// Bezier::SolveParameter 0x007CCDF0: the parameter is where the time curve u³T0 + 3u²s·C1 + 3us²·C2 + s³T1 reaches the time,
-    /// within the tolerance; only the times move it, the values do not.
+    /// Bezier::SolveParameter 0x007CCDF0: the parameter is where the time curve u³T0 + 3u²s·C1 + 3us²·C2 + s³T1 reaches
+    /// the time, within the tolerance; only the times move it, the values do not.
     #[test]
     fn solve_parameter_finds_where_the_time_curve_reaches_the_time() {
         // Time curve s³: the time 0.3 is reached at s = 0.3^(1/3).
         let times = [0.0, 0.0, 0.0, 1.0];
         let s = solved_parameter(times, 0.3);
         assert!((s * s * s - 0.3).abs() <= 2.0 * SOLVE_PARAMETER_TOLERANCE, "s = {s}");
-        // Doubling the end value doubles the slope exactly: the same s: the search (0x007CCDF0) loads only the time fields +0, +8, +0x10 and +0x18.
+        // Doubling the end value doubles the slope exactly: the same s: the search (0x007CCDF0) loads only the time
+        // fields +0, +8, +0x10 and +0x18.
         let one = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 1.0]), 0.3);
         let two = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 2.0]), 0.3);
         assert_eq!(two, 2.0 * one);
@@ -322,7 +324,8 @@ mod tests {
         assert!((even - 0.3).abs() < 1e-4, "s = {even}");
     }
 
-    /// 0x007CCE12-0x007CCE23: the first parameter tried is the midpoint of [0, 1]; a time the curve has there is answered 0.5.
+    /// 0x007CCE12-0x007CCE23: the first parameter tried is the midpoint of [0, 1]; a time the curve has there is
+    /// answered 0.5.
     #[test]
     fn solve_parameter_tries_the_midpoint_first() {
         // Time controls at thirds of a span of 3: x(s) = 3s, x(0.5) = 1.5.
@@ -330,8 +333,8 @@ mod tests {
         assert_eq!(slope_at(&v, 1.5), 3.0 * 0.25 / 3.0);
     }
 
-    /// 0x007CCEA8 `FCOMP` with the float at 0x00B23124, `TEST AH,0x41` / `JNP`: the search stops at an offset at or below
-    /// SOLVE_PARAMETER_TOLERANCE, the tolerance itself included, and goes on past it.
+    /// 0x007CCEA8 `FCOMP` with the float at 0x00B23124, `TEST AH,0x41` / `JNP`: the search stops at an offset at or
+    /// below SOLVE_PARAMETER_TOLERANCE, the tolerance itself included, and goes on past it.
     #[test]
     fn solve_parameter_stops_at_an_offset_no_more_than_the_tolerance() {
         // Times -1, -1, 1, 1: x(0.5) = 0 exactly. The time -tolerance is off by the tolerance exactly at 0.5.
@@ -346,22 +349,25 @@ mod tests {
     /// 0x007CCEB5-0x007CCECE: a curve past the time moves the upper end to the midpoint, one short of it the lower end.
     #[test]
     fn solve_parameter_lowers_the_upper_end_where_the_curve_is_past_the_time() {
-        // x(s) = 3s over a span of 3: x(0.5) = 1.5 is past 0.75, so the next try is 0.25, exact; short of 2.25, so 0.75.
+        // x(s) = 3s over a span of 3: x(0.5) = 1.5 is past 0.75, so the next try is 0.25, exact; short of 2.25, so
+        // 0.75.
         let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(slope_at(&v, 0.75), 3.0 * 0.0625 / 3.0);
         assert_eq!(slope_at(&v, 2.25), 3.0 * 0.5625 / 3.0);
     }
 
-    /// Bezier::DerivativeAt 0x007CCF90 calls SolveParameter (0x007CCF9E) and differentiates at its s, not at the time: on the
-    /// time curve s³ the time 0.125 is s = 0.5, where values s³ have dV/ds = 0.75 (at s = 0.125 it would be 0.046875).
+    /// Bezier::DerivativeAt 0x007CCF90 calls SolveParameter (0x007CCF9E) and differentiates at its s, not at the time:
+    /// on the time curve s³ the time 0.125 is s = 0.5, where values s³ have dV/ds = 0.75 (at s = 0.125 it would be
+    /// 0.046875).
     #[test]
     fn derivative_at_differentiates_at_the_solved_parameter_not_the_time() {
         let v = slope_bezier([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(slope_at(&v, 0.125), 0.75);
     }
 
-    /// 0x007CCFAE-0x007CCFFD: dV/ds = V0(-3 + 6s - 3s²) + C1v(3 - 12s + 9s²) + C2v(6s - 9s²) + V1·3s², each value with its own
-    /// weight. At s = 0.25 (x = 3s, the time 0.75) the weights are -1.6875, 0.5625, 0.9375, 0.1875, over the span 3.
+    /// 0x007CCFAE-0x007CCFFD: dV/ds = V0(-3 + 6s - 3s²) + C1v(3 - 12s + 9s²) + C2v(6s - 9s²) + V1·3s², each value with
+    /// its own weight. At s = 0.25 (x = 3s, the time 0.75) the weights are -1.6875, 0.5625, 0.9375, 0.1875, over the
+    /// span 3.
     #[test]
     fn derivative_at_weighs_each_value_by_its_own_basis_derivative() {
         let times = [0.0, 1.0, 2.0, 3.0];
@@ -374,8 +380,8 @@ mod tests {
         }
     }
 
-    /// Only the four values (+4, +0xC, +0x14, +0x1C) enter the sum, and the weights add to 0: equal values have no slope, whatever
-    /// the times or the time asked for.
+    /// Only the four values (+4, +0xC, +0x14, +0x1C) enter the sum, and the weights add to 0: equal values have no
+    /// slope, whatever the times or the time asked for.
     #[test]
     fn derivative_at_of_equal_values_is_zero() {
         for times in [[0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.9, 1.0, 2.0]] {
@@ -386,8 +392,8 @@ mod tests {
         }
     }
 
-    /// At s = 0 dV/ds is 3(C1v - V0), at s = 1 3(V1 - C2v). The ends are reached to within the search's last halvings: x = 3s
-    /// over a span of 3, at its start and end times.
+    /// At s = 0 dV/ds is 3(C1v - V0), at s = 1 3(V1 - C2v). The ends are reached to within the search's last halvings:
+    /// x = 3s over a span of 3, at its start and end times.
     #[test]
     fn derivative_at_is_the_end_tangents_at_the_segments_ends() {
         let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [1.0, 2.0, 5.0, 9.0]);
@@ -395,11 +401,12 @@ mod tests {
         assert!((slope_at(&v, 3.0) - 3.0 * (9.0 - 5.0) / 3.0).abs() < 1e-3);
     }
 
-    /// `CMP DL, 0x14` / `JC` at 0x007CCED0: at most SOLVE_PARAMETER_STEPS midpoints. A time never within the tolerance of one
-    /// answers the 20th: 1 - 2^-20 toward the end, 2^-20 toward the start, not the end itself.
+    /// `CMP DL, 0x14` / `JC` at 0x007CCED0: at most SOLVE_PARAMETER_STEPS midpoints. A time never within the tolerance
+    /// of one answers the 20th: 1 - 2^-20 toward the end, 2^-20 toward the start, not the end itself.
     #[test]
     fn solve_parameter_answers_the_last_of_twenty_midpoints() {
-        // A span of 2^20 with time controls at a quarter and three quarters: no midpoint is within the tolerance of either end.
+        // A span of 2^20 with time controls at a quarter and three quarters: no midpoint is within the tolerance of
+        // either end.
         let span = (1u32 << SOLVE_PARAMETER_STEPS) as f32;
         let v = slope_bezier([0.0, span / 4.0, 3.0 * span / 4.0, span], [0.0, 0.0, 0.0, 1.0]);
         let last = 1.0 - 1.0 / span;

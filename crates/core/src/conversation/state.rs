@@ -7,32 +7,33 @@ use crate::conversation::globals::ConversationGlobals;
 use crate::conversation::keep_out::KeepOut;
 use crate::world::World;
 
-/// The conversation's state as the world keeps it: the cutscene mode's own, the lines seen once in a game, the globals a
-/// line's scripts read, the deletion's flag and the dialogue mode's box. The rules reach it through
+/// The conversation's state as the world keeps it: the cutscene mode's own, the lines seen once in a game, the globals
+/// a line's scripts read, the deletion's flag and the dialogue mode's box. The rules reach it through
 /// [`World::conversation_state`] and [`World::conversation_state_mut`], a host through `Res<ConversationState>`; a new
 /// world has the default ([`World::install`]), a world moved in or a module unloaded brings its own.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct ConversationState {
     /// Game mode 5's own state: the cut handed in, its finished byte, its subtitle ([`CutsceneMode`]).
     pub cutscene_mode: CutsceneMode,
-    /// The conversation lines spoken whose Visibility is 2, offered once in a game, by their text's
-    /// string reference: the engine keeps them on the player (PlayLine's 0x007F1700 adds a line's
-    /// text id to a list at +0x2F0 of the player object, IsLineAvailable's 0x007F0C80 refuses one
-    /// in it). The host's conversations keep and read them (paragon's dialogue.rs). A vector as the engine's, each id once
-    /// (`MarkLineSeenInGame` 0x007F1700 pushes one its `VectorIndexOf` does not find) and in the order spoken, which is
-    /// the order a save writes them in (`CCParty::WriteToSave` 0x006343A0, the loop at 0x00634700).
+    /// The conversation lines spoken whose Visibility is 2, offered once in a game, by their text's string reference:
+    /// the engine keeps them on the player (PlayLine's 0x007F1700 adds a line's text id to a list at +0x2F0 of the
+    /// player object, IsLineAvailable's 0x007F0C80 refuses one in it). The host's conversations keep and read them
+    /// (paragon's dialogue.rs). A vector as the engine's, each id once (`MarkLineSeenInGame` 0x007F1700 pushes one its
+    /// `VectorIndexOf` does not find) and in the order spoken, which is the order a save writes them in
+    /// (`CCParty::WriteToSave` 0x006343A0, the loop at 0x00634700).
     pub lines_spoken: Vec<u32>,
     /// The client app's conversation globals, which every conversation action and condition sets before its script and
-    /// does not restore (the action 0x007EEDC0 at 0x007EEDF1 and 0x007EEE00; the condition 0x007F0420; DAOLib dev/PLOTS.md):
-    /// what GetConversationEntryParameter (443, 0x0065DBD0) and DialogIsAmbient (344, 0x0065DC00) read.
+    /// does not restore (the action 0x007EEDC0 at 0x007EEDF1 and 0x007EEE00; the condition 0x007F0420; DAOLib
+    /// dev/PLOTS.md): what GetConversationEntryParameter (443, 0x0065DBD0) and DialogIsAmbient (344, 0x0065DC00) read.
     pub globals: ConversationGlobals,
-    /// The dialogue mode's conversation being deleted (its `Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it
-    /// begins, so while its end action runs and the participants are released; `HasParticipant` 0x007F0930 answers false
-    /// then). Each conversation has its own byte, but `IsParticipant` 0x0068CC30 asks only the mode's (+0x1C8): a bark's
-    /// deletion sets none here.
+    /// The dialogue mode's conversation being deleted (its `Conversation` +0x94, set by `~Conversation` 0x007F0F50 as
+    /// it begins, so while its end action runs and the participants are released; `HasParticipant` 0x007F0930 answers
+    /// false then). Each conversation has its own byte, but `IsParticipant` 0x0068CC30 asks only the mode's (+0x1C8): a
+    /// bark's deletion sets none here.
     pub ending: bool,
-    /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog` +0x2D0..+0x2E4 and
-    /// +0x2F0; [`KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
+    /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog`
+    /// +0x2D0..+0x2E4 and +0x2F0; [`KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's
+    /// leave.
     pub keep_out: KeepOut,
 }
 

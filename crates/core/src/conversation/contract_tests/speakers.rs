@@ -49,8 +49,9 @@ enum Who {
 
 // ---- Speaker and listener.
 
-/// When a line is played, the conversation shall immediately take as its speaker the active object its speaker tag names,
-/// or the owner where the tag names none. [LineSpeaker 0x007F0210: 0x007F0244, 0x007F0289, 0x007F02B4, 0x007F02B9]
+/// When a line is played, the conversation shall immediately take as its speaker the active object its speaker tag
+/// names, or the owner where the tag names none. [LineSpeaker 0x007F0210: 0x007F0244, 0x007F0289, 0x007F02B4,
+/// 0x007F02B9]
 #[test]
 fn a_lines_speaker_is_the_active_object_of_its_tag_or_the_owner() {
     /// (case, the speaker tag, the guard (1 m) active, a second guard 5 m off, who speaks)
@@ -180,8 +181,8 @@ fn a_lines_listener_is_the_active_object_of_its_tag_or_the_other_party() {
 
 // ---- The tag's forms.
 
-/// When a tag is OWNER or PLAYER, the conversation shall immediately name the owner given or the party's leader, never an
-/// object carrying that tag. [ResolveObjectTag 0x007F2D80: 0x007F2DBF, 0x007F2DC8, 0x007F2DD8, 0x007F2DEC]
+/// When a tag is OWNER or PLAYER, the conversation shall immediately name the owner given or the party's leader, never
+/// an object carrying that tag. [ResolveObjectTag 0x007F2D80: 0x007F2DBF, 0x007F2DC8, 0x007F2DD8, 0x007F2DEC]
 #[test]
 fn owner_and_player_name_the_owner_and_the_leader() {
     let (mut world, owner, _, decoys) = party_world(&["OWNER", PLAYER_TAG]);
@@ -206,9 +207,9 @@ fn owner_and_player_name_the_owner_and_the_leader() {
     }
 }
 
-/// When a tag of ten units or more begins `HENCH:`, the conversation shall immediately name the first active party member
-/// after the leader whose tag is the rest, or none. [ResolveObjectTag 0x007F2D80: 0x007F2E38, 0x007F2E49, 0x007F2E55,
-/// 0x007F2E70..0x007F2EB3, 0x007F2EDA..0x007F2EF1]
+/// When a tag of ten units or more begins `HENCH:`, the conversation shall immediately name the first active party
+/// member after the leader whose tag is the rest, or none. [ResolveObjectTag 0x007F2D80: 0x007F2E38, 0x007F2E49,
+/// 0x007F2E55, 0x007F2E70..0x007F2EB3, 0x007F2EDA..0x007F2EF1]
 #[test]
 fn a_hench_colon_tag_names_a_party_member_after_the_leader() {
     let (world, owner, follower, _) = party_world(&["stranger"]);
@@ -312,8 +313,8 @@ fn a_henchman_tag_names_the_party_member_at_its_place() {
     }
 }
 
-/// When a tag is under ten units or does not begin with exactly `HENCH`, the conversation shall immediately resolve it as an
-/// object's tag, never as a party member's. [ResolveObjectTag 0x007F2D80: 0x007F2DFF, 0x007F2E08, 0x007F2E11;
+/// When a tag is under ten units or does not begin with exactly `HENCH`, the conversation shall immediately resolve it
+/// as an object's tag, never as a party member's. [ResolveObjectTag 0x007F2D80: 0x007F2DFF, 0x007F2E08, 0x007F2E11;
 /// StartsWith 0x004C2E50: 0x004C2EB1, 0x004C2F30, 0x004C2F33..0x004C2F3A]
 #[test]
 fn a_tag_not_of_the_party_forms_is_an_objects_tag() {
@@ -338,8 +339,8 @@ fn a_tag_not_of_the_party_forms_is_an_objects_tag() {
     }
 }
 
-/// When a cut resolves a `HENCH` tag with no colon and a non-zero place, the conversation shall immediately take that place
-/// over the tag's digits; a place of 0 reads the digits. [ResolveObjectTag 0x007F2D80: 0x007F2F11, 0x007F2F15;
+/// When a cut resolves a `HENCH` tag with no colon and a non-zero place, the conversation shall immediately take that
+/// place over the tag's digits; a place of 0 reads the digits. [ResolveObjectTag 0x007F2D80: 0x007F2F11, 0x007F2F15;
 /// CutscenePlayer::ResolveTag 0x007CD0A0]
 #[test]
 fn a_cuts_place_stands_for_the_tags_digits() {

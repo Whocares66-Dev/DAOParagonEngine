@@ -1,22 +1,24 @@
 //! A conversation's file: the `.dlg` as the rules read it, and how one is opened.
 //!
-//! A `.dlg` (GFF4 `CONV` `V0.1`) is a list of lines by index, each spoken by an NPC (an `NTRY`) or offered to the player as
-//! a reply (an `RPLY`), each with a condition and an action and the indices of the lines that may follow it; a starting
-//! list, the lines a conversation may open with; the voice bank its lines' voices are in; and the end action run as the
-//! conversation goes. The exe reads every field in place, through `ConversationFile`'s getters, each time it asks
-//! (`GetLineText` 0x007EF520 and its kin); nothing here is held but what it reads, so the getters are these fields: the
-//! children (`ConversationFile::LineChildCount` 0x007EF5B0, `LineChildren` 0x007EF610), ambient (`IsLineAmbient` 0x007EF660),
-//! the condition's plot, flag and test (`LineCondPlotGuid` 0x007EF6B0, `LineCondPlotFlag` 0x007EF740, `LineCondPlotTest`
-//! 0x007EF7D0) and its script and parameter (0x007EF850, 0x007EF8E0), the action's five (0x007EF970, 0x007EFA00, 0x007EFA90,
-//! 0x007EFB10, 0x007EFBA0), the cut (`LineHasCut` 0x007EFC30), Skip (`IsLineSkip` 0x007EFC70), the switches (0x007EFE90,
-//! 0x007EFEF0, 0x007EFF80) and the speaker's tag (`GetLineSpeakerTag` 0x007F03D0). The install's parse (DAOLib's
-//! `ConversationFile`) fills these types in paragon-data; a test fills them by hand.
+//! A `.dlg` (GFF4 `CONV` `V0.1`) is a list of lines by index, each spoken by an NPC (an `NTRY`) or offered to the
+//! player as a reply (an `RPLY`), each with a condition and an action and the indices of the lines that may follow it;
+//! a starting list, the lines a conversation may open with; the voice bank its lines' voices are in; and the end action
+//! run as the conversation goes. The exe reads every field in place, through `ConversationFile`'s getters, each time it
+//! asks (`GetLineText` 0x007EF520 and its kin); nothing here is held but what it reads, so the getters are these
+//! fields: the children (`ConversationFile::LineChildCount` 0x007EF5B0, `LineChildren` 0x007EF610), ambient
+//! (`IsLineAmbient` 0x007EF660), the condition's plot, flag and test (`LineCondPlotGuid` 0x007EF6B0, `LineCondPlotFlag`
+//! 0x007EF740, `LineCondPlotTest` 0x007EF7D0) and its script and parameter (0x007EF850, 0x007EF8E0), the action's five
+//! (0x007EF970, 0x007EFA00, 0x007EFA90, 0x007EFB10, 0x007EFBA0), the cut (`LineHasCut` 0x007EFC30), Skip (`IsLineSkip`
+//! 0x007EFC70), the switches (0x007EFE90, 0x007EFEF0, 0x007EFF80) and the speaker's tag (`GetLineSpeakerTag`
+//! 0x007F03D0). The install's parse (DAOLib's `ConversationFile`) fills these types in paragon-data; a test fills them
+//! by hand.
 //!
-//! Opening (`Conversation::Open` 0x007EF310): the name as given, `.dlg` appended where it has none; nothing opens for an
-//! empty name, a resource the install lacks, or bytes without the conversation header ([`open`]).
+//! Opening (`Conversation::Open` 0x007EF310): the name as given, `.dlg` appended where it has none; nothing opens for
+//! an empty name, a resource the install lacks, or bytes without the conversation header ([`open`]).
 
-/// A condition or an action of a line, or the conversation's end action: a plot's flag tested or set, and a script run with
-/// a parameter (`ConversationLineCond` 12208 and `ConversationLineAction` 12209, each five fields; `ConversationEnd` 12003).
+/// A condition or an action of a line, or the conversation's end action: a plot's flag tested or set, and a script run
+/// with a parameter (`ConversationLineCond` 12208 and `ConversationLineAction` 12209, each five fields;
+/// `ConversationEnd` 12003).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Check {
     /// The plot's GUID; empty for none.
@@ -72,7 +74,8 @@ pub struct FileLine {
 pub enum Visibility {
     /// The file's 0, or any number it does not use: offered whenever its condition holds.
     Always,
-    /// The file's 1: once in a conversation, kept by the conversation by the line's index (+0x60; 0x007F05B0, 0x007F1640).
+    /// The file's 1: once in a conversation, kept by the conversation by the line's index (+0x60; 0x007F05B0,
+    /// 0x007F1640).
     OnceAConversation,
     /// The file's 2: once in a game, kept by the party by the line's text strref (the save's seen lines; 0x007F0C80,
     /// 0x007F1700).
@@ -90,8 +93,8 @@ impl Visibility {
     }
 }
 
-/// A line's switch (`ConversationLineActive` 12500, read by `ApplyLineActiveSwitches` 0x007F0620): an object activated or
-/// deactivated as the line is played or as the walk leaves it.
+/// A line's switch (`ConversationLineActive` 12500, read by `ApplyLineActiveSwitches` 0x007F0620): an object activated
+/// or deactivated as the line is played or as the walk leaves it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Switch {
     /// Activated, else deactivated.
@@ -101,8 +104,8 @@ pub struct Switch {
 }
 
 impl Switch {
-    /// The file's number read as a switch: 1 activate at the start, 2 activate after, 3 deactivate at the start, 4 deactivate
-    /// after; any other number switches nothing.
+    /// The file's number read as a switch: 1 activate at the start, 2 activate after, 3 deactivate at the start, 4
+    /// deactivate after; any other number switches nothing.
     pub fn of(file_value: i32) -> Option<Self> {
         let (activate, at_start) = match file_value {
             1 => (true, true),
@@ -126,8 +129,8 @@ pub struct ConversationFile {
     pub starts: Vec<u32>,
     /// The voice bank (12004): a line's voice is `<bank>/VO/<strref>` ([`crate::conversation::voice`]).
     pub voice_bank: String,
-    /// The end action (12003), run as the conversation object is deleted. With no 12003 struct: no script, no plot, flag
-    /// 0, the value true, the parameter 0 (`ConversationFile::End*` 0x007EEF90 to 0x007EF290).
+    /// The end action (12003), run as the conversation object is deleted. With no 12003 struct: no script, no plot,
+    /// flag 0, the value true, the parameter 0 (`ConversationFile::End*` 0x007EEF90 to 0x007EF290).
     pub end: Check,
 }
 
@@ -148,8 +151,8 @@ pub fn line_at(lines: &[Option<FileLine>], i: u32) -> Option<&FileLine> {
     lines.get(i as usize).and_then(Option::as_ref)
 }
 
-/// `Conversation::HasConvHeader` (0x007EF150): a `.dlg`'s bytes are a conversation when they are longer than 0x1C and begin
-/// `GFF `, `V4.0`, then (at 12 and 16) `CONV`, `V0.1`.
+/// `Conversation::HasConvHeader` (0x007EF150): a `.dlg`'s bytes are a conversation when they are longer than 0x1C and
+/// begin `GFF `, `V4.0`, then (at 12 and 16) `CONV`, `V0.1`.
 pub fn has_conv_header(data: &[u8]) -> bool {
     data.len() > 0x1C
         && &data[0..4] == b"GFF "
@@ -158,8 +161,8 @@ pub fn has_conv_header(data: &[u8]) -> bool {
         && &data[16..20] == b"V0.1"
 }
 
-/// The resource a conversation opens (`Conversation::Open` 0x007EF310): the name as given, with `.dlg` appended where it holds
-/// none (a search for ".dlg" anywhere in it, case-sensitive); none for an empty name.
+/// The resource a conversation opens (`Conversation::Open` 0x007EF310): the name as given, with `.dlg` appended where
+/// it holds none (a search for ".dlg" anywhere in it, case-sensitive); none for an empty name.
 pub fn dlg_resource_name(name: &str) -> Option<String> {
     if name.is_empty() {
         return None;

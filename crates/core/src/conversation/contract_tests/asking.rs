@@ -1,6 +1,6 @@
 //! The conversation's requirements: asking for a conversation and taking the request, from the script command
-//! BeginConversation (0x0065D9A0, `CCObject::BeginConversation` 0x006976B0) and `Conversation::Open` (0x007EF310) to the
-//! start line the game mode controller's take finds (`AcceptData` 0x0068FDA0, `Conversation::Start` 0x007F2210).
+//! BeginConversation (0x0065D9A0, `CCObject::BeginConversation` 0x006976B0) and `Conversation::Open` (0x007EF310) to
+//! the start line the game mode controller's take finds (`AcceptData` 0x0068FDA0, `Conversation::Start` 0x007F2210).
 
 use super::*;
 use crate::conversation::asking::{begin_conversation_initiator, conversation_name, conversation_to_open};
@@ -112,8 +112,8 @@ fn begin_conversation_asks_nothing_of_a_target_missing_inactive_or_dead() {
 }
 
 /// When BeginConversation's initiator is its target, the script command shall immediately ask the conversation for the
-/// controlled creature, any other initiator as given. [BEGINCONVERSATION 0x0065D9A0: 0x0065DA99, 0x0065DAA5, 0x0065DADE;
-/// GetControlledCreatureId 0x005D5CA0]
+/// controlled creature, any other initiator as given. [BEGINCONVERSATION 0x0065D9A0: 0x0065DA99, 0x0065DAA5,
+/// 0x0065DADE; GetControlledCreatureId 0x005D5CA0]
 #[test]
 fn begin_conversation_asks_for_the_controlled_creature_where_the_target_initiates() {
     let (mut world, area, target) = live_world();
@@ -151,8 +151,9 @@ fn begin_conversation_cuts_the_name_at_its_first_dot() {
     }
 }
 
-/// When BeginConversation is given an empty name, the conversation shall immediately open the target's own conversation;
-/// a name given it opens as given. [CCObject::BeginConversation 0x006976B0: 0x00697709, 0x0069771C, 0x0069772E]
+/// When BeginConversation is given an empty name, the conversation shall immediately open the target's own
+/// conversation; a name given it opens as given. [CCObject::BeginConversation 0x006976B0: 0x00697709, 0x0069771C,
+/// 0x0069772E]
 #[test]
 fn an_empty_name_opens_the_targets_own_conversation() {
     let (mut world, _, target) = live_world();
@@ -190,9 +191,9 @@ fn opening_reads_the_named_resource_with_dlg_appended() {
 }
 
 /// If the resource read is missing or not longer than 0x1C bytes beginning `GFF `, `V4.0`, then at 12 `CONV`, `V0.1`,
-/// then the conversation shall immediately open nothing; otherwise it opens those bytes. [Conversation::Open 0x007EF310:
-/// 0x007EF3B3, 0x007EF3CF; HasConvHeader 0x007EF150: 0x007EF154, 0x007EF15A, 0x007EF15C, 0x007EF164, 0x007EF16D,
-/// 0x007EF176]
+/// then the conversation shall immediately open nothing; otherwise it opens those bytes. [Conversation::Open
+/// 0x007EF310: 0x007EF3B3, 0x007EF3CF; HasConvHeader 0x007EF150: 0x007EF154, 0x007EF15A, 0x007EF15C, 0x007EF164,
+/// 0x007EF16D, 0x007EF176]
 #[test]
 fn a_resource_without_the_conversation_header_opens_nothing() {
     // (case, the length, four bytes written at an offset, opens); the bytes are a full header padded with zeros.
@@ -299,7 +300,8 @@ fn a_second_request_waits_for_the_dialogue_before_it() {
     assert_eq!(s.mode.shown_line(), Some(0));
 }
 
-/// A case of the start line's choice: the lines, the starting list, the line shown (none: refused) and the conditions run.
+/// A case of the start line's choice: the lines, the starting list, the line shown (none: refused) and the conditions
+/// run.
 struct Choice {
     case: &'static str,
     lines: Vec<Option<FileLine>>,
@@ -378,8 +380,8 @@ fn the_start_line_is_the_first_available_npc_line_of_the_starting_list() {
     }
 }
 
-/// `Conversation::Start`'s probe over line 0 of `lines`, the count of lines passed over `passed` before it (text 0 is the
-/// only empty text): the start line it found, the scripts it ran, and the walk's record after it.
+/// `Conversation::Start`'s probe over line 0 of `lines`, the count of lines passed over `passed` before it (text 0 is
+/// the only empty text): the start line it found, the scripts it ran, and the walk's record after it.
 fn probe(world: &mut World, owner: u32, lines: &[Option<FileLine>], passed: u32) -> (Option<u32>, Book, Spoken) {
     let mut book = Book {
         owner,
@@ -404,12 +406,13 @@ fn probe(world: &mut World, owner: u32, lines: &[Option<FileLine>], passed: u32)
     (conversation.start_line(), book, said)
 }
 
-/// When the take's probe meets a start line that shows (ambient, or worded), the conversation shall immediately keep it as
-/// the start line with none of its switches, marks or action done. [PlayLine 0x007F1EF0 with +0x3C -1: 0x007F1F2B,
+/// When the take's probe meets a start line that shows (ambient, or worded), the conversation shall immediately keep it
+/// as the start line with none of its switches, marks or action done. [PlayLine 0x007F1EF0 with +0x3C -1: 0x007F1F2B,
 /// 0x007F1F5B, 0x007F1F84, 0x007F1F92]
 #[test]
 fn the_probe_keeps_a_start_line_that_shows_undone() {
-    // (case, ambient, text, the count passed over before, after); a non-ambient start sets it to 0, an ambient one keeps it.
+    // (case, ambient, text, the count passed over before, after); a non-ambient start sets it to 0, an ambient one
+    // keeps it.
     const CASES: [(&str, bool, u32, u32, u32); 3] = [
         ("a worded line", false, 5, 5, 0),
         ("a blank ambient line", true, 0, 5, 5),
@@ -446,8 +449,8 @@ type Passing = (
     &'static [u32],
 );
 
-/// When the take's probe meets a start line passed over, the conversation shall immediately count, mark and act it, count
-/// it again as it offers no worded reply, and go on through its first available empty reply to that reply's first
+/// When the take's probe meets a start line passed over, the conversation shall immediately count, mark and act it,
+/// count it again as it offers no worded reply, and go on through its first available empty reply to that reply's first
 /// available NPC child. [PlayLine 0x007F1EF0: 0x007F1FA3, 0x007F2165, 0x007F2170, 0x007F2177; OfferReplies 0x007F1A40:
 /// 0x007F1E70; Advance 0x007F1910]
 #[test]
@@ -525,9 +528,9 @@ fn an_ambient_start_plays_as_a_bark() {
     }
 }
 
-/// When a saved bark is started again at a text strref, the conversation shall immediately take the list's first line of
-/// that text, NPC line or reply, as its start line; none where no line has it. [Start 0x007F2210 with +0x40
-/// set: 0x007F22B7, 0x007F22C8, 0x007F22DC]
+/// When a saved bark is started again at a text strref, the conversation shall immediately take the list's first line
+/// of that text, NPC line or reply, as its start line; none where no line has it. [Start 0x007F2210 with +0x40 set:
+/// 0x007F22B7, 0x007F22C8, 0x007F22DC]
 #[test]
 fn a_start_at_a_text_takes_the_first_line_of_that_text() {
     // (case, each line's text in the list's order, none for a line the list lacks; the start line)
@@ -552,7 +555,8 @@ fn a_start_at_a_text_takes_the_first_line_of_that_text() {
     }
 }
 
-/// In mode 4, the dialogue mode shall keep saving off. [GameModeDialog constructor 0x00690E70, its disables-saving byte]
+/// In mode 4, the dialogue mode shall keep saving off. [GameModeDialog constructor 0x00690E70, its disables-saving
+/// byte]
 #[test]
 fn saving_is_off_while_a_dialogue_runs() {
     let mut s = Stage::new(line_reply_line());

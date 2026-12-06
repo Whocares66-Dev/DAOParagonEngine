@@ -1,5 +1,5 @@
-//! The cutscene's contract (the area's page, part 5): one test per property a script, a player or a save can observe, at
-//! core's boundary. Each is marked exact (an integer, a threshold, an order) or to a tolerance (a continuous value).
+//! The cutscene's contract (the area's page, part 5): one test per property a script, a player or a save can observe,
+//! at core's boundary. Each is marked exact (an integer, a threshold, an order) or to a tolerance (a continuous value).
 
 use crate::conversation::cutscene::actions::ActionKind;
 use crate::conversation::cutscene::actor_list::step_times;
@@ -64,9 +64,9 @@ fn in_cutscene() -> World {
     w
 }
 
-/// Property 1, loading (0x007E26E0, 0x007E1910, 0x00692150; exact): a cut that is missing, not a GFF V4.0 file, or requires an
-/// area when none is current loads no player, so nothing is filed; one that loads files mode 5 with the cut as its data,
-/// and the mode plays it with no further command.
+/// Property 1, loading (0x007E26E0, 0x007E1910, 0x00692150; exact): a cut that is missing, not a GFF V4.0 file, or
+/// requires an area when none is current loads no player, so nothing is filed; one that loads files mode 5 with the cut
+/// as its data, and the mode plays it with no further command.
 #[test]
 fn a_cut_that_does_not_load_changes_nothing_and_one_that_loads_enters_mode_5() {
     let mut good = b"GFF V4.0".to_vec();
@@ -98,10 +98,10 @@ fn a_cut_that_does_not_load_changes_nothing_and_one_that_loads_enters_mode_5() {
     );
 }
 
-/// Property 2, the clock (0x007E3D30, 0x007E1B27; exact): the cut shows time 0 for its first two updates and from the third
-/// `ftol((dt3 + ...) * fps + 0.5) / fps`; it ends at frame `ftol(fps * run time)`, where a script's cut answers over in the
-/// same update and a line's holds and runs on. The seconds are the ones handed in: the world held or paused does not stop
-/// them (the mode hands the frame clock's, 0x00692C60).
+/// Property 2, the clock (0x007E3D30, 0x007E1B27; exact): the cut shows time 0 for its first two updates and from the
+/// third `ftol((dt3 + ...) * fps + 0.5) / fps`; it ends at frame `ftol(fps * run time)`, where a script's cut answers
+/// over in the same update and a line's holds and runs on. The seconds are the ones handed in: the world held or paused
+/// does not stop them (the mode hands the frame clock's, 0x00692C60).
 #[test]
 fn the_clock_shows_the_nearest_frame_of_the_seconds_from_the_third_update() {
     let (mut w, _) = exploring();
@@ -195,8 +195,9 @@ fn step_over(
     }
 }
 
-/// Property 3, every time is visited (0x007DD4C0, 0x007DA1E0; exact): each start and stop inside a step is stepped at, in time order,
-/// so an action whose start equals its stop runs once, and what a stopped track last set stays: its value at its stop.
+/// Property 3, every time is visited (0x007DD4C0, 0x007DA1E0; exact): each start and stop inside a step is stepped at,
+/// in time order, so an action whose start equals its stop runs once, and what a stopped track last set stays: its
+/// value at its stop.
 #[test]
 fn a_step_visits_every_start_and_stop_inside_it() {
     let actors = [
@@ -247,9 +248,9 @@ fn a_track_places_its_actor_through_its_origin_and_the_stage() {
     assert!(near_turn(states[0].orientation.unwrap(), turn));
 }
 
-/// Property 5, the camera (0x007D11E0, 0x007D3500, 0x007CDC90; exact for the actor, to a tolerance for the field of view): after
-/// `MakeActiveCamera` the view is that actor's place, turn and the field of view its `CameraFOV` gave, a hard cut; the rig
-/// is given the field of view over the screen's aspect.
+/// Property 5, the camera (0x007D11E0, 0x007D3500, 0x007CDC90; exact for the actor, to a tolerance for the field of
+/// view): after `MakeActiveCamera` the view is that actor's place, turn and the field of view its `CameraFOV` gave, a
+/// hard cut; the rig is given the field of view over the screen's aspect.
 #[test]
 fn the_view_is_the_active_camera_actors_with_its_field_of_view_over_the_aspect() {
     let mut camera = action(ActionKind::MakeActiveCamera, 0.0, 0.0);
@@ -278,9 +279,9 @@ fn the_view_is_the_active_camera_actors_with_its_field_of_view_over_the_aspect()
     assert!((fov - 1.0).abs() < 1e-6, "{fov}");
 }
 
-/// Property 6, binding (0x007E3390, 0x007E30B0, 0x007E36B0; exact): LoadCutscene's pair binds the actor named by its tag, a creature
-/// as its mapped object; anything but a creature or a placeable leaves the null model; a tag's object is bound to one
-/// actor of the cut only.
+/// Property 6, binding (0x007E3390, 0x007E30B0, 0x007E36B0; exact): LoadCutscene's pair binds the actor named by its
+/// tag, a creature as its mapped object; anything but a creature or a placeable leaves the null model; a tag's object
+/// is bound to one actor of the cut only.
 #[test]
 fn a_pair_binds_its_actor_and_an_object_is_bound_once() {
     let (mut w, area) = exploring();
@@ -312,8 +313,8 @@ fn a_pair_binds_its_actor_and_an_object_is_bound_once() {
     assert_eq!(bound_object(&w, "OWNER", &owner, &mut taken), None, "each object once");
 }
 
-/// Property 7, what is held (0x00692980, 0x005D5540, vtable 0x00B0E76C slots 10 and 12; exact): in mode 5 the world's clocks stand,
-/// saving is off and no other mode's request is taken until the cut is over.
+/// Property 7, what is held (0x00692980, 0x005D5540, vtable 0x00B0E76C slots 10 and 12; exact): in mode 5 the world's
+/// clocks stand, saving is off and no other mode's request is taken until the cut is over.
 #[test]
 fn mode_5_holds_the_world_turns_saving_off_and_takes_no_request() {
     let mut w = in_cutscene();
@@ -325,9 +326,9 @@ fn mode_5_holds_the_world_turns_saving_off_and_takes_no_request() {
     assert!(!w.takes_request_now(), "nor any other request");
 }
 
-/// Property 8, the end's placement (0x007E13CB..0x007E1553, 0x007E36B0; exact): a script's cut puts each creature back where it was
-/// bound; a line's cut sends a creature still exactly where it was bound to its final place on the stage, leaves one a script
-/// moved where it stands, and puts its staged leader back; a placeable always goes back.
+/// Property 8, the end's placement (0x007E13CB..0x007E1553, 0x007E36B0; exact): a script's cut puts each creature back
+/// where it was bound; a line's cut sends a creature still exactly where it was bound to its final place on the stage,
+/// leaves one a script moved where it stands, and puts its staged leader back; a placeable always goes back.
 #[test]
 fn the_end_puts_each_bound_object_where_its_cut_says() {
     let (mut w, area) = exploring();
@@ -392,9 +393,9 @@ impl FrameHost for Ending {
     }
 }
 
-/// Property 9, the end script (0x00692450; exact): a script's cut is torn down and its end script run inside the mode's leave, once,
-/// with the mode still 5 and the world still held; then the world is let go and the next mode entered. A line's cut has
-/// no end script.
+/// Property 9, the end script (0x00692450; exact): a script's cut is torn down and its end script run inside the mode's
+/// leave, once, with the mode still 5 and the world still held; then the world is let go and the next mode entered. A
+/// line's cut has no end script.
 #[test]
 fn the_end_script_runs_in_the_leave_with_the_mode_still_5_and_the_world_held() {
     let mut w = in_cutscene();
@@ -420,9 +421,9 @@ fn the_end_script_runs_in_the_leave_with_the_mode_still_5_and_the_world_held() {
     );
 }
 
-/// Property 10, skip (0x00691D60, 0x007CF2E0, 0x007E3D30; exact): with a skip marker ahead the next update shows the marker's time,
-/// steps with `playAll` clear (so no line, face, sound or movie between starts), and the cut goes on; with none left the cut
-/// is over at the next update, with no step, and its sounds stop as it is let go.
+/// Property 10, skip (0x00691D60, 0x007CF2E0, 0x007E3D30; exact): with a skip marker ahead the next update shows the
+/// marker's time, steps with `playAll` clear (so no line, face, sound or movie between starts), and the cut goes on;
+/// with none left the cut is over at the next update, with no step, and its sounds stop as it is let go.
 #[test]
 fn a_skip_jumps_to_the_next_marker_and_with_none_left_ends_the_cut() {
     let mut w = World::default();
@@ -446,10 +447,10 @@ fn a_skip_jumps_to_the_next_marker_and_with_none_left_ends_the_cut() {
     assert_eq!(p.time(), 4.0);
 }
 
-/// When a cut whose run time is above 0 is loaded, the player shall keep a skip marker only where its start is before the
-/// run time, so a skip with nothing but a marker at or past the run time ahead ends the cut at once; a cut whose run time
-/// is 0 keeps every marker. [ActionSkipMarker::ActionSkipMarker 0x007DCC60: 0x007DCC9A-0x007DCCC7; CutscenePlayer::Load
-/// 0x007E1910 reads the run time before the actors are made]
+/// When a cut whose run time is above 0 is loaded, the player shall keep a skip marker only where its start is before
+/// the run time, so a skip with nothing but a marker at or past the run time ahead ends the cut at once; a cut whose
+/// run time is 0 keeps every marker. [ActionSkipMarker::ActionSkipMarker 0x007DCC60: 0x007DCC9A-0x007DCCC7;
+/// CutscenePlayer::Load 0x007E1910 reads the run time before the actors are made]
 #[test]
 fn a_skip_marker_at_or_past_the_run_time_is_not_the_players() {
     let mut late = cut(Holder::Script, 10.0, vec![10.0, 12.0]);
@@ -472,9 +473,9 @@ fn a_skip_marker_at_or_past_the_run_time_is_not_the_players() {
     );
 }
 
-/// Property 11, lines (0x00691FF0, 0x006920B0, 0x007CD290; exact): in mode 5 a line's subtitle is its text, or nothing for a voiced
-/// line with the subtitles option below 1; its voice's end clears only its own; a line's cut that plays until its voice
-/// completes is finished only once no line still speaks.
+/// Property 11, lines (0x00691FF0, 0x006920B0, 0x007CD290; exact): in mode 5 a line's subtitle is its text, or nothing
+/// for a voiced line with the subtitles option below 1; its voice's end clears only its own; a line's cut that plays
+/// until its voice completes is finished only once no line still speaks.
 #[test]
 fn a_lines_subtitle_shows_by_the_option_and_its_voice_ends_it() {
     let mut w = in_cutscene();
