@@ -641,7 +641,7 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
         // A placeable's health is its state's (`World::health_of`): slot 0x124 writes it (0x007AB33B).
         if game.world.health_of(creature) > 0 {
             if let Some(p) = game.world.properties_mut(creature) {
-                p.store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
+                p.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
             }
             if let Some(h) = game.world.placeable_mut(creature) {
                 h.durability.health = 0;
@@ -653,7 +653,7 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
         return;
     }
     if let Some(o) = game.world.properties_mut(creature) {
-        o.store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
+        o.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
     }
     through_functions(game, |f| {
         crate::world::creature::life::health_changed(&mut f.game, creature, false, false)

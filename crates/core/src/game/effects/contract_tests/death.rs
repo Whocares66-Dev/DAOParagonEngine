@@ -289,7 +289,8 @@ fn revive(w: &mut World, c: u32) {
 
 /// The creature's health written to `value` by its stats' writer, which tells it.
 fn set_health(w: &mut World, c: u32, value: f32) {
-    use crate::game::combat::{CURRENT, HEALTH};
+    use crate::game::combat::HEALTH;
+    use crate::world::properties::CURRENT;
     rule(w, None, |f| {
         crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, value)
     });
@@ -1388,7 +1389,7 @@ fn a_revive_removes_the_innate_interactive_markers() {
                 &mut f.game,
                 c,
                 crate::game::combat::HEALTH,
-                crate::game::combat::CURRENT,
+                crate::world::properties::CURRENT,
                 1.0,
             )
         });

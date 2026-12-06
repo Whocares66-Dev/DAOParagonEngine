@@ -10,7 +10,7 @@
 //! places are made at an item ability's pending step and let go at its end (below).
 
 use crate::game::Game;
-use crate::game::combat::{TOTAL, read_unsigned};
+use crate::game::combat::read_unsigned;
 use crate::game::party::membership;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -18,6 +18,7 @@ use crate::tables::{bitm_base, equipmentlayout, itemprps, materialrules, propert
 use crate::world::World;
 use crate::world::creature::life;
 use crate::world::game::Data;
+use crate::world::properties::TOTAL;
 use crate::world::state::object::ObjectType;
 
 /// `itemprps.IPType` of a restriction ("Required: ...").

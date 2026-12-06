@@ -37,9 +37,7 @@ use crate::world::state::object::ObjectType;
 
 use crate::game::abilities::gate;
 use crate::gui::chains;
-#[cfg(test)]
-pub(crate) use crate::world::properties::BASE;
-pub(crate) use crate::world::properties::{CURRENT, TOTAL};
+use crate::world::properties::{BASE, TOTAL};
 
 /// script.ldf's `PROPERTY_DEPLETABLE_HEALTH` and `PROPERTY_DEPLETABLE_MANA_STAMINA` (a creature
 /// has mana or stamina by its class, one property for both).
@@ -363,7 +361,7 @@ pub(crate) fn ability_available(world: &mut World, tables: &dyn Data, o: u32, ab
     let level = life::property(world, tables, o, 15, TOTAL).unwrap_or(0.0);
     let mut bases = std::collections::HashMap::new();
     if let Some(attribute) = tables.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
-        let base = life::property(world, tables, o, attribute, crate::world::properties::BASE);
+        let base = life::property(world, tables, o, attribute, BASE);
         bases.insert(attribute, base.unwrap_or(0.0));
     }
     let world = &*world;
