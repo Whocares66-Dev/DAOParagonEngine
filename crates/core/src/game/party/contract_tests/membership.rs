@@ -11,8 +11,6 @@ use crate::game::party::membership::{
 use crate::game::party::tests_support::{hero_a_b, hero_and_follower, non_party_followers};
 use crate::rendering::model_lod_level::{LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY};
 use crate::scripting::commands::names::{ADD_NON_PARTY_FOLLOWER, ADD_TO_PARTY, GET_NUM_TACTICS, REMOVE_FROM_PARTY};
-use crate::scripting::machine::{Host, Machine};
-use crate::scripting::value::Value;
 
 /// Fixture: a group id that is not the party's (`PARTY_GROUP`, 0).
 const OTHER_GROUP: i32 = 3;
@@ -22,17 +20,6 @@ const SURVIVAL_RANK_2: i32 = 100_052;
 
 /// Fixture: the first heroic property, id 1000 (HeroicStats row 0, `LoadHeroicDefinitions` 0x007966D0).
 const HEROIC: i32 = 1000;
-
-/// A script command run on a machine holding `stack` (its last cell on top) with `args` arguments, as the exe's handler
-/// is entered: what it answered and what the stack holds after.
-fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
-    let mut m = Machine::default();
-    for v in stack {
-        m.push(v.clone());
-    }
-    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
-    (r, m.stack().to_vec())
-}
 
 /// The tags of `ids`, the hero named "hero": a list read as names.
 fn tags(w: &World, ids: &[u32]) -> Vec<String> {
@@ -99,14 +86,10 @@ fn tactics_of(w: &World, o: u32) -> Option<crate::ai::tactics::saved::TacticsRec
 #[test]
 fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() {
     // (case, how it joins, the state it is given)
+    #[rustfmt::skip]
     let cases: [(&str, Option<i32>, i32, FollowerState); 3] = [
         ("ACTIVE", Some(ACTIVE), ACTIVE, FollowerState::Active),
-        (
-            "LOCKED_ACTIVE",
-            Some(LOCKED_ACTIVE),
-            LOCKED_ACTIVE,
-            FollowerState::LockedActive,
-        ),
+        ("LOCKED_ACTIVE", Some(LOCKED_ACTIVE), LOCKED_ACTIVE, FollowerState::LockedActive),
         ("AddToParty", None, ACTIVE, FollowerState::Active),
     ];
     for (case, number, state, held) in cases {
@@ -987,16 +970,12 @@ fn the_pool_keeps_the_order_of_first_states() {
     let [first, second, third] = ["a", "b", "c"].map(|t| stranger(&mut w, t));
     let _outsider = stranger(&mut w, "d");
     // (case, creature, state, the pool after)
+    #[rustfmt::skip]
     let cases: [(&str, u32, i32, Vec<u32>); 7] = [
         ("first state", second, AVAILABLE, vec![hero, second]),
         ("a later first state", first, ACTIVE, vec![hero, second, first]),
         ("another", third, SUSPENDED, vec![hero, second, first, third]),
-        (
-            "a later state keeps the place",
-            second,
-            ACTIVE,
-            vec![hero, second, first, third],
-        ),
+        ("a later state keeps the place", second, ACTIVE, vec![hero, second, first, third]),
         ("and again", first, UNAVAILABLE, vec![hero, second, first, third]),
         ("taken out", second, 0, vec![hero, first, third]),
         ("appended again", second, AVAILABLE, vec![hero, first, third, second]),

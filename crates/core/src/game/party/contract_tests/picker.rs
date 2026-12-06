@@ -103,22 +103,13 @@ fn the_picker_lists_the_hero_then_a_seat_a_tag() {
 fn a_picker_entrys_tint_is_the_colour_and_the_amount_given() {
     let tint = |rgb, alpha| ObjectTint { rgb, alpha };
     // (case, the model's tint before, the colour and amount given)
+    #[rustfmt::skip]
     let cases = [
         ("a body", tint([0.5; 3], 0.25), [0.1, 0.2, 0.3], 0.85),
         ("a weapon", tint([0.9, 0.1, 0.1], 0.5), PICKER_TINT_COLOUR, 0.85),
         ("a bare weapon", tint([0.0; 3], 0.0), PICKER_TINT_COLOUR, 0.85),
-        (
-            "the colour held, a new amount",
-            tint(PICKER_TINT_COLOUR, 0.85),
-            PICKER_TINT_COLOUR,
-            0.0,
-        ),
-        (
-            "the amount held, a new colour",
-            tint([0.4; 3], 0.1),
-            [0.7, 0.8, 0.9],
-            0.1,
-        ),
+        ("the colour held, a new amount", tint(PICKER_TINT_COLOUR, 0.85), PICKER_TINT_COLOUR, 0.0),
+        ("the amount held, a new colour", tint([0.4; 3], 0.1), [0.7, 0.8, 0.9], 0.1),
         ("the same again", tint([0.7, 0.8, 0.9], 0.1), [0.7, 0.8, 0.9], 0.1),
     ];
     for (case, before, rgb, amount) in cases {

@@ -17,15 +17,11 @@ use crate::scripting::commands::names::{GET_FOLLOW_PARTY_LEADER, GET_FOLLOWER_SU
 // The follower record's fields.
 
 /// The three record fields a script writes and reads: (name, the setter, the getter, the answer with no record).
+#[rustfmt::skip]
 const FIELDS: [(&str, u16, u16, i32); 3] = [
     ("sub-state", SET_FOLLOWER_SUB_STATE, GET_FOLLOWER_SUB_STATE, 0),
     ("locked", SET_FOLLOWER_LOCKED, IS_FOLLOWER_LOCKED, 0),
-    (
-        "follows the leader",
-        SET_FOLLOW_PARTY_LEADER,
-        GET_FOLLOW_PARTY_LEADER,
-        1,
-    ),
+    ("follows the leader", SET_FOLLOW_PARTY_LEADER, GET_FOLLOW_PARTY_LEADER, 1),
 ];
 
 /// What a script reads of a creature's record: (sub-state, locked, follows), one int each.
@@ -373,14 +369,9 @@ fn an_instance_is_found_by_its_ability_and_its_tag_without_case() {
     );
     w.party_state_mut().item_abilities.insert(empty, Vec::new());
     // (case, whose, the ability and tag asked, the source found)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "an empty tag, the first of the ability",
-            who,
-            POULTICE,
-            "",
-            Some(ITEM_A),
-        ),
+        ("an empty tag, the first of the ability", who, POULTICE, "", Some(ITEM_A)),
         ("a tag in other case", who, POULTICE, "TAG_B", Some(ITEM_B)),
         ("the first's tag", who, POULTICE, "tag_A", Some(ITEM_A)),
         ("a tag no instance has", who, POULTICE, "tag_c", None),
@@ -807,19 +798,13 @@ fn entry_events_queue_enter_then_a_dead_creatures_death() {
     let none = OBJECT_INVALID;
     // (case, the module's disabled types, the hero dead, the hero's DEATH disabled, the controlled one's DEATH
     // disabled, what waits: 'E' ENTER, 'D' DEATH)
+    #[rustfmt::skip]
     let cases: [(&str, &[i32], bool, bool, bool, &str); 7] = [
         ("alive: ENTER", &[], false, false, false, "E"),
         ("dead: ENTER then DEATH", &[], true, false, false, "ED"),
         ("ENTER disabled, alive", &[ENTER], false, false, false, ""),
         ("ENTER disabled, dead", &[ENTER], true, false, false, "D"),
-        (
-            "other types disabled",
-            &[DEATH, ENTER + 1, ENTER - 1],
-            false,
-            false,
-            false,
-            "E",
-        ),
+        ("other types disabled", &[DEATH, ENTER + 1, ENTER - 1], false, false, false, "E"),
         ("the creature's DEATH disabled", &[], true, true, false, "E"),
         ("the controlled one's DEATH disabled", &[], true, false, true, "ED"),
     ];

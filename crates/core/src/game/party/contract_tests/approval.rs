@@ -5,22 +5,26 @@ use crate::game::party::membership::write_to_save;
 use crate::game::party::tests_support::{approval_of, approval_rows, approving, restore_rows};
 use crate::gui::interface_queues::take_approval_notices;
 use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_DESCRIPTION;
-use crate::scripting::commands::party::tests_support::tests::adjust_approval_on;
-use crate::scripting::machine::{Host, Machine};
-use crate::scripting::value::Value;
 
 /// Fixture: an id no object has, as a save's record for a follower whose area is not loaded.
 const NOT_LOADED: u32 = 0x7FFF_0001;
 
-/// A script command run on a machine holding `stack` (its last cell on top) with `args` arguments, as the exe's handler
-/// is entered: what it answered and what the stack holds after.
-fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
-    let mut m = Machine::default();
-    for v in stack {
-        m.push(v.clone());
-    }
-    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
-    (r, m.stack().to_vec())
+/// Approval enabled for `o`, adjusted by `approval` and described by `desc`, as a script makes a record.
+fn recorded(w: &mut World, o: u32, approval: i32, desc: i32) {
+    let hero = w.hero();
+    call(w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(o), I(1)]);
+    call(w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(o), I(approval), I(0)]);
+    call(w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(o), I(desc)]);
+}
+
+/// The records `b` at -12 described 371, then `a` at 55 described 372.
+fn b_then_a(a: u32, b: u32) -> [ApprovalRecord; 2] {
+    let record = |follower, approval, description| ApprovalRecord {
+        follower,
+        approval,
+        description,
+    };
+    [record(b, -12, Some(371)), record(a, 55, Some(372))]
 }
 
 /// The ids of the records, in the list's order.
@@ -59,9 +63,7 @@ fn disabling_approval_deletes_the_ids_record() {
     let (mut w, hero) = hero_alone();
     let [a, b, c, never] = ["a", "b", "c", "never"].map(|t| stranger(&mut w, t));
     for (o, approval, desc) in [(a, 10, 71), (b, 20, 72), (c, 30, 73)] {
-        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(o), I(1)]);
-        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(o), I(approval), I(0)]);
-        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(o), I(desc)]);
+        recorded(&mut w, o, approval, desc);
     }
     for o in [never, NOT_LOADED] {
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(o), I(0)]);
@@ -184,20 +186,12 @@ fn the_approval_notice_is_queued_for_a_pool_member() {
 /// approval and description. [WriteToSave 0x006343A0]
 #[test]
 fn a_save_holds_the_approval_records_in_order() {
-    let (mut w, hero) = hero_alone();
+    let (mut w, _) = hero_alone();
     let [a, b] = ["a", "b"].map(|t| follower(&mut w, t, AVAILABLE));
-    for (o, approval, desc) in [(b, -12, 371), (a, 55, 372)] {
-        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(o), I(1)]);
-        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(o), I(approval), I(0)]);
-        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(o), I(desc)]);
+    for r in b_then_a(a, b) {
+        recorded(&mut w, r.follower, r.approval, r.description.unwrap() as i32);
     }
-    let saved = write_to_save(&w).approval;
-    let record = |follower, approval, description| ApprovalRecord {
-        follower,
-        approval,
-        description,
-    };
-    assert_eq!(saved, [record(b, -12, Some(371)), record(a, 55, Some(372))]);
+    assert_eq!(write_to_save(&w).approval, b_then_a(a, b));
 }
 
 /// When a load restores the approval records, the party shall immediately, for each in the file's order, enable its id,
@@ -206,12 +200,7 @@ fn a_save_holds_the_approval_records_in_order() {
 fn a_load_enables_adjusts_and_describes_each_saved_record() {
     let (mut w, _) = hero_alone();
     let [a, b] = ["a", "b"].map(|t| follower(&mut w, t, AVAILABLE));
-    let record = |follower, approval, description| ApprovalRecord {
-        follower,
-        approval,
-        description,
-    };
-    let saved = [record(b, -12, Some(371)), record(a, 55, Some(372))];
+    let saved = b_then_a(a, b);
     let (mut fresh, _) = hero_alone();
     let [a2, b2] = ["a", "b"].map(|t| stranger(&mut fresh, t));
     assert_eq!((a2, b2), (a, b), "the same ids");
@@ -292,15 +281,11 @@ fn without_a_party_the_approval_commands_change_nothing() {
 fn the_approval_commands_pop_their_arguments_and_push_their_answer() {
     let (mut w, _, f) = approving(12);
     // (command, the stack, its last cell on top; args; the stack after)
+    #[rustfmt::skip]
     let cases: [(u16, Vec<Value>, u8, Vec<Value>); 4] = [
         (GET_FOLLOWER_APPROVAL, vec![I(5), O(f)], 1, vec![I(5), I(12)]),
         (SET_FOLLOWER_APPROVAL_ENABLED, vec![I(5), I(1), O(f)], 2, vec![I(5)]),
-        (
-            SET_FOLLOWER_APPROVAL_DESCRIPTION,
-            vec![I(5), I(42), O(f)],
-            2,
-            vec![I(5)],
-        ),
+        (SET_FOLLOWER_APPROVAL_DESCRIPTION, vec![I(5), I(42), O(f)], 2, vec![I(5)]),
         (ADJUST_FOLLOWER_APPROVAL, vec![I(5), I(0), I(3), O(f)], 3, vec![I(5)]),
     ];
     for (command, stack, args, after) in cases {
@@ -311,7 +296,7 @@ fn the_approval_commands_pop_their_arguments_and_push_their_answer() {
         [(f as i32, 15, Some(42))],
         "the ints popped after the object"
     );
-    let (r, _) = adjust_approval_on(&mut w, &[I(0), I(5), O(OBJECT_INVALID)], 3);
+    let (r, _) = run_on(&mut w, ADJUST_FOLLOWER_APPROVAL, &[I(0), I(5), O(OBJECT_INVALID)], 3);
     assert_eq!(r, Ok(()), "no object is no error");
 }
 
@@ -323,28 +308,14 @@ fn an_approval_commands_failed_pop_is_an_error() {
     let (mut w, _, f) = approving(12);
     let before = approval_rows(&w);
     // (case, command, the stack, its last cell on top; args)
+    #[rustfmt::skip]
     let failing: [(&str, u16, Vec<Value>, u8); 6] = [
         ("Get, an empty stack", GET_FOLLOWER_APPROVAL, vec![], 1),
         ("Get, an int for the object", GET_FOLLOWER_APPROVAL, vec![I(7)], 1),
         ("Enabled, the int missing", SET_FOLLOWER_APPROVAL_ENABLED, vec![O(f)], 2),
-        (
-            "Enabled, an int for the object",
-            SET_FOLLOWER_APPROVAL_ENABLED,
-            vec![O(f), I(0)],
-            2,
-        ),
-        (
-            "Description, an empty stack",
-            SET_FOLLOWER_APPROVAL_DESCRIPTION,
-            vec![],
-            2,
-        ),
-        (
-            "Description, an int for the object",
-            SET_FOLLOWER_APPROVAL_DESCRIPTION,
-            vec![O(f), I(42)],
-            2,
-        ),
+        ("Enabled, an int for the object", SET_FOLLOWER_APPROVAL_ENABLED, vec![O(f), I(0)], 2),
+        ("Description, an empty stack", SET_FOLLOWER_APPROVAL_DESCRIPTION, vec![], 2),
+        ("Description, an int for the object", SET_FOLLOWER_APPROVAL_DESCRIPTION, vec![O(f), I(42)], 2),
     ];
     for (case, command, stack, args) in failing {
         assert!(run_on(&mut w, command, &stack, args).0.is_err(), "{case}");

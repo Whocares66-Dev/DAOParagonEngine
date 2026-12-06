@@ -67,7 +67,9 @@ use crate::scripting::commands::names::{
     SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_LOCKED, SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_PARTY_LEADER,
     SET_PRIMARY_CONTROLLED,
 };
+use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::OBJECT_INVALID;
+use crate::scripting::value::Value;
 use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -120,6 +122,17 @@ pub(super) fn set_state(w: &mut World, o: u32, state: i32) {
 
 pub(super) fn rank(w: &mut World, o: u32, r: i32) {
     w.creature_data_mut(o).profile.char_type = r;
+}
+
+/// A script command run on a machine holding `stack` (its last cell on top) with `args` arguments, as the exe's handler
+/// is entered: what it answered and what the stack holds after.
+pub(super) fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
+    let mut m = Machine::default();
+    for v in stack {
+        m.push(v.clone());
+    }
+    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
+    (r, m.stack().to_vec())
 }
 
 /// The ON_SELECT events given since the queue was emptied.

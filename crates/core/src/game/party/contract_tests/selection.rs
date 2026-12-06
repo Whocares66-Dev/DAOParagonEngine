@@ -16,8 +16,6 @@ use crate::game::party::tests_support::{party_of, party_of_three};
 use crate::gui::sound::SoundRequest;
 use crate::save::contract_tests::{loaded, standing};
 use crate::scripting::commands::names::SET_CONTROLLABLE;
-use crate::scripting::machine::{Host, Machine};
-use crate::scripting::value::Value;
 use crate::test_support::set_health;
 use crate::test_support::trace::{Seen, Trace, seen};
 
@@ -93,16 +91,6 @@ fn is_controlled(w: &mut World, of: &[u32]) -> Vec<i32> {
     of.iter().map(|&o| ask(w, IS_CONTROLLED, o)).collect()
 }
 
-/// A script command run on a machine holding `stack` (its last cell on top) with `args` arguments.
-fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
-    let mut m = Machine::default();
-    for v in stack {
-        m.push(v.clone());
-    }
-    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
-    (r, m.stack().to_vec())
-}
-
 fn controllable(w: &World, o: u32) -> Option<i32> {
     Some(i32::from(w.creature_data(o).control.controllable))
 }
@@ -116,28 +104,13 @@ fn controllable(w: &World, o: u32) -> Option<i32> {
 fn the_controlled_creature_is_the_first_selected() {
     type Change = fn(&mut World, [u32; 3]);
     // (case, the change, the selection after as indices of [hero, a, b])
+    #[rustfmt::skip]
     let cases: [(&str, Change, &[usize]); 7] = [
-        (
-            "a box of a then b",
-            |w, [_, a, b]| assert!(set_selection_list(w, &[a, b], true)),
-            &[1, 2],
-        ),
-        (
-            "a box of b then a",
-            |w, [_, a, b]| assert!(set_selection_list(w, &[b, a], true)),
-            &[2, 1],
-        ),
-        (
-            "made one creature",
-            |w, [_, _, b]| assert!(set_selection(w, b, false)),
-            &[2],
-        ),
+        ("a box of a then b", |w, [_, a, b]| assert!(set_selection_list(w, &[a, b], true)), &[1, 2]),
+        ("a box of b then a", |w, [_, a, b]| assert!(set_selection_list(w, &[b, a], true)), &[2, 1]),
+        ("made one creature", |w, [_, _, b]| assert!(set_selection(w, b, false)), &[2]),
         ("a click", |w, [_, a, _]| assert!(click(w, a, false)), &[1]),
-        (
-            "added with the modifier",
-            |w, [h, _, _]| assert!(click(w, h, true)),
-            &[1, 0],
-        ),
+        ("added with the modifier", |w, [h, _, _]| assert!(click(w, h, true)), &[1, 0]),
         ("select all", |w, _| select_all(w), &[1, 0, 2]),
         ("the first deselected", |w, [_, a, _]| deselect(w, a), &[0, 2]),
     ];
@@ -177,12 +150,9 @@ fn the_selection_lists_the_selected_in_the_order_selected() {
 fn a_switch_of_control_keeps_both_commands_and_gives_both_ai_levels() {
     type Change = fn(&mut World, [u32; 3]);
     // (case, the change, who is controlled after, as an index of [hero, a, b])
+    #[rustfmt::skip]
     let cases: [(&str, Change, usize); 4] = [
-        (
-            "made one creature",
-            |w, [_, a, _]| assert!(set_selection(w, a, false)),
-            1,
-        ),
+        ("made one creature", |w, [_, a, _]| assert!(set_selection(w, a, false)), 1),
         ("a box", |w, [h, _, b]| assert!(set_selection_list(w, &[b, h], true)), 2),
         ("the first deselected", |w, [_, _, b]| deselect(w, b), 0),
         ("a click", |w, [_, a, _]| assert!(click(w, a, false)), 1),
@@ -418,14 +388,12 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
     }
     use crate::scripting::machine::Op;
     let (mut w, _, a, _) = three();
+    #[rustfmt::skip]
     let ops = vec![
         Op::Const(I(1)),
         Op::Const(Value::String("picked".into())),
         Op::Const(O(a)),
-        Op::Action {
-            command: crate::scripting::commands::names::SET_LOCAL_INT,
-            args: 3,
-        },
+        Op::Action { command: crate::scripting::commands::names::SET_LOCAL_INT, args: 3 },
         Op::Retn,
     ];
     let mut table = Table(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
@@ -650,43 +618,14 @@ fn making_the_selection_one_creature() {
         &'static [usize],
         usize,
     );
+    #[rustfmt::skip]
     let cases: [Case; 6] = [
-        (
-            "one of several replaced",
-            &[0, 1],
-            Some(2),
-            false,
-            true,
-            &[2],
-            2,
-            &[2],
-            0,
-        ),
+        ("one of several replaced", &[0, 1], Some(2), false, true, &[2], 2, &[2], 0),
         ("with the Click", &[0], Some(1), true, true, &[1], 1, &[1], 1),
-        (
-            "one among several narrowed",
-            &[1, 0],
-            Some(1),
-            false,
-            true,
-            &[1],
-            1,
-            &[1],
-            0,
-        ),
+        ("one among several narrowed", &[1, 0], Some(1), false, true, &[1], 1, &[1], 0),
         ("none", &[0, 1], None, true, false, &[], 0, &[], 0),
         ("none, no Click asked", &[1], None, false, false, &[], 1, &[], 0),
-        (
-            "the first of several again",
-            &[2, 0],
-            Some(2),
-            true,
-            true,
-            &[2],
-            2,
-            &[2],
-            1,
-        ),
+        ("the first of several again", &[2, 0], Some(2), true, true, &[2], 2, &[2], 1),
     ];
     for (case, before, id, with_click, answer, after, now, refreshed, played) in cases {
         let (mut w, hero, a, b) = three();
@@ -752,15 +691,10 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
             },
         ]
     };
+    #[rustfmt::skip]
     let ops = [
-        Op::Action {
-            command: GET_CURRENT_EVENT,
-            args: 0,
-        },
-        Op::Action {
-            command: GET_EVENT_TYPE,
-            args: 1,
-        },
+        Op::Action { command: GET_CURRENT_EVENT, args: 0 },
+        Op::Action { command: GET_EVENT_TYPE, args: 1 },
     ]
     .into_iter()
     .chain(keep("kind"))
@@ -1120,22 +1054,13 @@ fn the_control_commands_pop_their_arguments_and_push_nothing() {
     let c = m[0];
     let door = w.add(ObjectType::Placeable, "door", "", w.module(), Vec3::ZERO);
     // (case, command, the stack, its last cell on top; args)
+    #[rustfmt::skip]
     let succeeding: [(&str, u16, Vec<Value>, u8); 5] = [
         ("SetControllable, a creature", SET_CONTROLLABLE, vec![I(1), O(c)], 2),
         ("SetControllable, a placeable", SET_CONTROLLABLE, vec![I(1), O(door)], 2),
-        (
-            "SetControllable, no object",
-            SET_CONTROLLABLE,
-            vec![I(1), O(OBJECT_INVALID)],
-            2,
-        ),
+        ("SetControllable, no object", SET_CONTROLLABLE, vec![I(1), O(OBJECT_INVALID)], 2),
         ("SetPrimaryControlled, a member", SET_PRIMARY_CONTROLLED, vec![O(c)], 1),
-        (
-            "SetPrimaryControlled, the hero",
-            SET_PRIMARY_CONTROLLED,
-            vec![O(hero)],
-            1,
-        ),
+        ("SetPrimaryControlled, the hero", SET_PRIMARY_CONTROLLED, vec![O(hero)], 1),
     ];
     for (case, command, stack, args) in succeeding {
         assert_eq!(run_on(&mut w, command, &stack, args), (Ok(()), vec![]), "{case}");
@@ -1158,27 +1083,13 @@ fn a_control_commands_failed_pop_is_an_error() {
     let c = m[0];
     let before = controllable(&w, c);
     // (case, command, the stack, its last cell on top; args)
+    #[rustfmt::skip]
     let failing: [(&str, u16, Vec<Value>, u8); 5] = [
         ("SetControllable, an empty stack", SET_CONTROLLABLE, vec![], 2),
         ("SetControllable, the int missing", SET_CONTROLLABLE, vec![O(c)], 2),
-        (
-            "SetControllable, an int for the object",
-            SET_CONTROLLABLE,
-            vec![O(c), I(0)],
-            2,
-        ),
-        (
-            "SetPrimaryControlled, an empty stack",
-            SET_PRIMARY_CONTROLLED,
-            vec![],
-            1,
-        ),
-        (
-            "SetPrimaryControlled, an int for the object",
-            SET_PRIMARY_CONTROLLED,
-            vec![I(c as i32)],
-            1,
-        ),
+        ("SetControllable, an int for the object", SET_CONTROLLABLE, vec![O(c), I(0)], 2),
+        ("SetPrimaryControlled, an empty stack", SET_PRIMARY_CONTROLLED, vec![], 1),
+        ("SetPrimaryControlled, an int for the object", SET_PRIMARY_CONTROLLED, vec![I(c as i32)], 1),
     ];
     for (case, command, stack, args) in failing {
         assert!(run_on(&mut w, command, &stack, args).0.is_err(), "{case}");
@@ -1199,26 +1110,15 @@ fn a_control_commands_failed_pop_is_an_error() {
 fn a_box_select_appends_each_creature_once_or_changes_nothing() {
     let (mut w, hero, a, b) = party_of_three();
     // (case, ids, clear first; answer, selection after)
+    #[rustfmt::skip]
     let steps = [
         ("each once in order", vec![b, a, b, a], true, true, vec![b, a]),
         ("an id of no creature", vec![hero, GONE], true, false, vec![b, a]),
-        (
-            "an id of no creature, kept",
-            vec![hero, b, GONE],
-            false,
-            false,
-            vec![b, a],
-        ),
+        ("an id of no creature, kept", vec![hero, b, GONE], false, false, vec![b, a]),
         ("empty", vec![], true, false, vec![b, a]),
         ("empty, kept", vec![], false, false, vec![b, a]),
         ("replaced", vec![a], true, true, vec![a]),
-        (
-            "appended after those kept",
-            vec![b, a, hero],
-            false,
-            true,
-            vec![a, b, hero],
-        ),
+        ("appended after those kept", vec![b, a, hero], false, true, vec![a, b, hero]),
         ("adding nothing", vec![hero, b], false, true, vec![a, b, hero]),
     ];
     for (case, ids, clear_first, answer, after) in steps {
@@ -1240,17 +1140,12 @@ fn a_box_select_appends_each_creature_once_or_changes_nothing() {
 fn select_all_toggles_between_the_party_and_its_first() {
     // (case, the selection before as indices of [hero, m0, m1], m0 dead, m1 uncontrollable; the selection after)
     type Case = (&'static str, &'static [usize], bool, bool, &'static [usize]);
+    #[rustfmt::skip]
     let cases: [Case; 4] = [
         ("all living selected: back to the first", &[2, 0, 1], false, false, &[2]),
         ("fewer: the rest appended in order", &[2], false, false, &[2, 0, 1]),
         ("a dead member selected besides", &[0, 1, 2], true, false, &[0, 1, 2]),
-        (
-            "a living uncontrollable member counted, not appended",
-            &[0, 1],
-            false,
-            true,
-            &[0, 1],
-        ),
+        ("a living uncontrollable member counted, not appended", &[0, 1], false, true, &[0, 1]),
     ];
     for (case, before, dead, uncontrollable, after) in cases {
         let (mut w, m) = party_of(2, Vec3::new(0.0, -20.0, 0.0));

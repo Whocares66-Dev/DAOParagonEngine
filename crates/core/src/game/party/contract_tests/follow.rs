@@ -1012,49 +1012,15 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
 fn a_slot_offset_turns_by_the_ways_bearing_alone() {
     let at = Vec3::new(10.0, 20.0, 3.0);
     // (case, the offset, the way, the spot)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "along +y: as it stands",
-            (1.5, -1.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(11.5, 19.0, 3.0),
-        ),
-        (
-            "along +x: its right is -y",
-            (1.5, -1.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(9.0, 18.5, 3.0),
-        ),
-        (
-            "along -y",
-            (1.5, -1.0),
-            Vec3::new(0.0, -1.0, 0.0),
-            Vec3::new(8.5, 21.0, 3.0),
-        ),
-        (
-            "a way 5 long",
-            (1.5, -1.0),
-            Vec3::new(5.0, 0.0, 0.0),
-            Vec3::new(9.0, 18.5, 3.0),
-        ),
-        (
-            "a way 0.2 long",
-            (1.5, -1.0),
-            Vec3::new(0.2, 0.0, 0.0),
-            Vec3::new(9.0, 18.5, 3.0),
-        ),
-        (
-            "a way tilted up",
-            (1.5, -1.0),
-            Vec3::new(1.0, 0.0, 3.0),
-            Vec3::new(9.0, 18.5, 3.0),
-        ),
-        (
-            "tilted up along +y: the height kept",
-            (1.5, -1.0),
-            Vec3::new(0.0, 1.0, 5.0),
-            Vec3::new(11.5, 19.0, 3.0),
-        ),
+        ("along +y: as it stands", (1.5, -1.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(11.5, 19.0, 3.0)),
+        ("along +x: its right is -y", (1.5, -1.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(9.0, 18.5, 3.0)),
+        ("along -y", (1.5, -1.0), Vec3::new(0.0, -1.0, 0.0), Vec3::new(8.5, 21.0, 3.0)),
+        ("a way 5 long", (1.5, -1.0), Vec3::new(5.0, 0.0, 0.0), Vec3::new(9.0, 18.5, 3.0)),
+        ("a way 0.2 long", (1.5, -1.0), Vec3::new(0.2, 0.0, 0.0), Vec3::new(9.0, 18.5, 3.0)),
+        ("a way tilted up", (1.5, -1.0), Vec3::new(1.0, 0.0, 3.0), Vec3::new(9.0, 18.5, 3.0)),
+        ("tilted up along +y: the height kept", (1.5, -1.0), Vec3::new(0.0, 1.0, 5.0), Vec3::new(11.5, 19.0, 3.0)),
     ];
     for (case, offset, way, want) in cases {
         let spot = slot_offset_location(offset, at, way);
@@ -1086,47 +1052,13 @@ fn a_slot_past_the_formation_is_a_safe_place_about_the_leader() {
     let safe = Vec3::new(3.0, 6.0, 0.0);
     let past = SLOTS as i32;
     // (case, what the search writes, the slot, arrival, the spot or (none) not the safe place, whether it was asked)
+    #[rustfmt::skip]
     let cases: [(&str, SafeSearch, i32, bool, Option<Vec3>, Option<bool>); 5] = [
-        (
-            "slot 11, a place found",
-            SafeSearch::Found(safe),
-            past,
-            false,
-            Some(safe),
-            Some(true),
-        ),
-        (
-            "no slot, a place found",
-            SafeSearch::Found(safe),
-            -1,
-            false,
-            Some(safe),
-            Some(true),
-        ),
-        (
-            "slot 11 arriving, the search stopped",
-            SafeSearch::Stopped(safe),
-            past,
-            true,
-            Some(safe),
-            None,
-        ),
-        (
-            "slot 11, nothing written",
-            SafeSearch::Nothing,
-            past,
-            false,
-            Some(leader_at),
-            Some(true),
-        ),
-        (
-            "slot 10 is the formation's",
-            SafeSearch::Found(safe),
-            past - 1,
-            false,
-            None,
-            Some(false),
-        ),
+        ("slot 11, a place found", SafeSearch::Found(safe), past, false, Some(safe), Some(true)),
+        ("no slot, a place found", SafeSearch::Found(safe), -1, false, Some(safe), Some(true)),
+        ("slot 11 arriving, the search stopped", SafeSearch::Stopped(safe), past, true, Some(safe), None),
+        ("slot 11, nothing written", SafeSearch::Nothing, past, false, Some(leader_at), Some(true)),
+        ("slot 10 is the formation's", SafeSearch::Found(safe), past - 1, false, None, Some(false)),
     ];
     for (case, search, slot, arrival, want, asked) in cases {
         let grid = SlotGrid::new(None, true, search);
@@ -2396,17 +2328,10 @@ fn a_perceived_follower_runs_to_its_spot() {
 #[test]
 fn a_followers_new_move_clears_what_it_was_doing() {
     // (case, the number of a static wait queued behind an animation under way, the queue after)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "the static wait numbered 20",
-            FOLLOW_REMOVED_COMMAND,
-            vec![MOVE_TO_LOCATION],
-        ),
-        (
-            "a static wait numbered 21",
-            21,
-            vec![crate::game::commands::WAIT, MOVE_TO_LOCATION],
-        ),
+        ("the static wait numbered 20", FOLLOW_REMOVED_COMMAND, vec![MOVE_TO_LOCATION]),
+        ("a static wait numbered 21", 21, vec![crate::game::commands::WAIT, MOVE_TO_LOCATION]),
     ];
     for (case, number, queue) in cases {
         assert_eq!(queue_after_a_plan_with_a_static_wait_numbered(number), queue, "{case}");
@@ -2557,16 +2482,11 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
     let leader_at = Vec3::new(4.0, 4.0, 0.0);
     let found = Vec3::new(6.0, 4.0, 0.0);
     // (case, a straight walk, in an area, the spot, the search asked)
+    #[rustfmt::skip]
     let cases = [
         ("no straight walk: the safe place", false, true, found, true),
         ("a straight walk: its slot", true, true, Vec3::new(3.0, 3.5, 0.0), false),
-        (
-            "in no area: its slot, no grid asked",
-            false,
-            false,
-            Vec3::new(3.0, 3.5, 0.0),
-            false,
-        ),
+        ("in no area: its slot, no grid asked", false, false, Vec3::new(3.0, 3.5, 0.0), false),
     ];
     for (case, straight, in_area, want, asked) in cases {
         let (mut w, f) = party(1, FAR_BEHIND);
@@ -3204,14 +3124,9 @@ fn a_queued_moves_override_clears_the_queue() {
         ..CommandData::default()
     };
     // (case, the waits queued (static or not), the override, in front, the queue after)
+    #[rustfmt::skip]
     let cases: [(&str, &[bool], i32, bool, &[(i32, bool)]); 2] = [
-        (
-            "override -1",
-            &[false, true],
-            -1,
-            false,
-            &[(WAIT, true), (MOVE_TO_LOCATION, false)],
-        ),
+        ("override -1", &[false, true], -1, false, &[(WAIT, true), (MOVE_TO_LOCATION, false)]),
         ("override 2, in front", &[false], 2, true, &[(MOVE_TO_LOCATION, false)]),
     ];
     for (case, waits, behaviour, front, after) in cases {
