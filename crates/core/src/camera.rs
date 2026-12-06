@@ -44,8 +44,8 @@ pub const TACTICAL_HEIGHT: f32 = 1.8;
 /// `s_closeFieldOfView` (0x00C0E000) and `s_tacticalFieldOfView` (0x00C0E004): vertical, degrees.
 pub const FOV_CLOSE: f32 = 60.0;
 pub const FOV_TACTICAL: f32 = 42.5;
-/// The area camera's near plane (`SceneCamera` creation, 0x0040AE60, through `SceneCamera::SetNearFar` 0x00537780 and
-/// `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750).
+/// The area camera's near plane (`EclipseGame::CreateScene` 0x0040AE60: the float at 0x00ADEEA8, handed at 0x0040AF82 to
+/// `SceneCamera::SetNearFar` 0x00537780 and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750).
 pub const AREA_NEAR: f32 = 0.15;
 /// The half `ICameraInternal::ProjectToScreen` (0x00465BB0, the double at 0x00AE70F8) scales and shifts the projected x
 /// and y by into the viewport.
@@ -421,7 +421,7 @@ pub fn get_roof_cutoff_height(rooms: bool, cutoff_height: u32) -> f32 {
 /// What the camera's rule tests share: a frame's inputs held by value ([`fixture::Stage`]) and a scene that answers as
 /// told and keeps what it was asked ([`fixture::Scene`]).
 #[cfg(test)]
-pub(crate) mod fixture {
+mod fixture {
     use super::*;
     use std::cell::RefCell;
 
@@ -483,9 +483,33 @@ pub(crate) mod fixture {
         }
     }
 
-    /// No object under any id.
-    pub fn nowhere(_: u32) -> Option<[f32; 4]> {
-        None
+    pub fn close(a: f32, b: f32, tolerance: f32) -> bool {
+        (a - b).abs() <= tolerance
+    }
+
+    /// A camera shake effect of `ms` milliseconds (+0x2C) with its own floats.
+    pub fn shake_effect(ms: i32, floats: &[f32]) -> crate::game::effects::EffectData {
+        use crate::game::data_arrays::{DataArrays, Lists};
+        crate::game::effects::EffectData {
+            duration_ms: ms,
+            script: DataArrays::from(Lists {
+                floats: floats.to_vec(),
+                ..Lists::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// The point a metre ahead that a rig as made (at the origin, looking along +y, 60 degrees) puts at the pixel
+    /// (`px`, `py`) of `client`: [`on_screen`]'s projection the other way.
+    pub fn pixel_point(client: [f32; 2], px: f32, py: f32) -> Vec3 {
+        let half = (degrees_to_radians(FOV_CLOSE) / 2.0).tan();
+        let aspect = client[0] / client[1];
+        Vec3::new(
+            (px / client[0] * 2.0 - 1.0) * half * aspect,
+            1.0,
+            (1.0 - py / client[1] * 2.0) * half,
+        )
     }
 
     /// The ground under a pixel: x to the right and y up the screen, [`GROUND_SCALE`] metres a pixel, at any height.
@@ -564,7 +588,7 @@ pub(crate) mod fixture {
         pub fn around(&self) -> Around<'_> {
             Around {
                 scene: self.scene.as_ref().map(|scene| scene as &dyn Sweeps),
-                find: &nowhere,
+                ..Around::nothing()
             }
         }
 
@@ -612,25 +636,15 @@ mod tests {
         std::hint::black_box((radius, yaw, pitch))
     }
 
-    /// `Vector3::FromSpherical` (0x004D4990): x is the radius times cos(yaw) (0x004D49E9), then times sin(pitch)
-    /// (0x004D49F1), to the bit.
+    /// `Vector3::FromSpherical` (0x004D4990), to the bit: x is the radius times cos(yaw) (0x004D49E9), then times
+    /// sin(pitch) (0x004D49F1); y is sin(yaw) times the radius (0x004D49FB), then times sin(pitch) (0x004D49FD).
     #[test]
-    fn from_spherical_x_is_r_cos_yaw_then_sin_pitch() {
+    fn from_spherical_x_is_r_cos_yaw_and_y_sin_yaw_r_each_then_sin_pitch() {
         for (r, yaw, pitch) in [(3.0, 0.4, 1.1), (7.3, 2.9, 0.37), (11.7, -1.3, 2.2), (0.83, 5.1, 1.9)] {
             let (r, yaw, pitch) = opaque(r, yaw, pitch);
-            let x = super::from_spherical(r, yaw, pitch).x;
-            assert_eq!(x, r * yaw.cos() * pitch.sin(), "{r} {yaw} {pitch}");
-        }
-    }
-
-    /// `Vector3::FromSpherical` (0x004D4990): y is sin(yaw) times the radius (0x004D49FB), then times sin(pitch)
-    /// (0x004D49FD), to the bit.
-    #[test]
-    fn from_spherical_y_is_sin_yaw_r_then_sin_pitch() {
-        for (r, yaw, pitch) in [(3.0, 0.4, 1.1), (7.3, 2.9, 0.37), (11.7, -1.3, 2.2), (0.83, 5.1, 1.9)] {
-            let (r, yaw, pitch) = opaque(r, yaw, pitch);
-            let y = super::from_spherical(r, yaw, pitch).y;
-            assert_eq!(y, yaw.sin() * r * pitch.sin(), "{r} {yaw} {pitch}");
+            let at = super::from_spherical(r, yaw, pitch);
+            assert_eq!(at.x, r * yaw.cos() * pitch.sin(), "x: {r} {yaw} {pitch}");
+            assert_eq!(at.y, yaw.sin() * r * pitch.sin(), "y: {r} {yaw} {pitch}");
         }
     }
 
@@ -678,13 +692,6 @@ mod tests {
         assert!(near(super::from_spherical(4.0, yaw, pitch), one * 4.0));
         assert!(near(super::from_spherical(-2.0, yaw, pitch), one * -2.0));
         assert!((super::from_spherical(4.0, yaw, pitch).length() - 4.0).abs() < 1e-5);
-    }
-
-    /// `EclipseGame::CreateScene` (0x0040AE60) gives a new area scene's camera a near plane of 0.15 (the float at
-    /// 0x00ADEEA8, handed to `SetNearFar` at 0x0040AF82).
-    #[test]
-    fn the_area_cameras_near_plane_is_0_15() {
-        assert_eq!(AREA_NEAR, 0.15);
     }
 
     /// `GetRoofCutoffHeight` 0x0076FD30 (0x0076FD54): in a level of rooms EnvAreaCutoffHeight 0, 1 and 2 take the
@@ -812,39 +819,32 @@ mod tests {
         close(Vec3::new(-1.0, -1.0, 0.0), 45.0);
     }
 
-    /// The handler is `GameModeExplore`'s, which combat inherits: the message is allowed by the explore and combat modes'
-    /// groups and no other (input/tables.rs), so a dialogue or a screen drops it.
-    #[test]
-    fn handle_message_camera_zoom_in_message_0x0070bd70_is_explore_and_combats_alone() {
+    /// Whether the explore and combat modes' groups, and no other (input/tables.rs), allow `message`.
+    fn allowed_in_explore_and_combat_alone(message: &str) -> bool {
         use crate::input::modes::{InputModes, Slot};
         use crate::input::tables::Group;
         let allowed = |group: Group| {
             let mut modes = InputModes::default();
             modes.activate(Slot::GameMode, group);
-            modes.allows_text("CameraZoomInMessage")
+            modes.allows_text(message)
         };
-        assert!(allowed(Group::GameModeExplore));
-        assert!(allowed(Group::GameModeCombat));
-        assert!(!allowed(Group::GameModeDialog));
-        assert!(!allowed(Group::GameModeGUI));
-        assert!(!allowed(Group::GameModeCutscene));
+        [Group::GameModeExplore, Group::GameModeCombat].into_iter().all(allowed)
+            && ![Group::GameModeDialog, Group::GameModeGUI, Group::GameModeCutscene]
+                .into_iter()
+                .any(allowed)
+    }
+
+    /// The handler is `GameModeExplore`'s, which combat inherits: the message is allowed by the explore and combat modes'
+    /// groups and no other (input/tables.rs), so a dialogue or a screen drops it.
+    #[test]
+    fn handle_message_camera_zoom_in_message_0x0070bd70_is_explore_and_combats_alone() {
+        assert!(allowed_in_explore_and_combat_alone("CameraZoomInMessage"));
     }
 
     /// The out message is allowed by the explore and combat modes' groups and no other (input/tables.rs).
     #[test]
     fn handle_message_camera_zoom_out_message_0x0070bd90_is_explore_and_combats_alone() {
-        use crate::input::modes::{InputModes, Slot};
-        use crate::input::tables::Group;
-        let allowed = |group: Group| {
-            let mut modes = InputModes::default();
-            modes.activate(Slot::GameMode, group);
-            modes.allows_text("CameraZoomOutMessage")
-        };
-        assert!(allowed(Group::GameModeExplore));
-        assert!(allowed(Group::GameModeCombat));
-        assert!(!allowed(Group::GameModeDialog));
-        assert!(!allowed(Group::GameModeGUI));
-        assert!(!allowed(Group::GameModeCutscene));
+        assert!(allowed_in_explore_and_combat_alone("CameraZoomOutMessage"));
     }
 
     /// `StartShake` with none running (a fresh rig, 0 and 0, or a shake that is over) is true and takes the new frequencies,
@@ -975,18 +975,6 @@ mod tests {
         let p = MANAGER_STEP;
         let at = rig.shake.offset();
         assert!((at.x - p.sin() * (1.0 - p)).abs() < 1e-6, "{at:?}");
-    }
-
-    /// Fixture: a camera shake effect of `ms` milliseconds (+0x2C) with its own floats.
-    fn shake_effect(ms: i32, floats: &[f32]) -> crate::game::effects::EffectData {
-        crate::game::effects::EffectData {
-            duration_ms: ms,
-            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                floats: floats.to_vec(),
-                ..crate::game::data_arrays::Lists::default()
-            }),
-            ..Default::default()
-        }
     }
 
     /// `CCObject::ApplyCameraShake` (0x00695FE0) hands floats 0 and 1 as the frequencies and 2 and 3 as the amplitudes, in
@@ -1203,18 +1191,6 @@ mod tests {
     /// Fixture: the client of the screen tests, pixels.
     const ONSCREEN_CLIENT: [f32; 2] = [800.0, 400.0];
 
-    /// The point a metre ahead that a rig as made (at the origin, looking along +y, 60 degrees) puts at the pixel
-    /// (`px`, `py`) of [`ONSCREEN_CLIENT`]: [`on_screen`]'s projection the other way.
-    fn onscreen_point(px: f32, py: f32) -> Vec3 {
-        let half = (degrees_to_radians(FOV_CLOSE) / 2.0).tan();
-        let aspect = ONSCREEN_CLIENT[0] / ONSCREEN_CLIENT[1];
-        Vec3::new(
-            (px / ONSCREEN_CLIENT[0] * 2.0 - 1.0) * half * aspect,
-            1.0,
-            (1.0 - py / ONSCREEN_CLIENT[1] * 2.0) * half,
-        )
-    }
-
     /// `World::IsObjectOnScreen` (0x007C4D20) over `ICameraInternal::ProjectToScreen` (0x00465BB0) and
     /// `ProjectToScreenInt` (0x00465700): ndc x -1 is pixel 0 and 1 the width, ndc y 1 the top and -1 the height, each
     /// axis from its own; the pixel is truncated before `Rect::ContainsPointWithMargin` (0x0070A9B0) tests it, so a
@@ -1272,7 +1248,7 @@ mod tests {
             ("ndc y 1 under a margin of one", 400.0, 0.0, [0.0, 1.0], false),
         ] {
             assert_eq!(
-                on_screen(&rig, &stage.frame(), onscreen_point(px, py), margin),
+                on_screen(&rig, &stage.frame(), pixel_point(ONSCREEN_CLIENT, px, py), margin),
                 want,
                 "{name}"
             );

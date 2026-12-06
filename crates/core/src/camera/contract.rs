@@ -4,23 +4,13 @@
 //!
 //! [`Bench`] is that boundary: a creature on open ground, the controller and the rig, and one explore frame ([`update`]).
 
+use super::fixture::{CLIENT, GROUND_SCALE, SENSITIVITY, TALL, close, ground, member_at, options, target_at};
 use super::look_latch::LookLatch;
 use super::*;
 
-/// Fixture: the bench's options, the game's defaults (`MouseSensitivity` 1, `MouseZoomSensitivity` 2).
-const SENSITIVITY: f32 = 1.0;
-const ZOOM_SENSITIVITY: f32 = 2.0;
-/// Fixture: the creature's height and its personal space.
-const TALL: f32 = 1.7;
-const SPACE: f32 = 0.35;
-/// Fixture: the client's size, pixels, and the scene camera's near plane.
-const CLIENT: [f32; 2] = [1280.0, 720.0];
-const NEAR: f32 = 0.15;
 /// Fixture: a frame at 60 a second, and one shorter than a substep (0.015 s), which is one substep.
 const FRAME: f32 = 1.0 / 60.0;
 const SHORT: f32 = 0.01;
-/// Fixture: metres of ground a pixel of the fake unprojection.
-const GROUND_SCALE: f32 = 0.01;
 
 /// A frame's input, as the numbered inputs give it.
 #[derive(Clone, Copy, Default)]
@@ -116,21 +106,16 @@ impl Bench {
 
     fn target(&self) -> Target {
         Target {
-            place: self.at,
             forward: self.forward,
             height: self.tall,
-            space: SPACE,
+            ..target_at(self.at)
         }
     }
 
     /// Runs `run` on the controller and the rig with the frame the host would hand for the input.
     fn with_frame<R>(&mut self, i: In, run: impl FnOnce(&mut CameraController, &mut CameraRig, &Frame) -> R) -> R {
         let party = Party {
-            members: vec![Member {
-                place: self.at,
-                selected: true,
-                space: SPACE,
-            }],
+            members: vec![member_at(self.at, true)],
             hostile_targets: self.hostile.clone(),
         };
         let frame = Frame {
@@ -154,21 +139,20 @@ impl Bench {
                 edge: i.edge.map(|at| (at, CLIENT)),
             },
             options: Options {
-                sensitivity: SENSITIVITY,
-                zoom_sensitivity: ZOOM_SENSITIVITY,
                 invert_x: self.invert[0],
                 invert_y: self.invert[1],
                 edge_panning: self.edge_panning,
+                ..options()
             },
             target: Some(self.target()),
             party: &party,
-            near: NEAR,
+            near: AREA_NEAR,
             client: CLIENT,
             around: Around {
                 scene: Some(&self.scene),
-                find: &|_| None,
+                ..Around::nothing()
             },
-            ground_under: &|p, _| Some(Vec2::new(p[0] as f32 * GROUND_SCALE, -(p[1] as f32) * GROUND_SCALE)),
+            ground_under: &ground,
         };
         run(&mut self.controller, &mut self.rig, &frame)
     }
@@ -261,10 +245,6 @@ fn wheel(notches: i32) -> In {
         wheel: notches,
         ..In::default()
     }
-}
-
-fn close(a: f32, b: f32, tolerance: f32) -> bool {
-    (a - b).abs() <= tolerance
 }
 
 /// Property 1, two views and nothing between (`UpdateViewSwitch` 0x0076FBF0, `UpdatePitch` 0x0076F1B0, `UpdateFieldOfView`
@@ -753,11 +733,7 @@ fn the_tactical_view_holds_still_about_a_hostile_target_in_its_centre_0x00770bb0
 /// (0.25 x 20 m x cos 45), and never under the members' mean. To a tolerance.
 #[test]
 fn the_partys_height_is_under_its_highest_member_and_not_under_its_mean_0x00770030() {
-    let member = |z: f32| Member {
-        place: Vec3::new(0.0, 0.0, z),
-        selected: false,
-        space: SPACE,
-    };
+    let member = |z: f32| member_at(Vec3::new(0.0, 0.0, z), false);
     assert_eq!(party_height(&[]), None);
     let margin = 0.25 * 20.0 * 45f32.to_radians().cos();
     assert!(close(
@@ -835,7 +811,7 @@ fn a_point_is_on_the_screen_past_the_near_plane_and_inside_the_margins_0x007c4d2
         b.with_frame(In::default(), |_, rig, frame| on_screen(rig, frame, p, margin))
     };
     assert!(seen(&mut b, Vec3::new(0.0, 1.0, 0.0), [0.0; 2]));
-    assert!(!seen(&mut b, Vec3::new(0.0, NEAR / 2.0, 0.0), [0.0; 2]));
+    assert!(!seen(&mut b, Vec3::new(0.0, AREA_NEAR / 2.0, 0.0), [0.0; 2]));
     assert!(!seen(&mut b, Vec3::new(0.0, -1.0, 0.0), [0.0; 2]));
     // A pixel's place at a metre's depth: x = ndc x tan(30 degrees) x aspect.
     let half = 30f32.to_radians().tan() * (CLIENT[0] / CLIENT[1]);

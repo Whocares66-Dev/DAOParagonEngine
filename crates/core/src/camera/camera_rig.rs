@@ -1225,60 +1225,15 @@ mod tests {
         }
     }
 
+    /// `StartLookAt` (0x006C4A00) with no object (-1) and no focus removes the look-at (`RemoveBehaviour(3, 1)` at
+    /// 0x006C4A1E); the other records stay.
     #[test]
-    fn ease_kinds() {
-        assert_eq!(eased(0, 0.3), 0.3);
-        assert_eq!(eased(9, 0.3), 0.3);
-        assert_eq!(eased(1, 0.5), 0.5);
-        assert!((eased(1, 0.25) - 0.146_446_6).abs() < 1e-5);
-        assert!((eased(2, 0.25) - (0.25 + 0.146_446_6) / 2.0).abs() < 1e-5);
-        // Kind 3 is the second half of the sine, stretched: 0 at 0, 1 at 1.
-        assert!(eased(3, 0.0).abs() < 1e-6);
-        assert!((eased(3, 1.0) - 1.0).abs() < 1e-6);
-        assert!((eased(3, 0.5) - 2.0 * (sine_ease_lookup(0.75) - 0.5)).abs() < 1e-6);
-    }
-
-    #[test]
-    fn records_are_kept_by_key_and_exclude_by_mask() {
-        let mut rig = CameraRig::default();
-        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
-        rig.add_behaviour(ORBIT, 0);
-        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
-        let keys: Vec<i32> = rig.behaviours().iter().map(|b| b.key).collect();
-        assert_eq!(keys, [0, 1, 3]);
-        // The position blend (mask 1) meets the orbit's (3) under key 0: the orbit goes.
-        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
-        assert!(!rig.has_behaviour(ORBIT, 0));
-        assert!(rig.is_position_blending());
-        // The field of view's own kind replaces itself, and nothing else of key 3 exists.
-        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
-        assert_eq!(rig.behaviours().iter().filter(|b| b.kind == SCALAR_BLEND).count(), 1);
-        // A look-at (mask 2) next to the rotation blend (2) under key 0 is a different key, so both stay.
-        rig.add_behaviour(ROTATION_BLEND, 0);
-        assert!(rig.has_behaviour(LOOK_AT, LOOK_AT_KEY) && rig.has_behaviour(ROTATION_BLEND, 0));
-        rig.remove_behaviour(LOOK_AT, LOOK_AT_KEY);
-        assert!(!rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
-        rig.release_all_behaviours();
-        assert!(rig.behaviours().is_empty());
-    }
-
-    #[test]
-    fn a_look_at_with_nothing_to_look_at_is_removed() {
+    fn start_look_at_with_nothing_removes_the_look_at_alone() {
         let mut rig = CameraRig::default();
         rig.start_look_at(7, [0.0, 0.0, 1.0, 0.0], None);
-        let Some(Behaviour {
-            data: Data::LookAt(look),
-            ..
-        }) = rig.find_behaviour(LOOK_AT, LOOK_AT_KEY).copied()
-        else {
-            panic!("no look-at");
-        };
-        assert_eq!((look.object, look.offset[2]), (7, 1.0));
         rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
         rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
-        // No object (-1) and no focus: `RemoveBehaviour(3, 1)` (0x006C4A1E), the others stay.
-        rig.start_look_at(u32::MAX, [0.0; 4], None);
-        assert!(!rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+        rig.start_look_at(NO_OBJECT, [0.0; 4], None);
         assert_eq!(
             kinds_and_keys(&rig),
             [(POSITION_BLEND, POSITION_KEY), (SCALAR_BLEND, FOV_KEY)]
@@ -1364,98 +1319,6 @@ mod tests {
                 (SCALAR_BLEND, FOV_KEY)
             ]
         );
-    }
-
-    #[test]
-    fn a_position_with_no_seconds_is_set_at_once_and_one_with_seconds_blends() {
-        let mut rig = CameraRig::default();
-        rig.set_position([1.0, 2.0, 3.0, 0.0], 0.0, 0);
-        assert_eq!(rig.place, [1.0, 2.0, 3.0, 0.0]);
-        assert!(!rig.is_position_blending());
-        // A move to where it already is blends nothing.
-        rig.set_position([1.0, 2.0, 3.0, 0.0], 2.0, 0);
-        assert!(!rig.is_position_blending());
-        rig.set_position([3.0, 2.0, 3.0, 0.0], 2.0, 0);
-        assert!(rig.is_position_blending());
-        // Linear: after 1 s of 2, half way (frames of 0.1 s).
-        for _ in 0..10 {
-            rig.update_blends(0.1);
-        }
-        assert!((rig.place[0] - 2.0).abs() < 1e-3, "{:?}", rig.place);
-        for _ in 0..11 {
-            rig.update_blends(0.1);
-        }
-        assert_eq!(rig.place, [3.0, 2.0, 3.0, 0.0]);
-        assert!(!rig.is_position_blending());
-    }
-
-    #[test]
-    fn the_field_of_view_blends_by_its_ease_and_ends_on_the_target() {
-        let mut rig = CameraRig::default();
-        rig.set_fov(60.0, 0.0, 0);
-        rig.set_fov(30.0, 1.0, 1);
-        assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
-        // A quarter of a second in, the sine ease has covered 14.6 % of the way.
-        for _ in 0..25 {
-            rig.update_blends(0.01);
-        }
-        assert!((rig.fov - (60.0 - 30.0 * 0.146_446_6)).abs() < 0.1, "{}", rig.fov);
-        for _ in 0..100 {
-            rig.update_blends(0.1);
-        }
-        assert_eq!(rig.fov, 30.0);
-        assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
-        // No seconds: at once, and a blend under way is dropped.
-        rig.set_fov(10.0, 5.0, 0);
-        rig.set_fov(45.0, 0.0, 0);
-        assert_eq!(rig.fov, 45.0);
-        assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
-    }
-
-    #[test]
-    fn an_orientation_turns_at_once_with_no_rate_and_by_slerp_otherwise() {
-        let mut rig = CameraRig::default();
-        let turned = Quat::from_rotation_z(1.0);
-        rig.set_orientation(turned, 0.0, true);
-        assert_eq!(rig.orientation, turned);
-        assert!(!rig.has_behaviour(ROTATION_BLEND, 0));
-        // Over 1 s: the middle is the slerp's half (the sine table is 0.5 at 0.5).
-        let back = Quat::IDENTITY;
-        rig.set_orientation(back, 1.0, true);
-        for _ in 0..50 {
-            rig.update_blends(0.01);
-        }
-        let half = turned.slerp(back, 0.5);
-        assert!((rig.orientation.dot(half)).abs() > 0.999_99);
-        for _ in 0..60 {
-            rig.update_blends(0.01);
-        }
-        assert_eq!(rig.orientation, back);
-        assert!(!rig.has_behaviour(ROTATION_BLEND, 0));
-    }
-
-    #[test]
-    fn a_rate_in_degrees_covers_the_angle_in_the_time_it_implies() {
-        let mut rig = CameraRig::default();
-        let to = Quat::from_rotation_z(0.5);
-        rig.set_orientation(to, 100.0, false);
-        let Some(Behaviour {
-            data: Data::Rotation { angle, .. },
-            ..
-        }) = rig.find_behaviour(ROTATION_BLEND, 0).copied()
-        else {
-            panic!()
-        };
-        // The exe's angle: acos(dot) x 57.29582, which is half the turn in degrees (cos of half the 0.5 rad).
-        assert!((angle - (0.25f32).cos().acos() * 57.295_826).abs() < 1e-3);
-        let seconds = angle / 100.0;
-        let mut t = 0.0;
-        while rig.has_behaviour(ROTATION_BLEND, 0) {
-            rig.update_blends(0.01);
-            t += 0.01;
-            assert!(t < seconds + 0.05);
-        }
-        assert!(t > seconds - 0.05);
     }
 
     /// `HasBehaviour` (0x006C29F0) answers true for a record of the kind (+0, 0x006C2A66) and the key (+4, 0x006C2A3A) asked;
@@ -1588,9 +1451,8 @@ mod tests {
         rig.remove_behaviour(POSITION_BLEND, 2);
         assert_eq!(rig.behaviours().len(), 4);
         rig.remove_behaviour(ORBIT, 2);
-        let left: Vec<(u32, i32)> = rig.behaviours().iter().map(|b| (b.kind, b.key)).collect();
         assert_eq!(
-            left,
+            kinds_and_keys(&rig),
             [
                 (POSITION_BLEND, POSITION_KEY),
                 (LOOK_AT, LOOK_AT_KEY),
@@ -1751,14 +1613,7 @@ mod tests {
         let mut rig = CameraRig::default();
         rig.start_look_at(u32::MAX, [0.0; 4], Some([4.0, 5.0, 6.0, 0.0]));
         rig.start_look_at(9, [0.0; 4], None);
-        let Some(Behaviour {
-            data: Data::LookAt(look),
-            ..
-        }) = rig.find_behaviour(LOOK_AT, LOOK_AT_KEY).copied()
-        else {
-            panic!("no look-at")
-        };
-        assert_eq!(&look.focus[..3], &[0.0, 0.0, 0.0]);
+        assert_eq!(&look_at_of(&rig).focus[..3], &[0.0, 0.0, 0.0]);
         assert_eq!(rig.behaviours().len(), 1);
         // With no object found the aim is at that focus: from (0, -1, 0) it looks along +y, bearing 0 and no elevation, the
         // unit orientation.
@@ -1915,8 +1770,10 @@ mod tests {
         assert!(rig.is_position_blending());
         rig.set_orientation(Quat::from_rotation_z(1.0), 2.0, true);
         rig.set_orientation(Quat::from_rotation_z(0.5), 3.0, true);
-        let kinds: Vec<_> = rig.behaviours().iter().map(|b| (b.kind, b.key)).collect();
-        assert_eq!(kinds, [(ROTATION_BLEND, POSITION_KEY), (POSITION_BLEND, POSITION_KEY)]);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [(ROTATION_BLEND, POSITION_KEY), (POSITION_BLEND, POSITION_KEY)]
+        );
         assert_eq!(rotation(&rig).0, Quat::from_rotation_z(0.5));
         assert!(rig.is_position_blending());
     }
@@ -2044,11 +1901,7 @@ mod tests {
 
     /// The scalar blend's progress (+0x80), none when the record is gone.
     fn scalar_progress(rig: &CameraRig) -> Option<f32> {
-        match rig.find_behaviour(SCALAR_BLEND, FOV_KEY).map(|b| b.data) {
-            Some(Data::Scalar { progress, .. }) => Some(progress),
-            None => None,
-            other => panic!("not a scalar blend: {other:?}"),
-        }
+        fov_record(rig).map(|record| record.2)
     }
 
     /// 0x006C2228..0x006C2243: for an ease kind of 3 or less the step adds dt / duration to the progress (one step of 0.01 s,
@@ -2191,11 +2044,7 @@ mod tests {
 
     /// The position blend's progress (+0x80), none when the record is gone.
     fn position_progress(rig: &CameraRig) -> Option<f32> {
-        match rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data) {
-            Some(Data::Position { progress, .. }) => Some(progress),
-            None => None,
-            other => panic!("not a position blend: {other:?}"),
-        }
+        rig.is_position_blending().then(|| position_record(rig).2)
     }
 
     const START: [f32; 4] = [1.0, 2.0, 3.0, 0.0];
@@ -2565,8 +2414,10 @@ mod tests {
         rig.update_blends(0.01);
         let place = rig.place;
         rig.set_position([0.0, 8.0, 0.0, 0.0], 4.0, 1);
-        let kinds: Vec<_> = rig.behaviours().iter().map(|b| (b.kind, b.key)).collect();
-        assert_eq!(kinds, [(POSITION_BLEND, POSITION_KEY), (ROTATION_BLEND, POSITION_KEY)]);
+        assert_eq!(
+            kinds_and_keys(&rig),
+            [(POSITION_BLEND, POSITION_KEY), (ROTATION_BLEND, POSITION_KEY)]
+        );
         assert_eq!(position_record(&rig), ([0.0, 8.0, 0.0, 0.0], place, 0.0, 4.0, 1));
     }
 
@@ -2715,7 +2566,7 @@ mod tests {
     mod orbit_and_pull_in {
 
         use super::super::*;
-        use crate::camera::fixture::{Asked, Stage};
+        use crate::camera::fixture::{Asked, Stage, shake_effect};
         use crate::camera::{CLOSE_RADIUS, FAR_RADIUS};
 
         /// Fixture: the orbit's centre, the place its behaviours leave the camera at (10 m from it along +y), the orbit's
@@ -3529,28 +3380,16 @@ mod tests {
             );
         }
 
-        /// Fixture: a camera shake effect of a second with its own floats.
-        fn shake_effect(seconds: f32, floats: &[f32]) -> crate::game::effects::EffectData {
-            crate::game::effects::EffectData {
-                duration_ms: (seconds * crate::ai::ai_slice::MS_PER_SECOND) as i32,
-                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                    floats: floats.to_vec(),
-                    ..crate::game::data_arrays::Lists::default()
-                }),
-                ..Default::default()
-            }
-        }
-
         /// `CCObject::ApplyCameraShake` (0x00695FE0): a float the effect has not is 0.0 (`CDataArrays::GetFloat`
         /// 0x00A5A250, the `FLDZ` at 0x00A5A279), so a shake of fewer than four floats has zero for the rest.
         #[test]
         fn apply_camera_shake_0x00695fe0_a_missing_float_is_0() {
             let (mut one, mut expected) = (CameraShake::default(), CameraShake::default());
-            assert!(one.apply_camera_shake(&shake_effect(1.0, &[2.0])));
+            assert!(one.apply_camera_shake(&shake_effect(1000, &[2.0])));
             assert!(expected.start([2.0, 0.0], [0.0, 0.0], 1.0));
             assert_eq!(one, expected);
             let (mut none, mut zeros) = (CameraShake::default(), CameraShake::default());
-            assert!(none.apply_camera_shake(&shake_effect(1.0, &[])));
+            assert!(none.apply_camera_shake(&shake_effect(1000, &[])));
             assert!(zeros.start([0.0, 0.0], [0.0, 0.0], 1.0));
             assert_eq!(none, zeros);
         }
@@ -3560,16 +3399,16 @@ mod tests {
         #[test]
         fn apply_camera_shake_0x00695fe0_is_refused_while_a_shake_runs() {
             let mut shake = CameraShake::default();
-            assert!(shake.apply_camera_shake(&shake_effect(0.5, &[1.0, 1.0, 1.0, 1.0])));
+            assert!(shake.apply_camera_shake(&shake_effect(500, &[1.0, 1.0, 1.0, 1.0])));
             shake.update(DT);
             let before = shake;
-            assert!(!shake.apply_camera_shake(&shake_effect(2.0, &[7.0, 7.0, 7.0, 7.0])));
+            assert!(!shake.apply_camera_shake(&shake_effect(2000, &[7.0, 7.0, 7.0, 7.0])));
             assert_eq!(shake, before);
             for _ in 0..5 {
                 shake.update(DT);
             }
             assert!(!shake.running());
-            assert!(shake.apply_camera_shake(&shake_effect(2.0, &[7.0, 7.0, 7.0, 7.0])));
+            assert!(shake.apply_camera_shake(&shake_effect(2000, &[7.0, 7.0, 7.0, 7.0])));
             assert!(shake.running());
         }
 

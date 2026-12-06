@@ -920,8 +920,8 @@ mod tests {
     /// Fixture: a frame's seconds under the rig's substep, so one update is one substep.
     const SHORT: f32 = 0.01;
 
-    /// A rig with no orbit record whose eased zoom, on the setting's -1 to 1, is `z` (`SetZoom` 0x006C2BF0 writes it at
-    /// once where there is no orbit).
+    /// A rig as made (at the origin, looking along +y, its right +x, 60 degrees) with no orbit record, whose eased zoom,
+    /// on the setting's -1 to 1, is `z` (`SetZoom` 0x006C2BF0 writes it at once where there is no orbit).
     fn rig_zoomed(z: f32) -> CameraRig {
         let mut rig = CameraRig::default();
         rig.set_zoom((z + 1.0) / 2.0);
@@ -1018,6 +1018,7 @@ mod tests {
     /// holds it.
     mod focus_and_pan {
         use super::super::*;
+        use super::rig_zoomed;
         use crate::camera::fixture::*;
 
         /// Fixture: a frame at 60 a second, and a quarter second, whose pan step at 20 m/s is 5 m exactly.
@@ -1029,25 +1030,13 @@ mod tests {
         const ANCHOR: [i32; 2] = [100, 200];
         const CURSOR: [i32; 2] = [7, 8];
 
-        fn close(a: f32, b: f32, tolerance: f32) -> bool {
-            (a - b).abs() <= tolerance
-        }
-
-        /// A rig as made (at the origin, looking along +y, its right +x, 60 degrees) whose zoom is `z` on the
-        /// setting's scale: with no orbit `SetZoom` (0x006C2BF0) writes it at once.
-        fn rig_at(z: f32) -> CameraRig {
-            let mut rig = CameraRig::default();
-            rig.set_zoom((z + 1.0) / 2.0);
-            rig
-        }
-
         /// The eye the on-screen tests look from, 2 m up, and the rig there, looking along +y.
         fn eye() -> Vec3 {
             Vec3::new(0.0, 0.0, 2.0)
         }
 
         fn rig_seeing() -> CameraRig {
-            let mut rig = rig_at(-1.0);
+            let mut rig = rig_zoomed(-1.0);
             rig.place = [eye().x, eye().y, eye().z, 0.0];
             rig
         }
@@ -1143,7 +1132,7 @@ mod tests {
                 target: Some(target_at(at)),
                 ..Stage::default()
             };
-            c.update_focus(&mut rig_at(1.0), &stage.frame(), 0.01);
+            c.update_focus(&mut rig_zoomed(1.0), &stage.frame(), 0.01);
             assert_ne!(c.focus, at, "the ease's place, not the snapped creature's");
             assert_eq!(c.focus, c.focus_ease.current);
         }
@@ -1545,7 +1534,7 @@ mod tests {
                     tactical,
                     ..CameraController::default()
                 };
-                c.update_view_switch(&mut rig_at(z), 0.0);
+                c.update_view_switch(&mut rig_zoomed(z), 0.0);
                 assert_eq!((c.setting, c.tactical, c.kept_pitch.is_some()), want, "{name}");
             }
         }
@@ -1564,7 +1553,7 @@ mod tests {
                     kept_pitch: kept,
                     ..CameraController::default()
                 };
-                let mut rig = rig_at(0.4);
+                let mut rig = rig_zoomed(0.4);
                 rig.set_pitch(1.0);
                 c.update_view_switch(&mut rig, 0.0);
                 assert_eq!(c.setting, -1.0, "{name}");
@@ -1582,7 +1571,7 @@ mod tests {
                 pitch_lock: true,
                 ..CameraController::default()
             };
-            c.update_view_switch(&mut rig_at(0.9), 0.0);
+            c.update_view_switch(&mut rig_zoomed(0.9), 0.0);
             assert_eq!((c.tactical, c.pitch_lock), (false, false));
             let mut c = CameraController {
                 setting: -1.0,
@@ -1590,7 +1579,7 @@ mod tests {
                 pitch_lock: false,
                 ..CameraController::default()
             };
-            c.update_view_switch(&mut rig_at(-1.0), 0.0);
+            c.update_view_switch(&mut rig_zoomed(-1.0), 0.0);
             assert_eq!((c.tactical, c.pitch_lock), (true, true));
         }
 
@@ -1608,7 +1597,7 @@ mod tests {
                 blocked: true,
                 ..CameraController::default()
             };
-            let mut rig = rig_at(-1.0);
+            let mut rig = rig_zoomed(-1.0);
             c.apply_orbit(&mut rig);
             let stage = Stage {
                 scene: Some(Scene {
@@ -1634,7 +1623,7 @@ mod tests {
                 setting: 0.9,
                 ..CameraController::default()
             };
-            let mut rig = rig_at(0.9);
+            let mut rig = rig_zoomed(0.9);
             let stage = Stage {
                 input: Input {
                     wheel: -1,
@@ -2337,7 +2326,7 @@ mod tests {
                 setting: -0.5,
                 ..CameraController::default()
             };
-            let mut rig = rig_at(0.75);
+            let mut rig = rig_zoomed(0.75);
             c.sync_zoom_to_scene(&mut rig, false, None);
             assert_eq!(c.setting, -0.5);
             assert_eq!(rig.zoom(), 0.25);
@@ -2352,9 +2341,9 @@ mod tests {
                 target_was: was,
                 ..CameraController::default()
             };
-            c.sync_zoom_to_scene(&mut rig_at(1.0), true, None);
+            c.sync_zoom_to_scene(&mut rig_zoomed(1.0), true, None);
             assert_eq!((c.target_was, c.room_level), (was, true));
-            c.sync_zoom_to_scene(&mut rig_at(1.0), false, Some(creature().place));
+            c.sync_zoom_to_scene(&mut rig_zoomed(1.0), false, Some(creature().place));
             assert_eq!((c.target_was, c.room_level), (creature().place, false));
         }
 
@@ -3004,7 +2993,7 @@ mod tests {
                     tactical,
                     ..CameraController::default()
                 };
-                let mut rig = rig_at(1.0);
+                let mut rig = rig_zoomed(1.0);
                 rig.trail = armed;
                 c.read_input(&mut rig, &stage.frame(), FRAME, false);
                 assert_eq!(rig.trail, want, "{name}");
@@ -3098,7 +3087,7 @@ mod tests {
                 height: TALL,
                 ..CameraController::default()
             };
-            let mut rig = rig_at(1.0);
+            let mut rig = rig_zoomed(1.0);
             rig.set_pitch(0.7);
             c.apply_orbit(&mut rig);
             assert!(rig.has_look_at());
@@ -3132,7 +3121,7 @@ mod tests {
                 height: TALL,
                 ..CameraController::default()
             };
-            let mut rig = rig_at(1.0);
+            let mut rig = rig_zoomed(1.0);
             rig.set_pitch(0.7);
             c.apply_orbit(&mut rig);
             // One substep of a turn, a tilt and a zoom out leaves every speed of the record off 0.
@@ -3171,6 +3160,7 @@ mod tests {
     /// tests of the level and of the screen.
     mod zoom_and_view {
         use super::super::*;
+        use super::rig_zoomed;
         use crate::camera::fixture::*;
 
         /// Fixture: a frame shorter than the rig's substep, seconds.
@@ -3184,14 +3174,6 @@ mod tests {
         const TACTICAL_CLIENT: [f32; 2] = [1600.0, 900.0];
         /// Fixture: a creature's place far off any screen of these tests.
         const FAR_OFF: Vec3 = Vec3::new(1000.0, 1000.0, 0.0);
-
-        /// A rig whose eased zoom stands at `z` on the setting's scale: with no orbit `SetZoom` (0x006C2BF0) writes it at
-        /// once. The rig is as made otherwise: at the origin, looking along +y, 60 degrees.
-        fn rig_at(z: f32) -> CameraRig {
-            let mut rig = CameraRig::default();
-            rig.set_zoom((z + 1.0) / 2.0);
-            rig
-        }
 
         /// A controller at `setting` with the view flag, the rig's blocked flag (+0x26) and the tactical block (+0x9E).
         fn zoomed(setting: f32, tactical: bool, blocked: bool, tactical_blocked: bool) -> CameraController {
@@ -3216,17 +3198,6 @@ mod tests {
         /// What `change` notches make of the setting at a `MouseZoomSensitivity`, as `ApplyZoomDelta` multiplies them.
         fn notch(change: f32, sensitivity: f32) -> f32 {
             change * (sensitivity * ZOOM_STEP)
-        }
-
-        /// The point a metre ahead that a rig as made puts at the pixel (`px`, `py`) of `client`.
-        fn flat_point(client: [f32; 2], px: f32, py: f32) -> Vec3 {
-            let half = (degrees_to_radians(FOV_CLOSE) / 2.0).tan();
-            let aspect = client[0] / client[1];
-            Vec3::new(
-                (px / client[0] * 2.0 - 1.0) * half * aspect,
-                1.0,
-                (1.0 - py / client[1] * 2.0) * half,
-            )
         }
 
         /// The constructors (`CameraControllerBase` 0x007EE9B0, `CameraControllerExplore` 0x0076F890): no script zoom,
@@ -3662,7 +3633,7 @@ mod tests {
                     pitch_lock: was_locked,
                     ..zoomed(setting, flag, false, false)
                 };
-                c.update_view_switch(&mut rig_at(z), STEP);
+                c.update_view_switch(&mut rig_zoomed(z), STEP);
                 assert_eq!((c.tactical, c.pitch_lock), want, "{name}");
             }
         }
@@ -3677,11 +3648,11 @@ mod tests {
                 kept_pitch: Some(KEPT),
                 ..zoomed(-0.5, true, false, false)
             };
-            c.update_view_switch(&mut rig_at(-0.5), STEP);
+            c.update_view_switch(&mut rig_zoomed(-0.5), STEP);
             assert!(c.tactical);
             assert!(!c.pitch_lock);
             c.setting = -1.0;
-            c.update_view_switch(&mut rig_at(-1.0), STEP);
+            c.update_view_switch(&mut rig_zoomed(-1.0), STEP);
             assert_eq!(c.kept_pitch, None);
             assert!(c.pitch_lock);
         }
@@ -3692,12 +3663,12 @@ mod tests {
         #[test]
         fn update_field_of_view_0x0076f120_blends_close_to_tactical_at_once() {
             let fov_at = |z: f32| {
-                let mut rig = rig_at(z);
+                let mut rig = rig_zoomed(z);
                 CameraController::default().update_view_switch(&mut rig, STEP);
                 rig.fov
             };
             for z in [0.0, -0.5, 0.25, 0.49] {
-                let t = get_view_blend(CameraController::default().zoom(&rig_at(z)));
+                let t = get_view_blend(CameraController::default().zoom(&rig_zoomed(z)));
                 assert_eq!(fov_at(z), (1.0 - t) * FOV_CLOSE + t * FOV_TACTICAL, "zoom {z}");
             }
             assert!(
@@ -3727,7 +3698,7 @@ mod tests {
                     close_pitch_degrees: close,
                     ..zoomed(setting, false, false, false)
                 };
-                let mut rig = rig_at(z);
+                let mut rig = rig_zoomed(z);
                 c.reset_behind(&mut rig, &Stage::default().frame());
                 rig.measured_pitch()
             };
@@ -3943,7 +3914,7 @@ mod tests {
             let mut c = zoomed(0.4, false, false, false);
             let mut stage = Stage::default();
             stage.input.wheel = 1;
-            c.update(&mut rig_at(0.4), &stage.frame(), STEP);
+            c.update(&mut rig_zoomed(0.4), &stage.frame(), STEP);
             assert!(c.tactical);
             assert_eq!(c.setting, -1.0 + notch(1.0, ZOOM_SENSITIVITY));
         }
@@ -3959,7 +3930,7 @@ mod tests {
             ] {
                 let mut c = zoomed(-1.0, true, false, false);
                 c.flag_blocked();
-                c.update(&mut rig_at(-1.0), &level(met, false).frame(), STEP);
+                c.update(&mut rig_zoomed(-1.0), &level(met, false).frame(), STEP);
                 assert_eq!((c.setting, c.tactical_blocked), want, "{name}");
             }
         }
@@ -3992,7 +3963,7 @@ mod tests {
                     room_level: rooms,
                     ..zoomed(CLOSE_VIEW_ZOOM, true, false, true)
                 };
-                let mut rig = rig_at(-1.0);
+                let mut rig = rig_zoomed(-1.0);
                 let stage = level(sphere_blocked_from, ray_blocked);
                 c.update(&mut rig, &stage.frame(), STEP);
                 let want = if released {
@@ -4062,7 +4033,7 @@ mod tests {
                     ..zoomed(-1.0, true, false, false)
                 };
                 assert_eq!(
-                    c.is_tactical_view_clear(&rig_at(-1.0), &stage.frame(), wide),
+                    c.is_tactical_view_clear(&rig_zoomed(-1.0), &stage.frame(), wide),
                     want,
                     "{name}"
                 );
@@ -4204,7 +4175,7 @@ mod tests {
         fn vector_ease_update_0x0076f7f0_heads_for_the_creature_where_it_is_now() {
             let mut c = CameraController::default();
             c.focus_ease.start(Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0), 1.0);
-            let mut rig = rig_at(1.0);
+            let mut rig = rig_zoomed(1.0);
             let mut stage = Stage {
                 target: Some(target_at(Vec3::new(4.0, 0.0, 0.0))),
                 ..Stage::default()
@@ -4230,7 +4201,7 @@ mod tests {
                 c.height_ramp.begin(from, height, 1.0);
                 c
             };
-            let mut rig = rig_at(1.0);
+            let mut rig = rig_zoomed(1.0);
             let stage = Stage::default();
             // Halfway is the mean of the start and the height; a height changed since is the end it lands on.
             let mut c = ramping(2.0, 1.0);
@@ -4312,7 +4283,7 @@ mod tests {
                     },
                     ..CameraController::default()
                 };
-                let got = c.pivot_height(&rig_at(z));
+                let got = c.pivot_height(&rig_zoomed(z));
                 assert!((got - want).abs() <= tolerance, "{name}: {got}");
             }
         }
@@ -4340,7 +4311,7 @@ mod tests {
             for z in [1.0, -1.0] {
                 let mut c = focusing(z);
                 c.focus_ease.start(Vec3::ZERO, LIVE, 1.0);
-                c.update_focus(&mut rig_at(z), &stage.frame(), 0.5);
+                c.update_focus(&mut rig_zoomed(z), &stage.frame(), 0.5);
                 assert!(
                     c.focus.distance(Vec3::new(2.0, 0.0, 1.0)) < 1e-5,
                     "zoom {z}: {:?}",
@@ -4351,7 +4322,7 @@ mod tests {
             let mut c = focusing(1.0);
             c.focus_ease.start(Vec3::ZERO, LIVE, 1.0);
             c.focus_ease.update(0.9);
-            c.update_focus(&mut rig_at(1.0), &stage.frame(), 0.2);
+            c.update_focus(&mut rig_zoomed(1.0), &stage.frame(), 0.2);
             assert!(!c.focus_ease.active);
             assert_eq!(c.focus, Vec3::new(5.0, 2.0, 3.0));
         }
@@ -4402,7 +4373,7 @@ mod tests {
                 } else {
                     c.pan = Vec3::ZERO;
                 }
-                c.update_focus(&mut rig_at(z), &stage.frame(), STEP);
+                c.update_focus(&mut rig_zoomed(z), &stage.frame(), STEP);
                 assert_eq!(c.focus, want, "{name}");
                 assert_eq!(c.target_was, LIVE, "{name}");
             }
@@ -4530,7 +4501,7 @@ mod tests {
             /// not cut to the way.
             const MOVED: Vec3 = Vec3::new(1.0, 0.0, 0.0);
             const FOCUS_OFF: Vec3 = Vec3::new(5.0, 0.0, 0.0);
-            let creature = flat_point(client, client[0] / 2.0, client[1] / 2.0);
+            let creature = pixel_point(client, client[0] / 2.0, client[1] / 2.0);
             let mut stage = Stage {
                 client,
                 target: Some(target_at(creature)),
@@ -4553,7 +4524,7 @@ mod tests {
         fn is_hostile_target_in_centre_0x00770a10_counts_a_target_inside_whole_pixel_margins() {
             /// Fixture: a client whose 33% is not whole pixels.
             const ODD_CLIENT: [f32; 2] = [801.0, 401.0];
-            assert!(view_holds(FLAT_CLIENT, vec![flat_point(FLAT_CLIENT, 400.0, 200.0)]));
+            assert!(view_holds(FLAT_CLIENT, vec![pixel_point(FLAT_CLIENT, 400.0, 200.0)]));
             let (rig, stage) = (
                 CameraRig::default(),
                 Stage {
@@ -4562,7 +4533,7 @@ mod tests {
                 },
             );
             for (px, py) in [(100.5, 200.5), (700.5, 200.5), (400.5, 50.5), (400.5, 350.5)] {
-                let p = flat_point(FLAT_CLIENT, px, py);
+                let p = pixel_point(FLAT_CLIENT, px, py);
                 assert!(
                     on_screen(&rig, &stage.frame(), p, NO_MARGIN),
                     "({px}, {py}) on the screen"
@@ -4583,12 +4554,12 @@ mod tests {
                 ("y 131", 400.5, 131.75, false),
             ] {
                 assert_eq!(
-                    view_holds(ODD_CLIENT, vec![flat_point(ODD_CLIENT, px, py)]),
+                    view_holds(ODD_CLIENT, vec![pixel_point(ODD_CLIENT, px, py)]),
                     want,
                     "{name}"
                 );
             }
-            let (behind, centre) = (Vec3::new(0.0, -5.0, 0.0), flat_point(FLAT_CLIENT, 400.0, 200.0));
+            let (behind, centre) = (Vec3::new(0.0, -5.0, 0.0), pixel_point(FLAT_CLIENT, 400.0, 200.0));
             assert!(view_holds(FLAT_CLIENT, vec![behind, centre]));
             assert!(view_holds(FLAT_CLIENT, vec![centre, behind]));
             assert!(!view_holds(FLAT_CLIENT, vec![behind]));
@@ -4600,7 +4571,7 @@ mod tests {
         #[test]
         fn update_field_of_view_0x0076f120_reads_the_zoom_before_the_frames_ease() {
             let mut c = CameraController::default();
-            let mut rig = rig_at(0.0);
+            let mut rig = rig_zoomed(0.0);
             rig.start_orbit(NO_OBJECT, Vec3::ZERO, CLOSE_RADIUS, FAR_RADIUS, 1.0, Some(Vec3::ZERO));
             rig.start_look_at(NO_OBJECT, [0.0; 4], Some([0.0; 4]));
             let fov_of = |z: f32| {
