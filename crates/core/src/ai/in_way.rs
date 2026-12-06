@@ -15,7 +15,6 @@
 //!   anyone's way nor minds anyone in its own.
 
 use crate::ai::movement::creature_stamps::is_ghost;
-use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
 use crate::game::Game;
 use crate::game::combat::attack::reach;
 use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
@@ -141,11 +140,6 @@ pub enum Verdict {
     /// 2: a follow move met the controlled creature: the walker stops (0x006A9430(1)) and the move is done (the move
     /// update answers 0x007A3190(creature, 1)).
     Done,
-}
-
-/// A creature's stamp radius, what 0x0073F230 reads at `[[c+0xA40]+0x10]+4`: max(0.6 x PerSpace, 0.1) (0x00A62730).
-fn radius(world: &World, tables: &dyn Data, o: u32) -> f32 {
-    (RADIUS_FACTOR * reach::per_space(world, tables, o)).max(MIN_RADIUS)
 }
 
 /// The point of the line through `a` and `b` nearest `p`: `Geometry::ProjectOnLine` (0x004EE610), t not clamped.
@@ -322,7 +316,7 @@ pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, 
             Some(Near {
                 id,
                 at: world.place(id)?.position,
-                radius: radius(world, tables, id),
+                radius: placement::movement_radius(world, tables, id),
             })
         })
         .collect()
@@ -555,6 +549,11 @@ fn ahead(
     let near = near(game.world, game.tables(), mover, view);
     (
         probe,
-        in_the_way(at, radius(game.world, game.tables(), mover), probe, &near),
+        in_the_way(
+            at,
+            placement::movement_radius(game.world, game.tables(), mover),
+            probe,
+            &near,
+        ),
     )
 }

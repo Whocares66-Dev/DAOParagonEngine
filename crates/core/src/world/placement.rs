@@ -36,6 +36,7 @@
 //! other creatures' controllers are tested as capsules of the same size at their positions (dead ones not: a corpse's
 //! controller is taken as gone).
 
+use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
 use crate::game::combat::decay;
 use crate::game::effects::death;
 use crate::game::party::membership;
@@ -486,10 +487,12 @@ fn controllers_in(world: &World, tables: &dyn Data, area: u32, except: Option<u3
         .collect()
 }
 
-/// A creature's movement parameters' radius (+4): max(0.6 PerSpace, 0.1), PerSpace its appearance's.
-fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> f32 {
-    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
-    (0.6 * crate::game::combat::attack::reach::per_space_of(tables, appearance)).max(0.1)
+/// A creature's movement parameters' radius (+4, the stamp's radius 0x00A62730; what 0x0073F230 reads at
+/// `[[c+0xA40]+0x10]+4`): max(0.6 PerSpace, 0.1), PerSpace its appearance's, as [`Mover::stamp_radius`] takes it.
+///
+/// [`Mover::stamp_radius`]: crate::ai::movement::path_search::Mover::stamp_radius
+pub(crate) fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> f32 {
+    (RADIUS_FACTOR * crate::game::combat::attack::reach::per_space(world, tables, object)).max(MIN_RADIUS)
 }
 
 /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6
