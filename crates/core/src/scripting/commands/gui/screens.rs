@@ -97,11 +97,14 @@ impl Functions<'_> {
         // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and GM_PREGAME
         // filed, not switched (the controller's update takes it).
         self.game.world.return_to_start_menu(credits); // CALL 0x0066A633
-        self.game.print(if credits {
-            "gui: start menu, credits first".to_owned()
-        } else {
-            "gui: start menu".to_owned()
-        });
+        self.game.print(
+            if credits {
+                "gui: start menu, credits first"
+            } else {
+                "gui: start menu"
+            }
+            .to_owned(),
+        );
         Ok(())
     }
 
@@ -124,7 +127,6 @@ impl Functions<'_> {
         );
         if opener && inventory {
             if kind == Some(ObjectType::Placeable)
-                && self.game.world.get(container).is_some()
                 && let Some(h) = self.game.world.placeable_mut(container)
             {
                 h.container.cannot_add_items = !can_add;
@@ -297,8 +299,7 @@ impl Functions<'_> {
 
     // GetPartyPickerGUIStatus 0x006636B0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = self.game.world.interface_mut();
-        m.push(Value::Int(ui.party_picker));
+        m.push(Value::Int(self.game.world.interface().party_picker));
         Ok(())
     }
 }

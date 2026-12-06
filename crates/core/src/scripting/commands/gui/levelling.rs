@@ -46,14 +46,11 @@ impl Functions<'_> {
         let level = match (crate::tables::properties::max(d, EXPERIENCE), exptable::ids(d)) {
             (Some(cap), Some(rows)) => {
                 let cap = cap as i32;
-                let mut level = 0;
-                for (i, id) in (0..).zip(rows) {
-                    match exptable::xp(d, id) {
-                        Some(xp) if xp <= cap => level = i,
-                        _ => break,
-                    }
-                }
-                level
+                (0..)
+                    .zip(rows)
+                    .take_while(|&(_, id)| exptable::xp(d, id).is_some_and(|xp| xp <= cap))
+                    .last()
+                    .map_or(0, |(i, _)| i)
             }
             _ => 0,
         };

@@ -33,7 +33,9 @@ impl Functions<'_> {
             OBJECT_INVALID
         };
         let slot = usize::try_from(m.pop_int()?).ok();
-        if let (Some(slot), true) = (slot, self.game.world.item(item).is_some()) {
+        if let Some(slot) = slot
+            && self.game.world.item(item).is_some()
+        {
             if command == ADD_ITEM_SUB_ITEM {
                 crate::game::items::runes::attach_rune(&mut self.game, item, rune, slot);
             } else {
@@ -82,7 +84,7 @@ impl Functions<'_> {
         } else {
             m.pop_object()?
         };
-        let v = if command == GET_MAX_ITEM_STACK_SIZE || command == GET_ITEM_STACK_SIZE {
+        let v = if matches!(command, GET_MAX_ITEM_STACK_SIZE | GET_ITEM_STACK_SIZE) {
             // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
             // dev/script_commands/items.md): for an item that stacks its StackSize or its
             // stack, else 1 (runes, made ammunition); 0 for no item.

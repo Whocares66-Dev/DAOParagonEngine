@@ -30,9 +30,10 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_has_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = self.game.world.interface_mut();
         let id = m.pop_int()?;
-        m.push(Value::Int(ui.achievements.contains(&id).into()));
+        m.push(Value::Int(
+            self.game.world.interface().achievements.contains(&id).into(),
+        ));
         Ok(())
     }
 
@@ -102,9 +103,9 @@ impl Functions<'_> {
 
     // GetAchievementCountByID 0x00666810: handler (DAOLib dev/script_commands)
     pub(crate) fn get_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = self.game.world.interface_mut();
         let id = m.pop_int()?;
-        m.push(Value::Int(ui.achievement_counts.get(&id).copied().unwrap_or(0)));
+        let count = self.game.world.interface().achievement_counts.get(&id).copied();
+        m.push(Value::Int(count.unwrap_or(0)));
         Ok(())
     }
 
