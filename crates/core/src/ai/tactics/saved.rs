@@ -1,7 +1,8 @@
 //! A party member's tactics as a save keeps them: the creature's `PTT1` struct and each row's `PTE1`
-//! (`PartyTactics::DefineSaveStructs` 0x007AF850, `PartyTacticEntry::DefineSaveStruct` 0x007AF190), field for field in the
-//! save's own widths. The object writes one ([`super::party_tactics::PartyTactics::record`], `Save` 0x007ADF40) and reads
-//! one back ([`super::party_tactics::PartyTactics::load`], `Load` 0x007AFBF0); the host turns it into the file's struct.
+//! (`PartyTactics::DefineSaveStructs` 0x007AF850, `PartyTacticEntry::DefineSaveStruct` 0x007AF190), field for field in
+//! the save's own widths. The object writes one ([`super::party_tactics::PartyTactics::record`], `Save` 0x007ADF40) and
+//! reads one back ([`super::party_tactics::PartyTactics::load`], `Load` 0x007AFBF0); the host turns it into the file's
+//! struct.
 
 /// A row as saved (`PTE1`, `PartyTacticEntry::WriteToSave` 0x007AD880). The item id, name and icon are not saved.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

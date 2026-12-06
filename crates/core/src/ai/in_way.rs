@@ -5,14 +5,14 @@
 //! - **Who is in the way** (0x0073F230): from the walker's place a probe at most 0.25 m toward its next waypoint; the
 //!   creatures near it whose stamp disc the stretch from the walker to the probe (and its own radius beyond) crosses,
 //!   widened by its radius on each side for a walker wider than 0.2 m, or that it already overlaps ([`in_the_way`]).
-//! - **What is done with them** out of combat (0x007A3810): a party member in the way is pushed aside where it can be (a
-//!   front-queued move to a safe spot beside the walker's line, 0x006AC0A0); a follow move (flag 12) whose way the
+//! - **What is done with them** out of combat (0x007A3810): a party member in the way is pushed aside where it can be
+//!   (a front-queued move to a safe spot beside the walker's line, 0x006AC0A0); a follow move (flag 12) whose way the
 //!   controlled creature blocks ends as done; anything else blocks ([`judge`]). In combat the list goes straight to the
 //!   reaction (0x007A8FF0).
 //! - **The reaction** (0x007A3A20): the walker waits 200 to 399 ms or searches its way again, by a roll or, between two
 //!   active party members, by control and formation slot ([`react`]); its clock is the creature's movement tick
-//!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]). A ghost (+0xC90, SetCreatureIsGhost) neither is in anyone's
-//!   way nor minds anyone in its own.
+//!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]). A ghost (+0xC90, SetCreatureIsGhost) neither is in
+//!   anyone's way nor minds anyone in its own.
 
 use crate::ai::movement::creature_stamps::is_ghost;
 use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
@@ -46,10 +46,10 @@ const REPATH_LESS_EACH: i32 = 20;
 pub const SETTLE_MS: i32 = 200;
 /// A pushed creature's safe spot is looked for within this many of its personal spaces (the double 0x00B02CD0).
 const PUSH_REACH: f32 = 5.0;
-/// MoveToLocation's flag 9, which the push's move sets (`CCCreature::PushAside` 0x006AC0A0, its `QueueMoveToLocation` call at
-/// 0x006AC1F0). Nothing reads it: every `CDataArrays::GetFlag` call of the move's handlers pushes another index (0 to 8, 0xA at
-/// 0x00745772, 0xC at 0x007A39F4, 0xD to 0xF), so it only marks the move (no reader
-/// through 0x00A5A280 was found).
+/// MoveToLocation's flag 9, which the push's move sets (`CCCreature::PushAside` 0x006AC0A0, its `QueueMoveToLocation`
+/// call at 0x006AC1F0). Nothing reads it: every `CDataArrays::GetFlag` call of the move's handlers pushes another index
+/// (0 to 8, 0xA at 0x00745772, 0xC at 0x007A39F4, 0xD to 0xF), so it only marks the move (no reader through 0x00A5A280
+/// was found).
 pub(crate) const FLAG_PUSHED: usize = 9;
 /// A follow move's flag 12 (0x0069EFE4): its only reader is 0x007A3810 (0x007A39F4).
 pub const FLAG_FOLLOW: usize = 12;
@@ -69,15 +69,16 @@ pub enum Blocked {
     Repath,
     /// 3: a fresh search was just made; the reaction does nothing for its ms.
     Settling(i32),
-    /// 4: waiting for its ms; the move update answers 0 at its head (0x007A9190: no search, no walk, no standing count).
+    /// 4: waiting for its ms; the move update answers 0 at its head (0x007A9190: no search, no walk, no standing
+    /// count).
     Waiting(i32),
 }
 
 impl Blocked {
-    /// The creature's movement tick (0x006BB890, for the living), `ms` its frame's milliseconds (dt x 1000.0 truncated by `_ftol2_sse`, [`crate::ai::movement::controller_ms`],
-    /// 0x006BB8B0): a wait run out asks a search, a settling run out clears. Answers whether the walker is to stand now:
-    /// a wait with time left drops its walk each tick (0x006A2A20: the path's data zeroed, 0x00A62F30, and the movement
-    /// state 0, 0x00A63800(0), when it is moving).
+    /// The creature's movement tick (0x006BB890, for the living), `ms` its frame's milliseconds (dt x 1000.0 truncated
+    /// by `_ftol2_sse`, [`crate::ai::movement::controller_ms`], 0x006BB8B0): a wait run out asks a search, a settling
+    /// run out clears. Answers whether the walker is to stand now: a wait with time left drops its walk each tick
+    /// (0x006A2A20: the path's data zeroed, 0x00A62F30, and the movement state 0, 0x00A63800(0), when it is moving).
     pub fn tick(&mut self, ms: i32) -> bool {
         match *self {
             Blocked::Waiting(t) if t < 1 => {
@@ -115,8 +116,8 @@ impl Blocked {
         *self = Blocked::Waiting(crate::conversation::keep_out::KEPT_TIMER);
     }
 
-    /// `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4), whatever the state
-    /// has become; a state with no timer (nothing, search again) has nothing to set.
+    /// `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4), whatever
+    /// the state has become; a state with no timer (nothing, search again) has nothing to set.
     pub fn release(&mut self) {
         match self {
             Blocked::Settling(t) | Blocked::Waiting(t) => *t = 0,
@@ -162,8 +163,8 @@ pub fn project_on_line(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
     let t = if len2 != 0.0 {
         // p - a by SUBPS (0x004EE6BF).
         let (apx, apy, apz) = (px - ax, py - ay, pz - az);
-        // The products and sums kept on the x87 stack, the dot stored as a float (0x004EE6DD), then divided (0x004EE6E5)
-        // and stored (0x004EE6E9).
+        // The products and sums kept on the x87 stack, the dot stored as a float (0x004EE6DD), then divided
+        // (0x004EE6E5) and stored (0x004EE6E9).
         let dot = (wide(apy) * wide(aby) + wide(abx) * wide(apx) + wide(abz) * wide(apz)) as f32;
         dot / len2
     } else {
@@ -173,8 +174,8 @@ pub fn project_on_line(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
     Vec3::new(ax + t * abx, ay + t * aby, az + t * abz)
 }
 
-/// `v`'s length in x and y, z ignored: `Vector3::Length2D` (0x00679FB0). The squares and their sum kept on the x87 stack
-/// (wider than a float, done in f64 here), the sum stored as a float (0x00679FDF), so one past a float's range is
+/// `v`'s length in x and y, z ignored: `Vector3::Length2D` (0x00679FB0). The squares and their sum kept on the x87
+/// stack (wider than a float, done in f64 here), the sum stored as a float (0x00679FDF), so one past a float's range is
 /// infinite, then its root stored as a float (0x00679FEC). A NaN in x or y gives NaN.
 pub fn length_2d(v: Vec3) -> f32 {
     let wide = |c: f32| f64::from(c);
@@ -264,9 +265,9 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
             {
                 return true;
             }
-            // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc. Each offset by SUBPS,
-            // its squares summed on the x87 stack, y first, then stored as a float (0x0073F545, 0x0073F56A); the radius
-            // squared stored as a float (0x0073F504).
+            // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc. Each offset by
+            // SUBPS, its squares summed on the x87 stack, y first, then stored as a float (0x0073F545, 0x0073F56A); the
+            // radius squared stored as a float (0x0073F504).
             let flat = |p: Vec3| {
                 let d = b.at - p;
                 (wide(d.y) * wide(d.y) + wide(d.x) * wide(d.x)) as f32
@@ -279,17 +280,18 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
 }
 
 /// The creatures near a walker that 0x0073F0E0 hands 0x0073F230 (DAOLib 1e13674, PATHFINDING.md "A creature in the
-/// walker's way"): none for a walker in no room (CCArea::RoomAt); else the area query's (SpatialQuerySphere, as
-/// DAOLib dev/COMBAT.md's candidates: a room seen from the walker's, `view`, and a room of their own) within a 3-D centre
+/// walker's way"): none for a walker in no room (CCArea::RoomAt); else the area query's (SpatialQuerySphere, as DAOLib
+/// dev/COMBAT.md's candidates: a room seen from the walker's, `view`, and a room of their own) within a 3-D centre
 /// distance of its personal space and 1 m, inclusive, itself left out and any whose local CREATURE_SPAWN_DEAD is 1 or
-/// more (0x0073F0E0, read whole, the call passing 0 for its party filter at 0x007A38CC and 0x007A9101). The query's entries
-/// are the creatures `CCArea::RebuildCreatureTree` (0x00686C10, each world update) keeps: those of the area's list with a
-/// room (+0x41C), flagged by `KDCreatureNode::SetCreature` (0x0067A2F0) dead (`CCCreature::IsDead` 0x006A3660, left out by
-/// 0x00685B50), party byte and active (`CCObject::IsActive`, required).
-/// The entries and their order are the tree walk's ([`crate::world::area::creature_tree::creatures_near`], `SpatialQueryNode`
-/// 0x00685B50 over the tree `BuildCreatureTreeNode` 0x00685D20 made): the creatures alive and active, in their places, as the
-/// frame's rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
-/// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party filter (0x0073F0E0's third argument) is 0.
+/// more (0x0073F0E0, read whole, the call passing 0 for its party filter at 0x007A38CC and 0x007A9101). The query's
+/// entries are the creatures `CCArea::RebuildCreatureTree` (0x00686C10, each world update) keeps: those of the area's
+/// list with a room (+0x41C), flagged by `KDCreatureNode::SetCreature` (0x0067A2F0) dead (`CCCreature::IsDead`
+/// 0x006A3660, left out by 0x00685B50), party byte and active (`CCObject::IsActive`, required). The entries and their
+/// order are the tree walk's ([`crate::world::area::creature_tree::creatures_near`], `SpatialQueryNode` 0x00685B50 over
+/// the tree `BuildCreatureTreeNode` 0x00685D20 made): the creatures alive and active, in their places, as the frame's
+/// rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
+/// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party
+/// filter (0x0073F0E0's third argument) is 0.
 pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
     let Some((area, centre)) = world.place(mover).map(|o| (o.area, o.position)) else {
         return Vec::new();
@@ -326,15 +328,16 @@ pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, 
         .collect()
 }
 
-/// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column
-/// hash 0x744DFB70).
+/// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the
+/// column hash 0x744DFB70).
 fn bump_level(world: &World, tables: &dyn Data, o: u32) -> i32 {
     apr_base::bump_level(tables, world.model_state(o).map_or(0, |o| o.appearance))
 }
 
-/// Whether a creature can be pushed aside (0x006A8D10): one whose party byte is set (+0xC95, `creature_update::party_byte`:
-/// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
-/// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
+/// Whether a creature can be pushed aside (0x006A8D10): one whose party byte is set (+0xC95,
+/// `creature_update::party_byte`: an active party member or a non-party follower, as its last update made it) with no
+/// command queued (+0x2D4) whose current command is none, a Wait or a PlayAnimation, unless it is the controlled
+/// creature in combat.
 pub fn pushable(world: &World, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
     if b == selection::controlled(world.party_state()) && in_combat(world, b) {
         return false;
@@ -352,10 +355,10 @@ pub fn pushable(world: &World, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) 
 
 /// The push (0x006AC0A0): `b` gets a move to a safe spot beside the walker's line, at both personal spaces from the
 /// projection of its place on the line through the walker and the probe (0x004EE610, t not clamped), looked for within
-/// 5 of its personal spaces (GetSafeLocation 0x0073E370: reachable 0, on the ground, no creature check). Queued in front
-/// with a hard clear (override 2), running, flag 6 clear, flag 9 set, player-issued (QueueNewCommand's fifth argument 1,
-/// which raises EVENT_TYPE_PLAYER_COMMAND_ADDED in QueueCommand 0x0073CD10 and nothing else) (0x0069EF30 from
-/// 0x006AC20B). Answers whether it was pushed.
+/// 5 of its personal spaces (GetSafeLocation 0x0073E370: reachable 0, on the ground, no creature check). Queued in
+/// front with a hard clear (override 2), running, flag 6 clear, flag 9 set, player-issued (QueueNewCommand's fifth
+/// argument 1, which raises EVENT_TYPE_PLAYER_COMMAND_ADDED in QueueCommand 0x0073CD10 and nothing else) (0x0069EF30
+/// from 0x006AC20B). Answers whether it was pushed.
 fn push(
     game: &mut Game<'_>,
     mover: u32,
@@ -379,8 +382,8 @@ fn push(
     let Some(Some(found)) = game.tables().snap_location(spot, reach, None, &probe_b) else {
         return false;
     };
-    // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6 clear,
-    // delay 0, front 1, static 0, player issued 1, override 2, flag 9 set, flag 12 clear. QueueNewCommand raises
+    // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6
+    // clear, delay 0, front 1, static 0, player issued 1, override 2, flag 9 set, flag 12 clear. QueueNewCommand raises
     // PLAYER_COMMAND_ADDED on the pushed creature's script ahead of the clear, as for any player's command.
     crate::game::party::follow::queue_move_to_location(
         game,
@@ -406,10 +409,10 @@ fn push(
     )
 }
 
-/// 0x007A3810's loop out of combat over the creatures in the way (`list`, 0x0073F230's order): who blocks, who is pushed
-/// aside, and the follow move's end. `follow` is the walker's command's flag 12. Party is the party byte of each
-/// (`InPartyByte` 0x0069F140 at 0x007A38EC and 0x007A3954, [`crate::game::creature_update::party_byte`]): a non-party follower
-/// counts, and a creature whose update has not set it does not.
+/// 0x007A3810's loop out of combat over the creatures in the way (`list`, 0x0073F230's order): who blocks, who is
+/// pushed aside, and the follow move's end. `follow` is the walker's command's flag 12. Party is the party byte of each
+/// (`InPartyByte` 0x0069F140 at 0x007A38EC and 0x007A3954, [`crate::game::creature_update::party_byte`]): a non-party
+/// follower counts, and a creature whose update has not set it does not.
 pub fn judge(
     game: &mut Game<'_>,
     mover: u32,
@@ -486,9 +489,9 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
 }
 
 /// One run of the move update's in-the-way step for a walker at `at` whose next waypoint is `delta` away: out of combat
-/// 0x007A3810 (a ghost walker minds no one) then, on 1, 0x007A3A20; in combat 0x007A8FF0, with no ghost test of its own,
-/// the list straight to the reaction (whose own tests leave a ghost alone). `in_combat` is 0x006A2580 of any creature;
-/// `view` whether a creature's room is seen from another's (and, of itself, that it is in a room).
+/// 0x007A3810 (a ghost walker minds no one) then, on 1, 0x007A3A20; in combat 0x007A8FF0, with no ghost test of its
+/// own, the list straight to the reaction (whose own tests leave a ghost alone). `in_combat` is 0x006A2580 of any
+/// creature; `view` whether a creature's room is seen from another's (and, of itself, that it is in a room).
 pub fn step(
     game: &mut Game<'_>,
     mover: u32,
@@ -519,11 +522,11 @@ pub fn step(
     verdict
 }
 
-/// The keys' drive's call (`CSSubActionHandler::Drive` 0x007A8C20 at 0x007A8F3A): 0x007A3810 over the creatures in the way
-/// of the drive's direction (its probe a quarter metre ahead, the unit direction having a 2-D length of 1), every frame the
-/// drive runs, so a party member in the way is pushed aside as it is for a move's walk. The drive ignores the answer: it
-/// neither waits nor searches (the reaction 0x007A3A20 is the move update's, 0x007A95DF), a creature that cannot be pushed
-/// aside is left to the controller's capsule.
+/// The keys' drive's call (`CSSubActionHandler::Drive` 0x007A8C20 at 0x007A8F3A): 0x007A3810 over the creatures in the
+/// way of the drive's direction (its probe a quarter metre ahead, the unit direction having a 2-D length of 1), every
+/// frame the drive runs, so a party member in the way is pushed aside as it is for a move's walk. The drive ignores the
+/// answer: it neither waits nor searches (the reaction 0x007A3A20 is the move update's, 0x007A95DF), a creature that
+/// cannot be pushed aside is left to the controller's capsule.
 pub fn drive(
     game: &mut Game<'_>,
     mover: u32,
@@ -539,7 +542,8 @@ pub fn drive(
     judge(game, mover, at, probe, &list, false, in_combat);
 }
 
-/// The probe toward `delta` and the creatures in the way of it (0x007A3810's head, then 0x0073F230 over 0x0073F0E0's list).
+/// The probe toward `delta` and the creatures in the way of it (0x007A3810's head, then 0x0073F230 over 0x0073F0E0's
+/// list).
 fn ahead(
     game: &Game<'_>,
     mover: u32,

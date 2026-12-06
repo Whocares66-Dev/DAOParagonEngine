@@ -3,9 +3,9 @@
 //!
 //! The creature holds it (`CCCreature` +0xC00, the data-tree member `Tactics`) exactly while it is in the party's pool:
 //! joining makes it ([`PartyTactics::ensure`], `EnsurePartyTactics` 0x006A9030), leaving drops it
-//! ([`PartyTactics::destroy`], `DestroyTactics` 0x006A3710), a load makes it when the save has one; a copy of a creature
-//! starts without one. Nothing updates it each frame: its methods run from the script commands, the tactics screen and
-//! the save.
+//! ([`PartyTactics::destroy`], `DestroyTactics` 0x006A3710), a load makes it when the save has one; a copy of a
+//! creature starts without one. Nothing updates it each frame: its methods run from the script commands, the tactics
+//! screen and the save.
 //!
 //! What it does, by who asks:
 //! - the scripts: the row count ([`PartyTactics::set_row_count`]), a row's fields ([`PartyTactics::write_row`]), the
@@ -74,8 +74,8 @@ pub struct PartyTactics {
     preset_ids: Vec<i32>,
     /// The custom preset slots (+0xA4; `NumCustomSlots` is their number), each as many rows as the list.
     custom_slots: Vec<Vec<TacticRow>>,
-    /// `PresetType` +0xD4 and `PresetIndex` +0xC4: the kind of preset the rows came from and its place (in the preset ids
-    /// for a predefined one, among the slots for a custom one).
+    /// `PresetType` +0xD4 and `PresetIndex` +0xC4: the kind of preset the rows came from and its place (in the preset
+    /// ids for a predefined one, among the slots for a custom one).
     preset: PresetKind,
     preset_index: i32,
     /// `Dirty` +0xE4: the player changed the rows since the preset was taken, so the scripts no longer see the preset.
@@ -139,8 +139,8 @@ impl PartyTactics {
         &self.rows
     }
 
-    /// A row by the scripts' index, counted from 1 (`EntryOf` 0x007ADCF0 hands `GetEntryAt` 0x007ADA40 the index less 1,
-    /// unsigned: 0 and below are past the end).
+    /// A row by the scripts' index, counted from 1 (`EntryOf` 0x007ADCF0 hands `GetEntryAt` 0x007ADA40 the index less
+    /// 1, unsigned: 0 and below are past the end).
     pub fn row(&self, index: i32) -> Option<&TacticRow> {
         self.rows.get(row_at(index)?)
     }
@@ -174,8 +174,8 @@ impl PartyTactics {
         if self.party_ai { self.rows.len() } else { 0 }
     }
 
-    /// The preset the scripts see (`PartyTactics::GetPresetId` 0x007ADAB0): the predefined preset's id while the rows are
-    /// as it left them, else 0.
+    /// The preset the scripts see (`PartyTactics::GetPresetId` 0x007ADAB0): the predefined preset's id while the rows
+    /// are as it left them, else 0.
     pub fn preset_id(&self) -> i32 {
         if self.preset != PresetKind::Predefined || self.edited {
             return 0;
@@ -187,8 +187,9 @@ impl PartyTactics {
             .unwrap_or(0)
     }
 
-    /// The list and every custom slot resized to `count` rows (`SetNumTactics` 0x007AFB70, `ResizeEntries` 0x007AF2E0 on
-    /// each): rows past it deleted for good, rows below kept, new rows as constructed. A level-up's new slots come this way.
+    /// The list and every custom slot resized to `count` rows (`SetNumTactics` 0x007AFB70, `ResizeEntries` 0x007AF2E0
+    /// on each): rows past it deleted for good, rows below kept, new rows as constructed. A level-up's new slots come
+    /// this way.
     pub fn set_row_count(&mut self, count: usize) {
         self.rows.resize(count, TacticRow::default());
         for slot in &mut self.custom_slots {
@@ -217,8 +218,8 @@ impl PartyTactics {
         }
     }
 
-    /// A predefined preset loaded (`PartyTactics::SetPresetId` 0x007ADB40), for a script or the screen. Nothing for an id
-    /// not added. Else, in order: every row reset; event 83 run on the creature at once (`AIMaster::DeliverNow`
+    /// A predefined preset loaded (`PartyTactics::SetPresetId` 0x007ADB40), for a script or the screen. Nothing for an
+    /// id not added. Else, in order: every row reset; event 83 run on the creature at once (`AIMaster::DeliverNow`
     /// 0x0064AD80; object 0 the creature, integer 0 the id) for its script to write the preset's rows; then the preset
     /// recorded as the id's place among the preset ids. Whether the rows were edited is left as it was.
     pub fn load_predefined(f: &mut Functions<'_>, creature: u32, id: i32) {
@@ -246,7 +247,8 @@ impl PartyTactics {
         }
     }
 
-    /// The screen's `DirtyPreset` (0x007AD100): the player changed a row, so the preset is no longer what the rows hold.
+    /// The screen's `DirtyPreset` (0x007AD100): the player changed a row, so the preset is no longer what the rows
+    /// hold.
     pub fn mark_edited(&mut self) {
         self.edited = true;
     }
@@ -292,8 +294,8 @@ impl PartyTactics {
         self.list_notices += 1;
     }
 
-    /// The screen's `LoadPreset` of a predefined preset (0x007AE4B0, type 2), up to the load: not edited, the party AI on;
-    /// the id at that place among the preset ids, if there is one and it is not 0.
+    /// The screen's `LoadPreset` of a predefined preset (0x007AE4B0, type 2), up to the load: not edited, the party AI
+    /// on; the id at that place among the preset ids, if there is one and it is not 0.
     pub fn predefined_at(&mut self, place: i32) -> Option<i32> {
         self.edited = false;
         self.party_ai = true;
@@ -305,10 +307,10 @@ impl PartyTactics {
     }
 
     /// The screen's `ValidateAction <row>` (0x007B0170) after a condition was picked: the row's command checked against
-    /// what the row may hold now ([`Offers::command_valid`] under the condition's base, with the row's item), and taken off
-    /// if it may not. The row is read and the question asked of the world, and the row is written only where its command
-    /// goes, as the exe reads the five fields, asks `IsCommandValid` and clears three (0x007B0170). A row past the end is
-    /// left alone.
+    /// what the row may hold now ([`Offers::command_valid`] under the condition's base, with the row's item), and taken
+    /// off if it may not. The row is read and the question asked of the world, and the row is written only where its
+    /// command goes, as the exe reads the five fields, asks `IsCommandValid` and clears three (0x007B0170). A row past
+    /// the end is left alone.
     pub fn validate_row(world: &mut World, data: &dyn Data, creature: u32, row: usize) {
         let Some(t) = Self::of(world, creature) else { return };
         let Some(r) = t.rows.get(row) else { return };
@@ -322,8 +324,8 @@ impl PartyTactics {
         }
     }
 
-    /// The screen's `RefreshTacticsData <flag>` (0x007AD170, `RefreshAllItems` 0x007AD070): every row's item brought up to
-    /// date ([`TacticRow::refresh_item`]); the custom slots' rows are not touched.
+    /// The screen's `RefreshTacticsData <flag>` (0x007AD170, `RefreshAllItems` 0x007AD070): every row's item brought up
+    /// to date ([`TacticRow::refresh_item`]); the custom slots' rows are not touched.
     pub fn refresh_items(world: &mut World, creature: u32, show_saved: bool, display: &mut ItemTemplateDisplay) {
         let Some(t) = Self::of_mut(world, creature) else { return };
         let mut rows = std::mem::take(&mut t.rows);
@@ -364,8 +366,8 @@ impl PartyTactics {
     }
 
     /// A save's tactics read into the object (`PartyTactics::Load` 0x007AFBF0): each list takes the saved row count
-    /// (`ReadEntriesFromSave` 0x007AF420); only as many custom slots are read as the object has (0x007AFDE0), and a slot
-    /// the save lacks stays as it was.
+    /// (`ReadEntriesFromSave` 0x007AF420); only as many custom slots are read as the object has (0x007AFDE0), and a
+    /// slot the save lacks stays as it was.
     pub fn load(&mut self, saved: &TacticsRecord) {
         self.party_ai = saved.party_ai;
         self.edited = saved.edited;
@@ -453,9 +455,9 @@ mod tests {
         assert_eq!(t.preset_id(), 0, "a place past the list");
     }
 
-    /// `Load` (0x007AFBF0, 0x007AFDE0): only as many custom slots are read as the object has; whatever the save holds, it
-    /// keeps three. `CopyEntryValues` (0x007AE160) copies only between lists of one length: a slot saved short is not
-    /// loaded over the rows.
+    /// `Load` (0x007AFBF0, 0x007AFDE0): only as many custom slots are read as the object has; whatever the save holds,
+    /// it keeps three. `CopyEntryValues` (0x007AE160) copies only between lists of one length: a slot saved short is
+    /// not loaded over the rows.
     #[test]
     fn a_load_keeps_three_slots_and_a_short_slot_does_not_load() {
         for saved_slots in [0, 2, 5] {

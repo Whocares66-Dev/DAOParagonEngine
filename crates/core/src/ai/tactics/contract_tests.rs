@@ -157,9 +157,9 @@ fn tactics(w: &World, c: u32) -> &PartyTactics {
     PartyTactics::of(w, c).expect("a pool member has tactics")
 }
 
-/// Property 1: Joining the pool gives new tactics (`PartyTactics` 0x007B1120, `PartyTacticEntry` 0x007AD310): the AI on, four
-/// rows on and empty (so not in use), no preset; outside the pool every getter answers its default (0x0066D580,
-/// 0x0066AC60, 0x0066AE10, 0x0066AF30, 0x006614F0).
+/// Property 1: Joining the pool gives new tactics (`PartyTactics` 0x007B1120, `PartyTacticEntry` 0x007AD310): the AI
+/// on, four rows on and empty (so not in use), no preset; outside the pool every getter answers its default
+/// (0x0066D580, 0x0066AC60, 0x0066AE10, 0x0066AF30, 0x006614F0).
 #[test]
 fn joining_the_pool_gives_new_tactics_and_outside_it_every_getter_answers_its_default() {
     let (mut w, _, a, _) = party();
@@ -188,9 +188,10 @@ fn joining_the_pool_gives_new_tactics_and_outside_it_every_getter_answers_its_de
     assert!(PartyTactics::of(&w, a).is_none());
 }
 
-/// Property 2: SetNumTactics resizes the rows and every custom slot, the rows below kept and the new ones new; a row cut is gone
-/// for good. GetNumTactics answers 0 while the AI is off; the row getters do not look at the switch (0x007AFB70,
-/// 0x007AF2E0, 0x0066D580, 0x0066ACC0). A count that grew with the third argument set asks for the slot alert (0x0066D600).
+/// Property 2: SetNumTactics resizes the rows and every custom slot, the rows below kept and the new ones new; a row
+/// cut is gone for good. GetNumTactics answers 0 while the AI is off; the row getters do not look at the switch
+/// (0x007AFB70, 0x007AF2E0, 0x0066D580, 0x0066ACC0). A count that grew with the third argument set asks for the slot
+/// alert (0x0066D600).
 #[test]
 fn set_num_tactics_resizes_rows_and_slots_and_the_switch_hides_only_the_count() {
     let (mut w, _, a, _) = party();
@@ -214,9 +215,9 @@ fn set_num_tactics_resizes_rows_and_slots_and_the_switch_hides_only_the_count() 
     assert_eq!(row_ints(&mut w, a, 1), [3, 10, 2, 0, 1]);
 }
 
-/// Property 3: SetTacticEntry writes the five fields only where the follower AI may use the condition, its base, the target and
-/// the command and the command is valid for the row (the command list's, `IsCommandValid` 0x007B0040, 0x006615F0); the
-/// follower words and the item are left; refused, nothing changes.
+/// Property 3: SetTacticEntry writes the five fields only where the follower AI may use the condition, its base, the
+/// target and the command and the command is valid for the row (the command list's, `IsCommandValid` 0x007B0040,
+/// 0x006615F0); the follower words and the item are left; refused, nothing changes.
 #[test]
 fn set_tactic_entry_writes_a_valid_row_and_leaves_an_invalid_one() {
     let cases: &[(&str, [i32; 5], bool)] = &[
@@ -283,9 +284,9 @@ fn keep(c: u32, name: &str, mut value: Vec<Op>) -> Vec<Op> {
     value
 }
 
-/// Property 4: SetTacticPresetID of an added id runs event 83 on the creature before it returns (integer 0 the id) on rows already
-/// reset, and then GetTacticPresetID answers the id; an id not added does nothing; after the screen's DirtyPreset the
-/// id reads 0 (0x007ADB40, 0x007ADAB0, 0x007AD100).
+/// Property 4: SetTacticPresetID of an added id runs event 83 on the creature before it returns (integer 0 the id) on
+/// rows already reset, and then GetTacticPresetID answers the id; an id not added does nothing; after the screen's
+/// DirtyPreset the id reads 0 (0x007ADB40, 0x007ADAB0, 0x007AD100).
 #[test]
 fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
     let (mut w, _, a, _) = party();
@@ -355,9 +356,9 @@ fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
     assert_eq!(int(&mut w, GET_TACTIC_PRESET_ID, &[O(a)]), 0);
 }
 
-/// Property 5: The screen's LoadPreset of another kind switches the AI off and every row off and empty; of a custom slot, the AI
-/// on and the slot's seven fields, each row's item left; SavePreset then LoadPreset of a slot brings the fields back
-/// (0x007AE4B0, 0x007AE780, 0x007AE160).
+/// Property 5: The screen's LoadPreset of another kind switches the AI off and every row off and empty; of a custom
+/// slot, the AI on and the slot's seven fields, each row's item left; SavePreset then LoadPreset of a slot brings the
+/// fields back (0x007AE4B0, 0x007AE780, 0x007AE160).
 #[test]
 fn presets_from_the_screen_switch_off_save_and_load_a_slot() {
     let (mut w, _, a, _) = party();
@@ -392,10 +393,10 @@ fn presets_from_the_screen_switch_off_save_and_load_a_slot() {
     assert_eq!(row_ints(&mut w, a, 1), [0; 5]);
 }
 
-/// Property 6: The screen's targets: each target type the AI may use with a command offered, -1 beside it; the hero is not offered
-/// "Hero"; "Follower" once for each pool member neither the hero nor the asker, its id beside it. Commands by their use:
-/// Use Ability with an ability to use, a mode with a mode; an ability under the AOE base only with an area (0x007B0A80,
-/// 0x007AFE80, 0x007AED50).
+/// Property 6: The screen's targets: each target type the AI may use with a command offered, -1 beside it; the hero is
+/// not offered "Hero"; "Follower" once for each pool member neither the hero nor the asker, its id beside it. Commands
+/// by their use: Use Ability with an ability to use, a mode with a mode; an ability under the AOE base only with an
+/// area (0x007B0A80, 0x007AFE80, 0x007AED50).
 #[test]
 fn the_screen_is_offered_what_the_tables_and_the_party_allow() {
     let (mut w, hero, a, b) = party();
@@ -436,9 +437,9 @@ fn the_screen_is_offered_what_the_tables_and_the_party_allow() {
     assert_eq!(ask(&w, "ListTacticBaseConditions", "3").0, [1, 4]);
 }
 
-/// Property 7: A row's follower words read as stored: 0 on a row the screen never wrote (a script-filled one included), 0xFFFFFFFF
-/// after the screen wrote -1, a member's id after it picked one; the movie reads the unsigned decimal; text that does not
-/// parse leaves the word (0x0066AE10, 0x0066AF30, 0x007ABEC0, 0x004B1B80, 0x004B1BC0).
+/// Property 7: A row's follower words read as stored: 0 on a row the screen never wrote (a script-filled one included),
+/// 0xFFFFFFFF after the screen wrote -1, a member's id after it picked one; the movie reads the unsigned decimal; text
+/// that does not parse leaves the word (0x0066AE10, 0x0066AF30, 0x007ABEC0, 0x004B1B80, 0x004B1BC0).
 #[test]
 fn the_follower_words_read_as_stored() {
     let (mut w, _, a, b) = party();
@@ -462,8 +463,9 @@ fn the_follower_words_read_as_stored() {
     assert_eq!(object(&mut w, GET_TACTIC_CONDITION_OBJECT, &[O(a), I(1)]), b);
 }
 
-/// Property 8: RefreshTacticsData on a Use Item row whose item exists gives the row the item's tag, resref and ability; the item
-/// gone, the row has no item and keeps its tag; any other command, no item and empty strings (0x007ACDF0, 0x006614F0).
+/// Property 8: RefreshTacticsData on a Use Item row whose item exists gives the row the item's tag, resref and ability;
+/// the item gone, the row has no item and keeps its tag; any other command, no item and empty strings (0x007ACDF0,
+/// 0x006614F0).
 #[test]
 fn the_item_refresh_follows_the_item() {
     let (mut w, _, a, _) = party();
@@ -509,9 +511,9 @@ pub(super) fn item_data(owner: u32, ability: i32) -> crate::game::items::ItemDat
     }
 }
 
-/// Property 9: A save holds the switch, whether edited, the preset's kind, place and ids, the custom slots and each row's fields
-/// with the follower words as stored, not the item; a load takes the save's row counts and makes the object for a
-/// creature that has none (0x007ADF40, 0x007AD880, 0x007AFBF0, 0x007ADD20, 0x006BECBF).
+/// Property 9: A save holds the switch, whether edited, the preset's kind, place and ids, the custom slots and each
+/// row's fields with the follower words as stored, not the item; a load takes the save's row counts and makes the
+/// object for a creature that has none (0x007ADF40, 0x007AD880, 0x007AFBF0, 0x007ADD20, 0x006BECBF).
 #[test]
 fn a_save_keeps_the_tactics_and_a_load_brings_them_back() {
     let (mut w, _, a, b) = party();

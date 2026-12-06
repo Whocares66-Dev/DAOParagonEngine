@@ -6,8 +6,8 @@
 //!    ([`message`]).
 //! 2. It asks what it may offer, by seven fscommands answered from the area's one set of rules ([`question`]): targets,
 //!    base conditions, conditions, commands, abilities, modes, items.
-//! 3. It reads the object's attributes by their tree path below [`TOKEN`] ([`attribute`], [`member_count`]) and writes a
-//!    row's attributes the same way ([`set_attribute`]): the write lands in the creature's own row at once.
+//! 3. It reads the object's attributes by their tree path below [`TOKEN`] ([`attribute`], [`member_count`]) and writes
+//!    a row's attributes the same way ([`set_attribute`]): the write lands in the creature's own row at once.
 //! 4. After a pick it sends `DirtyPreset`, and after a condition `ValidateAction <row>`; presets come as
 //!    `LoadPreset <place> <kind>` and `SavePreset <slot>`, the behaviour as `SetBehaviour <behaviour>` ([`message`]).
 //!
@@ -34,13 +34,13 @@ const PRESET_LOADED_TUTORIAL: i32 = 0x430;
 /// script.ldf's `PROPERTY_SIMPLE_AI_BEHAVIOR`: the behaviour the screen sets (`push 0x12` at 0x007AD147).
 const AI_BEHAVIOUR: i32 = 18;
 
-/// The `LoadPreset` kinds (the message's +8, 0x007AE4D7 and 0x007AE59E): a custom slot or a predefined preset; any other
-/// switches the party AI off.
+/// The `LoadPreset` kinds (the message's +8, 0x007AE4D7 and 0x007AE59E): a custom slot or a predefined preset; any
+/// other switches the party AI off.
 const LOAD_CUSTOM: i32 = 1;
 const LOAD_PREDEFINED: i32 = 2;
 
-/// The text of an attribute below [`TOKEN`] (the movie's `GetValue`). Bools read 0 or 1; the follower words and the item
-/// are unsigned attributes (`SmartData::Attribute<unsigned int>`, text 0x004B1BC0), so "none" reads 4294967295.
+/// The text of an attribute below [`TOKEN`] (the movie's `GetValue`). Bools read 0 or 1; the follower words and the
+/// item are unsigned attributes (`SmartData::Attribute<unsigned int>`, text 0x004B1BC0), so "none" reads 4294967295.
 pub fn attribute(t: &PartyTactics, rest: &[&str]) -> Option<String> {
     Some(match rest {
         // The list's own value: the movie rebuilds its rows when the list tells it of a change.
@@ -84,8 +84,8 @@ pub fn member_count(t: Option<&PartyTactics>, path: &str) -> Option<usize> {
 
 /// The movie's write of an attribute below [`TOKEN`] (`SetValue`), into the creature's own object at once. An int
 /// attribute takes the text's number; an unsigned one (a follower word, the item) parses as the stream's unsigned read
-/// (0x004B1B80 over 0x004B19E0: "-1" is 0xFFFFFFFF) and text that does not parse, the movie's "undefined" and "", leaves
-/// it as it was. Whether the path is one of the object's.
+/// (0x004B1B80 over 0x004B19E0: "-1" is 0xFFFFFFFF) and text that does not parse, the movie's "undefined" and "",
+/// leaves it as it was. Whether the path is one of the object's.
 pub fn set_attribute(world: &mut World, creature: u32, rest: &[&str], value: &str) -> bool {
     let Some(t) = PartyTactics::of_mut(world, creature) else {
         return false;
@@ -171,8 +171,8 @@ fn validate_action(f: &mut Functions<'_>, creature: u32, row: i32) {
 }
 
 /// `HandleMessage_LoadPresetMessage` (0x007AE4B0): a predefined preset (its load is the scripts' own,
-/// [`PartyTactics::load_predefined`]), a custom slot, or any other kind, the party AI switched off. A preset loaded sends
-/// the tutorial event.
+/// [`PartyTactics::load_predefined`]), a custom slot, or any other kind, the party AI switched off. A preset loaded
+/// sends the tutorial event.
 fn load_preset(f: &mut Functions<'_>, creature: u32, place: i32, kind: i32) {
     let loaded = match kind {
         LOAD_PREDEFINED => match PartyTactics::of_mut(f.game.world, creature).and_then(|t| t.predefined_at(place)) {
@@ -261,9 +261,9 @@ pub fn question(world: &World, data: &dyn Data, name: &str, args: &str) -> Optio
     })
 }
 
-/// `GuiFSCommand::GetObjectNameByID` 0x007160B0, the movie's "<id>" (a follower a row names): the id read as the stream's
-/// unsigned int, 0xFFFFFFFF where it gives none (0x00716158); the name of the object of that id, blank for none. The
-/// host gives the `names` of the objects the screen can ask about (the pool's and those its rows name).
+/// `GuiFSCommand::GetObjectNameByID` 0x007160B0, the movie's "<id>" (a follower a row names): the id read as the
+/// stream's unsigned int, 0xFFFFFFFF where it gives none (0x00716158); the name of the object of that id, blank for
+/// none. The host gives the `names` of the objects the screen can ask about (the pool's and those its rows name).
 pub fn object_name_by_id(names: &[(u32, String)], args: &str) -> String {
     let id = crate::game::combat::read_unsigned(&mut { args }).unwrap_or(u32::MAX);
     names
@@ -279,9 +279,10 @@ mod tests {
     use super::{attribute, member_count, object_name_by_id, question, set_attribute};
     use crate::gui::panels::crafting::ItemDisplay;
 
-    /// The questions' arguments as the exe reads them: `ListTacticActions` and `ListTacticAbilities` read the creature, the
-    /// target and the base in turn, a read that finds no number ending the reading (0x00714E20, 0x00714FD0);
-    /// `ListTacticConditions` splits at the first space, with none both halves the whole (0x00714AF0); the others `atoi`.
+    /// The questions' arguments as the exe reads them: `ListTacticActions` and `ListTacticAbilities` read the creature,
+    /// the target and the base in turn, a read that finds no number ending the reading (0x00714E20, 0x00714FD0);
+    /// `ListTacticConditions` splits at the first space, with none both halves the whole (0x00714AF0); the others
+    /// `atoi`.
     #[test]
     fn the_questions_read_their_arguments_as_the_exe_does() {
         let (mut w, _, a, _) = party();
@@ -311,8 +312,8 @@ mod tests {
         assert_eq!(question(&w, &data, "Another", ""), None);
     }
 
-    /// The attributes as the movie reads them: bools 0 or 1, the preset's kind as its number, the lists' member counts, a
-    /// row's item "none" as 4294967295; a write of the item as text that does not parse leaves it.
+    /// The attributes as the movie reads them: bools 0 or 1, the preset's kind as its number, the lists' member counts,
+    /// a row's item "none" as 4294967295; a write of the item as text that does not parse leaves it.
     #[test]
     fn the_movie_reads_and_writes_the_attributes() {
         let (mut w, _, a, _) = party();
@@ -342,7 +343,8 @@ mod tests {
         assert_eq!(member_count(None, &path), Some(0));
     }
 
-    /// `ValidateAction` (0x007B0170) takes a command the row may no longer hold off it, the item with it; a valid one stays.
+    /// `ValidateAction` (0x007B0170) takes a command the row may no longer hold off it, the item with it; a valid one
+    /// stays.
     #[test]
     fn validate_action_drops_a_command_the_row_may_not_hold() {
         let (mut w, _, a, _) = party();

@@ -1,54 +1,58 @@
 //! Which creatures the world's pass updates in a frame: the AIMaster's time slice, `World_Update` (0x0064B010) with
-//! `AIMaster::LevelList::NextObject` (0x0064AC10), DAOLib dev/TURN_BASED.md, "The throttle is the AIMaster's time slice".
+//! `AIMaster::LevelList::NextObject` (0x0064AC10), DAOLib dev/TURN_BASED.md, "The throttle is the AIMaster's time
+//! slice".
 //!
-//! There is one list of creatures per AI level (0 to 4; -1 is in none). The pass walks the levels 4, 3, 2, 1, 0 with the
-//! budgets 3000, 1200, 480, 192 and 128 microseconds (the table at 0x00B06AFC, read in the exe). In each level the first
-//! creature taken always updates; the next ones update, round-robin from a cursor kept across frames, while the time
-//! spent in the level (measured by `Clock::Microseconds`) is within the level's budget, less the overruns of the levels
-//! before it in the frame (the budget is cut to 0 when that leaves nothing); a level's pass ends when the list wraps to
-//! its first creature. In the loading game mode (9) every creature updates once. So a creature updates every frame unless
-//! its level's list does not fit the budget; the wolves of a pack (level 1) are the case: a command's calls of
-//! `RequestPath` come one per update, so a search that needs three calls takes a few frames more than three.
+//! There is one list of creatures per AI level (0 to 4; -1 is in none). The pass walks the levels 4, 3, 2, 1, 0 with
+//! the budgets 3000, 1200, 480, 192 and 128 microseconds (the table at 0x00B06AFC, read in the exe). In each level the
+//! first creature taken always updates; the next ones update, round-robin from a cursor kept across frames, while the
+//! time spent in the level (measured by `Clock::Microseconds`) is within the level's budget, less the overruns of the
+//! levels before it in the frame (the budget is cut to 0 when that leaves nothing); a level's pass ends when the list
+//! wraps to its first creature. In the loading game mode (9) every creature updates once. So a creature updates every
+//! frame unless its level's list does not fit the budget; the wolves of a pack (level 1) are the case: a command's
+//! calls of `RequestPath` come one per update, so a search that needs three calls takes a few frames more than three.
 //!
-//! What the pass runs is `CCCreature::Update` (0x006BE4B0, slot 87 at +0x15c; the call at +0x64 after it is a no-op for a
-//! creature): the idle twitch and ambient timers, the effects' ageing, corpse decay, perception, the threat table, the
-//! approach timer, the roam check, regeneration, the melee rings' refresh, the party's update, the heartbeat, and last
-//! `StepCommands` (the commands, their sub-actions, the abilities). It is given the creature's `ObjectTimer` +8
-//! (`ObjectTimer::Update` 0x006FA1D0, read at 0x006BE58D): the world-clock milliseconds since the creature's own last update,
-//! so a creature that skipped frames is handed all of them at its turn ([`begin_frame`], [`crate::world::World::update_ms`]).
+//! What the pass runs is `CCCreature::Update` (0x006BE4B0, slot 87 at +0x15c; the call at +0x64 after it is a no-op for
+//! a creature): the idle twitch and ambient timers, the effects' ageing, corpse decay, perception, the threat table,
+//! the approach timer, the roam check, regeneration, the melee rings' refresh, the party's update, the heartbeat, and
+//! last `StepCommands` (the commands, their sub-actions, the abilities). It is given the creature's `ObjectTimer` +8
+//! (`ObjectTimer::Update` 0x006FA1D0, read at 0x006BE58D): the world-clock milliseconds since the creature's own last
+//! update, so a creature that skipped frames is handed all of them at its turn ([`begin_frame`],
+//! [`crate::world::World::update_ms`]).
 //!
-//! What does not wait for the pass is `ClientAIMaster::Update` (0x0064A2D0), a loop over every object, unfiltered, each frame
-//! with the frame's own `ObjectTimer`: `UpdateFade`, and slot 0x160 (`CCCreature::RefreshIsInParty` 0x006BD4D0), which runs
-//! `UpdateMovement` (slot 0x110, 0x006BB890: the blocked count, the movement controller, the creature's placing), the
-//! movement sounds, animation events, body tilt, look-at, the cooldowns' tick, the melee rings' centres, the quickbar and the
-//! selection ring; then the `VfxManager` and the animation manager. That function has a throttle of its own, [`crate::game::creature_throttle`]
-//! (`ThrottleUpdate` 0x006A5200, dt accumulated in +0xD00): a creature that is not in the party and whose model is not flagged
-//! (+0xCFC clear) runs it only once 0.1 s, 0.2 s or 0.5 s of dt (by the model holder's level of detail) has gathered, and is then
-//! given all of it; the global byte 0x00C021C0 that enables it is 1 and nothing writes it. The host gates its movement, tilt and
-//! look-at systems per creature by it (creature/update_gate.rs).
+//! What does not wait for the pass is `ClientAIMaster::Update` (0x0064A2D0), a loop over every object, unfiltered, each
+//! frame with the frame's own `ObjectTimer`: `UpdateFade`, and slot 0x160 (`CCCreature::RefreshIsInParty` 0x006BD4D0),
+//! which runs `UpdateMovement` (slot 0x110, 0x006BB890: the blocked count, the movement controller, the creature's
+//! placing), the movement sounds, animation events, body tilt, look-at, the cooldowns' tick, the melee rings' centres,
+//! the quickbar and the selection ring; then the `VfxManager` and the animation manager. That function has a throttle
+//! of its own, [`crate::game::creature_throttle`] (`ThrottleUpdate` 0x006A5200, dt accumulated in +0xD00): a creature
+//! that is not in the party and whose model is not flagged (+0xCFC clear) runs it only once 0.1 s, 0.2 s or 0.5 s of dt
+//! (by the model holder's level of detail) has gathered, and is then given all of it; the global byte 0x00C021C0 that
+//! enables it is 1 and nothing writes it. The host gates its movement, tilt and look-at systems per creature by it
+//! (creature/update_gate.rs).
 //!
 //! The clock is real. `Clock::Microseconds` (0x004BFFF0) is `EngineServices::GetMicroseconds` (0x004BFF40):
-//! `QueryPerformanceCounter` scaled by 1,000,000 over the frequency, as 64-bit microseconds (0 if the call fails). Per level
-//! the pass reads it once at the level's start (t0), once before each creature it considers (taken only if it is the level's
-//! first, or the loading mode, or `now - t0 <= budget`, so the creature about to run is not counted), and once at the
-//! level's end, where `elapsed - budget(level)` (the level's full budget, not the reduced one), if not negative, is added
-//! to the overrun carried to the levels after it (0x0064B0F8-0x0064B12A). The budget of a level is its table entry less the
-//! carry, 0 when that is negative or zero. The creature's work between two reads is slots 0x15c and 0x64 of its vtable.
+//! `QueryPerformanceCounter` scaled by 1,000,000 over the frequency, as 64-bit microseconds (0 if the call fails). Per
+//! level the pass reads it once at the level's start (t0), once before each creature it considers (taken only if it is
+//! the level's first, or the loading mode, or `now - t0 <= budget`, so the creature about to run is not counted), and
+//! once at the level's end, where `elapsed - budget(level)` (the level's full budget, not the reduced one), if not
+//! negative, is added to the overrun carried to the levels after it (0x0064B0F8-0x0064B12A). The budget of a level is
+//! its table entry less the carry, 0 when that is negative or zero. The creature's work between two reads is slots
+//! 0x15c and 0x64 of its vtable.
 //!
-//! The pass is measured as the exe measures it: the host pulls the creatures one at a time ([`next_creature`]) and runs each
-//! one's whole update (`crate::world_update`, then the host's command step) before asking for the next, so the clock read
-//! before each creature has the updates before it in it. The rule itself is a walk over the lists against an injected clock; the
-//! world's clock is [`SliceState::now_us`], the real one or a test's ([`SliceState::set_clock`]).
+//! The pass is measured as the exe measures it: the host pulls the creatures one at a time ([`next_creature`]) and runs
+//! each one's whole update (`crate::world_update`, then the host's command step) before asking for the next, so the
+//! clock read before each creature has the updates before it in it. The rule itself is a walk over the lists against an
+//! injected clock; the world's clock is [`SliceState::now_us`], the real one or a test's ([`SliceState::set_clock`]).
 //!
-//! What the exe does once a frame outside the spans, before the pass: `AIMaster::Update` (0x0064AF00, the events' delivery,
-//! so the scripts they run) and `CCArea::RebuildCreatureTree` (0x00686C10, perception's tree); after it,
-//! `CCModule::UpdateAreaList` (0x005FE200). Inside a creature's span, besides slots 0x15c and 0x64: `NextObject`'s lookup and
-//! the AIMaster's script context reset (0x0064B10D-0x0064B135), a few stores. `PARAGON_SLICE_PROFILE` makes the pass keep a
-//! [`FrameReport`] ([`SliceState::set_profiling`]).
+//! What the exe does once a frame outside the spans, before the pass: `AIMaster::Update` (0x0064AF00, the events'
+//! delivery, so the scripts they run) and `CCArea::RebuildCreatureTree` (0x00686C10, perception's tree); after it,
+//! `CCModule::UpdateAreaList` (0x005FE200). Inside a creature's span, besides slots 0x15c and 0x64: `NextObject`'s
+//! lookup and the AIMaster's script context reset (0x0064B10D-0x0064B135), a few stores. `PARAGON_SLICE_PROFILE` makes
+//! the pass keep a [`FrameReport`] ([`SliceState::set_profiling`]).
 
-/// The whole milliseconds of a time in seconds, as `CCCreature::UpdateMovement` (0x006BB890) makes the client update's: the
-/// double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3 (the product a double's, not rounded to a float), then `ftol` at
-/// 0x006BB8B9 (truncated toward zero).
+/// The whole milliseconds of a time in seconds, as `CCCreature::UpdateMovement` (0x006BB890) makes the client update's:
+/// the double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3 (the product a double's, not rounded to a float), then
+/// `ftol` at 0x006BB8B9 (truncated toward zero).
 pub fn ms_of(secs: f32) -> f32 {
     (f64::from(secs) * f64::from(MS_PER_SECOND)).trunc() as f32
 }
@@ -61,9 +65,10 @@ pub const MS_PER_SECOND: f32 = 1000.0;
 /// float above the one 0.001 would give (5 ms is 0x3BA3D70B).
 pub(crate) const SECONDS_PER_MS: f64 = 0.001_f32 as f64;
 
-/// The seconds of an update's milliseconds as `CCCreature::Update` (0x006BE4B0) makes them at 0x006BE5A1-0x006BE5BE (`FILD`
-/// the ms, `FSTP float`, `FMUL double [0x00AE7118]`, `FSTP float`), and `UpdateThreatTable` (0x006AB620) at 0x006AB6A3: the
-/// milliseconds as a float, times the double 0.001, rounded to a float. The heartbeat and the party's update take these.
+/// The seconds of an update's milliseconds as `CCCreature::Update` (0x006BE4B0) makes them at 0x006BE5A1-0x006BE5BE
+/// (`FILD` the ms, `FSTP float`, `FMUL double [0x00AE7118]`, `FSTP float`), and `UpdateThreatTable` (0x006AB620) at
+/// 0x006AB6A3: the milliseconds as a float, times the double 0.001, rounded to a float. The heartbeat and the party's
+/// update take these.
 pub fn secs_of_ms(ms: f32) -> f32 {
     (f64::from(ms) * SECONDS_PER_MS) as f32
 }
@@ -81,10 +86,10 @@ struct AiSlice {
 }
 
 impl AiSlice {
-    /// `LevelList::NextObject` (0x0064AC10): the cursor steps on and is kept where it is below the list's length, else it goes
-    /// back to 0 (0x0064AC2C: a compare, not a remainder, so a cursor left past a list that has since shrunk restarts at the
-    /// first); gives the creature there, or none where `exists` finds no object for the id (`GetGameObjectById` null at
-    /// 0x0064AC5D: the function returns 0 and the level's pass ends).
+    /// `LevelList::NextObject` (0x0064AC10): the cursor steps on and is kept where it is below the list's length, else
+    /// it goes back to 0 (0x0064AC2C: a compare, not a remainder, so a cursor left past a list that has since shrunk
+    /// restarts at the first); gives the creature there, or none where `exists` finds no object for the id
+    /// (`GetGameObjectById` null at 0x0064AC5D: the function returns 0 and the level's pass ends).
     fn next_object(&mut self, level: usize, list: &[u32], exists: &dyn Fn(u32) -> bool) -> Option<u32> {
         if list.is_empty() {
             return None;
@@ -96,10 +101,10 @@ impl AiSlice {
     }
 }
 
-/// One frame of `World_Update`'s level loop (0x0064B010), pulled a creature at a time: levels 4 to 0, each from its t0 with
-/// its budget less the carry; before each creature the clock is read and the creature taken if it is the level's first, the
-/// mode is the loading one, or `now - t0 <= budget`; the level ends where `NextObject` gives none or the first creature again;
-/// at its end the overrun against its full budget is added to the carry.
+/// One frame of `World_Update`'s level loop (0x0064B010), pulled a creature at a time: levels 4 to 0, each from its t0
+/// with its budget less the carry; before each creature the clock is read and the creature taken if it is the level's
+/// first, the mode is the loading one, or `now - t0 <= budget`; the level ends where `NextObject` gives none or the
+/// first creature again; at its end the overrun against its full budget is added to the carry.
 #[derive(Clone, Debug)]
 struct Walk {
     /// The level being walked; [`LEVELS`] before the first.
@@ -136,8 +141,8 @@ impl Walk {
         self.first_obj = None;
     }
 
-    /// The next creature the pass takes, or none at the frame's end. `opened` is told of each level as it is opened (its
-    /// number and budget), for the profile.
+    /// The next creature the pass takes, or none at the frame's end. `opened` is told of each level as it is opened
+    /// (its number and budget), for the profile.
     fn next(
         &mut self,
         slice: &mut AiSlice,
@@ -281,15 +286,15 @@ pub struct FrameReport {
     pub creatures: Vec<CreatureReport>,
 }
 
-/// What the world keeps of the time slice between frames: the AIMaster's level lists in the order the creatures joined them,
-/// the cursors, the pass under way, which creatures it has run, and each creature's `ObjectTimer`.
+/// What the world keeps of the time slice between frames: the AIMaster's level lists in the order the creatures joined
+/// them, the cursors, the pass under way, which creatures it has run, and each creature's `ObjectTimer`.
 ///
 /// Not yet run (`due` is `None`: a headless world, a test) every creature updates, with the frame's time.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct SliceState {
     slice: AiSlice,
-    /// `AIMaster` +0x14 x level: the creatures of each level, appended as they join (`LevelList::AddUnique` 0x0064B2B0 is
-    /// a `push_back`; `Remove` 0x0064B210 erases, keeping the order of the rest).
+    /// `AIMaster` +0x14 x level: the creatures of each level, appended as they join (`LevelList::AddUnique` 0x0064B2B0
+    /// is a `push_back`; `Remove` 0x0064B210 erases, keeping the order of the rest).
     lists: [Vec<u32>; LEVELS],
     /// The creatures the pass has taken this frame so far (the one whose turn it is among them).
     due: Option<std::collections::HashSet<u32>>,
@@ -297,28 +302,29 @@ pub struct SliceState {
     walk: Option<Walk>,
     /// The creature whose update is running and the clock as it began, for the profile's charge.
     running: Option<(u32, usize, i64)>,
-    /// The world clock in milliseconds as the frames have moved it ([`begin_frame`]'s `frame_ms` summed): `EC::WorldTimer`'s
-    /// reading, whole milliseconds of which `ObjectTimer::Update` (0x006FA1D0) takes.
+    /// The world clock in milliseconds as the frames have moved it ([`begin_frame`]'s `frame_ms` summed):
+    /// `EC::WorldTimer`'s reading, whole milliseconds of which `ObjectTimer::Update` (0x006FA1D0) takes.
     clock_ms: f64,
-    /// The `ObjectTimer` (`CCObject` +0x2B8) of each creature: the world clock at its last `ObjectTimer::Update`. A creature
-    /// absent here has not had its first update (see [`next_creature`]).
+    /// The `ObjectTimer` (`CCObject` +0x2B8) of each creature: the world clock at its last `ObjectTimer::Update`. A
+    /// creature absent here has not had its first update (see [`next_creature`]).
     last_ms: std::collections::HashMap<u32, f64>,
     /// `ObjectTimer` +8 of the creatures updated this frame: the milliseconds since each one's last update.
     dt_ms: std::collections::HashMap<u32, f32>,
     /// The profile's named parts and the slice's clock.
     meter: Meter,
     /// The creatures whose byte +0xCFC is set (`CCCreature::UpdateByte0xCFC` 0x006A42E0), as the host last made them
-    /// ([`SliceState::set_flagged`]); `None` before it has (a headless world, a test): every creature is taken as flagged.
+    /// ([`SliceState::set_flagged`]); `None` before it has (a headless world, a test): every creature is taken as
+    /// flagged.
     flagged: Option<std::collections::HashSet<u32>>,
     /// The pass's profile, made only while profiling ([`SliceState::set_profiling`]).
     report: Option<FrameReport>,
-    /// The creatures the pass has run this frame, in the order it ran them: level 4 to 0, each level round-robin from its
-    /// cursor (`World_Update` 0x0064B010).
+    /// The creatures the pass has run this frame, in the order it ran them: level 4 to 0, each level round-robin from
+    /// its cursor (`World_Update` 0x0064B010).
     order: Vec<u32>,
-    /// This frame's client pass (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160 behind `ThrottleUpdate` 0x006A5200), as the
-    /// host's gate made it ([`SliceState::set_client_pass`]): the seconds each creature's slot 0x160 runs with, `None` for a
-    /// throttled or unlisted one. A creature the host has no gate for runs with the frame's time while listed. `None` before
-    /// the host has said (a headless world, a test).
+    /// This frame's client pass (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160 behind `ThrottleUpdate` 0x006A5200),
+    /// as the host's gate made it ([`SliceState::set_client_pass`]): the seconds each creature's slot 0x160 runs with,
+    /// `None` for a throttled or unlisted one. A creature the host has no gate for runs with the frame's time while
+    /// listed. `None` before the host has said (a headless world, a test).
     client: Option<std::collections::HashMap<u32, Option<f32>>>,
 }
 
@@ -336,8 +342,8 @@ impl crate::world::World {
 }
 
 impl SliceState {
-    /// Times a named part of a creature's update for the profile alone (a route search inside the command step): nothing
-    /// unless profiling.
+    /// Times a named part of a creature's update for the profile alone (a route search inside the command step):
+    /// nothing unless profiling.
     pub fn time_part(&self, id: u32, part: &'static str) -> Option<TimedPart> {
         self.meter.profiling().then(|| TimedPart {
             meter: self.meter.clone(),
@@ -366,7 +372,8 @@ impl SliceState {
         self.set_profiling(profiling);
     }
 
-    /// Whether the creature's update has run or is running this frame (the pass has taken it, or no pass has been made).
+    /// Whether the creature's update has run or is running this frame (the pass has taken it, or no pass has been
+    /// made).
     pub fn due(&self, id: u32) -> bool {
         self.due.as_ref().is_none_or(|d| d.contains(&id))
     }
@@ -380,18 +387,20 @@ impl SliceState {
         }
     }
 
-    /// `ObjectTimer::Update` (0x006FA1D0) out of the creature's own update, as `Conversation::ReleaseLookAt` (0x007F2800)
-    /// calls it at 0x007F2B0B on the creature's timer (+0x2B8): the timer is set to the world clock now (its first branch sets
-    /// it the same way), so the creature's next update counts from here and is not handed the time it was held. That next
-    /// update calls `ObjectTimer::Update` itself (0x006BE58D), which writes +8 again, and only then loads +8 (0x006BE59A):
-    /// the value written here is overwritten first, so this frame's grant is left as it is.
+    /// `ObjectTimer::Update` (0x006FA1D0) out of the creature's own update, as `Conversation::ReleaseLookAt`
+    /// (0x007F2800) calls it at 0x007F2B0B on the creature's timer (+0x2B8): the timer is set to the world clock now
+    /// (its first branch sets it the same way), so the creature's next update counts from here and is not handed the
+    /// time it was held. That next update calls `ObjectTimer::Update` itself (0x006BE58D), which writes +8 again, and
+    /// only then loads +8 (0x006BE59A): the value written here is overwritten first, so this frame's grant is left as
+    /// it is.
     ///
     /// Answers what it writes to +8, the whole milliseconds since the timer was last set (`SubtractTimes` 0x00A35ED0 at
-    /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A, [`crate::world_update::update_out_of_turn`](crate::frame::update_out_of_turn));
-    /// 0 for a timer not yet set, whose first branch writes no +8 (0x006FA211). Only the milliseconds of `SubtractTimes`'
-    /// (day, ms) difference are kept (+8 takes its `outMs` alone, 0x006FA252): whole world-timer days ([`crate::world::state::timer::DAY_MS`])
-    /// apart drop out, as [`crate::world::state::timer::ObjectTimer::update`] has them. The world clock here never runs back, so its
-    /// earlier-time answer (-2) is not reached.
+    /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A,
+    /// [`crate::world_update::update_out_of_turn`](crate::frame::update_out_of_turn)); 0 for a timer not yet set, whose
+    /// first branch writes no +8 (0x006FA211). Only the milliseconds of `SubtractTimes`' (day, ms) difference are kept
+    /// (+8 takes its `outMs` alone, 0x006FA252): whole world-timer days ([`crate::world::state::timer::DAY_MS`]) apart
+    /// drop out, as [`crate::world::state::timer::ObjectTimer::update`] has them. The world clock here never runs back,
+    /// so its earlier-time answer (-2) is not reached.
     pub fn object_timer_update(&mut self, id: u32) -> f32 {
         let now = self.clock_ms;
         let dt = self.last_ms.get(&id).map_or(0.0, |last| {
@@ -408,8 +417,8 @@ impl SliceState {
         self.dt_ms.insert(id, ms);
     }
 
-    /// The update out of the pass's order is over: the creature is as the pass has it, not yet taken this frame (the owed
-    /// updates run before the levels' walk).
+    /// The update out of the pass's order is over: the creature is as the pass has it, not yet taken this frame (the
+    /// owed updates run before the levels' walk).
     pub(crate) fn end_out_of_turn(&mut self, id: u32) {
         if let Some(due) = self.due.as_mut() {
             due.remove(&id);
@@ -425,7 +434,8 @@ impl SliceState {
         }
     }
 
-    /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged (`crate::game::creature_throttle::flagged`).
+    /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged
+    /// (`crate::game::creature_throttle::flagged`).
     pub fn set_flagged(&mut self, ids: impl IntoIterator<Item = u32>) {
         self.flagged = Some(ids.into_iter().collect());
     }
@@ -446,13 +456,14 @@ impl SliceState {
         &self.order
     }
 
-    /// The host's client pass of this frame: each gated creature's slot-0x160 seconds, `None` where throttled or unlisted.
+    /// The host's client pass of this frame: each gated creature's slot-0x160 seconds, `None` where throttled or
+    /// unlisted.
     pub fn set_client_pass(&mut self, pass: impl IntoIterator<Item = (u32, Option<f32>)>) {
         self.client = Some(pass.into_iter().collect());
     }
 
-    /// The seconds the creature's slot 0x160 runs with this frame, if it runs: the host's answer, else the frame's for a
-    /// `listed` creature (none for an unlisted one, `ClientAIMaster` walking only its list).
+    /// The seconds the creature's slot 0x160 runs with this frame, if it runs: the host's answer, else the frame's for
+    /// a `listed` creature (none for an unlisted one, `ClientAIMaster` walking only its list).
     pub fn client_secs(&self, id: u32, listed: bool, frame_secs: f32) -> Option<f32> {
         match self.client.as_ref().and_then(|c| c.get(&id)) {
             Some(dt) => *dt,
@@ -479,9 +490,10 @@ impl SliceState {
         }
     }
 
-    /// An object's level changed (`AIMaster::SetAILevel` 0x0064B400): erased from the list of `from` (`LevelList::Remove`
-    /// 0x0064B210: `VectorRemoveValue`, the rest keeping their order, the cursor +0x10 not moved) and appended to that of `to`
-    /// (`LevelList::AddUnique` 0x0064B2B0: `push_back` where it is not already listed). A level outside 0..=4 is in no list.
+    /// An object's level changed (`AIMaster::SetAILevel` 0x0064B400): erased from the list of `from`
+    /// (`LevelList::Remove` 0x0064B210: `VectorRemoveValue`, the rest keeping their order, the cursor +0x10 not moved)
+    /// and appended to that of `to` (`LevelList::AddUnique` 0x0064B2B0: `push_back` where it is not already listed). A
+    /// level outside 0..=4 is in no list.
     pub(crate) fn move_level(&mut self, id: u32, from: i32, to: i32) {
         if let Some(list) = usize::try_from(from).ok().and_then(|l| self.lists.get_mut(l)) {
             list.retain(|o| *o != id);
@@ -495,20 +507,20 @@ impl SliceState {
 }
 
 /// The head of one frame of `World_Update` (0x0064B010): the pass opened over the level lists as they stand, which only
-/// `AIMaster::SetAILevel` (0x0064B400) and `ClearAILevel` (0x0064B240) change ([`SliceState::move_level`]): a placeable, a
-/// trigger and an area of effect join level 0 as they are made (`World::add`), a creature where its `UpdateAILevel` puts
-/// it, an item only where a script sets its level, and each leaves its list in its destructor (`World::destroy`); `frame_ms`
-/// is the frame's milliseconds on the world clock, `loading` the game mode 9, where every creature updates once. The host
-/// then takes the creatures one at a time ([`next_creature`]) and runs each one's update whole before the next. False for a
-/// frame the world does not update (held, paused, or a mode without the world pass): no creature is taken and the clock
-/// stands.
+/// `AIMaster::SetAILevel` (0x0064B400) and `ClearAILevel` (0x0064B240) change ([`SliceState::move_level`]): a
+/// placeable, a trigger and an area of effect join level 0 as they are made (`World::add`), a creature where its
+/// `UpdateAILevel` puts it, an item only where a script sets its level, and each leaves its list in its destructor
+/// (`World::destroy`); `frame_ms` is the frame's milliseconds on the world clock, `loading` the game mode 9, where
+/// every creature updates once. The host then takes the creatures one at a time ([`next_creature`]) and runs each one's
+/// update whole before the next. False for a frame the world does not update (held, paused, or a mode without the world
+/// pass): no creature is taken and the clock stands.
 ///
-/// The ObjectTimer is the world time since the creature's own last `ObjectTimer::Update`, so it keeps counting for a creature
-/// the pass does not reach (sliced out, or at level -1) and for a conversation's participant, whose update returns before
-/// its timer is read (0x006BE500-0x006BE51C, then 0x006BE58D): the first update after the conversation is given all of it.
-/// An inactive creature's update returns before it too, but `CCObject::SetActive` (0x00698CD0) runs `ObjectTimer::Update`
-/// on each change of the byte, so the timer's next reading counts from the reactivation: its inactive time is never handed
-/// out (at the frame's grain: the reactivation's frame is given whole).
+/// The ObjectTimer is the world time since the creature's own last `ObjectTimer::Update`, so it keeps counting for a
+/// creature the pass does not reach (sliced out, or at level -1) and for a conversation's participant, whose update
+/// returns before its timer is read (0x006BE500-0x006BE51C, then 0x006BE58D): the first update after the conversation
+/// is given all of it. An inactive creature's update returns before it too, but `CCObject::SetActive` (0x00698CD0) runs
+/// `ObjectTimer::Update` on each change of the byte, so the timer's next reading counts from the reactivation: its
+/// inactive time is never handed out (at the frame's grain: the reactivation's frame is given whole).
 pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool) -> bool {
     let mut state = std::mem::take(world.slice_mut());
     state.dt_ms.clear();
@@ -542,12 +554,13 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
     true
 }
 
-/// The next creature whose update runs this frame, in `World_Update`'s order, or none once the pass is over: the clock is
-/// read before it, after the updates before it have run (0x0064B0C0), so the budget is measured. A creature whose active
-/// byte (+0x2C5) is clear keeps its place in the round-robin and is passed by (0x0064B12F). Taking it is its update's start:
-/// it is due from now on, and its `ObjectTimer` is read (0x006BE58D) unless it is a conversation's participant, whose
-/// update returns before (the host's [`crate::game::creature_update`] gates then skip its parts). A creature's first update
-/// finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes +0 and +4, not +8).
+/// The next creature whose update runs this frame, in `World_Update`'s order, or none once the pass is over: the clock
+/// is read before it, after the updates before it have run (0x0064B0C0), so the budget is measured. A creature whose
+/// active byte (+0x2C5) is clear keeps its place in the round-robin and is passed by (0x0064B12F). Taking it is its
+/// update's start: it is due from now on, and its `ObjectTimer` is read (0x006BE58D) unless it is a conversation's
+/// participant, whose update returns before (the host's [`crate::game::creature_update`] gates then skip its parts). A
+/// creature's first update finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes
+/// +0 and +4, not +8).
 pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
     let mut state = std::mem::take(world.slice_mut());
     let meter = state.meter.clone();
@@ -675,9 +688,10 @@ mod tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// The engine shall make seconds of an update's milliseconds by the double at 0x00AE7118, which holds the float 0.001
-    /// widened (bytes 0x3F50624DE0000000), the product rounded to a float once: 5 ms are the float 0x3BA3D70B, one above
-    /// what the double nearest 0.001 gives, and 3 ms, a tie, round to even. [CCCreature::Update 0x006BE5A1-0x006BE5BE]
+    /// The engine shall make seconds of an update's milliseconds by the double at 0x00AE7118, which holds the float
+    /// 0.001 widened (bytes 0x3F50624DE0000000), the product rounded to a float once: 5 ms are the float 0x3BA3D70B,
+    /// one above what the double nearest 0.001 gives, and 3 ms, a tie, round to even. [CCCreature::Update
+    /// 0x006BE5A1-0x006BE5BE]
     #[test]
     fn an_updates_seconds_are_its_milliseconds_times_the_float_thousandth_widened() {
         assert_eq!(SECONDS_PER_MS.to_bits(), 0x3F50_624D_E000_0000);
@@ -707,8 +721,9 @@ mod tests {
         ran
     }
 
-    /// `Clock::Microseconds` (0x004BFFF0, `EngineServices::GetMicroseconds` 0x004BFF40): the counter times 1,000,000 over its
-    /// frequency, so two reads a known wait apart differ by that wait in microseconds, not in milliseconds or counter ticks.
+    /// `Clock::Microseconds` (0x004BFFF0, `EngineServices::GetMicroseconds` 0x004BFF40): the counter times 1,000,000
+    /// over its frequency, so two reads a known wait apart differ by that wait in microseconds, not in milliseconds or
+    /// counter ticks.
     #[test]
     fn clock_microseconds_0x004bfff0_reads_the_real_clock_in_microseconds() {
         /// Fixture: the wait between the two reads, in milliseconds.
@@ -737,8 +752,8 @@ mod tests {
         }
     }
 
-    /// `EngineServices::GetMicroseconds` (0x004BFF40), as `Clock::Microseconds` (0x004BFFF0) returns it: 0 where the counter
-    /// or its frequency cannot be read; the count scaled to microseconds where they can.
+    /// `EngineServices::GetMicroseconds` (0x004BFF40), as `Clock::Microseconds` (0x004BFFF0) returns it: 0 where the
+    /// counter or its frequency cannot be read; the count scaled to microseconds where they can.
     #[test]
     fn clock_microseconds_0x004bfff0_is_0_when_the_counter_cannot_be_read() {
         assert_eq!(get_microseconds(None), 0);
@@ -761,8 +776,8 @@ mod tests {
         assert_eq!(s.cursors[2], 1, "the cursor is not moved");
     }
 
-    /// `LevelList::NextObject` (0x0064AC10): the cursor steps first, then is read (0x0064AC25), so from a fresh cursor of 0
-    /// the calls give the second entry, the third, then wrap to the first (the JL at 0x0064AC2C), round-robin.
+    /// `LevelList::NextObject` (0x0064AC10): the cursor steps first, then is read (0x0064AC25), so from a fresh cursor
+    /// of 0 the calls give the second entry, the third, then wrap to the first (the JL at 0x0064AC2C), round-robin.
     #[test]
     fn level_list_next_object_steps_through_the_list_in_order_and_wraps() {
         let mut s = AiSlice::default();
@@ -772,8 +787,8 @@ mod tests {
         assert_eq!(s.cursors[0], 0, "another level's cursor is its own");
     }
 
-    /// `LevelList::NextObject` (0x0064AC10): a cursor at or past the length goes back to 0, by a compare (0x0064AC2C), not a
-    /// remainder: a cursor of 4 on a list of 3 gives the first entry, not the second (4 % 3 = 1).
+    /// `LevelList::NextObject` (0x0064AC10): a cursor at or past the length goes back to 0, by a compare (0x0064AC2C),
+    /// not a remainder: a cursor of 4 on a list of 3 gives the first entry, not the second (4 % 3 = 1).
     #[test]
     fn level_list_next_object_restarts_at_the_first_when_the_cursor_is_past_the_length() {
         let mut s = AiSlice::default();
@@ -782,8 +797,8 @@ mod tests {
         assert_eq!(s.next_object(1, &FIXTURE_IDS, &|_| true), Some(FIXTURE_IDS[1]));
     }
 
-    /// `LevelList::NextObject` (0x0064AC10): an id without an object (`GetGameObjectById` null, 0x0064AC5D) gives none, but
-    /// the cursor has stepped onto it, so the next call goes on from the entry after it.
+    /// `LevelList::NextObject` (0x0064AC10): an id without an object (`GetGameObjectById` null, 0x0064AC5D) gives none,
+    /// but the cursor has stepped onto it, so the next call goes on from the entry after it.
     #[test]
     fn level_list_next_object_ends_the_pass_for_an_id_without_an_object() {
         let mut s = AiSlice::default();
@@ -886,8 +901,8 @@ mod tests {
                 1,
             ),
             // `World_Update` (0x0064B010) cuts a level's overrun against its full table budget, not the budget the
-            // carry left it (0x0064B1B5 `SUB EAX, [ECX]`, the table's entry): level 4 runs 100 over its 3000, so level 3
-            // is left 1100 of its 1200; it spends 1150, over what it was left but within its table's 1200, and adds
+            // carry left it (0x0064B1B5 `SUB EAX, [ECX]`, the table's entry): level 4 runs 100 over its 3000, so level
+            // 3 is left 1100 of its 1200; it spends 1150, over what it was left but within its table's 1200, and adds
             // nothing to the carry. Level 1 is cut by the 100 alone: 92 of its 192, at 50 each the clock reads 0, 50,
             // 100, so two run (not one, as a carry of 150 would leave).
             case(
@@ -920,8 +935,8 @@ mod tests {
     fn a_long_list_is_served_round_robin_within_the_budget() {
         let mut s = AiSlice::default();
         let l = lists(1, 9);
-        // 192 us at 50 each: the clock reads 0, 50, 100, 150 (within) before the first four and 200 (over) before the fifth.
-        // Every creature comes round in 9 frames' 36 updates: each 4 times, none starved.
+        // 192 us at 50 each: the clock reads 0, 50, 100, 150 (within) before the first four and 200 (over) before the
+        // fifth. Every creature comes round in 9 frames' 36 updates: each 4 times, none starved.
         let mut seen = [0; 10];
         for _ in 0..9 {
             let ran = pass(&mut s, &l, |_| 50, false);
@@ -980,8 +995,9 @@ mod tests {
             .collect()
     }
 
-    /// `World_Update` (0x0064B010) walks the levels from the table's last entry down (0x0064B06B, the pointer moved back 4 and
-    /// the list back 0x14 a level, 0x0064B1BF-0x0064B1C4): every object of level 4 runs before any of 3, and so on to 0.
+    /// `World_Update` (0x0064B010) walks the levels from the table's last entry down (0x0064B06B, the pointer moved
+    /// back 4 and the list back 0x14 a level, 0x0064B1BF-0x0064B1C4): every object of level 4 runs before any of 3, and
+    /// so on to 0.
     #[test]
     fn world_update_walks_the_levels_from_4_down_to_0() {
         let mut w = World::default();
@@ -997,9 +1013,9 @@ mod tests {
         );
     }
 
-    /// `World_Update` (0x0064B010) passes by an object whose active byte (+0x2C5) is clear (0x0064B14E, no update) and goes
-    /// on with the level. It keeps its place: taken first from the cursor, it is the level's first object, so the walk
-    /// ends when the list comes round to it again (0x0064B141), each of the others run once.
+    /// `World_Update` (0x0064B010) passes by an object whose active byte (+0x2C5) is clear (0x0064B14E, no update) and
+    /// goes on with the level. It keeps its place: taken first from the cursor, it is the level's first object, so the
+    /// walk ends when the list comes round to it again (0x0064B141), each of the others run once.
     #[test]
     fn world_update_passes_an_inactive_object_by_and_goes_on() {
         let mut w = World::default();
@@ -1018,10 +1034,11 @@ mod tests {
         assert_eq!(w.update_ms(ids[0], 16.0), 16.0);
     }
 
-    /// The budget is measured in the loop (World_Update 0x0064B010): the updates before a creature are on the clock read
-    /// before it. Nine creatures of 50 us in level 1's 192: four run (the clock reads 0, 50, 100, 150, then 200), and the
-    /// fifth is untouched this frame (not due, no time, its ObjectTimer unread) and runs next frame, right after the level's
-    /// always-run first one, from the cursor where the measurement stopped it (`LevelList::NextObject` 0x0064AC10, +0x10).
+    /// The budget is measured in the loop (World_Update 0x0064B010): the updates before a creature are on the clock
+    /// read before it. Nine creatures of 50 us in level 1's 192: four run (the clock reads 0, 50, 100, 150, then 200),
+    /// and the fifth is untouched this frame (not due, no time, its ObjectTimer unread) and runs next frame, right
+    /// after the level's always-run first one, from the cursor where the measurement stopped it
+    /// (`LevelList::NextObject` 0x0064AC10, +0x10).
     #[test]
     fn a_budget_spent_after_a_creature_leaves_the_next_for_the_next_frame() {
         let mut w = World::default();
@@ -1055,7 +1072,8 @@ mod tests {
 
     #[test]
     fn a_creature_that_skipped_frames_is_given_them_all_at_its_turn() {
-        // 0x006FA1D0: the ObjectTimer is the world time since the creature's last update; the first update only sets it.
+        // 0x006FA1D0: the ObjectTimer is the world time since the creature's last update; the first update only sets
+        // it.
         let mut w = World::default();
         let clock = fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 9);
@@ -1080,10 +1098,10 @@ mod tests {
         assert!(last.len() == 9);
     }
 
-    /// A level list changes only in `AIMaster::SetAILevel` (0x0064B400, `LevelList::AddUnique` 0x0064B2B0 a `push_back`) and
-    /// `ClearAILevel` (0x0064B240), in the order of the calls: a placeable joins level 0 as it is made (`SetAILevel(this, 0)`
-    /// in `CCPlaceable::InitFields`, the call at 0x0074EF7A), so it is listed before any frame, and a creature of a lower id
-    /// set to that level after it takes its turn behind it.
+    /// A level list changes only in `AIMaster::SetAILevel` (0x0064B400, `LevelList::AddUnique` 0x0064B2B0 a
+    /// `push_back`) and `ClearAILevel` (0x0064B240), in the order of the calls: a placeable joins level 0 as it is made
+    /// (`SetAILevel(this, 0)` in `CCPlaceable::InitFields`, the call at 0x0074EF7A), so it is listed before any frame,
+    /// and a creature of a lower id set to that level after it takes its turn behind it.
     #[test]
     fn set_ai_level_0x0064b400_lists_an_object_at_the_call_in_call_order() {
         let mut w = World::default();
@@ -1098,9 +1116,9 @@ mod tests {
         assert_eq!(w.slice().list(0), &[p, c], "the frame keeps the calls' order");
     }
 
-    /// `CCObject::SetAILevel` (0x00699FC0) stores the level and touches no list, and nothing in `World_Update` (0x0064B010)
-    /// lists an object: after the instance read's lone call (0x0069B18B) the object is in no list for the level it holds,
-    /// this frame and the next, until `AIMaster::SetAILevel` (0x0064B400) moves it.
+    /// `CCObject::SetAILevel` (0x00699FC0) stores the level and touches no list, and nothing in `World_Update`
+    /// (0x0064B010) lists an object: after the instance read's lone call (0x0069B18B) the object is in no list for the
+    /// level it holds, this frame and the next, until `AIMaster::SetAILevel` (0x0064B400) moves it.
     #[test]
     fn world_update_0x0064b010_lists_no_object_the_store_alone_gave_a_level() {
         let mut w = World::default();
@@ -1118,8 +1136,8 @@ mod tests {
     }
 
     /// Each class's destructor takes the object off its level's list (`AIMaster::ClearAILevel` 0x0064B240, called by
-    /// `CCPlaceable`'s 0x00751160, `CCTrigger`'s 0x0079ADD0, `CCAreaOfEffectObject`'s 0x007E5770, `CCCreature`'s 0x006BAFE0
-    /// and `CCItem`'s 0x00755F60): a destroyed placeable is off list 0 at once, with no frame between.
+    /// `CCPlaceable`'s 0x00751160, `CCTrigger`'s 0x0079ADD0, `CCAreaOfEffectObject`'s 0x007E5770, `CCCreature`'s
+    /// 0x006BAFE0 and `CCItem`'s 0x00755F60): a destroyed placeable is off list 0 at once, with no frame between.
     #[test]
     fn clear_ai_level_0x0064b240_takes_a_destroyed_object_off_its_list_at_once() {
         let mut w = World::default();
@@ -1133,8 +1151,9 @@ mod tests {
         }
     }
 
-    /// `~CCCreature` (0x006BAFE0) clears the creature's AI level (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F):
-    /// it leaves its level's list as it is destroyed, not at the next frame, and the rest keep their order.
+    /// `~CCCreature` (0x006BAFE0) clears the creature's AI level (`AIMaster::ClearAILevel` 0x0064B240, CALL
+    /// 0x006BB20F): it leaves its level's list as it is destroyed, not at the next frame, and the rest keep their
+    /// order.
     #[test]
     fn creature_destructor_0x006bafe0_takes_the_creature_off_its_level_list() {
         let mut w = World::default();
@@ -1147,9 +1166,9 @@ mod tests {
         assert_eq!(w.slice().list(1), &[ids[0], ids[2]]);
     }
 
-    /// `LevelList::Remove` (0x0064B210), reached through `AIMaster::ClearAILevel` (0x0064B240) as `SetAILevel` (0x0064B400)
-    /// moves an object to another level: the object listed is erased from its old level's list. `VectorRemoveValue`
-    /// (0x004E9640) is `std::remove` then `erase`: the objects left keep the order they had.
+    /// `LevelList::Remove` (0x0064B210), reached through `AIMaster::ClearAILevel` (0x0064B240) as `SetAILevel`
+    /// (0x0064B400) moves an object to another level: the object listed is erased from its old level's list.
+    /// `VectorRemoveValue` (0x004E9640) is `std::remove` then `erase`: the objects left keep the order they had.
     #[test]
     fn level_list_remove_erases_a_listed_object_and_keeps_the_order_of_the_rest() {
         let mut w = World::default();
@@ -1177,8 +1196,8 @@ mod tests {
         assert_eq!(w.slice().list(2), &[a]);
     }
 
-    /// `VectorContains` (0x008663A0) answering 0 skips the erase (`JNZ 0x0064B22D`): an object holding a level whose list
-    /// does not have it leaves that list as it was, and still stores its new level.
+    /// `VectorContains` (0x008663A0) answering 0 skips the erase (`JNZ 0x0064B22D`): an object holding a level whose
+    /// list does not have it leaves that list as it was, and still stores its new level.
     #[test]
     fn level_list_remove_leaves_the_list_for_an_object_not_in_it() {
         let mut w = World::default();
@@ -1192,10 +1211,10 @@ mod tests {
         assert_eq!(w.activity(ids[2]).unwrap().ai_level.level, 2);
     }
 
-    /// An object `VectorIndexOf` (0x0063C4B0) finds in the list is not pushed again (`JNZ 0x0064B2CE`): the list keeps its
-    /// length and order, the object its place. `AddUnique` answers 1 whether it appended or not (0x0064B2CE), so
-    /// `SetAILevel` (`TEST EBX, EBX` 0x0064B458) always stores the new level through slot 0x150: an object already listed
-    /// still holds the level.
+    /// An object `VectorIndexOf` (0x0063C4B0) finds in the list is not pushed again (`JNZ 0x0064B2CE`): the list keeps
+    /// its length and order, the object its place. `AddUnique` answers 1 whether it appended or not (0x0064B2CE), so
+    /// `SetAILevel` (`TEST EBX, EBX` 0x0064B458) always stores the new level through slot 0x150: an object already
+    /// listed still holds the level.
     #[test]
     fn level_list_add_unique_leaves_the_list_for_an_object_already_in_it_and_stores_the_level() {
         let mut w = World::default();
@@ -1208,9 +1227,10 @@ mod tests {
         assert_eq!(w.activity(a).unwrap().ai_level.level, 2);
     }
 
-    /// The `ObjectTimer` is the world time since the creature's own last update (0x006FA1D0), whatever kept the update from
-    /// running: a creature that left the AI levels for a while is handed all of it at its next update; an inactive one none
-    /// of its inactive time (`SetActive` sets the timer again as it is reactivated), and is passed by (0x0064B12F).
+    /// The `ObjectTimer` is the world time since the creature's own last update (0x006FA1D0), whatever kept the update
+    /// from running: a creature that left the AI levels for a while is handed all of it at its next update; an inactive
+    /// one none of its inactive time (`SetActive` sets the timer again as it is reactivated), and is passed by
+    /// (0x0064B12F).
     #[test]
     fn time_off_the_pass_is_handed_back_but_inactive_time_is_not() {
         let mut w = World::default();
@@ -1233,8 +1253,8 @@ mod tests {
         assert_eq!(w.update_ms(asleep, 16.0), 16.0);
     }
 
-    /// `ObjectTimer::Update` (0x006FA1D0) keeps only `SubtractTimes`' milliseconds (outMs to +8 at 0x006FA252): a creature's
-    /// update after a world-timer day and 250 ms is given 250, in the pass and out of it alike.
+    /// `ObjectTimer::Update` (0x006FA1D0) keeps only `SubtractTimes`' milliseconds (outMs to +8 at 0x006FA252): a
+    /// creature's update after a world-timer day and 250 ms is given 250, in the pass and out of it alike.
     #[test]
     fn object_timer_update_0x006fa1d0_drops_whole_days() {
         let mut w = World::default();
@@ -1260,8 +1280,9 @@ mod tests {
         );
     }
 
-    /// `ObjectTimer::Update` (0x006FA1D0) hands out whole milliseconds of the world clock, and `UpdateMovement` (0x006BB890)
-    /// truncates its dt with `ftol` (0x006BB8B9): a frame of 16.9 ms gives 16, and the fraction is not lost across frames.
+    /// `ObjectTimer::Update` (0x006FA1D0) hands out whole milliseconds of the world clock, and `UpdateMovement`
+    /// (0x006BB890) truncates its dt with `ftol` (0x006BB8B9): a frame of 16.9 ms gives 16, and the fraction is not
+    /// lost across frames.
     #[test]
     fn the_update_is_given_whole_milliseconds_and_keeps_the_fraction() {
         assert_eq!(ms_of(0.0169), 16.0);

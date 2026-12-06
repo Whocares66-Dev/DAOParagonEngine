@@ -23,8 +23,8 @@ pub const USE_ITEM: i32 = 7;
 pub const USE_ABILITY: i32 = 4;
 
 /// What a row's `TargetID` (+0x78) or `ConditionID` (+0x98) holds: an unsigned word with three meanings, which a script
-/// (`GetTacticTargetObject` 0x0066AE10, `GetTacticConditionObject` 0x0066AF30), the movie and a save all see as the word
-/// ([`Self::word`]).
+/// (`GetTacticTargetObject` 0x0066AE10, `GetTacticConditionObject` 0x0066AF30), the movie and a save all see as the
+/// word ([`Self::word`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NamedFollower {
     /// 0: the row as constructed (0x007AD310), never written by the screen. A row the scripts filled keeps it, since
@@ -68,8 +68,8 @@ impl NamedFollower {
 }
 
 /// One row (`PartyTacticEntry`). The table rows (`Target` 140, `Condition` 137, `Command` 141) and the ability are the
-/// scripts' and the screen's ints; the item, its name and icon are the screen's, its tag and resref what a save keeps of
-/// the item.
+/// scripts' and the screen's ints; the item, its name and icon are the screen's, its tag and resref what a save keeps
+/// of the item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TacticRow {
     /// `Enabled` +0x58.
@@ -98,8 +98,8 @@ pub struct TacticRow {
 }
 
 impl Default for TacticRow {
-    /// A new row (0x007AD310): on (its constructor's last write, 0x007AD83A), target, condition, command and parameter 0,
-    /// no follower picked, no item.
+    /// A new row (0x007AD310): on (its constructor's last write, 0x007AD83A), target, condition, command and parameter
+    /// 0, no follower picked, no item.
     fn default() -> Self {
         TacticRow {
             enabled: true,
@@ -161,8 +161,8 @@ impl TacticRow {
         self.enabled && self.target != 0 && self.condition != 0 && self.command != 0
     }
 
-    /// The row cleared for a preset to be written over it (`PartyTacticEntry::Reset` 0x007ABEC0): a new row's values, but
-    /// the two follower words are kept.
+    /// The row cleared for a preset to be written over it (`PartyTacticEntry::Reset` 0x007ABEC0): a new row's values,
+    /// but the two follower words are kept.
     pub(super) fn reset(&mut self) {
         *self = TacticRow {
             target_follower: self.target_follower,
@@ -172,7 +172,8 @@ impl TacticRow {
     }
 
     /// The seven fields a preset carries (`CopyEntryValues` 0x007AE160): on, target, its follower, condition, its
-    /// follower, command and parameter. The item stays the row's own: a custom preset does not carry a Use Item row's item.
+    /// follower, command and parameter. The item stays the row's own: a custom preset does not carry a Use Item row's
+    /// item.
     pub(super) fn take_preset_fields(&mut self, from: &TacticRow) {
         self.enabled = from.enabled;
         self.target = from.target;
@@ -183,8 +184,8 @@ impl TacticRow {
         self.command_param = from.command_param;
     }
 
-    /// A command the row may no longer hold taken off it (`ValidateAction` 0x007B0170): command and parameter 0, no item.
-    /// The item's strings stay until the next refresh.
+    /// A command the row may no longer hold taken off it (`ValidateAction` 0x007B0170): command and parameter 0, no
+    /// item. The item's strings stay until the next refresh.
     pub(super) fn drop_command(&mut self) {
         self.command = 0;
         self.command_param = 0;
@@ -196,12 +197,12 @@ impl TacticRow {
     /// - a Use Item row whose item is in the world takes the item's resref, tag, name, icon and, as its parameter, the
     ///   item's ability;
     /// - a Use Item row whose item is gone loses the item id and keeps the rest;
-    /// - a Use Item row with no item keeps its strings, and with `show_saved` takes the name and icon of its saved resref's
-    ///   template (`ItemTemplate::ReadDisplay` 0x007532E0), as a loaded row has to be shown.
+    /// - a Use Item row with no item keeps its strings, and with `show_saved` takes the name and icon of its saved
+    ///   resref's template (`ItemTemplate::ReadDisplay` 0x007532E0), as a loaded row has to be shown.
     ///
-    /// `display` reads an item template's name and icon over what it is given (0x007532E0). The exe reads a live item's name and icon off the
-    /// item object (+0xD4, +0x48C), which took them from its template; Paragon's items keep only their resref, so the
-    /// template is read for those too.
+    /// `display` reads an item template's name and icon over what it is given (0x007532E0). The exe reads a live item's
+    /// name and icon off the item object (+0xD4, +0x48C), which took them from its template; Paragon's items keep only
+    /// their resref, so the template is read for those too.
     pub(super) fn refresh_item(&mut self, world: &World, show_saved: bool, display: &mut ItemTemplateDisplay) {
         if self.command != USE_ITEM {
             self.item = None;

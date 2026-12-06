@@ -2,15 +2,16 @@
 //! member is offered, and whether a command is valid for a row.
 //!
 //! These are the exe's static rules of `PartyTactics`, written once: the tactics screen's seven questions answer from
-//! them (`GuiFSCommand::ListTactic*` 0x00714770 to 0x00714FD0), the script command `SetTacticEntry` (0x006615F0) and the
-//! screen's `ValidateAction` (0x007B0170) both check a row's command with [`Offers::command_valid`].
+//! them (`GuiFSCommand::ListTactic*` 0x00714770 to 0x00714FD0), the script command `SetTacticEntry` (0x006615F0) and
+//! the screen's `ValidateAction` (0x007B0170) both check a row's command with [`Offers::command_valid`].
 //!
 //! Every rule reads the tactics tables by column, each row by its place in the table: 137 the conditions, 139 the base
 //! conditions, 140 the target types, 141 the commands, and `ABI_base` for the abilities. A row whose cells do not all
 //! read is passed over; a missing table offers nothing. In order of dependence:
 //! 1. [`Offers::items`]: the party's items whose ability fits the target;
 //! 2. [`Offers::abilities`] and [`Offers::modal_abilities`]: the creature's own abilities shown in tactics;
-//! 3. [`Offers::commands`]: the commands for the target's type, each needing what it uses (an ability, an item, a mode);
+//! 3. [`Offers::commands`]: the commands for the target's type, each needing what it uses (an ability, an item, a
+//!    mode);
 //! 4. [`Offers::targets`]: the target types for which some command is offered, one per follower for "Follower";
 //! 5. [`Offers::conditions`] and [`Offers::base_conditions`]: what may be tested of the target;
 //! 6. [`Offers::command_valid`]: a command offered, or an ability or item the row names that is offered.
@@ -99,16 +100,17 @@ impl<'a> Offers<'a> {
             .filter(|&m| !self.world.is_hero(m))
     }
 
-    /// The creature's talents, spells and skills (the stats' ability vectors 1, 2 and 3, `GetAbilityVector` 0x007199D0),
-    /// each in the order it was given.
+    /// The creature's talents, spells and skills (the stats' ability vectors 1, 2 and 3, `GetAbilityVector`
+    /// 0x007199D0), each in the order it was given.
     fn creature_abilities(&self, creature: u32) -> Vec<i32> {
         self.world
             .abilities(creature)
             .map_or_else(Vec::new, |c| c.talents_spells_skills())
     }
 
-    /// `PartyTactics::ListItems` (0x007AF6C0): the party inventory's items, in its order, whose ability (none passes the
-    /// item over) is shown in tactics and has the target's bit in its `TargetType`. The answer is the items' object ids.
+    /// `PartyTactics::ListItems` (0x007AF6C0): the party inventory's items, in its order, whose ability (none passes
+    /// the item over) is shown in tactics and has the target's bit in its `TargetType`. The answer is the items' object
+    /// ids.
     pub fn items(&self, target: i32) -> Vec<u32> {
         if !self.has_table(ABILITIES) {
             return Vec::new();
@@ -136,10 +138,10 @@ impl<'a> Offers<'a> {
             .collect()
     }
 
-    /// `PartyTactics::ListAbilities` (0x007AED50): the creature's abilities to use (`UseType` 4) that are shown in tactics;
-    /// under a base condition whose `FilterAOE` is set, only those with an `AOE_Type`. The ability's own target type is
-    /// read and never compared with the row's: the exe tests the target's bit against 7 (0x007AEEBD), which every target
-    /// passes, so the target is not an argument here.
+    /// `PartyTactics::ListAbilities` (0x007AED50): the creature's abilities to use (`UseType` 4) that are shown in
+    /// tactics; under a base condition whose `FilterAOE` is set, only those with an `AOE_Type`. The ability's own
+    /// target type is read and never compared with the row's: the exe tests the target's bit against 7 (0x007AEEBD),
+    /// which every target passes, so the target is not an argument here.
     pub fn abilities(&self, creature: u32, base: i32) -> Vec<i32> {
         if !self.has_table(ABILITIES) || !self.has_table(BASE_CONDITIONS) {
             return Vec::new();
@@ -181,9 +183,9 @@ impl<'a> Offers<'a> {
     }
 
     /// `PartyTactics::ListCommands` (0x007AFE80): each command of table 141, in its order, that the follower AI may use
-    /// (`FollowerAI`), that is valid for the target's type (`ValidForTarget` shares a bit with 140 `Type`), and whose use
-    /// is there to be made ([`CommandUse`]): an ability ([`Self::abilities`] under the base) or, with `UseItem`, an item
-    /// ([`Self::items`]); a mode ([`Self::modal_abilities`]).
+    /// (`FollowerAI`), that is valid for the target's type (`ValidForTarget` shares a bit with 140 `Type`), and whose
+    /// use is there to be made ([`CommandUse`]): an ability ([`Self::abilities`] under the base) or, with `UseItem`, an
+    /// item ([`Self::items`]); a mode ([`Self::modal_abilities`]).
     pub fn commands(&self, creature: u32, target: i32, base: i32) -> Vec<i32> {
         let Some(bits) = self.target_bits(target).filter(|_| self.has_table(COMMANDS)) else {
             return Vec::new();
@@ -213,11 +215,12 @@ impl<'a> Offers<'a> {
             .collect()
     }
 
-    /// `PartyTactics::ListTargets` (0x007B0A80): each target type of table 140 the follower AI may use and for which some
-    /// command is offered (with no base condition), beside the follower it names. A plain one names none (the -1 the
-    /// movie writes back, [`NamedFollower::NoFollower`]); the hero is not offered "Hero". The per-follower one
-    /// (`GeneratePerFollower`, "Follower") comes once for each follower but the creature itself, naming it. A row either
-    /// of whose two cells gives no value is passed over (`hasActive & hasPerMember`, the two reads at the loop's head).
+    /// `PartyTactics::ListTargets` (0x007B0A80): each target type of table 140 the follower AI may use and for which
+    /// some command is offered (with no base condition), beside the follower it names. A plain one names none (the -1
+    /// the movie writes back, [`NamedFollower::NoFollower`]); the hero is not offered "Hero". The per-follower one
+    /// (`GeneratePerFollower`, "Follower") comes once for each follower but the creature itself, naming it. A row
+    /// either of whose two cells gives no value is passed over (`hasActive & hasPerMember`, the two reads at the loop's
+    /// head).
     pub fn targets(&self, creature: u32) -> Vec<(i32, NamedFollower)> {
         let mut offered = Vec::new();
         for target in self.rows(TARGET_TYPES) {
@@ -289,9 +292,10 @@ impl<'a> Offers<'a> {
             .collect()
     }
 
-    /// `PartyTactics::IsCommandValid` (0x007B0040): the command is one [`Self::commands`] offers, whatever its parameter;
-    /// or, not offered, Use Ability with the parameter among the abilities offered, or Use Item with an item given and
-    /// the parameter among the items offered (the exe compares the parameter, an ability id, with the items' object ids).
+    /// `PartyTactics::IsCommandValid` (0x007B0040): the command is one [`Self::commands`] offers, whatever its
+    /// parameter; or, not offered, Use Ability with the parameter among the abilities offered, or Use Item with an item
+    /// given and the parameter among the items offered (the exe compares the parameter, an ability id, with the items'
+    /// object ids).
     pub fn command_valid(
         &self,
         creature: u32,
@@ -350,9 +354,9 @@ mod tests {
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
 
-    /// `IsCommandValid` (0x007B0040): a command offered is valid whatever its parameter; one not offered is valid only as
-    /// Use Ability with an ability offered for its parameter, or as Use Item with an item given and the parameter among
-    /// the items offered (an ability id compared with item ids, as the exe compares them).
+    /// `IsCommandValid` (0x007B0040): a command offered is valid whatever its parameter; one not offered is valid only
+    /// as Use Ability with an ability offered for its parameter, or as Use Item with an item given and the parameter
+    /// among the items offered (an ability id compared with item ids, as the exe compares them).
     #[test]
     fn a_command_is_valid_when_offered_or_by_the_ability_or_item_it_names() {
         let (mut w, _, a, _) = party();
@@ -388,8 +392,8 @@ mod tests {
         }
     }
 
-    /// `ListItems` (0x007AF6C0): an item whose ability is 0 is passed over before its row is read; a shown ability with the
-    /// target's bit (`TargetTypeToAbilityTargetBit` 0x007AC000: Self 1, Enemy 4, any other 2) lists the item.
+    /// `ListItems` (0x007AF6C0): an item whose ability is 0 is passed over before its row is read; a shown ability with
+    /// the target's bit (`TargetTypeToAbilityTargetBit` 0x007AC000: Self 1, Enemy 4, any other 2) lists the item.
     #[test]
     fn the_party_items_offered_are_those_whose_ability_fits_the_target() {
         let (mut w, _, _, _) = party();
@@ -414,7 +418,8 @@ mod tests {
     }
 
     /// When the tactics screen lists a follower's targets, the tactics shall offer a target type only where both its
-    /// follower-AI cell and its per-follower cell read. [`PartyTactics::ListTargets` 0x007B0A80: `hasActive & hasPerMember`]
+    /// follower-AI cell and its per-follower cell read. [`PartyTactics::ListTargets` 0x007B0A80: `hasActive &
+    /// hasPerMember`]
     #[test]
     fn a_target_type_is_offered_only_where_both_its_cells_read() {
         let (w, _, a, _) = party();

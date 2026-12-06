@@ -41,11 +41,11 @@ impl Functions<'_> {
     }
 
     /// `SetNumTactics` (0x0066D600): the rows and every custom slot resized (`PartyTactics::SetNumTactics` 0x007AFB70).
-    /// The third argument, popped only when the call has three, asks for the "new tactics slot" alert when the count grew
-    /// (`Notifications::AddTacticsSlotAlert` 0x00629870); a level-up grants slots this way.
+    /// The third argument, popped only when the call has three, asks for the "new tactics slot" alert when the count
+    /// grew (`Notifications::AddTacticsSlotAlert` 0x00629870); a level-up grants slots this way.
     ///
-    /// A negative count changes nothing: taken unsigned it is past the vector's maximum size, so the resize throws before
-    /// any row is made (0x007AF3A0) and the alert is not reached.
+    /// A negative count changes nothing: taken unsigned it is past the vector's maximum size, so the resize throws
+    /// before any row is made (0x007AF3A0) and the alert is not reached.
     pub(crate) fn set_num_tactics(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let creature = m.pop_object()?;
         let count = m.pop_int()?;
@@ -123,8 +123,8 @@ impl Functions<'_> {
         self.push_row_value(m, Value::Int(0), |r| Value::Int(r.command_param()))
     }
 
-    /// `GetTacticTargetObject` (0x0066AE10): the row's target follower word as an object ([`super::row::NamedFollower::word`]), 0 with
-    /// no row.
+    /// `GetTacticTargetObject` (0x0066AE10): the row's target follower word as an object
+    /// ([`super::row::NamedFollower::word`]), 0 with no row.
     pub(crate) fn get_tactic_target_object(&mut self, m: &mut Machine) -> Result<(), String> {
         self.push_row_value(m, Value::Object(0), |r| Value::Object(r.target_follower().word()))
     }
@@ -142,13 +142,13 @@ impl Functions<'_> {
         self.push_row_value(m, Value::String("".into()), |r| Value::String(r.item_tag().into()))
     }
 
-    /// `SetTacticEntry` (0x006615F0): one row's on, target, condition, command and parameter, written only when the follower
-    /// AI may use the condition, its base, the target and the command, and the command is valid for the row
+    /// `SetTacticEntry` (0x006615F0): one row's on, target, condition, command and parameter, written only when the
+    /// follower AI may use the condition, its base, the target and the command, and the command is valid for the row
     /// ([`Offers::command_valid`]); refused, nothing changes and nothing is said. Nothing is pushed.
     ///
     /// The exe hands the validity test the base condition's `FollowerAI` flag where the screen hands the base's row
-    /// (0x00661799): 1 for a write that passes the flags, and table 139's row 1 has no AOE filter, so a script's write is
-    /// never filtered by area. The item is "none" (0x0066179D), so the Use Item fall-back never runs.
+    /// (0x00661799): 1 for a write that passes the flags, and table 139's row 1 has no AOE filter, so a script's write
+    /// is never filtered by area. The item is "none" (0x0066179D), so the Use Item fall-back never runs.
     pub(crate) fn set_tactic_entry(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let index = m.pop_int()?;
@@ -168,8 +168,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The tests `SetTacticEntry` makes of a row before writing it (0x00661714 to 0x006617C2). With no tables nothing is
-    /// allowed: every flag stays 0.
+    /// The tests `SetTacticEntry` makes of a row before writing it (0x00661714 to 0x006617C2). With no tables nothing
+    /// is allowed: every flag stays 0.
     fn tactic_entry_allowed(&self, creature: u32, written: &TacticRow) -> bool {
         let Some(data) = self.game.tables else { return false };
         let offers = Offers::new(self.game.world, data);
@@ -245,8 +245,8 @@ mod tests {
         }
     }
 
-    /// `SetNumTactics` (0x0066D600) pops its third argument only when the call has three: with two, the count is set and
-    /// no alert asked for.
+    /// `SetNumTactics` (0x0066D600) pops its third argument only when the call has three: with two, the count is set
+    /// and no alert asked for.
     #[test]
     fn set_num_tactics_with_two_arguments_asks_for_no_alert() {
         let (mut w, hero, a, _) = party();

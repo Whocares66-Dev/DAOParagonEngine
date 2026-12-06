@@ -87,12 +87,13 @@ pub fn update_ai_level(world: &mut World, o: u32) {
     for_script_set_ai_level(world, o, level); // CALL 0x006A5481
 }
 
-/// `AIMaster::SetAILevel` (0x0064B400): a level above 4, -1 included (an unsigned compare, 0x0064B40C), changes nothing.
-/// Else the object is cleared from the level it holds ([`clear_ai_level`], the CALL at 0x0064B420, made whenever +0x2B0 is
-/// not -1) and `LevelList::AddUnique` (0x0064B2B0) appends it to the new level's (`push_back`), +0x2B0 then holding it.
-/// There is no test of the level already held: set again, the object goes to the end of its list. So a turn that changes
-/// another object's level moves it in the pass under way: taken from a list the pass has yet to walk, or put at the end of
-/// one. The guards against the level held and the pin are `ForScript_SetAILevel`'s ([`for_script_set_ai_level`]).
+/// `AIMaster::SetAILevel` (0x0064B400): a level above 4, -1 included (an unsigned compare, 0x0064B40C), changes
+/// nothing. Else the object is cleared from the level it holds ([`clear_ai_level`], the CALL at 0x0064B420, made
+/// whenever +0x2B0 is not -1) and `LevelList::AddUnique` (0x0064B2B0) appends it to the new level's (`push_back`),
+/// +0x2B0 then holding it. There is no test of the level already held: set again, the object goes to the end of its
+/// list. So a turn that changes another object's level moves it in the pass under way: taken from a list the pass has
+/// yet to walk, or put at the end of one. The guards against the level held and the pin are `ForScript_SetAILevel`'s
+/// ([`for_script_set_ai_level`]).
 pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
     if !(0..=MAX_AI_LEVEL).contains(&level) {
         return;
@@ -105,25 +106,27 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
     ccobject_set_ai_level(world, o, level); // slot 0x150, CALL EAX at 0x0064B467
 }
 
-/// `CCObject::SetAILevel` (0x00699FC0, vtable slot 0x150, which every object class inherits): the level stored in +0x2B0
-/// as given, whatever its value, with no list touched and no lock read. `AIMaster::SetAILevel` ([`store_ai_level`]) and
-/// `ClearAILevel` ([`clear_ai_level`]) store through it after moving the lists; the instance read (`CCObject::ReadFields`,
-/// CALL at 0x0069B18B) calls it alone.
+/// `CCObject::SetAILevel` (0x00699FC0, vtable slot 0x150, which every object class inherits): the level stored in
+/// +0x2B0 as given, whatever its value, with no list touched and no lock read. `AIMaster::SetAILevel`
+/// ([`store_ai_level`]) and `ClearAILevel` ([`clear_ai_level`]) store through it after moving the lists; the instance
+/// read (`CCObject::ReadFields`, CALL at 0x0069B18B) calls it alone.
 ///
 /// After that lone call the object is in no list for the level it now holds (nor off the one it was in), until
-/// `AIMaster::SetAILevel` or `ClearAILevel` next moves it: nothing in the frame lists an object (`ai_slice::begin_frame`).
+/// `AIMaster::SetAILevel` or `ClearAILevel` next moves it: nothing in the frame lists an object
+/// (`ai_slice::begin_frame`).
 pub(crate) fn ccobject_set_ai_level(world: &mut World, o: u32, level: i32) {
     if let Some(c) = world.activity_mut(o) {
         c.ai_level.level = level; // MOV [ECX + 0x2B0], EAX at 0x00699FC4
     }
 }
 
-/// The highest AI level a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at 0x0064B40C).
+/// The highest AI level a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at
+/// 0x0064B40C).
 const MAX_AI_LEVEL: i32 = 4;
 
 /// `AIMaster::ClearAILevel` (0x0064B240): an object at a level of 0..=4 (`CMP ESI, 4; JA` at 0x0064B24D) is erased from
-/// that level's list (`LevelList::Remove` 0x0064B210, the rest keeping their order and the list's cursor +0x10 where it is)
-/// and stores -1 (slot 0x150 with -1, 0x0064B277); any other held level changes nothing.
+/// that level's list (`LevelList::Remove` 0x0064B210, the rest keeping their order and the list's cursor +0x10 where it
+/// is) and stores -1 (slot 0x150 with -1, 0x0064B277); any other held level changes nothing.
 pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     let held = ai_level(world, o); // +0x2B0, read at 0x0064B247
     if !(0..=MAX_AI_LEVEL).contains(&held) {
@@ -133,8 +136,8 @@ pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     ccobject_set_ai_level(world, o, -1); // slot 0x150, 0x0064B277
 }
 
-/// The objects of an area in the order of its object list (+0x694, [`crate::world::World::objects_by_x`]), the area itself
-/// not among them (it is not in its own list).
+/// The objects of an area in the order of its object list (+0x694, [`crate::world::World::objects_by_x`]), the area
+/// itself not among them (it is not in its own list).
 fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
     world
         .objects_by_x(area)
@@ -143,23 +146,25 @@ fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
         .collect()
 }
 
-/// `CCArea::SetCurrent(area, current)` (0x006880E0), the new area's with `true` and the old one's with `false`, for the part the script world holds: each object of the area is asked
-/// through slot 0xA4 (`CCObject::RequestAILevelUpdate` 0x00695170, which runs slot 0x154, `UpdateAILevel`), in the
-/// list's order, whichever the flag is, slot 0xA4 taking and dropping it (the loop at 0x006880E0 over +0x694). Its other effects are the host's, which shows the area the controlled
-/// creature is in (the explored map made current, the reverb presets, the portraits, the minimap's texture); the party's
-/// byte +0x4AB it clears (0x006880E0) is written there and in the party's constructor and read nowhere (the stored
-/// decompiles name no reader). Called by `CCPlayer::SetControlled` (0x0069D540), by `CCArea::RemoveObject` (0x0068B050) as the
-/// controlled creature leaves the area, and by `CCArea::AddObject` (0x0068BF90, at 0x0068C0CE) as it is added to one.
+/// `CCArea::SetCurrent(area, current)` (0x006880E0), the new area's with `true` and the old one's with `false`, for the
+/// part the script world holds: each object of the area is asked through slot 0xA4 (`CCObject::RequestAILevelUpdate`
+/// 0x00695170, which runs slot 0x154, `UpdateAILevel`), in the list's order, whichever the flag is, slot 0xA4 taking
+/// and dropping it (the loop at 0x006880E0 over +0x694). Its other effects are the host's, which shows the area the
+/// controlled creature is in (the explored map made current, the reverb presets, the portraits, the minimap's texture);
+/// the party's byte +0x4AB it clears (0x006880E0) is written there and in the party's constructor and read nowhere (the
+/// stored decompiles name no reader). Called by `CCPlayer::SetControlled` (0x0069D540), by `CCArea::RemoveObject`
+/// (0x0068B050) as the controlled creature leaves the area, and by `CCArea::AddObject` (0x0068BF90, at 0x0068C0CE) as
+/// it is added to one.
 pub(crate) fn set_current(world: &mut World, area: u32) {
     for o in objects_of_area(world, area) {
         request_ai_level_update(world, o); // slot 0xA4
     }
 }
 
-/// `CCObject::RequestAILevelUpdate` (0x00695170, slot 0xA4, its argument dropped): the object's own `UpdateAILevel`, slot
-/// 0x154 (`CALL EDX` at 0x00695178): a creature's `CCCreature::UpdateAILevel` 0x006A53E0 ([`update_ai_level`]), a
-/// placeable's `CCPlaceable::UpdateAILevel` 0x0074D840 ([`crate::world::objects::placeables::update_ai_level`]); any other
-/// class's slot is `Stub::NoOp` (0x005BDCF0), so nothing.
+/// `CCObject::RequestAILevelUpdate` (0x00695170, slot 0xA4, its argument dropped): the object's own `UpdateAILevel`,
+/// slot 0x154 (`CALL EDX` at 0x00695178): a creature's `CCCreature::UpdateAILevel` 0x006A53E0 ([`update_ai_level`]), a
+/// placeable's `CCPlaceable::UpdateAILevel` 0x0074D840 ([`crate::world::objects::placeables::update_ai_level`]); any
+/// other class's slot is `Stub::NoOp` (0x005BDCF0), so nothing.
 pub(crate) fn request_ai_level_update(world: &mut World, o: u32) {
     match world.get(o).map(|c| c.kind) {
         Some(ObjectType::Creature) => update_ai_level(world, o),
@@ -176,13 +181,14 @@ pub fn update_all_ai_levels(world: &mut World) {
     }
 }
 
-/// `SetAILevel` (command 222, `ScriptCommand::SETAILEVEL` 0x00659E40), on the object `GetObjectById` finds (0x00659E80): -1
-/// clears the lock (+0x2B4, 0x00659E9E) and runs the object's own `UpdateAILevel` (slot 0x154, `CALL EDX` at 0x00659EA8:
-/// [`request_ai_level_update`], a creature's or a placeable's, nothing for another class). Any other value goes through `ForScript_SetAILevel` (0x0064B480) and the lock is
-/// then set whatever it answered: it does nothing while the lock is already set (a second pin is ignored), nothing for
-/// the level already held, and `AIMaster::SetAILevel` (0x0064B400) takes only 0..=4 (an unsigned compare: another
-/// value stores nothing, though the lock is set). The exe's five level lists are this stored level
-/// (`LevelList::AddUnique` 0x0064B2B0, `Remove` 0x0064B210, `ClearAILevel` 0x0064B240 are the store and its undo).
+/// `SetAILevel` (command 222, `ScriptCommand::SETAILEVEL` 0x00659E40), on the object `GetObjectById` finds
+/// (0x00659E80): -1 clears the lock (+0x2B4, 0x00659E9E) and runs the object's own `UpdateAILevel` (slot 0x154, `CALL
+/// EDX` at 0x00659EA8: [`request_ai_level_update`], a creature's or a placeable's, nothing for another class). Any
+/// other value goes through `ForScript_SetAILevel` (0x0064B480) and the lock is then set whatever it answered: it does
+/// nothing while the lock is already set (a second pin is ignored), nothing for the level already held, and
+/// `AIMaster::SetAILevel` (0x0064B400) takes only 0..=4 (an unsigned compare: another value stores nothing, though the
+/// lock is set). The exe's five level lists are this stored level (`LevelList::AddUnique` 0x0064B2B0, `Remove`
+/// 0x0064B210, `ClearAILevel` 0x0064B240 are the store and its undo).
 pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
     if world.object(o).is_none() {
         return; // JZ at 0x00659E89
@@ -199,26 +205,29 @@ pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
     }
 }
 
-/// `ScriptBackend::ForScript_SetAILevel` (0x0064B480) alone, as `Orders::Talk` (0x007F64C0) calls it on its target: nothing while
-/// the lock (+0x2B4) is set or for the level held; -1 clears the level (`AIMaster::ClearAILevel` 0x0064B240: a level of 0..=4
-/// taken off its list, then slot 0x150 stores -1); 0..=4 stored (`AIMaster::SetAILevel` 0x0064B400); anything else nothing.
-/// The lock is left as it is (the script command sets it after). The level held is the object's +0x2B0 ([`ai_level`]):
-/// a placeable, trigger or area of effect holds 0 from its making, so 0 asked of a new one keeps its place on list 0, and -1
-/// takes it off.
+/// `ScriptBackend::ForScript_SetAILevel` (0x0064B480) alone, as `Orders::Talk` (0x007F64C0) calls it on its target:
+/// nothing while the lock (+0x2B4) is set or for the level held; -1 clears the level (`AIMaster::ClearAILevel`
+/// 0x0064B240: a level of 0..=4 taken off its list, then slot 0x150 stores -1); 0..=4 stored (`AIMaster::SetAILevel`
+/// 0x0064B400); anything else nothing. The lock is left as it is (the script command sets it after). The level held is
+/// the object's +0x2B0 ([`ai_level`]): a placeable, trigger or area of effect holds 0 from its making, so 0 asked of a
+/// new one keeps its place on list 0, and -1 takes it off.
 pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
     let Some(c) = world.activity(o) else { return };
-    // ForScript_SetAILevel 0x0064B480: 0x0064B484 `cmp [eax+0x2b4], 0; jnz ret0`, 0x0064B491 `cmp [eax+0x2b0], edx; jnz`.
+    // ForScript_SetAILevel 0x0064B480: 0x0064B484 `cmp [eax+0x2b4], 0; jnz ret0`, 0x0064B491 `cmp [eax+0x2b0], edx;
+    // jnz`.
     let locked = c.ai_level.lock;
     let held = ai_level(world, o); // +0x2B0, read at 0x0064B491
     if locked || held == level {
         return;
     }
-    // ForScript_SetAILevel 0x0064B480: 0x0064B4A1 `cmp edx, -1; jnz`, then ClearAILevel 0x0064B240 (CALL at 0x0064B4A7).
+    // ForScript_SetAILevel 0x0064B480: 0x0064B4A1 `cmp edx, -1; jnz`, then ClearAILevel 0x0064B240 (CALL at
+    // 0x0064B4A7).
     if level == -1 {
         clear_ai_level(world, o); // CALL 0x0064B4A7
         return;
     }
-    // ForScript_SetAILevel 0x0064B480: 0x0064B4AF `cmp edx, 4; ja ret0` (unsigned), then SetAILevel, which tests it again.
+    // ForScript_SetAILevel 0x0064B480: 0x0064B4AF `cmp edx, 4; ja ret0` (unsigned), then SetAILevel, which tests it
+    // again.
     store_ai_level(world, o, level);
 }
 
@@ -271,7 +280,8 @@ pub(crate) mod tests {
 
     /// `CCArea::SetCurrent` (0x006880E0) walks the area's list (+0x694): by current x, as every `OnPositionChanged`
     /// (0x00697AE0) re-sorts it with `ResortObjectByX` (0x0067F660), and of equal x the later joiner first, as
-    /// `AddToObjectLists` (0x00682450) inserts it by `FindObjectIndexByX` (0x006824AB); the area is not in its own list.
+    /// `AddToObjectLists` (0x00682450) inserts it by `FindObjectIndexByX` (0x006824AB); the area is not in its own
+    /// list.
     #[test]
     fn set_current_0x006880e0_walks_the_area_list_in_its_order() {
         /// Fixture: the x the first two joiners share.
@@ -290,9 +300,10 @@ pub(crate) mod tests {
         assert_eq!(objects_of_area(&w, area), [hero, moved, second, first]);
     }
 
-    /// `CCObject::SetAILevel` 0x00699FC0 moves no list: `AIMaster::SetAILevel` (0x0064B400, slot 0x150 at 0x0064B467) and
-    /// `ClearAILevel` (0x0064B240, slot 0x150 at 0x0064B277) move the lists and store through it, the level held and the
-    /// list agreeing after each; the instance read's lone call (0x0069B18B) stores the level and appends to no list.
+    /// `CCObject::SetAILevel` 0x00699FC0 moves no list: `AIMaster::SetAILevel` (0x0064B400, slot 0x150 at 0x0064B467)
+    /// and `ClearAILevel` (0x0064B240, slot 0x150 at 0x0064B277) move the lists and store through it, the level held
+    /// and the list agreeing after each; the instance read's lone call (0x0069B18B) stores the level and appends to no
+    /// list.
     #[test]
     fn set_ai_level_0x00699fc0_the_store_itself_moves_no_list() {
         let mut w = World::default();
@@ -315,12 +326,13 @@ pub(crate) mod tests {
         assert!(w.slice().list(3).is_empty(), "the store appends to no list");
     }
 
-    /// The stored level (+0x2B0) has three writers: `CCObject`'s constructor (-1, 0x00699B0A), its copy (0x00751A3F) and
-    /// `CCObject::SetAILevel` (0x00699FC4), the body of slot +0x150, which `AIMaster::SetAILevel` (0x0064B467),
-    /// `ClearAILevel` (0x0064B27B) and `CCObject::ReadFields` (0x0069AAD0, the call at 0x0069B18B) call. The read stores the
-    /// instance's AILevel alone and sets the lock (+0x2B4, 0x0069B18D); what follows in the load, `CCCreature::RestoreState`
-    /// (0x006A8AC0) and the creature's placing, runs `UpdateAILevel`, whose `ForScript_SetAILevel` (0x0064B480) returns at the
-    /// lock, as a script's SetAILevel with a level does: the object holds its level on no list while the lock stands.
+    /// The stored level (+0x2B0) has three writers: `CCObject`'s constructor (-1, 0x00699B0A), its copy (0x00751A3F)
+    /// and `CCObject::SetAILevel` (0x00699FC4), the body of slot +0x150, which `AIMaster::SetAILevel` (0x0064B467),
+    /// `ClearAILevel` (0x0064B27B) and `CCObject::ReadFields` (0x0069AAD0, the call at 0x0069B18B) call. The read
+    /// stores the instance's AILevel alone and sets the lock (+0x2B4, 0x0069B18D); what follows in the load,
+    /// `CCCreature::RestoreState` (0x006A8AC0) and the creature's placing, runs `UpdateAILevel`, whose
+    /// `ForScript_SetAILevel` (0x0064B480) returns at the lock, as a script's SetAILevel with a level does: the object
+    /// holds its level on no list while the lock stands.
     #[test]
     fn read_fields_0x0069aad0_leaves_a_locked_level_on_no_list() {
         let mut w = World::default();
@@ -365,8 +377,8 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, a), 2);
     }
 
-    /// The level held is +0x2B0, 0 for a placeable from its making (0x0074EF7A): 0 asked of a new one is the level held,
-    /// and its place on list 0 is kept.
+    /// The level held is +0x2B0, 0 for a placeable from its making (0x0074EF7A): 0 asked of a new one is the level
+    /// held, and its place on list 0 is kept.
     #[test]
     fn for_script_set_ai_level_0x0064b480_a_new_placeable_already_holds_0() {
         let (mut w, here) = crate::test_support::world();
@@ -451,10 +463,10 @@ pub(crate) mod tests {
         assert!(!w.activity(c).unwrap().ai_level.lock);
     }
 
-    /// SETAILEVEL (0x00659E40) with -1: the lock cleared (0x00659E9E) and the object's own UpdateAILevel run (slot 0x154
-    /// at 0x00659EA8). A pinned creature in the hero's area takes the level 1 the engine chooses; a pinned placeable runs
-    /// `CCPlaceable::UpdateAILevel` 0x0074D840 and takes the 1 a placeable in the controlled creature's area is given; an
-    /// item, whose slot 0x154 is `Stub::NoOp` (0x005BDCF0), is only unlocked and keeps its level.
+    /// SETAILEVEL (0x00659E40) with -1: the lock cleared (0x00659E9E) and the object's own UpdateAILevel run (slot
+    /// 0x154 at 0x00659EA8). A pinned creature in the hero's area takes the level 1 the engine chooses; a pinned
+    /// placeable runs `CCPlaceable::UpdateAILevel` 0x0074D840 and takes the 1 a placeable in the controlled creature's
+    /// area is given; an item, whose slot 0x154 is `Stub::NoOp` (0x005BDCF0), is only unlocked and keeps its level.
     #[test]
     fn setailevel_0x00659e40_minus_1_unlocks_and_lets_the_object_choose() {
         struct Case {
@@ -533,7 +545,8 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, c), -1, "the lock holds");
     }
 
-    /// The first pin holds against a second and the engine's update (ForScript_SetAILevel's lock test, 0x0064B48B) until -1.
+    /// The first pin holds against a second and the engine's update (ForScript_SetAILevel's lock test, 0x0064B48B)
+    /// until -1.
     #[test]
     fn setailevel_0x00659e40_the_first_pin_holds_until_minus_1() {
         let mut w = World::default();
@@ -616,8 +629,9 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, near), 2);
     }
 
-    /// 0x007C49B0(creature, base), for a creature of the hero's area, alive or dead, in combat (base 2) or not (base 1),
-    /// drawn at a band's level (none is the level -1, which the model holds for no band with no level free, 0x00A5D5D0).
+    /// 0x007C49B0(creature, base), for a creature of the hero's area, alive or dead, in combat (base 2) or not (base
+    /// 1), drawn at a band's level (none is the level -1, which the model holds for no band with no level free,
+    /// 0x00A5D5D0).
     #[test]
     fn adjust_ai_level_for_band_0x007c49b0() {
         struct Case {
@@ -690,8 +704,8 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, c), -1);
     }
 
-    /// `CCPlaceable::UpdateAILevel` (0x0074D840): a dead placeable (`ForScript_IsDead` 0x00695300, health at or below 0; the
-    /// JNZ at 0x0074D879) in the controlled creature's area is at level 0, not 1.
+    /// `CCPlaceable::UpdateAILevel` (0x0074D840): a dead placeable (`ForScript_IsDead` 0x00695300, health at or below
+    /// 0; the JNZ at 0x0074D879) in the controlled creature's area is at level 0, not 1.
     #[test]
     fn update_ai_level_0x0074d840_a_dead_placeable_in_the_controlled_area_is_at_0() {
         let mut w = World::default();
@@ -702,8 +716,9 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, plate), 0);
     }
 
-    /// `CCPlaceable::UpdateAILevel` (0x0074D840): an inactive placeable (IsActive false, 0x0074D86C) keeps the -1 set at
-    /// 0x0074D847, alive and in the controlled creature's area though it is; `ForScript_SetAILevel` takes it off its level.
+    /// `CCPlaceable::UpdateAILevel` (0x0074D840): an inactive placeable (IsActive false, 0x0074D86C) keeps the -1 set
+    /// at 0x0074D847, alive and in the controlled creature's area though it is; `ForScript_SetAILevel` takes it off its
+    /// level.
     #[test]
     fn update_ai_level_0x0074d840_an_inactive_placeable_is_at_minus_1() {
         let mut w = World::default();
@@ -716,8 +731,8 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, plate), -1);
     }
 
-    /// `CCPlaceable::UpdateAILevel` (0x0074D840) is a placeable's own: `GetPlaceableById` of the object's id must give the
-    /// object back (0x0074D85B), so a creature handed to it keeps the level it holds.
+    /// `CCPlaceable::UpdateAILevel` (0x0074D840) is a placeable's own: `GetPlaceableById` of the object's id must give
+    /// the object back (0x0074D85B), so a creature handed to it keeps the level it holds.
     #[test]
     fn update_ai_level_0x0074d840_leaves_anything_but_a_placeable() {
         let mut w = World::default();
@@ -774,9 +789,9 @@ pub(crate) mod tests {
     }
 
     /// `CCArea::SetCurrent` (0x006880E0) asks each object of the area through slot 0xA4 (`RequestAILevelUpdate`
-    /// 0x00695170): the area's placeable has its level chosen again as well as its creature. `RequestAILevelUpdate` reads
-    /// nothing of its argument (`RET 0x4`), so `SetCurrent` does the same for the new area's `true` and the old one's
-    /// `false`: asking an area again changes nothing.
+    /// 0x00695170): the area's placeable has its level chosen again as well as its creature. `RequestAILevelUpdate`
+    /// reads nothing of its argument (`RET 0x4`), so `SetCurrent` does the same for the new area's `true` and the old
+    /// one's `false`: asking an area again changes nothing.
     #[test]
     fn set_current_0x006880e0_updates_the_areas_placeables_too_whatever_the_flag() {
         let (mut w, here) = crate::test_support::world();
@@ -812,8 +827,8 @@ pub(crate) mod tests {
     }
 
     /// `LevelList::Remove` (0x0064B210) answers 1 whether or not the id was listed (MOV EAX,1 at 0x0064B22D), so
-    /// `ClearAILevel` (0x0064B240) stores -1 (the `JNZ` at 0x0064B26D never taken) for an object holding a level its list
-    /// does not have.
+    /// `ClearAILevel` (0x0064B240) stores -1 (the `JNZ` at 0x0064B26D never taken) for an object holding a level its
+    /// list does not have.
     #[test]
     fn clear_ai_level_0x0064b240_stores_minus_1_though_the_list_lacks_the_object() {
         let mut w = World::default();
@@ -824,8 +839,8 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, ids[0]), -1);
     }
 
-    /// `AIMaster::ClearAILevel` (0x0064B240) of an object holding a level outside 0..=4 (`CMP ESI, 4; JA` at 0x0064B24D,
-    /// unsigned, -1 included) returns 0 untouched: its level and every list stay as they were.
+    /// `AIMaster::ClearAILevel` (0x0064B240) of an object holding a level outside 0..=4 (`CMP ESI, 4; JA` at
+    /// 0x0064B24D, unsigned, -1 included) returns 0 untouched: its level and every list stay as they were.
     #[test]
     fn clear_ai_level_0x0064b240_a_level_outside_0_to_4_changes_nothing() {
         let mut w = World::default();
@@ -843,8 +858,8 @@ pub(crate) mod tests {
 
     /// A placeable, a trigger and an area of effect hold level 0 from their making (`SetAILevel(this, 0)` in
     /// `CCPlaceable::InitFields` at 0x0074EF7A, 0x0079B20B and 0x007E6085), so `AIMaster::ClearAILevel` (0x0064B240),
-    /// alone or as ForScript_SetAILevel's -1 (0x0064B4A1: -1 is not the level held), takes each off list 0 and leaves it
-    /// at -1, where a later frame does not list it again.
+    /// alone or as ForScript_SetAILevel's -1 (0x0064B4A1: -1 is not the level held), takes each off list 0 and leaves
+    /// it at -1, where a later frame does not list it again.
     #[test]
     fn clear_ai_level_0x0064b240_takes_a_new_placeable_trigger_and_area_of_effect_off_level_0() {
         for by_script in [false, true] {
@@ -870,8 +885,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// `AIMaster::SetAILevel` (0x0064B400) clears the level held before it lists the new one (CALL at 0x0064B420), reading
-    /// the same +0x2B0: a new placeable moved to level 2 leaves list 0, on which it was made.
+    /// `AIMaster::SetAILevel` (0x0064B400) clears the level held before it lists the new one (CALL at 0x0064B420),
+    /// reading the same +0x2B0: a new placeable moved to level 2 leaves list 0, on which it was made.
     #[test]
     fn clear_ai_level_0x0064b240_set_ai_level_moves_a_new_placeable_off_level_0() {
         let (mut w, here) = crate::test_support::world();
@@ -904,10 +919,10 @@ pub(crate) mod tests {
         assert_eq!(all_lists(&w), before);
     }
 
-    /// An object holding a level of 0..=4 is cleared from it first (`ClearAILevel`, CALL at 0x0064B420): it is listed at
-    /// the new level only, the rest of the old list keeping their order. It is appended to the end of the new level's
-    /// list (`AddUnique` 0x0064B451, a `push_back`), after those there in their order, and the level is stored on it
-    /// (slot 0x150, CALL at 0x0064B467).
+    /// An object holding a level of 0..=4 is cleared from it first (`ClearAILevel`, CALL at 0x0064B420): it is listed
+    /// at the new level only, the rest of the old list keeping their order. It is appended to the end of the new
+    /// level's list (`AddUnique` 0x0064B451, a `push_back`), after those there in their order, and the level is stored
+    /// on it (slot 0x150, CALL at 0x0064B467).
     #[test]
     fn set_ai_level_0x0064b400_moves_the_object_to_the_end_of_the_new_list() {
         let mut w = World::default();
@@ -925,8 +940,8 @@ pub(crate) mod tests {
         assert_eq!(ai_level(&w, a), 3);
     }
 
-    /// The only test of +0x2B0 is against -1 (0x0064B416): set to the level it holds, the object is cleared (0x0064B420)
-    /// and appended again (0x0064B451), so it goes to the end of its own list.
+    /// The only test of +0x2B0 is against -1 (0x0064B416): set to the level it holds, the object is cleared
+    /// (0x0064B420) and appended again (0x0064B451), so it goes to the end of its own list.
     #[test]
     fn set_ai_level_0x0064b400_the_level_held_set_again_goes_to_the_end() {
         let mut w = World::default();

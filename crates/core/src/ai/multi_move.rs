@@ -1,32 +1,34 @@
 //! A walk through several places: the sub-action `CSSubActionHandler::MoveToMultiLocations` (52, 0x007A9BD0), which
-//! `CommandMoveToMultiLocations` (type 22, 0x00673280; DAOLib dev/script_commands/commands.md) carries out, and the controller's
-//! two path slots it uses for its look-ahead (`MovementController` +0x14 the primary path, +0x18 an alternate, +0x1C whether the
-//! alternate is the one in use; DAOLib dev/PATHFINDING.md, "Two objects, not one"). One model: the sub-action runs the move update
-//! (`MoveUpdate` 0x007A9130, the host's: walking, searching, the standing count) to its current place, and while the creature
-//! walks to it and is not yet near, it has the update search the way from that place to the next into the alternate slot, so
-//! that at the place the creature takes the searched path and walks on without standing for a search. At each place but the last
-//! of a walk that does not loop it raises the script event 0x4F on the creature (index and count), so a script can act at each.
+//! `CommandMoveToMultiLocations` (type 22, 0x00673280; DAOLib dev/script_commands/commands.md) carries out, and the
+//! controller's two path slots it uses for its look-ahead (`MovementController` +0x14 the primary path, +0x18 an
+//! alternate, +0x1C whether the alternate is the one in use; DAOLib dev/PATHFINDING.md, "Two objects, not one"). One
+//! model: the sub-action runs the move update (`MoveUpdate` 0x007A9130, the host's: walking, searching, the standing
+//! count) to its current place, and while the creature walks to it and is not yet near, it has the update search the
+//! way from that place to the next into the alternate slot, so that at the place the creature takes the searched path
+//! and walks on without standing for a search. At each place but the last of a walk that does not loop it raises the
+//! script event 0x4F on the creature (index and count), so a script can act at each.
 //!
-//! The data it keeps is the sub-action's own (`CDataArrays`): ints 4 the count, 5 the current place, 6 the look-ahead's place;
-//! flags 0 (the sub-action has begun), 3 (a new goal: search afresh), 4 (a search under way or a path to walk to its end), 14
-//! (the look-ahead's path is ready), 15 (loop); floats 0 and 1 the band's most and least, 2 the arrival radius; vector 1 the place
-//! the move update walks to, 4 the look-ahead's start, 5 + i the places.
+//! The data it keeps is the sub-action's own (`CDataArrays`): ints 4 the count, 5 the current place, 6 the look-ahead's
+//! place; flags 0 (the sub-action has begun), 3 (a new goal: search afresh), 4 (a search under way or a path to walk to
+//! its end), 14 (the look-ahead's path is ready), 15 (loop); floats 0 and 1 the band's most and least, 2 the arrival
+//! radius; vector 1 the place the move update walks to, 4 the look-ahead's start, 5 + i the places.
 //!
-//! The host supplies the creature's place, the move update, the event, and the paths' contents: see [`Mover`]. The move update
-//! over the controller, its slots and the walk grid is [`MultiMoveWalker`]; the creature's command step
+//! The host supplies the creature's place, the move update, the event, and the paths' contents: see [`Mover`]. The move
+//! update over the controller, its slots and the walk grid is [`MultiMoveWalker`]; the creature's command step
 //! ([`crate::game::carry_out::step_commands`]) runs it once an update over its [`Points`] and delivers the events.
 //!
-//! Where Paragon already does what the controller's path rows do, they are cited here so the ledger counts them: the path is
-//! `Walker::path` with `Walker::next` (`MovementPath::NextWaypoint` 0x00A625E0, `SetNextWaypoint` 0x00A625F0, `GetWaypoint`
-//! 0x00A62620, `MovementController::GetWaypoint` 0x00A62FD0 and `GetNextWaypoint` 0x00A62FF0 are an index of it;
-//! `ClearWaypoints` 0x00A62610 is `Walker::stop`'s `path.clear()`; `MovementController::GetPathPointCount` 0x006A95D0 is
-//! `path.len()`), `Walker::drop_walk` and `Walker::stop` are `MovementPath::Clear` 0x00A62F30 and `Reset` 0x00A62890, whose clear
-//! of the found byte (+0x9D) is the path being gone. The animation controller the movement controller drives (its inputs
-//! `PushAnimInput` 0x00A63520 and `UpdateAnimController` 0x00A63CE0, its making `CreateAnimController` 0x00A639F0 and release
-//! `ReleaseAnimController` 0x00A630C0) is Paragon's `Walker` fields read by the walk and transition systems directly, and the
-//! animation events `MovementController::OnAnimEvent` 0x00A631F0 forwards to it (`MovementAnimController::OnAnimEvent` 0x00A6BFA0),
-//! only while the creature is drawn ([`crate::ai::movement::on_anim_event`]), are handled on the `Walker` (movement/walk.rs,
-//! transition.rs), whenever the creature has a movement tree.
+//! Where Paragon already does what the controller's path rows do, they are cited here so the ledger counts them: the
+//! path is `Walker::path` with `Walker::next` (`MovementPath::NextWaypoint` 0x00A625E0, `SetNextWaypoint` 0x00A625F0,
+//! `GetWaypoint` 0x00A62620, `MovementController::GetWaypoint` 0x00A62FD0 and `GetNextWaypoint` 0x00A62FF0 are an index
+//! of it; `ClearWaypoints` 0x00A62610 is `Walker::stop`'s `path.clear()`; `MovementController::GetPathPointCount`
+//! 0x006A95D0 is `path.len()`), `Walker::drop_walk` and `Walker::stop` are `MovementPath::Clear` 0x00A62F30 and `Reset`
+//! 0x00A62890, whose clear of the found byte (+0x9D) is the path being gone. The animation controller the movement
+//! controller drives (its inputs `PushAnimInput` 0x00A63520 and `UpdateAnimController` 0x00A63CE0, its making
+//! `CreateAnimController` 0x00A639F0 and release `ReleaseAnimController` 0x00A630C0) is Paragon's `Walker` fields read
+//! by the walk and transition systems directly, and the animation events `MovementController::OnAnimEvent` 0x00A631F0
+//! forwards to it (`MovementAnimController::OnAnimEvent` 0x00A6BFA0), only while the creature is drawn
+//! ([`crate::ai::movement::on_anim_event`]), are handled on the `Walker` (movement/walk.rs, transition.rs), whenever
+//! the creature has a movement tree.
 
 use crate::ai::ai_level;
 use crate::ai::in_way::Blocked;
@@ -45,20 +47,22 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::placement;
 
-/// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0 passes 7).
+/// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0
+/// passes 7).
 pub const MOVE_WALK: u32 = 7;
-/// The move update's parameter flags of the look-ahead's search: bit 8 (take vector 4, the current place, as the start) and bit
-/// 1, without bit 2, so it searches and does not walk (0x007A9BD0 passes 9).
+/// The move update's parameter flags of the look-ahead's search: bit 8 (take vector 4, the current place, as the start)
+/// and bit 1, without bit 2, so it searches and does not walk (0x007A9BD0 passes 9).
 pub const MOVE_AHEAD: u32 = 9;
 /// The script event the sub-action raises at a place (`EVENT_TYPE_...`, 0x4F).
 pub const EVENT_REACHED: i32 = 0x4F;
-/// The least arrival radius at a place the creature walks on from (the double at 0x00B03BE8 and the float at 0x00AE7538, both
-/// 1.5): so a creature that goes on, or loops, turns toward the next place before it is quite on this one.
+/// The least arrival radius at a place the creature walks on from (the double at 0x00B03BE8 and the float at
+/// 0x00AE7538, both 1.5): so a creature that goes on, or loops, turns toward the next place before it is quite on this
+/// one.
 pub const PASS_RADIUS: f32 = 1.5;
 
-/// The controller's two path slots (`MovementController` +0x14, +0x18, +0x1C; its constructor 0x00A632D0 makes the primary), `P`
-/// the host's path (a route and the next waypoint to walk to: `Walker::path` and `Walker::next`). The creature walks the
-/// current one.
+/// The controller's two path slots (`MovementController` +0x14, +0x18, +0x1C; its constructor 0x00A632D0 makes the
+/// primary), `P` the host's path (a route and the next waypoint to walk to: `Walker::path` and `Walker::next`). The
+/// creature walks the current one.
 #[derive(Clone, Debug)]
 pub struct PathSlots<P> {
     primary: P,
@@ -93,8 +97,8 @@ impl<P: Default> PathSlots<P> {
         self.current_is_alternate = true;
     }
 
-    /// `MovementController::SelectPrimaryPath` (0x00A632C0): the primary the current one; the alternate and its in-use byte
-    /// are left.
+    /// `MovementController::SelectPrimaryPath` (0x00A632C0): the primary the current one; the alternate and its in-use
+    /// byte are left.
     pub fn select_primary_path(&mut self) {
         self.current_is_alternate = false;
     }
@@ -104,9 +108,9 @@ impl<P: Default> PathSlots<P> {
         self.alternate_in_use && self.alternate.is_some()
     }
 
-    /// `MovementController::AdoptAlternatePath` (0x00A63210): the alternate becomes the primary and the current one, and the
-    /// old primary, freed and made afresh (`MovementPath::Free` 0x00A62880, `Reset` 0x00A62890), the alternate slot, not in use.
-    /// With no alternate the exe's pointers go null; here nothing changes.
+    /// `MovementController::AdoptAlternatePath` (0x00A63210): the alternate becomes the primary and the current one,
+    /// and the old primary, freed and made afresh (`MovementPath::Free` 0x00A62880, `Reset` 0x00A62890), the alternate
+    /// slot, not in use. With no alternate the exe's pointers go null; here nothing changes.
     pub fn adopt_alternate_path(&mut self) {
         if let Some(alternate) = self.alternate.take() {
             self.primary = alternate;
@@ -116,8 +120,8 @@ impl<P: Default> PathSlots<P> {
         }
     }
 
-    /// The alternate let go and not in use (the sub-action does it at its first run and when it ends with an answer: creature
-    /// +0xA48 and +0xA4C, `MovementPath::Free`).
+    /// The alternate let go and not in use (the sub-action does it at its first run and when it ends with an answer:
+    /// creature +0xA48 and +0xA4C, `MovementPath::Free`).
     pub fn free_alternate(&mut self) {
         self.alternate = None;
         self.alternate_in_use = false;
@@ -137,24 +141,26 @@ pub trait Mover {
     fn slots(&mut self) -> &mut PathSlots<Self::Path>;
     /// The creature's place (creature +0x120).
     fn here(&self) -> Vec3;
-    /// `MoveUpdate` 0x007A9130 (the data, the step 0.05 at 0x00AF88AC, `flags`: [`MOVE_WALK`] or [`MOVE_AHEAD`]) for the
-    /// sub-action's data `walk` (its vector 1 is [`MultiMove::goal`], its start vector 4 with flag 8 of `flags`): 0 going on, 1
-    /// arrived, a failure's answer (-4, -9). It sets and clears the sub-action's flags 0, 3 and 4 as the walk goes
-    /// (the search's answers, DAOLib dev/PATHFINDING.md, "Every walk's search").
+    /// `MoveUpdate` 0x007A9130 (the data, the step 0.05 at 0x00AF88AC, `flags`: [`MOVE_WALK`] or [`MOVE_AHEAD`]) for
+    /// the sub-action's data `walk` (its vector 1 is [`MultiMove::goal`], its start vector 4 with flag 8 of `flags`): 0
+    /// going on, 1 arrived, a failure's answer (-4, -9). It sets and clears the sub-action's flags 0, 3 and 4 as the
+    /// walk goes (the search's answers, DAOLib dev/PATHFINDING.md, "Every walk's search").
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32;
-    /// Vector 2, the standing count's last place, made the creature's place (creature +0x120..+0x128, `SetVector(2, ..)` at
-    /// 0x007A9C9C in the sub-action's first run), so the first walk part compares with where the walk began.
+    /// Vector 2, the standing count's last place, made the creature's place (creature +0x120..+0x128, `SetVector(2,
+    /// ..)` at 0x007A9C9C in the sub-action's first run), so the first walk part compares with where the walk began.
     fn place_stall(&mut self);
-    /// The event 0x4F on the creature's script (`CCObject::RunEventScript`), with int 0 the place reached and int 1 the count.
+    /// The event 0x4F on the creature's script (`CCObject::RunEventScript`), with int 0 the place reached and int 1 the
+    /// count.
     fn raise_reached(&mut self, index: usize, count: usize);
 }
 
-/// The command's flag that makes the walk go round again from its last place: `CommandMoveToMultiLocations` (0x00673280)
-/// sets flag 15 (`PUSH 0xf` at 0x0067341F, `CDataArrays::SetFlag` at 0x00673423) to its fourth argument, the script's
-/// loop flag.
+/// The command's flag that makes the walk go round again from its last place: `CommandMoveToMultiLocations`
+/// (0x00673280) sets flag 15 (`PUSH 0xf` at 0x0067341F, `CDataArrays::SetFlag` at 0x00673423) to its fourth argument,
+/// the script's loop flag.
 pub(crate) const LOOP_FLAG: usize = 15;
 
-/// The first place among the sub-action's vectors: vector 5 + i is place i (0x00673280, the command's layout it copies).
+/// The first place among the sub-action's vectors: vector 5 + i is place i (0x00673280, the command's layout it
+/// copies).
 pub(crate) const PLACES_FIRST_VECTOR: usize = 5;
 
 /// The sub-action's data and its run.
@@ -185,9 +191,9 @@ pub struct MultiMove {
 }
 
 impl MultiMove {
-    /// The sub-action as its command makes it (0x00673280): its places, the first (int 1, Paragon's copy of ints 5 and 6,
-    /// which a load's resume sets), flag 15 the loop, floats 0 and 1 the band, which are answered beside it as the command
-    /// gives them, for the first run's goals. None for a command with no place.
+    /// The sub-action as its command makes it (0x00673280): its places, the first (int 1, Paragon's copy of ints 5 and
+    /// 6, which a load's resume sets), flag 15 the loop, floats 0 and 1 the band, which are answered beside it as the
+    /// command gives them, for the first run's goals. None for a command with no place.
     pub fn of_command(command: &crate::game::commands::CommandData) -> Option<(Self, (f32, f32))> {
         let places = command.locations.iter().map(|l| l.position).collect();
         let first = command.ints.get(1).copied().unwrap_or(0);
@@ -196,11 +202,11 @@ impl MultiMove {
         Some((walk, (float(0), float(1))))
     }
 
-    /// The sub-action's data as the command makes it (0x00673280: ints 5 and 6 the first place, lowered to the last when past it;
-    /// a first place below 0 stays below 0, and the sub-action then reads vector 4 for it (`GetVector` at 0x007A9CF3), an
-    /// element of the vector array that `SetCapacity` 0x0053F150 constructs and this command never sets, before it goes on to place 0;
-    /// taken here as 0: INFERRED 0x007A9CF3) with `most` and `least` the floats 0 and 1.
-    /// `places` are the command's own; the first run ([`MultiMove::first_run`]) gives each its approach goal.
+    /// The sub-action's data as the command makes it (0x00673280: ints 5 and 6 the first place, lowered to the last
+    /// when past it; a first place below 0 stays below 0, and the sub-action then reads vector 4 for it (`GetVector` at
+    /// 0x007A9CF3), an element of the vector array that `SetCapacity` 0x0053F150 constructs and this command never
+    /// sets, before it goes on to place 0; taken here as 0: INFERRED 0x007A9CF3) with `most` and `least` the floats 0
+    /// and 1. `places` are the command's own; the first run ([`MultiMove::first_run`]) gives each its approach goal.
     pub fn new(places: Vec<Vec3>, first: i32, looped: bool, most: f32, least: f32) -> Option<Self> {
         if places.is_empty() {
             return None;
@@ -222,16 +228,17 @@ impl MultiMove {
         })
     }
 
-    /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70), for the command `command` it carries out and the
-    /// weapon-state argument `mode` its start asked. `Commands::MoveToPointsStart` (0x007457C0) makes it a copy of the
-    /// command's data (`CDataArrays_copy`) with integer 2 the mode (`GetMovementMode` 0x00745250,
-    /// [`crate::ai::drive::creature_movement_mode`]) and adds it as type 0x34 with the core byte (+4) and Length (+0x14) 0
-    /// (`AddSubAction(0x34, data, 0, 0, 0)`, 0x0073D4D0); its runs since have written the rest of its data, which is this
-    /// walk's: ints 5 (the place walked to) and 6 (the look-ahead's), flags 0, 3, 4 and 14, float 2 (the arrival radius),
-    /// vectors 1 (the goal), 4 (the look-ahead's start) and 5 + i (the places, each its approach goal once begun). Length 0
-    /// leaves TimeIndex 0: the runner (0x0073CB60) adds the elapsed ms only where Length > 0. The writer then clears flag 0
-    /// (`saved_subaction_flags`), so a load sets the walk up again from its int 5 (DAOLib dev/SAVES.md, "Moves ... always set
-    /// up again"). The move update's own scratch beyond these, which that set-up writes afresh, is not modelled.
+    /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70), for the command `command` it carries out and
+    /// the weapon-state argument `mode` its start asked. `Commands::MoveToPointsStart` (0x007457C0) makes it a copy of
+    /// the command's data (`CDataArrays_copy`) with integer 2 the mode (`GetMovementMode` 0x00745250,
+    /// [`crate::ai::drive::creature_movement_mode`]) and adds it as type 0x34 with the core byte (+4) and Length
+    /// (+0x14) 0 (`AddSubAction(0x34, data, 0, 0, 0)`, 0x0073D4D0); its runs since have written the rest of its data,
+    /// which is this walk's: ints 5 (the place walked to) and 6 (the look-ahead's), flags 0, 3, 4 and 14, float 2 (the
+    /// arrival radius), vectors 1 (the goal), 4 (the look-ahead's start) and 5 + i (the places, each its approach goal
+    /// once begun). Length 0 leaves TimeIndex 0: the runner (0x0073CB60) adds the elapsed ms only where Length > 0. The
+    /// writer then clears flag 0 (`saved_subaction_flags`), so a load sets the walk up again from its int 5 (DAOLib
+    /// dev/SAVES.md, "Moves ... always set up again"). The move update's own scratch beyond these, which that set-up
+    /// writes afresh, is not modelled.
     pub fn saved(&self, command: &crate::game::commands::CommandData, mode: i32) -> crate::game::commands::Subaction {
         let mut data = command.to_saved().data;
         data.set_int(2, mode);
@@ -255,9 +262,9 @@ impl MultiMove {
         }
     }
 
-    /// The first run (flag 0 clear, 0x007A9C3B..): vector 2 the creature's place ([`Mover::place_stall`]), flags 3, 4 and 14
-    /// set, and each place made its approach goal by `goal`
-    /// (`PlainApproachGoal` 0x007A31C0 with the band's floats), the arrival radius `most - least` taken from the clamped floats
+    /// The first run (flag 0 clear, 0x007A9C3B..): vector 2 the creature's place ([`Mover::place_stall`]), flags 3, 4
+    /// and 14 set, and each place made its approach goal by `goal` (`PlainApproachGoal` 0x007A31C0 with the band's
+    /// floats), the arrival radius `most - least` taken from the clamped floats
     /// ([`crate::game::approach::clamp_range`], `ClampRangeFloats` 0x007A2270) and the alternate path let go.
     pub fn first_run<M: Mover>(&mut self, mover: &mut M, mut goal: impl FnMut(Vec3) -> Vec3) {
         mover.place_stall();
@@ -270,7 +277,8 @@ impl MultiMove {
         mover.slots().free_alternate();
     }
 
-    /// One run of the sub-action (0x007A9BD0): 0 to go on, 1 done (the last place passed), or the move update's failure.
+    /// One run of the sub-action (0x007A9BD0): 0 to go on, 1 done (the last place passed), or the move update's
+    /// failure.
     pub fn run<M: Mover>(&mut self, mover: &mut M) -> i32 {
         let count = self.places.len();
         let last = !self.looped && self.current + 1 == count;
@@ -319,9 +327,9 @@ impl MultiMove {
         answer
     }
 
-    /// While the creature walks and is not yet at the place: the move update searches from the place to the next into the
-    /// alternate path, without walking, once per place (the look-ahead's place is the current when a search is due, the one
-    /// before it when the last search is still to be taken up).
+    /// While the creature walks and is not yet at the place: the move update searches from the place to the next into
+    /// the alternate path, without walking, once per place (the look-ahead's place is the current when a search is due,
+    /// the one before it when the last search is still to be taken up).
     fn look_ahead<M: Mover>(&mut self, mover: &mut M, answer: i32) -> i32 {
         let count = self.places.len();
         let mut ahead = self.ahead;
@@ -358,8 +366,8 @@ impl MultiMove {
     }
 }
 
-/// The event 0x4F a walk through places raises at a place (0x007A9BD0: `CCObject::RunEventScript` on the creature, its +4 the
-/// creature, int 0 the place's index and int 1 the count), run at once as the exe does.
+/// The event 0x4F a walk through places raises at a place (0x007A9BD0: `CCObject::RunEventScript` on the creature, its
+/// +4 the creature, int 0 the place's index and int 1 the count), run at once as the exe does.
 pub fn reached_event(object: u32, index: usize, count: usize) -> crate::scripting::events::EventData {
     let mut event = crate::scripting::events::EventData::new(EVENT_REACHED);
     event.creator = object;
@@ -368,8 +376,8 @@ pub fn reached_event(object: u32, index: usize, count: usize) -> crate::scriptin
     event
 }
 
-/// Each place reached this update raises its event 0x4F on the creature at once (`RunEventScript`, 0x007A9BD0), one after
-/// another in the order reached, each through `run` as it is made: nothing is queued for a later pass.
+/// Each place reached this update raises its event 0x4F on the creature at once (`RunEventScript`, 0x007A9BD0), one
+/// after another in the order reached, each through `run` as it is made: nothing is queued for a later pass.
 pub fn deliver_reached(
     reached: Vec<(usize, usize)>,
     object: u32,
@@ -384,17 +392,18 @@ pub fn deliver_reached(
 /// [EBP + 0x14], 0x8` at 0x007A91EF in `CSSubActionHandler::MoveUpdate` 0x007A9130).
 const FROM_LOOK_AHEAD: u32 = 8;
 
-/// The move update's parameter bit that runs its walk part (0x007A93D5): the look-ahead's search ([`MOVE_AHEAD`]) has it
-/// clear and does not walk.
+/// The move update's parameter bit that runs its walk part (0x007A93D5): the look-ahead's search ([`MOVE_AHEAD`]) has
+/// it clear and does not walk.
 const WALK_PART: u32 = 2;
 
-/// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
-/// calls, and the in-the-way state the path object carries.
+/// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between
+/// RequestPath's calls, and the in-the-way state the path object carries.
 #[derive(Clone, Debug, Default)]
 pub struct SlotPath {
     pub path: Vec<Vec3>,
     pub next: usize,
-    /// The slot's search ([`crate::ai::pathfinding::request_path::PathSearch`]), cleared with its path (`MovementPath::Clear`).
+    /// The slot's search ([`crate::ai::pathfinding::request_path::PathSearch`]), cleared with its path
+    /// (`MovementPath::Clear`).
     pub search: Option<crate::ai::pathfinding::request_path::PathSearch>,
     pub blocked: Blocked,
 }
@@ -411,10 +420,10 @@ impl SlotPath {
 /// The move update of a walk through places for its creature, one run of the sub-action (0x007A9BD0): the creature's
 /// controller, its standing count and its two path slots, over the world (and its area's walk grid) and the area.
 ///
-/// Between runs the controller holds the current slot's path (its `path` and `next`); for a run the host puts it into the slot
-/// and takes it back after, so that the slot the controller's +0x10 names is the one walked, as in the exe, and a path is never
-/// held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current path's +0), so it moves with its
-/// slot too.
+/// Between runs the controller holds the current slot's path (its `path` and `next`); for a run the host puts it into
+/// the slot and takes it back after, so that the slot the controller's +0x10 names is the one walked, as in the exe,
+/// and a path is never held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current
+/// path's +0), so it moves with its slot too.
 pub struct MultiMoveWalker<'a, 'g, N> {
     /// The game the walk runs in, for its world and its tables.
     pub game: &'a mut Game<'g>,
@@ -434,7 +443,8 @@ pub struct MultiMoveWalker<'a, 'g, N> {
 }
 
 impl<N> MultiMoveWalker<'_, '_, N> {
-    /// `MoveUpdate` 0x007A9130 before `FilterMoveResult` (0x007A3190), which [`Mover::move_update`] applies to every answer.
+    /// `MoveUpdate` 0x007A9130 before `FilterMoveResult` (0x007A3190), which [`Mover::move_update`] applies to every
+    /// answer.
     fn update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let here = self.here;
         let blocked = self.slots.current().blocked;
@@ -453,9 +463,9 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                 if !repath {
                     self.stall.restart();
                 }
-                // `HoldAtWaypoint` 0x00A62BC0, `MovementPath::Free` 0x00A625B0 and `Reset` 0x00A62890: the slot's path afresh;
-                // then `StopMovement(!begun)` 0x006A9430: the path cleared, and the controller's stop asked only before the
-                // sub-action has begun (a walk under way is not set to stopping).
+                // `HoldAtWaypoint` 0x00A62BC0, `MovementPath::Free` 0x00A625B0 and `Reset` 0x00A62890: the slot's path
+                // afresh; then `StopMovement(!begun)` 0x006A9430: the path cleared, and the controller's stop asked
+                // only before the sub-action has begun (a walk under way is not set to stopping).
                 slot.clear();
                 // The blocked state settles for 200 ms after a fresh search (0x007A92A1-0x007A92A7, while
                 // `s_reactToBlockersInCombat` is 1, as in the image).
@@ -464,9 +474,9 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                     self.walker.stop_movement(true);
                 }
             }
-            // Without flag 3, `MovementPath::Cancel` 0x00A62960 acts only on a path whose +0x18 is 2, which nothing sets: the
-            // search goes on with its ends.
-            // A path this search has given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130).
+            // Without flag 3, `MovementPath::Cancel` 0x00A62960 acts only on a path whose +0x18 is 2, which nothing
+            // sets: the search goes on with its ends. A path this search has given grows by this call (the answers 2
+            // and 3 keep flag 4 set, 0x007A9130).
             let growing = !fresh && !self.slots.current().path.is_empty();
             let from = if flags & FROM_LOOK_AHEAD != 0 {
                 walk.ahead_from
@@ -515,7 +525,8 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                 Answer::Path { points, done } if growing => {
                     walk.searching = !done;
                     if points.len() > 1 {
-                        // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
+                        // The index is kept, so only a controller that is not moving decides run or walk again
+                        // (0x007A935F).
                         decide_running(self.walker, self.game.world, self.object, (false, flag), &points, goal);
                         let first = PathSearch::first_waypoint(slot.search.as_ref());
                         slot.next = movement::grown_path_next(slot.next, points.len(), first);
@@ -525,9 +536,10 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                 // 1 clears flag 4; 2, 3 and 7 walk with it set, the later calls making the path longer.
                 Answer::Path { points, done } => {
                     walk.searching = !done;
-                    // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not moving: a path
-                    // given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the follower's +0x88, which a new
-                    // path starts at), so run or walk is decided on every fresh path, the goal the search's.
+                    // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not
+                    // moving: a path given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the
+                    // follower's +0x88, which a new path starts at), so run or walk is decided on every fresh path, the
+                    // goal the search's.
                     decide_running(self.walker, self.game.world, self.object, (true, flag), &points, goal);
                     slot.next = PathSearch::first_waypoint(slot.search.as_ref()).min(points.len());
                     slot.path = points;
@@ -602,10 +614,10 @@ impl<N> Mover for MultiMoveWalker<'_, '_, N> {
     }
 }
 
-/// The first run's goals (flag 0 clear): each place made its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and
-/// 0, [`plain_goal`]) from where the creature stands; in an area with no walk grid the places as they are. `range` is floats
-/// 0 and 1 as the data holds them: the exe reads them (0x007A9CC6, 0x007A9CD3) before `ClampRangeFloats` (0x007A9D53)
-/// clamps them.
+/// The first run's goals (flag 0 clear): each place made its approach goal (`PlainApproachGoal` 0x007A31C0 with floats
+/// 1 and 0, [`plain_goal`]) from where the creature stands; in an area with no walk grid the places as they are.
+/// `range` is floats 0 and 1 as the data holds them: the exe reads them (0x007A9CC6, 0x007A9CD3) before
+/// `ClampRangeFloats` (0x007A9D53) clamps them.
 pub fn first_goals(
     world: &World,
     tables: &dyn Data,
@@ -633,13 +645,14 @@ pub struct Points {
     pub slots: PathSlots<SlotPath>,
     /// Floats 0 and 1 (the band's most and least) as the command gives them, for the first run's goals.
     pub range: (f32, f32),
-    /// Int 2, the weapon-state argument the start stored (`Commands::MoveToPointsStart` 0x007457C0), which a save writes.
+    /// Int 2, the weapon-state argument the start stored (`Commands::MoveToPointsStart` 0x007457C0), which a save
+    /// writes.
     pub mode: i32,
 }
 
 impl Points {
-    /// The sub-action as the command makes it (0x00673280, [`MultiMove::of_command`]), with the controller's path slots and
-    /// `mode`, its int 2. None for a command with no place.
+    /// The sub-action as the command makes it (0x00673280, [`MultiMove::of_command`]), with the controller's path slots
+    /// and `mode`, its int 2. None for a command with no place.
     pub fn of(command: &crate::game::commands::CommandData, mode: i32) -> Option<Self> {
         let (walk, range) = MultiMove::of_command(command)?;
         Some(Points {
@@ -651,8 +664,8 @@ impl Points {
         })
     }
 
-    /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70, [`MultiMove::saved`]), where `command` is the one this
-    /// walk carries out; none for another.
+    /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70, [`MultiMove::saved`]), where `command` is the
+    /// one this walk carries out; none for another.
     pub fn saved(&self, command: &crate::game::commands::CommandData) -> Option<crate::game::commands::Subaction> {
         (command.id == self.command).then(|| self.walk.saved(command, self.mode))
     }
