@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::scripting::value::{Kind, OBJECT_INVALID, Value};
+use crate::scripting::value::{Kind, OBJECT_INVALID, Value, element_kind};
 
 /// The types of a binary instruction's operands, by its type byte (NWN's): 0x20 int and int,
 /// 0x21 floats, 0x22 objects, 0x23 strings, 0x24 two structs of a size, 0x25 int and float,
@@ -266,11 +266,13 @@ pub trait Host {
 const BUDGET: u64 = 0x20000;
 
 /// How many return addresses every script running may hold together, the -1 that ends each run among them: the push
-/// fails once the depth has reached 0x80 (`CVirtualMachine::PushReturnAddress` 0x00A2D180, `CMP ECX,0x80` at 0x00A2D1A0).
+/// fails once the depth has reached 0x80 (`CVirtualMachine::PushReturnAddress` 0x00A2D180, `CMP ECX,0x80` at
+/// 0x00A2D1A0).
 const RETURNS_MAX: usize = 0x80;
 
-/// How many scripts may be running at once, one inside another: the exe has ten slots, and neither loading a script
-/// nor resuming one takes an eleventh (`CVirtualMachine::LoadScript` 0x00A2DC10, the test at 0x00A2DDB0; `PushScript` 0x00A2DE20, its -0x279).
+/// How many scripts may be running at once, one inside another: the exe has ten slots, and neither loading a script nor
+/// resuming one takes an eleventh (`CVirtualMachine::LoadScript` 0x00A2DC10, the test at 0x00A2DDB0; `PushScript`
+/// 0x00A2DE20, its -0x279).
 const MAX_NESTED: u32 = 10;
 
 thread_local! {
@@ -315,8 +317,6 @@ pub struct Machine {
     bp: usize,
     calls: Vec<usize>,
     state: Option<StoredState>,
-    /// The instructions a run may take.
-    pub budget: u64,
     /// The object the script runs for: what `OBJECT_SELF` is.
     pub caller: u32,
     /// The script running (`GetCurrentScriptName`).
@@ -333,7 +333,6 @@ impl Default for Machine {
             bp: 0,
             calls: Vec::new(),
             state: None,
-            budget: BUDGET,
             caller: OBJECT_INVALID,
             script: String::new(),
             delayed: false,
@@ -363,9 +362,9 @@ fn nonzero_divisor(divisor: f32) -> Result<(), String> {
 }
 
 /// SHRIGHTII as `RunScriptChunk` (0x00A301B0) does it: a number at or above 0 is shifted (`SAR EAX, CL` at 0x00A312D1);
-/// one below 0 is negated, shifted and negated again (`NEG`, `SAR`, `NEG` at 0x00A312BB..0x00A312C1), so it rounds toward
-/// zero where a plain arithmetic shift rounds down. The count is the low five bits of the operand, as the processor takes
-/// `CL`; the least int negates to itself, so its answer is the shifted value's negation.
+/// one below 0 is negated, shifted and negated again (`NEG`, `SAR`, `NEG` at 0x00A312BB..0x00A312C1), so it rounds
+/// toward zero where a plain arithmetic shift rounds down. The count is the low five bits of the operand, as the
+/// processor takes `CL`; the least int negates to itself, so its answer is the shifted value's negation.
 fn shift_right(a: i32, by: i32) -> i32 {
     if a < 0 {
         a.wrapping_neg().wrapping_shr(by as u32).wrapping_neg()
@@ -399,19 +398,20 @@ impl Machine {
         result
     }
 
-    /// What `RunLoadedScript` (0x00A31D00) does once the chunk has run, with the stack's size as the run began (`entry_len`,
-    /// 0x00A31D34): where the run failed (a negative result, 0x00A31DA8) or its delay flag was cleared (0x00A31E25), the
-    /// stack goes back to its size at the start (0x00A31DFA..0x00A31E12, 0x00A31E2C..0x00A31E42, which write the stack's
-    /// count and the return depth at +0x1750 and nothing else). The exe does not write the base pointer there; this
-    /// machine also puts it back (`entry_bp`), which nothing can tell apart while each run has a machine of its own: the
-    /// next run begins with its own base. The failure itself is the `Error` the run returns, which the caller
-    /// logs, where the exe tells the implementer (slot 0x10, 0x00A31DF8). The other test there, the depth at +0x1750 against
-    /// the one `RunScript` set at +0x1754 (0x00A31DB9, 0x00A31DBF), is the call depth: JSR pushes its return address on that
-    /// stack with `PushReturnAddress` (0x00A2D180, from 0x00A30A6E) and RETN pops it with `PopReturnAddress` (0x00A2D140, from
-    /// 0x00A30A26), `RunLoadedScript` having pushed the -1 that ends the run (0x00A31D64). SAVEBP and RESTOREBP keep the
-    /// value stack's base (+0x173c), not that depth. A run here ends when RETN finds `calls` empty, which is that -1, so the
-    /// depth is the one it began at and the test never fires. The pair at +0x58/+0x5C that `RunLoadedScript` zeroes (0x00A31D53,
-    /// 0x00A31D56) is `RunScript`'s to fill (0x00A3202F), and [`Machine::return_integer`] reads it off the stack.
+    /// What `RunLoadedScript` (0x00A31D00) does once the chunk has run, with the stack's size as the run began
+    /// (`entry_len`, 0x00A31D34): where the run failed (a negative result, 0x00A31DA8) or its delay flag was cleared
+    /// (0x00A31E25), the stack goes back to its size at the start (0x00A31DFA..0x00A31E12, 0x00A31E2C..0x00A31E42,
+    /// which write the stack's count and the return depth at +0x1750 and nothing else). The exe does not write the base
+    /// pointer there; this machine also puts it back (`entry_bp`), which nothing can tell apart while each run has a
+    /// machine of its own: the next run begins with its own base. The failure itself is the `Error` the run returns,
+    /// which the caller logs, where the exe tells the implementer (slot 0x10, 0x00A31DF8). The other test there, the
+    /// depth at +0x1750 against the one `RunScript` set at +0x1754 (0x00A31DB9, 0x00A31DBF), is the call depth: JSR
+    /// pushes its return address on that stack with `PushReturnAddress` (0x00A2D180, from 0x00A30A6E) and RETN pops it
+    /// with `PopReturnAddress` (0x00A2D140, from 0x00A30A26), `RunLoadedScript` having pushed the -1 that ends the run
+    /// (0x00A31D64). SAVEBP and RESTOREBP keep the value stack's base (+0x173c), not that depth. A run here ends when
+    /// RETN finds `calls` empty, which is that -1, so the depth is the one it began at and the test never fires. The
+    /// pair at +0x58/+0x5C that `RunLoadedScript` zeroes (0x00A31D53, 0x00A31D56) is `RunScript`'s to fill
+    /// (0x00A3202F), and [`Machine::return_integer`] reads it off the stack.
     fn run_loaded_script(&mut self, entry_len: usize, entry_bp: usize, result: &Result<(), Error>) {
         if result.is_err() || self.delayed {
             self.stack.truncate(entry_len);
@@ -503,21 +503,22 @@ impl Machine {
         &self.stack
     }
 
-    /// Whether the run left the stack as `CVirtualMachine::RunScript` (0x00A31E70) accepts: where it began or with one cell more,
-    /// a returned value (0x00A3201B the count one past the saved, 0x00A32061 the count as saved). Any other count makes RunScript
-    /// answer 0 (0x00A32075), the script not run as far as its caller can tell. A run's stack starts empty here, so no more than one cell.
+    /// Whether the run left the stack as `CVirtualMachine::RunScript` (0x00A31E70) accepts: where it began or with one
+    /// cell more, a returned value (0x00A3201B the count one past the saved, 0x00A32061 the count as saved). Any other
+    /// count makes RunScript answer 0 (0x00A32075), the script not run as far as its caller can tell. A run's stack
+    /// starts empty here, so no more than one cell.
     pub fn left_balanced(&self) -> bool {
         self.stack.len() <= 1
     }
 
-    /// Whether the run has a valid `OBJECT_SELF`: the flag `RunScript` (0x00A31E70) is given with the object and keeps for
-    /// the run (VM +0x16E8, handed to the command implementer at +4), which four commands test (GetPCSpeaker 0x00661870,
-    /// GetItemPossessedBy 0x0065CBA0, CommandStartConversation 0x0066E1F0, CreateItemOnObject 0x00673630). Every caller
-    /// that passes it clear passes the object -1 with it (a conversation's end and abort scripts 0x00692xxx, a script run
-    /// on a target not found 0x00653E99), and the callers that pass it set run on an object's id, so here it is the
-    /// caller being an id at all.
+    /// Whether the run has a valid `OBJECT_SELF`: the flag `RunScript` (0x00A31E70) is given with the object and keeps
+    /// for the run (VM +0x16E8, handed to the command implementer at +4), which four commands test (GetPCSpeaker
+    /// 0x00661870, GetItemPossessedBy 0x0065CBA0, CommandStartConversation 0x0066E1F0, CreateItemOnObject 0x00673630).
+    /// Every caller that passes it clear passes the object -1 with it (a conversation's end and abort scripts
+    /// 0x00692xxx, a script run on a target not found 0x00653E99), and the callers that pass it set run on an object's
+    /// id, so here it is the caller being an id at all.
     pub fn self_valid(&self) -> bool {
-        self.caller != crate::scripting::value::OBJECT_INVALID
+        self.caller != OBJECT_INVALID
     }
 
     /// The int a run left, as `CVirtualMachine::GetReturnInteger` (0x00A2D1B0) answers it: the value `RunLoadedScript`
@@ -531,29 +532,17 @@ impl Machine {
     }
 
     /// Pushes a cell: `StackPushInteger` 0x00A2D650, `Float` 0x00A2D690, `String` 0x00A2D730 (the exe copies the string
-    /// into a cell of its own, as a `Value` owns its), `Resource` 0x00A2D890, `Object` 0x00A2D980, `NewArray` 0x00A2F140
-    /// (an empty array of its own, [`Value::array`]) and `Vector` 0x00A2D6D0 ([`Machine::push_vector`], x first). The exe's push cannot fail
-    /// but by memory; the stack grows without a limit here as there.
+    /// into a cell of its own, as a `Value` owns its), `Resource` 0x00A2D890, `Object` 0x00A2D980, `NewArray`
+    /// 0x00A2F140 (an empty array of its own, [`Value::array`]) and `Vector` 0x00A2D6D0 ([`Machine::push_vector`], x
+    /// first). The exe's push cannot fail but by memory; the stack grows without a limit here as there.
     pub fn push(&mut self, value: Value) {
         self.stack.push(value);
     }
 
-    /// Pops the top cell, whatever it is (`StackPopValue` 0x00A2F720, which hands the cell's type and value on); an empty
-    /// stack is an error (the exe answers 0 for `count < 1`, and the command then returns -639).
+    /// Pops the top cell, whatever it is (`StackPopValue` 0x00A2F720, which hands the cell's type and value on); an
+    /// empty stack is an error (the exe answers 0 for `count < 1`, and the command then returns -639).
     pub fn pop(&mut self) -> Result<Value, String> {
         self.stack.pop().ok_or_else(|| "the stack is empty".to_owned())
-    }
-
-    /// `StackPopCells` (0x00A2F780): `count` cells dropped at once, where the stack holds more than `count` (the exe's
-    /// `count - 1 < depth`) and `count` is above 0; an error otherwise, the stack untouched.
-    pub fn pop_cells(&mut self, count: i32) -> Result<(), String> {
-        match usize::try_from(count) {
-            Ok(n) if n > 0 && n <= self.stack.len() => {
-                self.stack.truncate(self.stack.len() - n);
-                Ok(())
-            }
-            _ => Err(format!("{count} cells popped from a stack of {}", self.stack.len())),
-        }
     }
 
     /// `StackPopInteger` (0x00A2F3C0): the top cell must be an int (type 3), or the pop fails and the script with it
@@ -561,71 +550,44 @@ impl Machine {
     /// `pop_float` is `StackPopFloat` 0x00A2F410 (type 4), `pop_string` `StackPopString` 0x00A2F4C0 and
     /// `StackPopResource` 0x00A2F5F0, `pop_object` `StackPopObject` 0x00A2F6D0 (type 6), each of the same shape, and
     /// `pop_vector` `StackPopVector` 0x00A2F460, three float pops (z, y, x in turn) that stop at the first to fail, the
-    /// floats above it taken. The exe's pop of a string asks its cell's tag to be 5 and a resource's 0x60, each refusing
-    /// the other's (`pop_string`, `stack_pop_resource`).
+    /// floats above it taken. The exe's pop of a string asks its cell's tag to be 5 and a resource's 0x60, each
+    /// refusing the other's (`pop_string`, `stack_pop_resource`).
     pub fn pop_int(&mut self) -> Result<i32, String> {
-        match self.stack.last() {
-            Some(v) => match v.int() {
-                Some(n) => {
-                    self.stack.pop();
-                    Ok(n)
-                }
-                None => Err(format!("an int wanted, {v:?} found")),
-            },
-            None => Err("the stack is empty".to_owned()),
-        }
+        self.pop_typed("an int", Value::int)
     }
 
     pub fn pop_float(&mut self) -> Result<f32, String> {
-        match self.stack.last() {
-            Some(v) => match v.float() {
-                Some(n) => {
-                    self.stack.pop();
-                    Ok(n)
-                }
-                None => Err(format!("a float wanted, {v:?} found")),
-            },
-            None => Err("the stack is empty".to_owned()),
-        }
+        self.pop_typed("a float", Value::float)
     }
 
-    /// `StackPopString` (0x00A2F4C0): the top cell's tag must be 5, a string (`CMP [cell type],5` at 0x00A2F4E7); any other, a
-    /// resource's 0x60 included, fails the pop and the script with it (-639), the stack untouched.
+    /// `StackPopString` (0x00A2F4C0): the top cell's tag must be 5, a string (`CMP [cell type],5` at 0x00A2F4E7); any
+    /// other, a resource's 0x60 included, fails the pop and the script with it (-639), the stack untouched.
     pub fn pop_string(&mut self) -> Result<Arc<str>, String> {
-        match self.stack.last() {
-            Some(Value::String(_)) => match self.pop()? {
-                Value::String(s) => Ok(s),
-                _ => unreachable!("the top cell was a string"),
-            },
-            Some(v) => Err(format!("a string wanted, {v:?} found")),
-            None => Err("the stack is empty".to_owned()),
-        }
+        self.pop_typed("a string", |v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
     }
 
-    /// `StackPopResource` (0x00A2F5F0): the top cell's tag must be 0x60, a resource (`CMP [cell type],0x60` and the `JNZ`
-    /// at 0x00A2F61B); a string's 5 fails the pop and the script with it (-639), the stack untouched.
+    /// `StackPopResource` (0x00A2F5F0): the top cell's tag must be 0x60, a resource (`CMP [cell type],0x60` and the
+    /// `JNZ` at 0x00A2F61B); a string's 5 fails the pop and the script with it (-639), the stack untouched.
     pub fn stack_pop_resource(&mut self) -> Result<Arc<str>, String> {
-        match self.stack.last() {
-            Some(Value::Resource(_)) => match self.pop()? {
-                Value::Resource(s) => Ok(s),
-                _ => unreachable!("the top cell was a resource"),
-            },
-            Some(v) => Err(format!("a resource wanted, {v:?} found")),
-            None => Err("the stack is empty".to_owned()),
-        }
+        self.pop_typed("a resource", |v| match v {
+            Value::Resource(s) => Some(s.clone()),
+            _ => None,
+        })
     }
 
     pub fn pop_object(&mut self) -> Result<u32, String> {
-        match self.stack.last() {
-            Some(v) => match v.object() {
-                Some(n) => {
-                    self.stack.pop();
-                    Ok(n)
-                }
-                None => Err(format!("an object wanted, {v:?} found")),
-            },
-            None => Err("the stack is empty".to_owned()),
-        }
+        self.pop_typed("an object", Value::object)
+    }
+
+    /// The typed pops' shape: the top cell read by `take`, and popped only where `take` answers.
+    fn pop_typed<T>(&mut self, wanted: &str, take: impl FnOnce(&Value) -> Option<T>) -> Result<T, String> {
+        let top = self.stack.last().ok_or("the stack is empty")?;
+        let taken = take(top).ok_or_else(|| format!("{wanted} wanted, {top:?} found"))?;
+        self.stack.pop();
+        Ok(taken)
     }
 
     /// A vector, its x pushed first and z on top.
@@ -647,11 +609,11 @@ impl Machine {
                 return Err(self.fail(script, script.code.last().map_or(0, |c| c.offset), "ran off the end"));
             };
             // One count for the outermost run and all inside it, added before the instruction and tested at once
-            // (0x00A3029B): the instruction that brings it to the limit is not run. A nested run that ends so leaves the
-            // count there, and the run that started it fails at its own next instruction.
+            // (0x00A3029B): the instruction that brings it to the limit is not run. A nested run that ends so leaves
+            // the count there, and the run that started it fails at its own next instruction.
             let spent = SPENT.get() + 1;
             SPENT.set(spent);
-            if spent >= self.budget {
+            if spent >= BUDGET {
                 return Err(self.fail(script, instruction.offset, "out of instructions (a loop?) (-632)"));
             }
             match self.step(script, at, host) {
@@ -703,26 +665,17 @@ impl Machine {
         let next = at + 1;
         match &instruction.op {
             Op::CpDownSp { offset, size } => {
-                let cells = usize::from(*size / 4);
                 let to = self.cell_from_top(*offset)?;
-                let from = self.stack.len().checked_sub(cells).ok_or("CPDOWNSP past the stack")?;
-                for i in 0..cells {
-                    self.stack[to + i] = self.stack[from + i].clone();
-                }
+                self.copy_down(to, *size, "CPDOWNSP")?;
             }
             Op::RsAdd(kind) => self.stack.push(kind.default_value()),
             Op::CpTopSp { offset, size } => {
                 let from = self.cell_from_top(*offset)?;
-                let cells = usize::from(*size / 4);
-                let copied: Vec<Value> = self
-                    .stack
-                    .get(from..from + cells)
-                    .ok_or("CPTOPSP past the stack")?
-                    .to_vec();
-                self.stack.extend(copied);
+                self.copy_top(from, *size, "CPTOPSP")?;
             }
-            // The compiler's OBJECT_SELF (CONST of type 6, operand 0, 0x00A301B0 case 4): the run's own object, -1 with none. The
-            // decoder makes it; a constant is otherwise an object as it stands (the pool begins at 1, so an id may be 0 or 1's).
+            // The compiler's OBJECT_SELF (CONST of type 6, operand 0, 0x00A301B0 case 4): the run's own object, -1 with
+            // none. The decoder makes it; a constant is otherwise an object as it stands (the pool begins at 1, so an
+            // id may be 0 or 1's).
             Op::SelfObject => self.stack.push(Value::Object(self.caller)),
             Op::Const(value) => self.stack.push(value.clone()),
             Op::Action { command, args } => host.call(self, *command, *args)?,
@@ -783,8 +736,8 @@ impl Machine {
             }
             Op::Jmp(by) => return Self::jump(script, instruction.offset, *by).map(Some),
             Op::Jsr(by) => {
-                // `PushReturnAddress` 0x00A2D180 stores the address, then answers whether the depth is still below 0x80; JSR
-                // ends the run with -638 when it is not (`JZ 0x00A31BBA` at 0x00A30A75).
+                // `PushReturnAddress` 0x00A2D180 stores the address, then answers whether the depth is still below
+                // 0x80; JSR ends the run with -638 when it is not (`JZ 0x00A31BBA` at 0x00A30A75).
                 self.calls.push(next);
                 let depth = RETURNS.get() + 1;
                 RETURNS.set(depth);
@@ -833,28 +786,20 @@ impl Machine {
             Op::DecISp(offset) => self.add_to(self.cell_from_top(*offset)?, -1),
             Op::IncISp(offset) => self.add_to(self.cell_from_top(*offset)?, 1),
             Op::CpDownBp { offset, size } => {
-                let cells = usize::from(*size / 4);
                 let to = self.cell_from_bp(*offset)?;
-                let from = self.stack.len().checked_sub(cells).ok_or("CPDOWNBP past the stack")?;
-                for i in 0..cells {
-                    self.stack[to + i] = self.stack[from + i].clone();
-                }
+                self.copy_down(to, *size, "CPDOWNBP")?;
             }
             Op::CpTopBp { offset, size } => {
                 let from = self.cell_from_bp(*offset)?;
-                let cells = usize::from(*size / 4);
-                let copied: Vec<Value> = self
-                    .stack
-                    .get(from..from + cells)
-                    .ok_or("CPTOPBP past the stack")?
-                    .to_vec();
-                self.stack.extend(copied);
+                self.copy_top(from, *size, "CPTOPBP")?;
             }
             Op::DecIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, -1),
             Op::IncIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, 1),
-            // The opcode loop is `CVirtualMachine::RunScriptChunk` (0x00A301B0); WAITUNTIL (0x2F) and STOREWAITUNTILTIMER (0x36) are not run, no shipped file has them. SAVEBP (0x00a30f5a): the stack's size is taken before the old base pointer is pushed, and becomes the
-            // base pointer: BP names the saved cell, so `CPTOPBP -4` (0x00a307fd: BP minus the offset's cells, as
-            // CPTOPSP counts from SP) is the last global, not the saved BP (#239: den600pt_bigfight's resource global).
+            // The opcode loop is `CVirtualMachine::RunScriptChunk` (0x00A301B0); WAITUNTIL (0x2F) and
+            // STOREWAITUNTILTIMER (0x36) are not run, no shipped file has them. SAVEBP (0x00a30f5a): the stack's size
+            // is taken before the old base pointer is pushed, and becomes the base pointer: BP names the saved cell, so
+            // `CPTOPBP -4` (0x00a307fd: BP minus the offset's cells, as CPTOPSP counts from SP) is the last global, not
+            // the saved BP (#239: den600pt_bigfight's resource global).
             Op::SaveBp => {
                 let base = self.stack.len();
                 self.stack.push(Value::Int(self.bp as i32));
@@ -879,7 +824,8 @@ impl Machine {
                 let seconds = self.pop_float()?;
                 let state = self.stack_pop_command()?; // 0x00A31A07
                 host.wait_for(seconds, state)?;
-                // The implementer took the frame (0x00A31AF4 clears the byte at +0x1758): the run keeps nothing on the stack.
+                // The implementer took the frame (0x00A31AF4 clears the byte at +0x1758): the run keeps nothing on the
+                // stack.
                 self.delayed = true;
             }
             // The array's cell is counted before the index is popped, the index still on the stack
@@ -898,20 +844,21 @@ impl Machine {
                     .cloned()
                     .ok_or("an array store past the stack")?;
                 match &self.stack[at] {
-                    // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above, 0x00A2EC7A);
-                    // a value whose type is not the array's element type (the tag mapped by 0x00A2D010, compared at
-                    // 0x00A2ECA8, the mismatch jumping to 0x00A2EE30) is not stored and the store still succeeds (the function returns 1);
-                    // a write past the end grows the array to index + 1 with the resize helper, and the gap is
-                    // filled with 0: for the object, string, resource and structure arrays that is 0x0063D330 =
-                    // 0x005D26E0(n, 0), so an object's gap is the id 0, not OBJECT_INVALID, and a string's gap a
-                    // null (read as an empty one). The int and float arrays resize with 0x005AE960 (`vector<int>::resize(n, 0)`,
-                    // called at 0x00A2ECEE) and 0x00534B10 (`vector<float>::resize(n, 0)`, at 0x00A2ED30): the same 0 fill.
-                    Value::Array(tag, _)
-                        if crate::scripting::value::element_kind(*tag).map(Kind::byte) != Some(value.type_byte()) => {} // CALL 0x00A2D010 at 0x00A2EC9E, CMP at 0x00A2ECA8
+                    // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above,
+                    // 0x00A2EC7A); a value whose type is not the array's element type (the tag mapped by 0x00A2D010,
+                    // compared at 0x00A2ECA8, the mismatch jumping to 0x00A2EE30) is not stored and the store still
+                    // succeeds (the function returns 1); a write past the end grows the array to index + 1 with the
+                    // resize helper, and the gap is filled with 0: for the object, string, resource and structure
+                    // arrays that is 0x0063D330 = 0x005D26E0(n, 0), so an object's gap is the id 0, not OBJECT_INVALID,
+                    // and a string's gap a null (read as an empty one). The int and float arrays resize with 0x005AE960
+                    // (`vector<int>::resize(n, 0)`, called at 0x00A2ECEE) and 0x00534B10
+                    // (`vector<float>::resize(n, 0)`, at 0x00A2ED30): the same 0 fill.
+                    // CALL 0x00A2D010 at 0x00A2EC9E, CMP at 0x00A2ECA8
+                    Value::Array(tag, _) if element_kind(*tag).map(Kind::byte) != Some(value.type_byte()) => {}
                     // The element is written into the vector every copy of the array shares (the cell's `ScriptArray`
                     // points at the one `ScriptArrayRef`, 0x00A2D260): a script reads it through any of them.
                     Value::Array(tag, elements) => {
-                        let gap = match crate::scripting::value::element_kind(*tag) {
+                        let gap = match element_kind(*tag) {
                             Some(Kind::Object) => Value::Object(0),
                             Some(kind) => kind.default_value(),
                             None => value.clone(),
@@ -936,7 +883,7 @@ impl Machine {
                 let element = match &self.stack[at] {
                     Value::Array(tag, elements) => elements
                         .get(index)
-                        .or_else(|| crate::scripting::value::element_kind(*tag).map(Kind::default_value)),
+                        .or_else(|| element_kind(*tag).map(Kind::default_value)),
                     v => return Err(format!("an array wanted, {v:?} found")),
                 };
                 self.stack
@@ -947,6 +894,30 @@ impl Machine {
         Ok(Some(next))
     }
 
+    /// CPDOWNSP and CPDOWNBP (`op` in the error): the top `size` bytes copied over the cells from `to` on.
+    fn copy_down(&mut self, to: usize, size: u16, op: &str) -> Result<(), String> {
+        let cells = usize::from(size / 4);
+        let from = self
+            .stack
+            .len()
+            .checked_sub(cells)
+            .ok_or_else(|| format!("{op} past the stack"))?;
+        for i in 0..cells {
+            self.stack[to + i] = self.stack[from + i].clone();
+        }
+        Ok(())
+    }
+
+    /// CPTOPSP and CPTOPBP (`op` in the error): a copy of the `size` bytes from the cell `from` on pushed.
+    fn copy_top(&mut self, from: usize, size: u16, op: &str) -> Result<(), String> {
+        let end = from + usize::from(size / 4);
+        if end > self.stack.len() {
+            return Err(format!("{op} past the stack"));
+        }
+        self.stack.extend_from_within(from..end);
+        Ok(())
+    }
+
     fn ints(&mut self, f: impl Fn(i32, i32) -> i32) -> Result<(), String> {
         let b = self.pop_int()?;
         let a = self.pop_int()?;
@@ -954,9 +925,9 @@ impl Machine {
         Ok(())
     }
 
-    /// `CVirtualMachineStack::AddToInteger` (0x00A2D110), which INC and DEC call: the cell is stepped only where its tag
-    /// is the integer's (`CMP [EDX+EAX*4], 3; JNZ` at 0x00A2D121); a cell of another type is left as it is and the run
-    /// goes on, the opcode's case moving past the instruction whatever was answered.
+    /// `CVirtualMachineStack::AddToInteger` (0x00A2D110), which INC and DEC call: the cell is stepped only where its
+    /// tag is the integer's (`CMP [EDX+EAX*4], 3; JNZ` at 0x00A2D121); a cell of another type is left as it is and the
+    /// run goes on, the opcode's case moving past the instruction whatever was answered.
     fn add_to(&mut self, at: usize, by: i32) {
         if let Value::Int(i) = &mut self.stack[at] {
             *i = i.wrapping_add(by);
@@ -1097,14 +1068,15 @@ impl Arith {
 }
 
 /// Whether two cells are equal to EQUAL and NEQUAL. A string or a resource cell (tags 5 and 0x60, tested at 0x00A30B93
-/// and 0x00A30B98) is compared by `ECBase::ECString::EqualsNoCase` 0x004C0A50 (the CALL at 0x00A30BFE): the same length,
-/// then `WideEqualNoCase` 0x004C0350, which folds A to Z and no other letter. The compiler types a resource as a string,
-/// so one side may be a resource and the other a string (gen00tr_talk's `rDialogOverride != NONE`): the texts are
-/// compared whichever each is. An engine structure (tags 0x10 to 0x19) is compared by the implementer's slot +0x1C
-/// (0x00A30BC0 to 0x00A30BE4: `CompareGameDefinedStructure` 0x00652CF0, [`crate::scripting::value::Engine::script_equals`]): by its contents
-/// as its type has them, a null one equal to none. An int, a float and an object are compared by value. A cell of
-/// any other tag, an array's among them, has no case: the tag less 0x10 is above 9 and the run ends with -648 (`JA
-/// 0x00A31BCF` at 0x00A30BAA), so no two arrays are ever compared by a script.
+/// and 0x00A30B98) is compared by `ECBase::ECString::EqualsNoCase` 0x004C0A50 (the CALL at 0x00A30BFE): the same
+/// length, then `WideEqualNoCase` 0x004C0350, which folds A to Z and no other letter. The compiler types a resource as
+/// a string, so one side may be a resource and the other a string (gen00tr_talk's `rDialogOverride != NONE`): the texts
+/// are compared whichever each is. An engine structure (tags 0x10 to 0x19) is compared by the implementer's slot +0x1C
+/// (0x00A30BC0 to 0x00A30BE4: `CompareGameDefinedStructure` 0x00652CF0,
+/// [`crate::scripting::value::Engine::script_equals`]): by its contents as its type has them, a null one equal to none.
+/// An int, a float and an object are compared by value. A cell of any other tag, an array's among them, has no case:
+/// the tag less 0x10 is above 9 and the run ends with -648 (`JA 0x00A31BCF` at 0x00A30BAA), so no two arrays are ever
+/// compared by a script.
 fn same_cell(a: &Value, b: &Value) -> Result<bool, String> {
     Ok(match (a, b) {
         (Value::String(a) | Value::Resource(a), Value::String(b) | Value::Resource(b)) => a.eq_ignore_ascii_case(b),
