@@ -2339,25 +2339,17 @@ mod tests {
         }
     }
 
-    /// The load mode (`CMP EAX, 2` at 0x006D1A77) runs ChooseHero then RefreshSaves once and does not clear: the list and
-    /// open slot are what the refresh leaves.
+    /// The load mode (`CMP EAX, 2` at 0x006D1A77) and the save mode (`CMP EAX, 1` at 0x006D1A83) run ChooseHero then
+    /// RefreshSaves once and do not clear: the list and open slot are what the refresh leaves.
     #[test]
-    fn set_mode_0x006d1a50_load_mode_chooses_the_hero_and_refreshes() {
-        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE};
-        let mut v = open_save_load(MODE_NONE);
-        assert_eq!(set_mode_counting(&mut v, MODE_LOAD).0, 1);
-        assert_eq!(v.files.len(), 2);
-        assert_eq!(v.open_slot, 3);
-    }
-
-    /// The save mode (`CMP EAX, 1` at 0x006D1A83) runs the same hero choice and refresh, once, without clearing.
-    #[test]
-    fn set_mode_0x006d1a50_save_mode_chooses_the_hero_and_refreshes() {
-        use crate::gui::panels::saves::{MODE_LOAD, MODE_SAVE};
-        let mut v = open_save_load(MODE_LOAD);
-        assert_eq!(set_mode_counting(&mut v, MODE_SAVE).0, 1);
-        assert_eq!(v.files.len(), 2);
-        assert_eq!(v.open_slot, 3);
+    fn set_mode_0x006d1a50_load_and_save_modes_choose_the_hero_and_refresh() {
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        for (from, mode) in [(MODE_NONE, MODE_LOAD), (MODE_LOAD, MODE_SAVE)] {
+            let mut v = open_save_load(from);
+            assert_eq!(set_mode_counting(&mut v, mode).0, 1, "mode {mode}");
+            assert_eq!(v.files.len(), 2, "mode {mode}");
+            assert_eq!(v.open_slot, 3, "mode {mode}");
+        }
     }
 
     /// ChooseHero runs before RefreshSaves (0x006D1A8A before 0x006D1A91), in the save and the load mode: the refresh sees
@@ -2438,69 +2430,38 @@ mod tests {
     }
 
     /// `GUISaveLoad::Close` 0x0072DFB0 calls `SaveLoadProxy::SetMode` with 0 (`PUSH 0x0` at 0x0072DFC0, stored at
-    /// 0x006D1A65): the mode is 0 after, from the save mode and from the load mode.
+    /// 0x006D1A65): the mode is 0 after, from the save mode and from the load mode. Mode 0 is SetMode's clear (0x006D1AA4
+    /// not taken, `ClearSaves` 0x006CF4E0, `DestroyAll` at 0x006CF534), not its refresh: the save list is empty after and
+    /// none is made again. ClearSaves sets OpenSlot (+0x6C) to -1 (`PUSH -0x1` at 0x006CF4EC), whatever free slot it named,
+    /// and none where it named none (0). SetMode(0) runs neither ChooseHero nor RefreshSaves (0x006D1A88-0x006D1A91 skipped)
+    /// and ClearSaves writes the slot attributes and the list alone: the hero chosen, the hero list and ImportItemIssues
+    /// stay as they were. A close of a screen already closed changes nothing more.
     #[test]
-    fn gui_save_load_close_0x0072dfb0_sets_the_mode_to_0() {
-        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
-        assert_eq!(MODE_NONE, 0);
-        for mode in [MODE_SAVE, MODE_LOAD] {
-            let mut v = open_save_load(mode);
-            v.gui_save_load_close();
-            assert_eq!(v.mode, MODE_NONE);
-        }
-    }
-
-    /// Mode 0 is SetMode's clear (0x006D1AA4 not taken, `ClearSaves` 0x006CF4E0, `DestroyAll` at 0x006CF534), not its
-    /// refresh: the save list is empty after and none is made again.
-    #[test]
-    fn gui_save_load_close_0x0072dfb0_empties_the_save_list() {
+    fn gui_save_load_close_0x0072dfb0_clears_the_saves_and_sets_the_mode_to_0() {
         use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE, ModeEffect, mode_effect};
+        assert_eq!(MODE_NONE, 0);
+        assert_eq!(SaveView::CLEARED_SLOT, -1);
         assert_eq!(mode_effect(MODE_NONE), ModeEffect::Clear);
         for mode in [MODE_SAVE, MODE_LOAD] {
-            let mut v = open_save_load(mode);
-            v.gui_save_load_close();
-            assert!(v.files.is_empty());
+            for open_slot in [3, 0, 500] {
+                let mut v = open_save_load(mode);
+                v.open_slot = open_slot;
+                for close in ["once", "twice"] {
+                    v.gui_save_load_close();
+                    let case = format!("mode {mode}, slot {open_slot}, closed {close}");
+                    assert_eq!(v.mode, MODE_NONE, "{case}");
+                    assert!(v.files.is_empty(), "{case}");
+                    assert_eq!(v.open_slot, SaveView::CLEARED_SLOT, "{case}");
+                    assert_eq!(v.hero, "Surana", "{case}");
+                    assert_eq!(
+                        v.heroes.iter().map(|h| h.folder.as_str()).collect::<Vec<_>>(),
+                        ["Surana", "Tabris"],
+                        "{case}"
+                    );
+                    assert!(v.import_item_issues, "{case}");
+                }
+            }
         }
-    }
-
-    /// ClearSaves sets OpenSlot (+0x6C) to -1 (`PUSH -0x1` at 0x006CF4EC), whatever free slot it named, and none where it
-    /// named none (0).
-    #[test]
-    fn gui_save_load_close_0x0072dfb0_sets_the_open_slot_to_minus_1() {
-        assert_eq!(SaveView::CLEARED_SLOT, -1);
-        for open_slot in [3, 0, 500] {
-            let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
-            v.open_slot = open_slot;
-            v.gui_save_load_close();
-            assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
-        }
-    }
-
-    /// SetMode(0) runs neither ChooseHero nor RefreshSaves (0x006D1A88-0x006D1A91 skipped) and ClearSaves writes the slot
-    /// attributes and the list alone: the hero chosen, the hero list and ImportItemIssues stay as they were.
-    #[test]
-    fn gui_save_load_close_0x0072dfb0_keeps_the_hero_the_hero_list_and_import_item_issues() {
-        let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
-        v.gui_save_load_close();
-        assert_eq!(v.hero, "Surana");
-        assert_eq!(
-            v.heroes.iter().map(|h| h.folder.as_str()).collect::<Vec<_>>(),
-            ["Surana", "Tabris"]
-        );
-        assert!(v.import_item_issues);
-    }
-
-    /// A close of a screen already closed changes nothing more: SetMode(0) again leaves the mode 0, the list empty and the
-    /// open slot -1.
-    #[test]
-    fn gui_save_load_close_0x0072dfb0_twice_is_as_once() {
-        let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
-        v.gui_save_load_close();
-        v.gui_save_load_close();
-        assert_eq!(v.mode, crate::gui::panels::saves::MODE_NONE);
-        assert!(v.files.is_empty());
-        assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
-        assert_eq!(v.hero, "Surana");
     }
 
     /// `SaveLoadProxy::ClearSaves` 0x006CF4E0 on its own, as SetMode calls it once the mode is stored (0x006D1AA8): it
@@ -3262,30 +3223,28 @@ mod tests {
         assert_eq!(v.hero, "Mahariel");
     }
 
-    /// Level and ClassID are int attributes built from a zeroed local (0x006CCFA7, 0x006CD028): both read 0.
-    #[test]
-    fn hero_info_0x006ccf30_starts_level_and_class_id_at_zero() {
-        let entry = new_hero("Surana");
-        assert_eq!(entry.field(&["Level"]).as_deref(), Some("0"));
-        assert_eq!(entry.field(&["ClassID"]).as_deref(), Some("0"));
-    }
-
-    /// Name, LastPlayed, TimePlayed, Screenshot and LastLocation are ECString attributes built from empty wstrings
-    /// (0x006CCFC5, 0x006CD0BF, 0x006CD0E7, 0x006CD10F, 0x006CD137).
-    #[test]
-    fn hero_info_0x006ccf30_starts_its_strings_empty() {
-        let entry = new_hero("Surana");
-        for name in ["Name", "LastPlayed", "TimePlayed", "Screenshot", "LastLocation"] {
-            assert_eq!(entry.field(&[name]).as_deref(), Some(""), "{name}");
-        }
-    }
-
+    /// `HeroInfo::HeroInfo` (0x006CCF30) starts its attributes empty or zero: Level and ClassID are int attributes built
+    /// from a zeroed local (0x006CCFA7, 0x006CD028), both read 0; Name, LastPlayed, TimePlayed, Screenshot and LastLocation
+    /// are ECString attributes built from empty wstrings (0x006CCFC5, 0x006CD0BF, 0x006CD0E7, 0x006CD10F, 0x006CD137);
     /// Class, Race, Gender and Background are TlkString attributes built from default LocStrings (0x006CD002, 0x006CD047,
     /// 0x006CD06F, 0x006CD097): empty.
     #[test]
-    fn hero_info_0x006ccf30_starts_its_tlk_strings_empty() {
+    fn hero_info_0x006ccf30_starts_its_attributes_empty_or_zero() {
         let entry = new_hero("Surana");
-        for name in ["Class", "Race", "Gender", "Background"] {
+        for name in ["Level", "ClassID"] {
+            assert_eq!(entry.field(&[name]).as_deref(), Some("0"), "{name}");
+        }
+        for name in [
+            "Name",
+            "LastPlayed",
+            "TimePlayed",
+            "Screenshot",
+            "LastLocation",
+            "Class",
+            "Race",
+            "Gender",
+            "Background",
+        ] {
             assert_eq!(entry.field(&[name]).as_deref(), Some(""), "{name}");
         }
     }
