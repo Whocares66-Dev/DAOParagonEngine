@@ -1,11 +1,14 @@
 //! The remote control's commands, orders, party and tactics.
 
-use crate::remote::inspection::script_facing;
-use crate::remote::{bad, float3, game, object_of, param, scripts};
+use crate::remote::{
+    bad, float3, game, named_object, object_named, object_of, param, param_bool, param_f64, param_i64, param_str,
+    param_u64, scripts, tagged,
+};
 use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
+use paragon_core::game::commands::mirror_facing;
 use paragon_core::game::commands::{CommandData, Location};
 use serde_json::{Value, json};
 
@@ -20,15 +23,12 @@ const TABLE_DECIDES: i32 = -1;
 /// (an abi_base ID) at the creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `targetId` names the
 /// target by its id where several share a tag; `clear` first if asked.
 pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param(&params, "tag")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("command wants a tag"))?;
-    let object = object_of(world, tag)?;
-    let kind = param(&params, "kind").and_then(Value::as_str).unwrap_or("");
-    let num = |name: &str| param(&params, name).and_then(Value::as_f64);
+    let object = tagged(world, &params, "command")?;
+    let kind = param_str(&params, "kind").unwrap_or("");
+    let num = |name: &str| param_f64(&params, name);
     // S5: the attack's target, by its id or its tag.
-    let by_id = param(&params, "targetId").and_then(Value::as_u64).map(|id| id as u32);
-    let target = match (kind, param(&params, "target").and_then(Value::as_str)) {
+    let by_id = param_u64(&params, "targetId").map(|id| id as u32);
+    let target = match (kind, param_str(&params, "target")) {
         ("attack" | "ability" | "deathblow", _) if by_id.is_some() => by_id,
         ("attack" | "deathblow", Some(t)) => Some(object_of(world, t)?),
         ("attack", None) => return Err(bad("attack wants a target (a tag)")),
@@ -57,22 +57,16 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     // `order` move does in the game (the followers' first orders come about 1.0 s after it) and `paragon/party` `order`
     // does here. A bare queued command skips that, and the followers then move into the leader's way (#341).
     if kind == "move"
-        && param(&params, "player")
-            .and_then(Value::as_bool)
+        && param_bool(&params, "player")
             .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script.party_state()) == object)
         && paragon_core::game::party::selection::controlled(script.party_state()) == object
         && let Some(to) = float3(param(&params, "to"))
     {
-        if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
-            rules::with_tables(world, |game| {
-                let tables = game.tables();
-                game.world.clear_all_commands(tables, object);
-            });
+        if param_bool(&params, "clear").unwrap_or(false) {
+            clear_commands(world, object);
         }
         let script = rules::rules_mut(world);
-        let run = param(&params, "run")
-            .and_then(Value::as_bool)
-            .unwrap_or(script.party_state().run);
+        let run = param_bool(&params, "run").unwrap_or(script.party_state().run);
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
         };
@@ -104,13 +98,10 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             // game's party runs until told to walk). Any other creature's move is a script's AddCommand
             // (CommandMoveToLocation, bRun 0: a walk). `player` and `run` say otherwise.
             let player = kind == "move"
-                && param(&params, "player").and_then(Value::as_bool).unwrap_or_else(|| {
+                && param_bool(&params, "player").unwrap_or_else(|| {
                     paragon_core::game::party::selection::controlled(script.party_state()) == object
                 });
-            let run = kind == "move"
-                && param(&params, "run")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(player && script.party_state().run);
+            let run = kind == "move" && param_bool(&params, "run").unwrap_or(player && script.party_state().run);
             let mut c = CommandData {
                 kind: if kind == "move" {
                     paragon_core::game::commands::MOVE_TO_LOCATION
@@ -134,12 +125,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         "talk" => CommandData {
             kind: paragon_core::game::commands::START_CONVERSATION,
             objects: vec![target.ok_or_else(|| bad("talk wants a target (a tag)"))?],
-            strings: vec![
-                param(&params, "dialog")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-            ],
+            strings: vec![param_str(&params, "dialog").unwrap_or("").to_owned()],
             ..CommandData::default()
         },
         // A use of an object as CommandUseObject gives one (the click's order, interact.rs): its walk to the use spot,
@@ -160,13 +146,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                 num("loops").unwrap_or(0.0) as i32,
             ],
             objects: target.into_iter().collect(),
-            flags: vec![
-                false,
-                param(&params, "player").and_then(Value::as_bool).unwrap_or(false),
-                true,
-                false,
-                true,
-            ],
+            flags: vec![false, param_bool(&params, "player").unwrap_or(false), true, false, true],
             ..CommandData::default()
         },
         "turn" => paragon_core::game::commands::command_turn(num("facing").unwrap_or(0.0) as f32),
@@ -234,8 +214,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             // override -1), so after commands.gda's add behaviour (QueueCommand 0x0073CD10: row 25, AddBehavior 2,
             // AddBehaviorSelf 1) at the back of the queue (`queue_player_command`), which raises PLAYER_COMMAND_ADDED
             // (94) and its order line; any other creature's is a script's CommandUseAbility. `player` says otherwise.
-            let player = param(&params, "player")
-                .and_then(Value::as_bool)
+            let player = param_bool(&params, "player")
                 .unwrap_or_else(|| paragon_core::game::party::selection::selection(script).contains(&object));
             let mut c = CommandData {
                 kind: paragon_core::game::commands::USE_ABILITY,
@@ -258,11 +237,8 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             )));
         }
     };
-    if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
-        rules::with_tables(world, |game| {
-            let tables = game.tables();
-            game.world.clear_all_commands(tables, object);
-        });
+    if param_bool(&params, "clear").unwrap_or(false) {
+        clear_commands(world, object);
     }
     if c.kind == paragon_core::game::commands::USE_ABILITY && c.player_issued {
         // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
@@ -280,6 +256,14 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         rules::rules_mut(world).add_command(object, c);
     }
     Ok(json!({ "object": object }))
+}
+
+/// Clears every command of `object`, as the scripts' ClearAllCommands does.
+fn clear_commands(world: &mut World, object: u32) {
+    rules::with_tables(world, |game| {
+        let tables = game.tables();
+        game.world.clear_all_commands(tables, object);
+    });
 }
 
 /// The player's orders as a click gives them (`scripting::with_world_functions`): their events at once on the scripts,
@@ -301,25 +285,18 @@ fn with_orders<T>(
 /// sends every selected creature at it (the click's attack). Answers the selection, the controlled creature, the leader and
 /// each member's slot, place, command and whether the controlled creature perceives it.
 pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let who = |world: &World, v: &Value| -> Result<u32, BrpError> {
-        match v {
-            Value::Number(n) => n.as_u64().map(|n| n as u32).ok_or_else(|| bad("an id")),
-            Value::String(t) => object_of(world, t),
-            _ => Err(bad("a tag or an id")),
-        }
-    };
-    let control = param(&params, "control").map(|v| who(world, v)).transpose()?;
-    let add = param(&params, "add").map(|v| who(world, v)).transpose()?;
+    let control = param(&params, "control").map(|v| object_named(world, v)).transpose()?;
+    let add = param(&params, "add").map(|v| object_named(world, v)).transpose()?;
     let switch = |name: &str| -> Result<Option<(u32, bool)>, BrpError> {
         let Some(v) = param(&params, name) else { return Ok(None) };
         let tag = v.get("tag").ok_or_else(|| bad(format!("{name} wants a tag")))?;
         let on = v.get("on").and_then(Value::as_bool).unwrap_or(true);
-        Ok(Some((who(world, tag)?, on)))
+        Ok(Some((object_named(world, tag)?, on)))
     };
     let follow = switch("follow")?;
     let ai = switch("ai")?;
     let order = float3(param(&params, "order"));
-    let attack = param(&params, "attack").map(|v| who(world, v)).transpose()?;
+    let attack = param(&params, "attack").map(|v| object_named(world, v)).transpose()?;
     let grid = crate::movement::walk::shown_grid_in(world).cloned();
     let script = rules::rules_mut(world);
     if let Some(o) = control {
@@ -336,13 +313,13 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             true,
         );
     }
-    if param(&params, "all").and_then(Value::as_bool).unwrap_or(false) {
+    if param_bool(&params, "all").unwrap_or(false) {
         paragon_core::game::party::selection::select_all(script);
     }
-    if let Some(hold) = param(&params, "hold").and_then(Value::as_bool) {
+    if let Some(hold) = param_bool(&params, "hold") {
         script.party_state_mut().hold = hold;
     }
-    if let Some(run) = param(&params, "run").and_then(Value::as_bool) {
+    if let Some(run) = param_bool(&params, "run") {
         script.party_state_mut().run = run;
     }
     if let Some((o, on)) = follow {
@@ -407,7 +384,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 "tag": o.tag,
                 "slot": (m != controlled).then(|| paragon_core::game::party::follow::slot_of(script, m, controlled)).flatten(),
                 "position": place.position.to_array(),
-                "facing": script_facing(place.facing()),
+                "facing": mirror_facing(place.facing()),
                 "command": script.orders(m).and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints,
                     "to": c.location.map(|l| l.position.to_array()), "player": c.player_issued })),
                 "queued": script.orders(m).map_or(0, |q| q.commands.len()),
@@ -431,15 +408,8 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 
 /// SetFollowerState on a creature (`tag` or `id`, `state` 1 active, 2 available, 0 out): a party for testing.
 pub(super) fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let id = match (
-        param(&params, "id").and_then(Value::as_u64),
-        param(&params, "tag").and_then(Value::as_str),
-    ) {
-        (Some(id), _) => id as u32,
-        (None, Some(tag)) => object_of(world, tag)?,
-        (None, None) => return Err(bad("follower wants a tag or an id")),
-    };
-    let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
+    let id = named_object(world, &params)?.ok_or_else(|| bad("follower wants a tag or an id"))?;
+    let state = param_i64(&params, "state").unwrap_or(1) as i32;
     paragon_core::game::party::membership::set_follower_state(rules::rules_mut(world), id, state);
     Ok(json!({ "object": id, "state": state }))
 }
@@ -447,14 +417,7 @@ pub(super) fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// A party member's tactics (`tag` or `id`) as the script world keeps them, the store its GetTactic* read: the switch,
 /// the preset and each row (counted from 1, as the scripts count them).
 pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let id = match (
-        param(&params, "id").and_then(Value::as_u64),
-        param(&params, "tag").and_then(Value::as_str),
-    ) {
-        (Some(id), _) => id as u32,
-        (None, Some(tag)) => object_of(world, tag)?,
-        (None, None) => return Err(bad("tactics wants a tag or an id")),
-    };
+    let id = named_object(world, &params)?.ok_or_else(|| bad("tactics wants a tag or an id"))?;
     let script = rules::rules(world);
     let Some(t) = paragon_core::ai::tactics::party_tactics::PartyTactics::of(script, id) else {
         return Ok(json!({ "object": id, "tactics": null }));

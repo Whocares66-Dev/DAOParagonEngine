@@ -2,7 +2,7 @@
 
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::remote::bad;
-use crate::remote::talk::cutscene_status;
+use crate::remote::talk::{cutscene_status, replies_held};
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -40,10 +40,10 @@ fn status_of(world: &World, loading: bool) -> Value {
     let mode = state.game_mode_controller().mode() as i32;
     // A conversation's participants, whose update stops (`Frozen`).
     let frozen = state.frozen_ids();
-    let held = world
-        .get_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
-        .is_some_and(|h| h.0);
-    let cutscene = cutscene_status(world.resource::<crate::conversation::cutscene::Cutscenes>(), held);
+    let cutscene = cutscene_status(
+        world.resource::<crate::conversation::cutscene::Cutscenes>(),
+        replies_held(world),
+    );
     json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
         "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden(world) })
 }

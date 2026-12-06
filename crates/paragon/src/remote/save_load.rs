@@ -1,7 +1,7 @@
 //! The remote control's save and load.
 
 use crate::remote::status::LoadGate;
-use crate::remote::{bad, param};
+use crate::remote::{bad, param_bool, param_i64, param_str};
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -10,15 +10,14 @@ use serde_json::{Value, json};
 /// A saved game of the original loaded (issue #20): `save` as `<character>/<slot>` (`Hero/Slot_4`), or `character`,
 /// `kind` (manual, auto, quick) and `number` as Eluvian's game_saves lists them.
 pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let name = match param(&params, "save").and_then(Value::as_str) {
+    let name = match param_str(&params, "save") {
         Some(save) => save.to_owned(),
         None => {
-            let character = param(&params, "character")
-                .and_then(Value::as_str)
+            let character = param_str(&params, "character")
                 .ok_or_else(|| bad("load wants a save, or a character, kind and number"))?;
-            let number = param(&params, "number").and_then(Value::as_i64).unwrap_or(1);
+            let number = param_i64(&params, "number").unwrap_or(1);
             // The engine's save kinds (manual 0, auto 1, quick 2), named as their folders are (`SaveGame::SlotPrefix`).
-            let kind = match param(&params, "kind").and_then(Value::as_str).unwrap_or("manual") {
+            let kind = match param_str(&params, "kind").unwrap_or("manual") {
                 "auto" => 1,
                 "quick" => 2,
                 _ => 0,
@@ -47,8 +46,8 @@ pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 /// result lists what the writer could not write and the ids it holds twice.
 pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // As the game saves, in the loading mode under the Saving scene (saving.rs): `quick` as the quicksave key does.
-    if param(&params, "kind").and_then(Value::as_str) == Some("quick") {
-        let asked = if param(&params, "ignore_save_gate").and_then(Value::as_bool) == Some(true) {
+    if param_str(&params, "kind") == Some("quick") {
+        let asked = if param_bool(&params, "ignore_save_gate") == Some(true) {
             crate::save::saving::quicksave_ignoring_gate(world)
         } else {
             crate::save::saving::quicksave(world)
@@ -58,12 +57,9 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         );
     }
     // `kind` "manual" (`slot`, default 1, and `name`) or "auto": as the save screen and DoAutoSave ask, in the loading mode.
-    if let Some(kind @ ("manual" | "auto")) = param(&params, "kind").and_then(Value::as_str) {
-        let name = param(&params, "name")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(1) as i32;
+    if let Some(kind @ ("manual" | "auto")) = param_str(&params, "kind") {
+        let name = param_str(&params, "name").unwrap_or_default().to_owned();
+        let slot = param_i64(&params, "slot").unwrap_or(1) as i32;
         let character = {
             let w = rules::rules(world);
             w.get(w.hero())
@@ -87,7 +83,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         let file = file_of(slot);
         // As the game's handler does (0x006D1C60), a save its gate refuses is not taken (and said so here); `ignore_save_gate`
         // takes it anyway, for tests of a state the game never offers a save in.
-        let taken = if param(&params, "ignore_save_gate").and_then(Value::as_bool) == Some(true) {
+        let taken = if param_bool(&params, "ignore_save_gate") == Some(true) {
             let kind = if manual {
                 paragon_core::save::ask::SaveKind::Manual
             } else {
@@ -112,19 +108,18 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             "busy": world.resource::<crate::save::saving::Saving>().busy()
         }));
     }
-    let name = param(&params, "name")
-        .and_then(Value::as_str)
+    let name = param_str(&params, "name")
         .ok_or_else(|| bad("save wants a name"))?
         .to_owned();
-    if param(&params, "format").and_then(Value::as_str) == Some("original") {
-        let base = param(&params, "base").and_then(Value::as_str);
-        let slot = param(&params, "slot").and_then(Value::as_str);
+    if param_str(&params, "format") == Some("original") {
+        let base = param_str(&params, "base");
+        let slot = param_str(&params, "slot");
         let made = crate::save::savewrite::save_original(
             world,
             base,
             slot,
             &name,
-            param(&params, "blank").and_then(Value::as_bool).unwrap_or(false),
+            param_bool(&params, "blank").unwrap_or(false),
         )
         .map_err(bad)?;
         let w = &made.written;

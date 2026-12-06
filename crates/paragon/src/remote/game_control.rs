@@ -2,7 +2,10 @@
 //! script commands sent, a placeable used, the hero made.
 
 use crate::remote::inspection::object_json;
-use crate::remote::{bad, float3, game, object_of, param, scripts};
+use crate::remote::{
+    bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
+    tagged,
+};
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -19,13 +22,12 @@ pub(super) fn quit(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// what draws objects made after an area's load: `template` (a .utc or .utp name), `placeable`
 /// true for a placeable, `at` [x, y, z] in the game's axes (the hero's place by default).
 pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let template = param(&params, "template")
-        .and_then(Value::as_str)
+    let template = param_str(&params, "template")
         .ok_or_else(|| bad("spawn wants a template"))?
         .to_owned();
-    let placeable = param(&params, "placeable").and_then(Value::as_bool).unwrap_or(false);
-    let facing = param(&params, "facing").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-    let group = param(&params, "group").and_then(Value::as_i64);
+    let placeable = param_bool(&params, "placeable").unwrap_or(false);
+    let facing = param_f64(&params, "facing").unwrap_or(0.0) as f32;
+    let group = param_i64(&params, "group");
     let (area, here) = {
         let script = rules::rules(world);
         script
@@ -70,27 +72,18 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 
 /// Selects a creature, as a left click on it does (hud.rs): by `id`, or `tag`; none with neither.
 pub(super) fn select(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let id = match (
-        param(&params, "id").and_then(Value::as_u64),
-        param(&params, "tag").and_then(Value::as_str),
-    ) {
-        (Some(id), _) => Some(id as u32),
-        (None, Some(tag)) => Some(object_of(world, tag)?),
-        (None, None) => None,
-    };
+    let id = named_object(world, &params)?;
     world.resource_mut::<crate::ui::hud::Selected>().0 = id;
     Ok(json!({ "selected": id }))
 }
 
 /// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as SetLoadHint before it).
 pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let area = param(&params, "area")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("travel wants an area"))?;
-    let waypoint = param(&params, "waypoint").and_then(Value::as_str).unwrap_or("");
+    let area = param_str(&params, "area").ok_or_else(|| bad("travel wants an area"))?;
+    let waypoint = param_str(&params, "waypoint").unwrap_or("");
     // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a transition.
-    let hint = param(&params, "hint").and_then(Value::as_i64);
-    let table = param(&params, "table").and_then(Value::as_i64).unwrap_or(206);
+    let hint = param_i64(&params, "hint");
+    let table = param_i64(&params, "table").unwrap_or(206);
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let script = rules::rules_mut(world);
     if let Some(hint) = hint {
@@ -109,14 +102,10 @@ pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// Runs a script of the install at once (`scripting::run_now_in`, as RunScript runs one), for a test of what a script
 /// command asks of the host: `{script, tag?}`, the caller the object of that tag (`#module` by default).
 pub(super) fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let name = param(&params, "script")
-        .and_then(Value::as_str)
+    let name = param_str(&params, "script")
         .ok_or_else(|| bad("run wants a script"))?
         .to_owned();
-    let caller = object_of(
-        world,
-        param(&params, "tag").and_then(Value::as_str).unwrap_or("#module"),
-    )?;
+    let caller = object_of(world, param_str(&params, "tag").unwrap_or("#module"))?;
     let result = scripts(world, |rules, install, cache, talks| {
         crate::scripting::run_now_in(rules, install, cache, talks, &name, caller)
     })?;
@@ -134,9 +123,7 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
         machine::{Machine, Op, Script},
         value::Value as Cell,
     };
-    let command = param(&params, "command")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| bad("script wants a command number"))? as u16;
+    let command = param_u64(&params, "command").ok_or_else(|| bad("script wants a command number"))? as u16;
     let args = param(&params, "args")
         .and_then(Value::as_array)
         .cloned()
@@ -191,19 +178,14 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
 }
 
 pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param(&params, "tag")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("event wants a tag"))?;
-    let object = object_of(world, tag)?;
-    let kind = param(&params, "type")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| bad("event wants a type"))?;
+    let object = tagged(world, &params, "event")?;
+    let kind = param_i64(&params, "type").ok_or_else(|| bad("event wants a type"))?;
     let ints = param(&params, "ints")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_i64).map(|i| i as i32).collect())
         .unwrap_or_default();
     // `delay`: seconds from now (a pending event, as DelayCommand's, for a test of the saves' event queue).
-    let delay = param(&params, "delay").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+    let delay = param_f64(&params, "delay").unwrap_or(0.0).max(0.0);
     let script = rules::rules_mut(world);
     let mut e = paragon_core::scripting::events::EventData::new(kind as i32);
     e.target = object;
@@ -244,7 +226,7 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// Pauses or goes on as the game's own toggle does (`CClientExoApp::SetPaused` 0x005D6740, byPlayer 0: a training mode
 /// refuses an unpause); the clock follows at the next frame's head. Answers the pause as it now stands.
 pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let asked = param(&params, "paused").and_then(Value::as_bool).unwrap_or(true);
+    let asked = param_bool(&params, "paused").unwrap_or(true);
     let script = rules::rules_mut(world);
     script.set_paused(asked);
     Ok(json!({ "paused": script.paused() }))
@@ -255,11 +237,7 @@ pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// magi, 5 noble), `name`, `soundSet`, `attributes` [[property, points], ...], `abilities` [id, ...].
 /// Answers what the scripts logged and the hero after.
 pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let int = |name: &str, default: i32| {
-        param(&params, name)
-            .and_then(Value::as_i64)
-            .map_or(default, |v| v as i32)
-    };
+    let int = |name: &str, default: i32| param_i64(&params, name).map_or(default, |v| v as i32);
     let pairs = |name: &str| -> Vec<(i32, i32)> {
         param(&params, name)
             .and_then(Value::as_array)
@@ -275,16 +253,13 @@ pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         race: int("race", 3),
         class: int("class", 2),
         background: int("background", 4),
-        sound_set: param(&params, "soundSet")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
+        sound_set: param_str(&params, "soundSet").unwrap_or("").to_owned(),
         attributes: pairs("attributes"),
         abilities: param(&params, "abilities")
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
             .unwrap_or_default(),
-        name: param(&params, "name").and_then(Value::as_str).unwrap_or("").to_owned(),
+        name: param_str(&params, "name").unwrap_or("").to_owned(),
         exit: None,
     };
     let log = scripts(world, |rules, install, cache, talks| {
@@ -300,15 +275,7 @@ pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 /// Uses a placeable (`tag`) as the hero would: EVENT_TYPE_USE to its script.
 pub(super) fn use_placeable(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // sf-creatures: or by `id`, for one of several sharing a tag (the basement's doors).
-    let object = match param(&params, "id").and_then(Value::as_u64) {
-        Some(id) => id as u32,
-        None => object_of(
-            world,
-            param(&params, "tag")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("use wants a tag or an id"))?,
-        )?,
-    };
+    let object = named_object(world, &params)?.ok_or_else(|| bad("use wants a tag or an id"))?;
     scripts(world, |rules, install, cache, talks| {
         let hero = rules.hero();
         crate::world::interact::use_object(rules, install, cache, talks, object, hero);

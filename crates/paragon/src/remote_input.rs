@@ -14,12 +14,13 @@
 //! - `motion`: [dx, dy] of the mouse (the raw motion the camera's orbit reads), spread evenly over `frames` (default 1).
 //! - `wheel`: notches (positive away from the player: in toward the close view), as lines.
 
+use crate::remote::bad;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
-use bevy::remote::{BrpError, BrpResult};
+use bevy::remote::BrpResult;
 use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 use serde_json::{Value, json};
 
@@ -37,14 +38,6 @@ pub struct PendingInput {
 enum Release {
     Key(KeyCode),
     Button(MouseButton),
-}
-
-fn bad(message: impl Into<String>) -> BrpError {
-    BrpError {
-        code: -32602,
-        message: message.into(),
-        data: None,
-    }
 }
 
 /// A key by its KeyCode name.

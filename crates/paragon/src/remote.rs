@@ -122,7 +122,8 @@ impl Plugin for ParagonRemotePlugin {
     }
 }
 
-fn bad(message: impl Into<String>) -> BrpError {
+/// An invalid-parameters answer (JSON-RPC's -32602) saying what was wrong.
+pub(crate) fn bad(message: impl Into<String>) -> BrpError {
     BrpError {
         code: -32602,
         message: message.into(),
@@ -132,6 +133,31 @@ fn bad(message: impl Into<String>) -> BrpError {
 
 fn param<'a>(params: &'a Option<Value>, name: &str) -> Option<&'a Value> {
     params.as_ref().and_then(|p| p.get(name))
+}
+
+/// A parameter that is text.
+fn param_str<'a>(params: &'a Option<Value>, name: &str) -> Option<&'a str> {
+    param(params, name)?.as_str()
+}
+
+/// A parameter that is a whole number of no sign.
+fn param_u64(params: &Option<Value>, name: &str) -> Option<u64> {
+    param(params, name)?.as_u64()
+}
+
+/// A parameter that is a whole number.
+fn param_i64(params: &Option<Value>, name: &str) -> Option<i64> {
+    param(params, name)?.as_i64()
+}
+
+/// A parameter that is a number.
+fn param_f64(params: &Option<Value>, name: &str) -> Option<f64> {
+    param(params, name)?.as_f64()
+}
+
+/// A parameter that is true or false.
+fn param_bool(params: &Option<Value>, name: &str) -> Option<bool> {
+    param(params, name)?.as_bool()
 }
 
 fn float3(v: Option<&Value>) -> Option<[f32; 3]> {
@@ -162,6 +188,30 @@ fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
     rules::rules(world)
         .by_tag(tag, 0)
         .ok_or_else(|| bad(format!("no object tagged {tag}")))
+}
+
+/// The object a value names: an id, or a tag ([`object_of`]).
+fn object_named(world: &World, v: &Value) -> Result<u32, BrpError> {
+    match v {
+        Value::Number(n) => n.as_u64().map(|n| n as u32).ok_or_else(|| bad("an id")),
+        Value::String(t) => object_of(world, t),
+        _ => Err(bad("a tag or an id")),
+    }
+}
+
+/// The object a call names by its `tag` ([`object_of`]), which `method` needs.
+fn tagged(world: &World, params: &Option<Value>, method: &str) -> Result<u32, BrpError> {
+    let tag = param_str(params, "tag").ok_or_else(|| bad(format!("{method} wants a tag")))?;
+    object_of(world, tag)
+}
+
+/// The object a call names by `id`, else by `tag` ([`object_of`]); none where it names neither.
+fn named_object(world: &World, params: &Option<Value>) -> Result<Option<u32>, BrpError> {
+    match (param_u64(params, "id"), param_str(params, "tag")) {
+        (Some(id), _) => Ok(Some(id as u32)),
+        (None, Some(tag)) => object_of(world, tag).map(Some),
+        (None, None) => Ok(None),
+    }
 }
 
 /// The answer where a call needs the game and the app has none: no install, no script cache or no rules' world (an app

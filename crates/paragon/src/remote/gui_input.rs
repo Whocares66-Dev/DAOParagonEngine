@@ -1,6 +1,6 @@
 //! The remote control's way into the interface's movies: the pointer, a message, a variable, a method.
 
-use crate::remote::{bad, param};
+use crate::remote::{bad, param, param_f64, param_str};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use serde_json::{Value, json};
@@ -9,15 +9,14 @@ use serde_json::{Value, json};
 /// 1 right, 2 middle) or the wheel's `amount` in notches.
 #[cfg(feature = "gui")]
 pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let number = |name: &str| param(&params, name).and_then(Value::as_f64);
-    let action = param(&params, "action")
-        .and_then(Value::as_str)
+    let number = |name: &str| param_f64(&params, name);
+    let action = param_str(&params, "action")
         .ok_or_else(|| bad("gui wants an action"))?
         .to_owned();
     let (x, y) = (number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
     if action == "var" {
-        let movie = param(&params, "movie").and_then(Value::as_str).unwrap_or("").to_owned();
-        let path = param(&params, "path").and_then(Value::as_str).unwrap_or("").to_owned();
+        let movie = param_str(&params, "movie").unwrap_or("").to_owned();
+        let path = param_str(&params, "path").unwrap_or("").to_owned();
         return Ok(json!({ "value": crate::ui::gui::remote_hooks::variable(world, &movie, &path) }));
     }
     if action == "probe" {
@@ -32,8 +31,8 @@ pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
         return Ok(json!({ "entities": found }));
     }
     if action == "set" {
-        let movie = param(&params, "movie").and_then(Value::as_str).unwrap_or("").to_owned();
-        let path = param(&params, "path").and_then(Value::as_str).unwrap_or("").to_owned();
+        let movie = param_str(&params, "movie").unwrap_or("").to_owned();
+        let path = param_str(&params, "path").unwrap_or("").to_owned();
         let value = match param(&params, "value") {
             Some(Value::Bool(b)) => paragon_gui::player::ExternalValue::Bool(*b),
             Some(Value::Number(n)) => paragon_gui::player::ExternalValue::Number(n.as_f64().unwrap_or(0.0)),
@@ -43,7 +42,7 @@ pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
         return Ok(json!({ "set": crate::ui::gui::remote_hooks::set_variable(world, &movie, &path, value) }));
     }
     if action == "invoke" {
-        let text = |name: &str| param(&params, name).and_then(Value::as_str).unwrap_or("").to_owned();
+        let text = |name: &str| param_str(&params, name).unwrap_or("").to_owned();
         let args: Vec<paragon_gui::player::ExternalValue> = param(&params, "args")
             .and_then(Value::as_array)
             .map(|a| {
@@ -62,12 +61,12 @@ pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
         return Ok(json!({ "value": value }));
     }
     if action == "send" {
-        let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();
+        let text = param_str(&params, "text").unwrap_or("").to_owned();
         crate::ui::gui::remote_hooks::send(world, &text);
         return Ok(json!({ "ok": true }));
     }
     if action == "type" {
-        let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();
+        let text = param_str(&params, "text").unwrap_or("").to_owned();
         world
             .resource_mut::<crate::ui::gui::remote_hooks::GuiInput>()
             .type_text(&text);

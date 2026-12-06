@@ -1,24 +1,18 @@
 //! The remote control's inspection: the creatures, an object in full, the snapshot, the log, the script trace.
 
-use crate::remote::{bad, float3, game, object_of, param};
+use crate::remote::{bad, float3, game, object_of, param, param_f64, param_i64, param_str, param_u64};
 use crate::scripting::{Draws, ScriptTrace, rules};
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
+use paragon_core::game::commands::mirror_facing;
 use paragon_core::gui::GameMode;
 use serde_json::{Value, json};
-
-/// A facing as Eluvian reads it, `GetFacing`'s default (bMirrorYAxis TRUE, 0x00655090): the script facing, 180 minus the
-/// engine angle `Place::facing` holds (0 along +y, as `Vector::ToAngle` 0x004EE570 gives it), in (-180, 180]; the
-/// object keeps the engine angle and a script's `GetFacing` mirrors it itself (DAOLib dev/script_commands/posorient.md).
-pub(super) fn script_facing(engine: f32) -> f32 {
-    paragon_core::game::commands::mirror_facing(engine)
-}
 
 /// Every creature of the script world placed in the area: id, tag, place, facing, its command
 /// under way and how many wait, its ambient state, whether it has a conversation.
 pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let near = float3(param(&params, "near"));
-    let radius = param(&params, "radius").and_then(Value::as_f64).map(|r| r as f32);
+    let radius = param_f64(&params, "radius").map(|r| r as f32);
     let mut placed = world.query::<(&Draws, Option<&crate::world::level::hero::Walker>)>();
     let listed: Vec<(u32, Option<f32>)> = placed
         .iter(world)
@@ -52,7 +46,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "id": id,
             "tag": o.tag,
             "position": place.position.to_array(),
-            "facing": script_facing(place.facing()),
+            "facing": mirror_facing(place.facing()),
             "active": script.activity(id).is_some_and(|a| a.active),
             "script": state.script,
             "command": script.orders(id).and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
@@ -75,15 +69,12 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
 /// With `script`, its event script is set first (for trying a creature with another script), and
 /// with `appearance` its appearance, with `at` its place.
 pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let id = match (
-        param(&params, "tag").and_then(Value::as_str),
-        param(&params, "id").and_then(Value::as_u64),
-    ) {
+    let id = match (param_str(&params, "tag"), param_u64(&params, "id")) {
         (Some(tag), _) => object_of(world, tag)?,
         (None, Some(id)) => id as u32,
         (None, None) => rules::rules(world).hero(),
     };
-    if let Some(script) = param(&params, "script").and_then(Value::as_str)
+    if let Some(script) = param_str(&params, "script")
         && let Some(o) = rules::rules_mut(world).script_state_mut(id)
     {
         o.script = script.to_owned();
@@ -133,7 +124,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         }
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
-    if let Some(appearance) = param(&params, "appearance").and_then(Value::as_i64)
+    if let Some(appearance) = param_i64(&params, "appearance")
         && let Some(m) = rules::rules_mut(world).model_state_mut(id)
     {
         m.appearance = appearance as i32;
@@ -397,7 +388,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "position": { "x": place.position.x, "y": place.position.y, "z": place.position.z },
                 // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
                 // that Place::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
-                "facingDegrees": script_facing(place.facing()),
+                "facingDegrees": mirror_facing(place.facing()),
                 // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),
@@ -489,7 +480,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         }
         answer["vars"] = json!(vars);
     }
-    if let Some(path) = param(&params, "file").and_then(Value::as_str) {
+    if let Some(path) = param_str(&params, "file") {
         let text = serde_json::to_string_pretty(&answer).map_err(|e| bad(e.to_string()))?;
         std::fs::write(path, text + "\n")
             .map_err(|e| bad(format!("snapshot: `file`: {path} cannot be written: {e}")))?;
@@ -536,17 +527,17 @@ const LOG_PAGE: u64 = 200;
 pub(super) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
     let path = crate::log_json::path()
         .ok_or_else(|| bad("PARAGON_LOG_JSON names no file: the log is written as JSON lines only when it does"))?;
-    let text = |name: &str| param(&params, name).and_then(Value::as_str).map(str::to_owned);
+    let text = |name: &str| param_str(&params, name).map(str::to_owned);
     let level = match text("level") {
         Some(level) => Some(level.parse().map_err(|_| bad(format!("no log level {level}")))?),
         None => None,
     };
     let query = crate::log_json::Query {
-        since: param(&params, "since").and_then(Value::as_u64).unwrap_or(0) as usize,
+        since: param_u64(&params, "since").unwrap_or(0) as usize,
         level,
         target: text("target"),
         contains: text("contains"),
-        limit: param(&params, "limit").and_then(Value::as_u64).unwrap_or(LOG_PAGE) as usize,
+        limit: param_u64(&params, "limit").unwrap_or(LOG_PAGE) as usize,
     };
     let file = std::fs::File::open(&path).map_err(|e| bad(format!("{}: {e}", path.display())))?;
     let found = crate::log_json::query(std::io::BufReader::new(file), &query)
@@ -556,7 +547,7 @@ pub(super) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
 
 /// The script trace since `after` (a line's number): events delivered and commands begun and ended.
 pub(super) fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let after = param(&params, "after").and_then(Value::as_u64).unwrap_or(0);
+    let after = param_u64(&params, "after").unwrap_or(0);
     let trace = world.resource::<ScriptTrace>();
     let lines: Vec<Value> = trace
         .since(after)
@@ -567,16 +558,16 @@ pub(super) fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 
 #[cfg(test)]
 mod tests {
-    use super::script_facing;
+    use super::mirror_facing;
 
     /// The report mirrors the engine angle as `GetFacing` does: a creature walking +y (engine angle 0) reads 180 and one
     /// walking -y (180) reads 0, as Eluvian's do; along x the two angles agree (#376).
     #[test]
     fn the_facing_reported_is_the_script_facing() {
-        assert_eq!(script_facing(0.0).abs(), 180.0);
-        assert_eq!(script_facing(180.0), 0.0);
-        assert_eq!(script_facing(-90.0), -90.0);
-        assert_eq!(script_facing(90.0), 90.0);
-        assert!((script_facing(30.0) - 150.0).abs() < 1e-4);
+        assert_eq!(mirror_facing(0.0).abs(), 180.0);
+        assert_eq!(mirror_facing(180.0), 0.0);
+        assert_eq!(mirror_facing(-90.0), -90.0);
+        assert_eq!(mirror_facing(90.0), 90.0);
+        assert!((mirror_facing(30.0) - 150.0).abs() < 1e-4);
     }
 }

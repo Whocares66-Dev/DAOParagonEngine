@@ -1,6 +1,6 @@
 //! The remote control's pictures: a screenshot, frames recorded, the camera read or placed, the cursor's pick.
 
-use crate::remote::{bad, bevy_space, float3, game_space, param};
+use crate::remote::{bad, bevy_space, float3, game_space, param, param_f64, param_str};
 use crate::scripting::rules;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
@@ -34,8 +34,7 @@ pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 
 /// Saves the window's next frame to `path` (a PNG); the file appears a frame or two later.
 pub(super) fn screenshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let path = param(&params, "path")
-        .and_then(Value::as_str)
+    let path = param_str(&params, "path")
         .ok_or_else(|| bad("screenshot wants a path"))?
         .to_owned();
     world
@@ -57,12 +56,11 @@ pub(super) struct Recording {
 /// Saves the window's frames for `seconds` (default 10) at `fps` (default 15) as `<prefix>NNNNN.png`,
 /// for making a video of (ffmpeg); the frames are written a frame or two after they are taken.
 pub(super) fn record(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let prefix = param(&params, "prefix")
-        .and_then(Value::as_str)
+    let prefix = param_str(&params, "prefix")
         .ok_or_else(|| bad("record wants a prefix"))?
         .to_owned();
-    let fps = param(&params, "fps").and_then(Value::as_f64).unwrap_or(15.0).max(1.0);
-    let seconds = param(&params, "seconds").and_then(Value::as_f64).unwrap_or(10.0);
+    let fps = param_f64(&params, "fps").unwrap_or(15.0).max(1.0);
+    let seconds = param_f64(&params, "seconds").unwrap_or(10.0);
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     *world.resource_mut::<Recording>() = Recording {
         prefix: prefix.clone(),
@@ -95,7 +93,7 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom), the game's camera is set and
     // drives the camera; with a position and target, the camera is placed and the game's let go.
     if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
-        let degrees = |k: &str| param(&params, k).and_then(Value::as_f64).map(|v| v as f32);
+        let degrees = |k: &str| param_f64(&params, k).map(|v| v as f32);
         world.resource_mut::<crate::camera::GameCamera>().set_view(
             degrees("yaw").map(f32::to_radians),
             degrees("pitch").map(f32::to_radians),
@@ -115,17 +113,14 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     };
     // The vertical field of view, in degrees: as given, else where a position is given PARAGON_FOV or
     // the game's 60, so a placed camera never keeps the explore or a cut's camera's (#84).
-    let fov = param(&params, "fov")
-        .and_then(Value::as_f64)
-        .map(|f| f as f32)
-        .or_else(|| {
-            param(&params, "position").is_some().then(|| {
-                std::env::var("PARAGON_FOV")
-                    .ok()
-                    .and_then(|s| s.parse::<f32>().ok())
-                    .unwrap_or(60.0)
-            })
-        });
+    let fov = param_f64(&params, "fov").map(|f| f as f32).or_else(|| {
+        param(&params, "position").is_some().then(|| {
+            std::env::var("PARAGON_FOV")
+                .ok()
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(60.0)
+        })
+    });
     if let (Some(fov), Projection::Perspective(p)) = (fov, projection.as_mut()) {
         p.fov = fov.to_radians();
     }
