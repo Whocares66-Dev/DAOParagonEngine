@@ -11,6 +11,7 @@
 //! - picker_entry.rs, picker_stage.rs: the picker's rows and stage (the party's other half, its screens).
 
 use crate::scripting::value::OBJECT_INVALID;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub mod approval;
 #[cfg(test)]
@@ -52,7 +53,7 @@ pub struct PartyData {
     /// leader is female. None until it is called: the tables follow the hero's gender, as the campaign's load set them.
     pub talk_female: Option<bool>,
     /// Each pool member's item abilities (the `CreatureAbilities` instance list, +0x168 of its stats; `item_abilities.rs`).
-    pub item_abilities: std::collections::BTreeMap<u32, Vec<item_abilities::ItemInstance>>,
+    pub item_abilities: BTreeMap<u32, Vec<item_abilities::ItemInstance>>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
@@ -67,23 +68,23 @@ pub struct PartyData {
     /// dev/PARTY.md, "The run/walk toggle ..." 4d425e0; savegame.rs and capture.rs carry it).
     pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
-    pub follow: crate::game::party::follow::FollowState,
+    pub follow: follow::FollowState,
     /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
-    pub motion: std::collections::HashMap<u32, crate::game::party::follow::Motion>,
+    pub motion: HashMap<u32, follow::Motion>,
     /// The follow's catch-up (creature +0xB0C, the movement controller's speed offset +0xDC): the metres a second a follower
     /// runs faster than its run speed, set when the follow gives it a move (`PartyFollow::SetCatchUp` 0x00760460) and cleared
     /// at the start of the next plan (`ResetCatchUp` 0x00760C60); the host adds it to the run speed (`GetSpeed` 0x00A63120).
-    pub catch_up: std::collections::HashMap<u32, f32>,
+    pub catch_up: HashMap<u32, f32>,
     /// The creatures drawn in the camera's view (`IsObjectOnScreen` 0x007C4D20), the host's to give each frame.
-    pub on_screen: std::collections::HashSet<u32>,
+    pub on_screen: HashSet<u32>,
     /// The hero's names and the dog's (names.rs).
     pub names: names::PartyNames,
     /// The purses written since `CCParty::UpdateMemberGuiStats` (0x0062FD60) last looked, by the purse's owner
     /// ([`World::pack_of`](crate::world::World::pack_of)): each is the change byte (+0x5C) of an Inventory's Money attribute, which a write sets and the
     /// pass clears (0x0062FEB2).
-    pub money_changed: std::collections::BTreeSet<u32>,
+    pub money_changed: BTreeSet<u32>,
     /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by item id.
-    pub stored_items: std::collections::BTreeMap<u32, crate::game::party::stored_items::StoredItem>,
+    pub stored_items: BTreeMap<u32, stored_items::StoredItem>,
     /// The party's auto-level-up default (`AutoLevelDefault`, the bool at +0x84, saved as 16291; the engine reads 1 as true):
     /// what `GetAutoLevelFollowers` answers and a creature joining the pool again takes (0x0063A0C1). False in a new party
     /// (the constructor 0x0063A3C0).
@@ -117,7 +118,7 @@ impl Default for PartyData {
             catch_up: Default::default(),
             on_screen: Default::default(),
             names: Default::default(),
-            money_changed: std::collections::BTreeSet::new(),
+            money_changed: Default::default(),
             stored_items: Default::default(),
             auto_level_default: false,
             quickbar_locked: false,
