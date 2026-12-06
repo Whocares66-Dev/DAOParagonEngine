@@ -819,7 +819,9 @@ mod tests {
     }
 
     /// The fill boxes only the particles the pool granted (its count, set by `ParticleVertexPool::Allocate`); refused
-    /// (none granted), it still writes the splats' box padded by the least pad, and the emitter is boxed.
+    /// (none granted), it still writes the splats' box padded by the least pad, and the emitter is boxed. 0x00550D80
+    /// refused by the pool (0x0055130F) still writes the splats' box padded by the least pad, and boxes the emitter
+    /// (0x00551354).
     #[test]
     fn a_fill_boxes_the_granted_particles_from_the_splats_box() {
         let emitter = sized(0.5, 0.5);
@@ -827,13 +829,18 @@ mod tests {
         fill_bounds(&mut sim, &emitter, 1.0, false, 1);
         assert_eq!(sim.bounds.bounds, box_of([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]));
 
+        for tangents in [false, true] {
+            let mut sim = holding(&emitter, &[Vec3::ZERO]);
+            sim.bounds
+                .splat_spawned([Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 0.0)]);
+            let splats = sim.bounds.splats;
+            fill_bounds(&mut sim, &emitter, 1.0, tangents, 0);
+            assert!(sim.bounds.boxed);
+            assert_eq!(sim.bounds.bounds, splats.padded(LEAST_BOX_PAD));
+        }
         let mut sim = holding(&emitter, &[Vec3::ZERO]);
         sim.bounds
             .splat_spawned([Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 0.0)]);
-        let splats = sim.bounds.splats;
-        fill_bounds(&mut sim, &emitter, 1.0, false, 0);
-        assert!(sim.bounds.boxed);
-        assert_eq!(sim.bounds.bounds, splats.padded(LEAST_BOX_PAD));
         fill_bounds(&mut sim, &emitter, 1.0, false, 1);
         assert_eq!(sim.bounds.bounds, box_of([-2.5, -2.5, -0.5], [2.5, 2.5, 0.5]));
     }
@@ -1132,20 +1139,6 @@ mod tests {
         let mut sim = holding(&emitter, &[Vec3::ZERO]);
         fill_bounds(&mut sim, &emitter, 1.0, true, 1);
         assert!(sim.bounds.bounds.min.is_nan() && sim.bounds.bounds.max.is_nan());
-    }
-
-    /// 0x00550D80 refused by the pool (0x0055130F) still writes the splats' box padded by the least pad, and boxes the
-    /// emitter (0x00551354).
-    #[test]
-    fn a_refused_tangent_fill_boxes_the_splats_padded_by_the_least_pad() {
-        let emitter = sized(0.5, 0.5);
-        let mut sim = holding(&emitter, &[Vec3::new(9.0, 0.0, 0.0)]);
-        sim.bounds
-            .splat_spawned([Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 0.0)]);
-        let splats = sim.bounds.splats;
-        fill_bounds(&mut sim, &emitter, 1.0, true, 0);
-        assert!(sim.bounds.boxed);
-        assert_eq!(sim.bounds.bounds, splats.padded(LEAST_BOX_PAD));
     }
 
     /// A fill with no particles does nothing (its count is 0), and a ribbon's fill (0x005850E0) leaves no box: neither

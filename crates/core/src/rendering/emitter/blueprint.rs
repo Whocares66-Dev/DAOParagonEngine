@@ -292,70 +292,53 @@ mod tests {
         assert_eq!(EmitType::from_file(u32::MAX), EmitType::Never);
     }
 
-    /// CreateStandardEmitter 0x005609E0: the parameter is set only where the flipbook's type byte (+0x200) is not 0
-    /// (`CMP byte ptr [ESI + 0x200], BL; JZ` at 0x00560C5F); a type of 0 leaves the material's own value, whatever the
-    /// counts.
+    /// The contact sheet `CreateStandardEmitter` 0x005609E0 and `CreatePhysicsEmitter` 0x00560E10 give the node, each
+    /// rule's asserts under its sentence.
     #[test]
-    fn create_standard_emitter_0x005609e0_no_flipbook_type_sets_no_contact_sheet() {
+    fn create_standard_emitter_0x005609e0_sets_the_contact_sheet() {
+        // CreateStandardEmitter 0x005609E0: the parameter is set only where the flipbook's type byte (+0x200) is not 0
+        // (`CMP byte ptr [ESI + 0x200], BL; JZ` at 0x00560C5F); a type of 0 leaves the material's own value, whatever
+        // the counts.
         assert_eq!(sheet_of(0, 4, 2), None);
         assert_eq!(sheet_of(0, 0, 0), None);
         assert!(sheet_of(1, 4, 2).is_some());
         assert!(sheet_of(3, 4, 2).is_some());
-    }
-
-    /// CreateStandardEmitter 0x005609E0: (columns, rows, rows times columns, 0). x is the byte +0x202 (FILD at
-    /// 0x00560CAA, the first float pushed), y the byte +0x201 (0x00560CA2), z their product (0x00560C8E), w 0 (0x00560C72).
-    #[test]
-    fn create_standard_emitter_0x005609e0_the_sheet_is_columns_rows_frames_and_0() {
-        // 3 rows of 5 columns.
+        // CreateStandardEmitter 0x005609E0: (columns, rows, rows times columns, 0). x is the byte +0x202 (FILD at
+        // 0x00560CAA, the first float pushed), y the byte +0x201 (0x00560CA2), z their product (0x00560C8E), w 0
+        // (0x00560C72). 3 rows of 5 columns; swapped, the components swap: columns lead; the largest byte counts:
+        // 255 x 255 = 65025, exact.
         assert_eq!(sheet_of(1, 3, 5), Some([5.0, 3.0, 15.0, 0.0]));
-        // Swapped, the components swap: columns lead.
         assert_eq!(sheet_of(1, 5, 3), Some([3.0, 5.0, 15.0, 0.0]));
-        // The largest byte counts: 255 x 255 = 65025, exact.
         assert_eq!(sheet_of(2, 255, 255), Some([255.0, 255.0, 65025.0, 0.0]));
-    }
-
-    /// CreateStandardEmitter 0x005609E0: the counts are written as they are (0x00560C6B-0x00560CAE have no minimum): a
-    /// zero count gives 0 in its place and in the product, not 1.
-    #[test]
-    fn create_standard_emitter_0x005609e0_zero_counts_are_not_raised_to_1() {
+        // CreateStandardEmitter 0x005609E0: the counts are written as they are (0x00560C6B-0x00560CAE have no
+        // minimum): a zero count gives 0 in its place and in the product, not 1.
         assert_eq!(sheet_of(1, 0, 4), Some([4.0, 0.0, 0.0, 0.0]));
         assert_eq!(sheet_of(1, 4, 0), Some([0.0, 4.0, 0.0, 0.0]));
         assert_eq!(sheet_of(1, 0, 0), Some([0.0, 0.0, 0.0, 0.0]));
-    }
-
-    /// CreatePhysicsEmitter 0x00560E10: the node's own sheet is the standard maker's rule on the same bytes (+0x200 type,
-    /// +0x201 rows, +0x202 columns; 0x00561066-0x005610E4): none with type 0, else (columns, rows, product, 0) unclamped.
-    #[test]
-    fn create_physics_emitter_0x00560e10_the_node_sheet_is_the_standard_rule() {
+        // CreatePhysicsEmitter 0x00560E10: the node's own sheet is the standard maker's rule on the same bytes (+0x200
+        // type, +0x201 rows, +0x202 columns; 0x00561066-0x005610E4): none with type 0, else (columns, rows, product, 0)
+        // unclamped.
         assert_eq!(sheet_of(0, 3, 5), None);
         assert_eq!(sheet_of(1, 3, 5), Some([5.0, 3.0, 15.0, 0.0]));
         assert_eq!(sheet_of(1, 0, 5), Some([5.0, 0.0, 0.0, 0.0]));
     }
 
-    /// CreatePhysicsEmitter 0x00560E10: a splat is made only for a width above 0 (`FLDZ; FCOMP; TEST AH, 0x5; JP` at
-    /// 0x005610F9): 0, a negative width and NaN make none, whatever its flipbook.
+    /// The splat `CreatePhysicsEmitter` 0x00560E10 makes and its contact sheet, each rule's asserts under its sentence.
     #[test]
-    fn create_physics_emitter_0x00560e10_no_splat_without_a_positive_width() {
+    fn create_physics_emitter_0x00560e10_makes_a_splat_and_its_sheet() {
+        // A splat is made only for a width above 0 (`FLDZ; FCOMP; TEST AH, 0x5; JP` at 0x005610F9): 0, a negative width
+        // and NaN make none, whatever its flipbook.
         assert_eq!(splat_sheet_of(0.0, 1, 2, 2), None);
         assert_eq!(splat_sheet_of(-1.0, 1, 2, 2), None);
         assert_eq!(splat_sheet_of(f32::NAN, 1, 2, 2), None);
         assert!(splat_sheet_of(0.5, 1, 2, 2).is_some());
         assert!(splat_sheet_of(f32::INFINITY, 0, 2, 2).is_some());
-    }
-
-    /// CreatePhysicsEmitter 0x00560E10: a splat whose flipbook type (+0x228) is 0 is given no parameter (`JZ` at
-    /// 0x0056116B) and keeps its material's own, not 1 by 1.
-    #[test]
-    fn create_physics_emitter_0x00560e10_a_splat_without_flipbook_type_keeps_its_own_sheet() {
+        // A splat whose flipbook type (+0x228) is 0 is given no parameter (`JZ` at 0x0056116B) and keeps its
+        // material's own, not 1 by 1.
         assert_eq!(splat_sheet_of(1.0, 0, 4, 2), Some(None));
         assert_eq!(splat_sheet_of(1.0, 0, 0, 0), Some(None));
-    }
-
-    /// CreatePhysicsEmitter 0x00560E10: the splat's sheet is (columns +0x22A, rows +0x229, rows times columns, 0)
-    /// (0x00561171-0x005611E4), its counts not raised to 1.
-    #[test]
-    fn create_physics_emitter_0x00560e10_the_splat_sheet_is_columns_rows_frames_and_0() {
+        // The splat's sheet is (columns +0x22A, rows +0x229, rows times columns, 0) (0x00561171-0x005611E4), its counts
+        // not raised to 1.
         assert_eq!(splat_sheet_of(1.0, 1, 3, 5), Some(Some([5.0, 3.0, 15.0, 0.0])));
         assert_eq!(splat_sheet_of(1.0, 2, 5, 3), Some(Some([3.0, 5.0, 15.0, 0.0])));
         assert_eq!(splat_sheet_of(1.0, 1, 0, 4), Some(Some([4.0, 0.0, 0.0, 0.0])));
