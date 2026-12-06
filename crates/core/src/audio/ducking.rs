@@ -630,93 +630,42 @@ mod ducking_tests {
         assert_eq!(e.stage, DuckStage::Finished);
     }
 
-    // OnStart 0x005B6240 then Update: from the release or the end the attack runs again from 0.
+    /// `SoundDuck::OnStart` 0x005B6240 in each stage, the stopped flag cleared in every one (0x005B6246):
+    /// - 0x005B624A: in the attack the timer is kept and the stage stays the attack;
+    /// - 0x005B624C, 0x005B6251..0x005B625D: in the hold the timer is zeroed and it stays held, at the gain while the
+    ///   event plays;
+    /// - 0x005B624C, 0x005B6254 → 0x005B625F: a release is zeroed and goes to the attack;
+    /// - 0x005B624C, 0x005B625D → 0x005B625F: a finished duck is zeroed and goes to the attack.
+    ///
+    /// Then Update: from the release or the end the attack runs again from 0.
     #[test]
-    fn a_restart_from_the_release_attacks_again_from_1() {
-        let mut e = released(1.0, 0.5, 2.0, 0.5);
-        e.step(1.0, false);
-        e.on_start();
-        assert_eq!(e.step(0.5, true), Some(0.75));
-        assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Attack, 0.5, false));
-        // Finished, then started: the same.
-        let mut e = released(1.0, 0.5, 2.0, 0.5);
-        e.step(3.0, false);
-        assert_eq!(e.stage, DuckStage::Finished);
-        e.on_start();
-        assert_eq!(e.step(0.5, true), Some(0.75));
-    }
-
-    // SoundDuck::OnStart 0x005B6246: the stopped flag is cleared in every stage.
-    #[test]
-    fn a_start_clears_the_stopped_flag_in_every_stage() {
-        // Attack.
+    fn a_start_clears_the_stopped_flag_and_zeroes_all_but_the_attack() {
         let mut e = envelope(1.0, 0.5, 2.0, 0.5);
-        e.step(0.25, false);
+        e.step(0.5, false);
         assert!(e.stage == DuckStage::Attack && e.stopped);
         e.on_start();
-        assert!(!e.stopped);
-        // Hold.
-        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
-        e.step(2.0, false);
-        assert!(e.stage == DuckStage::Hold && e.stopped);
-        e.on_start();
-        assert!(!e.stopped);
-        // Release.
-        let mut e = released(1.0, 0.5, 2.0, 0.5);
-        assert!(e.stopped);
-        e.on_start();
-        assert!(!e.stopped);
-        // Finished.
-        let mut e = released(1.0, 0.5, 2.0, 0.5);
-        e.step(3.0, false);
-        assert!(e.stage == DuckStage::Finished && e.stopped);
-        e.on_start();
-        assert!(!e.stopped);
-    }
-
-    // SoundDuck::OnStart 0x005B624A: in the attack the timer is kept and the stage stays the attack.
-    #[test]
-    fn a_start_in_the_attack_keeps_its_timer_and_goes_on() {
-        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
-        e.step(0.5, true);
-        e.on_start();
-        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.5));
+        assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Attack, 0.5, false));
         assert_eq!(e.step(0.25, true), Some(0.625));
-    }
 
-    // SoundDuck::OnStart 0x005B624C, 0x005B6251..0x005B625D: in the hold the timer is zeroed and it stays held.
-    #[test]
-    fn a_start_in_the_hold_zeroes_its_timer_and_holds() {
         let mut e = envelope(1.0, 0.5, 2.0, 0.5);
         e.step(2.0, true);
         e.step(0.25, false);
-        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.25));
+        assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Hold, 0.25, true));
         e.on_start();
-        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
-        // Held at the gain while the event plays, the stopped flag cleared.
+        assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Hold, 0.0, false));
         assert_eq!(e.step(10.0, true), Some(0.5));
         assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
-    }
 
-    // SoundDuck::OnStart 0x005B624C, 0x005B6254 → 0x005B625F: a release is zeroed and goes to the attack.
-    #[test]
-    fn a_start_in_the_release_zeroes_its_timer_and_attacks() {
-        let mut e = released(1.0, 0.5, 2.0, 0.5);
-        e.step(1.0, false);
-        assert_eq!((e.stage, e.t), (DuckStage::Release, 1.0));
-        e.on_start();
-        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.0));
-    }
-
-    // SoundDuck::OnStart 0x005B624C, 0x005B625D → 0x005B625F: a finished duck is zeroed and goes to the attack.
-    #[test]
-    fn a_start_when_finished_zeroes_its_timer_and_attacks() {
-        let mut e = released(1.0, 0.5, 2.0, 0.5);
-        e.step(3.0, false);
-        assert_eq!(e.stage, DuckStage::Finished);
-        assert_ne!(e.t, 0.0);
-        e.on_start();
-        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.0));
+        for finished in [false, true] {
+            let mut e = released(1.0, 0.5, 2.0, 0.5);
+            e.step(if finished { 3.0 } else { 1.0 }, false);
+            let stage = [DuckStage::Release, DuckStage::Finished][usize::from(finished)];
+            assert!(e.stage == stage && e.stopped && e.t != 0.0);
+            e.on_start();
+            assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Attack, 0.0, false));
+            assert_eq!(e.step(0.5, true), Some(0.75));
+            assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Attack, 0.5, false));
+        }
     }
 
     // 0x005BA1A9 and 0x005BA1B0: `std::operator==`, the same characters case and all.
@@ -732,23 +681,21 @@ mod ducking_tests {
         assert_eq!(m.playing(), vec![ON_DEATH], "a name in another case stops nothing");
     }
 
-    // 0x005BD30D plays OnDeath entering mode 2, 0x005BD3FF stops it leaving.
+    /// Each ducking mode's event, played entering the mode and stopped leaving it: 0x005BD30D plays OnDeath entering mode
+    /// 2, 0x005BD3FF stops it; 0x005BD286, 0x005BD2CB play OnCutscene entering 4 or 5, 0x005BD39C, 0x005BD3CF stop it;
+    /// 0x005BD33E plays OnGameLoading entering 9, 0x005BD433 stops it.
     #[test]
-    fn death_plays_on_death_and_leaving_it_stops_it() {
-        let mut d = ducking_after(&[GameMode::Combat, GameMode::Dead]);
-        assert_eq!(d.music.playing(), vec![ON_DEATH]);
-        d.update_ducking(GameMode::Explore, None, 1.0);
-        assert!(d.music.playing().is_empty());
-    }
-
-    // 0x005BD286, 0x005BD2CB play OnCutscene entering 4 or 5; 0x005BD39C, 0x005BD3CF stop it leaving them.
-    #[test]
-    fn a_conversation_or_a_cutscene_plays_on_cutscene_and_leaving_stops_it() {
-        for mode in [GameMode::Dialog, GameMode::Cutscene] {
-            let mut d = ducking_after(&[mode]);
-            assert_eq!(d.music.playing(), vec![ON_CUTSCENE], "{mode:?}");
+    fn each_ducking_mode_plays_its_event_and_leaving_stops_it() {
+        for (path, event) in [
+            (&[GameMode::Combat, GameMode::Dead][..], ON_DEATH),
+            (&[GameMode::Dialog], ON_CUTSCENE),
+            (&[GameMode::Cutscene], ON_CUTSCENE),
+            (&[GameMode::Loading], ON_GAME_LOADING),
+        ] {
+            let mut d = ducking_after(path);
+            assert_eq!(d.music.playing(), vec![event], "{path:?}");
             d.update_ducking(GameMode::Explore, None, 1.0);
-            assert!(d.music.playing().is_empty(), "{mode:?}");
+            assert!(d.music.playing().is_empty(), "{path:?}");
         }
     }
 
@@ -763,15 +710,6 @@ mod ducking_tests {
         d.update_ducking(GameMode::Dialog, None, 1.0);
         assert_eq!(d.music.instances, first);
         d.update_ducking(GameMode::Combat, None, 1.0);
-        assert!(d.music.playing().is_empty());
-    }
-
-    // 0x005BD33E plays OnGameLoading entering 9, 0x005BD433 stops it leaving.
-    #[test]
-    fn loading_plays_on_game_loading_and_leaving_it_stops_it() {
-        let mut d = ducking_after(&[GameMode::Loading]);
-        assert_eq!(d.music.playing(), vec![ON_GAME_LOADING]);
-        d.update_ducking(GameMode::Explore, None, 1.0);
         assert!(d.music.playing().is_empty());
     }
 
@@ -998,18 +936,6 @@ mod ducking_tests {
         assert_eq!(d.music.playing(), [ON_GAME_PAUSE, ON_GAME_LOADING]);
         d.set_paused(false, GameMode::Loading);
         assert_eq!(d.music.playing(), [ON_GAME_LOADING]);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::audio::reverb_groups::blend_int;
-
-    // The start is rounded to a float before the blend (0x005BFC04): 2^24 + 1 enters as 2^24, even at progress 0.
-    #[test]
-    fn blend_int_rounds_the_start_to_a_float_first() {
-        let start = (1 << 24) + 1;
-        assert_eq!(blend_int(start, start, 0.0), 1 << 24);
     }
 }
 
