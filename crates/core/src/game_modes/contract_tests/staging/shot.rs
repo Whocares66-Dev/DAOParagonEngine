@@ -178,7 +178,6 @@ fn the_rig_aims_along_the_close_ups_look() {
         &crate::camera::Around {
             scene: None,
             find: &find,
-            cutscene_view: None,
         },
     );
     let aim = rig.orientation.rotate(Vec3::Y);

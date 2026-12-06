@@ -167,7 +167,6 @@ impl Bench {
             around: Around {
                 scene: Some(&self.scene),
                 find: &|_| None,
-                cutscene_view: None,
             },
             ground_under: &|p, _| Some(Vec2::new(p[0] as f32 * GROUND_SCALE, -(p[1] as f32) * GROUND_SCALE)),
         };

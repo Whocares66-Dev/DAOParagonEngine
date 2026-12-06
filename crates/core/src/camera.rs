@@ -565,7 +565,6 @@ pub(crate) mod fixture {
             Around {
                 scene: self.scene.as_ref().map(|scene| scene as &dyn Sweeps),
                 find: &nowhere,
-                cutscene_view: None,
             }
         }
 

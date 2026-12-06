@@ -136,8 +136,6 @@ pub enum Data {
         ease: u32,
     },
     Orbit(Orbit),
-    /// The cutscene player's camera (`SetCutscenePlayer` 0x006C4AF0): it uses no field but its kind and key.
-    CutsceneCamera,
 }
 
 /// One behaviour record: its kind and key (+0 and +4) and its data.
@@ -163,13 +161,10 @@ pub enum CollisionMode {
 }
 
 /// What the rig's update asks of other areas: the physics scene's sweeps (none: a world with no scene, where every test
-/// passes), an object's place by its id (`CameraRig::FindObject` 0x006C2850, the place at the object's +0x120), and the
-/// cutscene player's camera view while it has one (`CutscenePlayer::GetCameraView` 0x007CDC90: place, orientation, field of
-/// view in degrees).
+/// passes) and an object's place by its id (`CameraRig::FindObject` 0x006C2850, the place at the object's +0x120).
 pub struct Around<'a> {
     pub scene: Option<&'a dyn Sweeps>,
     pub find: &'a dyn Fn(u32) -> Option<[f32; 4]>,
-    pub cutscene_view: Option<([f32; 4], Quat, f32)>,
 }
 
 fn no_object(_: u32) -> Option<[f32; 4]> {
@@ -177,12 +172,11 @@ fn no_object(_: u32) -> Option<[f32; 4]> {
 }
 
 impl Around<'static> {
-    /// No scene, no object, no cutscene.
+    /// No scene, no object.
     pub fn nothing() -> Self {
         Self {
             scene: None,
             find: &no_object,
-            cutscene_view: None,
         }
     }
 }
@@ -472,14 +466,6 @@ impl CameraRig {
                 return;
             }
         }
-    }
-
-    /// `SetCutscenePlayer` (0x006C4AF0): the cutscene player's camera takes the rig (kind 4, key 0, which displaces the
-    /// first record of that key), with no collision and the pull-in cleared.
-    pub fn set_cutscene_camera(&mut self) {
-        let at = self.add_behaviour(CUTSCENE_CAMERA, POSITION_KEY);
-        self.behaviours[at].data = Data::CutsceneCamera;
-        self.set_collision_mode(CollisionMode::Off, true);
     }
 
     /// `SetFOV` (0x006C4B20): at once with no seconds (and the blend is removed), else a scalar blend (kind 5, key 3) from the
@@ -792,17 +778,6 @@ impl CameraRig {
             }
             Data::Orbit(orbit) => {
                 self.update_orbit(dt, orbit, around);
-                false
-            }
-            Data::CutsceneCamera => {
-                // `UpdateCutsceneCamera` (0x006C27B0): while the player has a camera view (its +0x94 is 3, 0x006C2320) the
-                // view is the rig's place, raw and final, its orientation and its field of view. Never over.
-                if let Some((place, orientation, fov)) = around.cutscene_view {
-                    self.blended = place;
-                    self.place = place;
-                    self.orientation = orientation;
-                    self.fov = fov;
-                }
                 false
             }
             Data::Other => false,
@@ -3484,7 +3459,6 @@ mod tests {
             let found = Around {
                 scene: None,
                 find: &|id| (id == OBJECT).then_some(OBJECT_AT),
-                cutscene_view: None,
             };
             assert_eq!(rig.orbit_centre(&found), point(OBJECT_AT) + offset);
         }
@@ -3614,16 +3588,9 @@ mod tests {
             assert_eq!(shake.offset(), last);
         }
 
-        /// The rig's update with no scene and no cutscene, the look-at finding objects by `find`.
+        /// The rig's update with no scene, the look-at finding objects by `find`.
         fn update_finding(rig: &mut CameraRig, dt: f32, find: &dyn Fn(u32) -> Option<[f32; 4]>) {
-            rig.update_around(
-                dt,
-                &Around {
-                    scene: None,
-                    find,
-                    cutscene_view: None,
-                },
-            );
+            rig.update_around(dt, &Around { scene: None, find });
         }
 
         /// `UpdateLookAt` (0x006C3010, the turn at 0x006C309E): the rig is turned to look from the place the behaviours

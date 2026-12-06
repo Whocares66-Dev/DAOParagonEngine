@@ -190,7 +190,6 @@ pub(super) fn update_camera(
     let around = Around {
         scene: ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
         find: &find,
-        cutscene_view: None,
     };
     let game = &mut *game;
     let controlled = paragon_core::game::party::selection::controlled(world.party_state());
