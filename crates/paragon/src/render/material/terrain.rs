@@ -66,19 +66,7 @@ impl Material for DaoTerrain {
         "embedded://paragon/render/shaders/dao_terrain.wesl".into()
     }
 
-    fn alpha_mode(&self) -> AlphaMode {
-        self.state.alpha_mode()
-    }
-
-    fn specialize(
-        _pipeline: &bevy::pbr::MaterialPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        crate::render::state::apply(descriptor, &key.bind_group_data);
-        Ok(())
-    }
+    state_pipeline!();
 }
 
 /// The uniform block of [`DaoVista`], laid out as `shaders/dao_vista.wesl`'s `DaoVista`.
@@ -119,17 +107,5 @@ impl Material for DaoVista {
         "embedded://paragon/render/shaders/dao_vista.wesl".into()
     }
 
-    fn alpha_mode(&self) -> AlphaMode {
-        self.state.alpha_mode()
-    }
-
-    fn specialize(
-        _pipeline: &bevy::pbr::MaterialPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        crate::render::state::apply(descriptor, &key.bind_group_data);
-        Ok(())
-    }
+    state_pipeline!();
 }

@@ -18,14 +18,37 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::storage::ShaderBuffer;
 
 /// Gives a material its pass's render state as the key its pipeline is specialised on (`state::Draw`, from
-/// `MaterialObject.state`): the material holds `state` and has `#[bind_group_data(Draw)]`; its `specialize` calls
-/// `state::apply` and its `alpha_mode` is the state's.
+/// `MaterialObject.state`): the material holds `state` and has `#[bind_group_data(Draw)]`; its `specialize` and
+/// `alpha_mode` are `state_pipeline!`'s.
 macro_rules! draw_state {
     ($material:ty) => {
         impl From<&$material> for crate::render::state::Draw {
             fn from(material: &$material) -> Self {
                 material.state
             }
+        }
+    };
+}
+
+/// A family's `specialize`, its pass's render state applied (`state::apply`), and its `alpha_mode` the state's: written
+/// in the family's `impl Material`, `(specialize)` for a family whose alpha mode is its own.
+macro_rules! state_pipeline {
+    () => {
+        fn alpha_mode(&self) -> bevy::prelude::AlphaMode {
+            self.state.alpha_mode()
+        }
+
+        state_pipeline!(specialize);
+    };
+    (specialize) => {
+        fn specialize(
+            _pipeline: &bevy::pbr::MaterialPipeline,
+            descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+            _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+            key: bevy::pbr::MaterialPipelineKey<Self>,
+        ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+            crate::render::state::apply(descriptor, &key.bind_group_data);
+            Ok(())
         }
     };
 }

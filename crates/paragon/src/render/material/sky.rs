@@ -111,20 +111,8 @@ impl Material for DaoSky {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_sky.wesl".into()
     }
-    /// Sky.sta: no culling (the dome is seen from inside), depth tested and not written.
-    fn alpha_mode(&self) -> AlphaMode {
-        self.state.alpha_mode()
-    }
-
-    fn specialize(
-        _pipeline: &bevy::pbr::MaterialPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        crate::render::state::apply(descriptor, &key.bind_group_data);
-        Ok(())
-    }
+    // Sky.sta: no culling (the dome is seen from inside), depth tested and not written.
+    state_pipeline!();
 }
 
 /// The uniform block of [`DaoClouds`], laid out as `shaders/dao_clouds.wesl`'s `DaoClouds`.
@@ -204,18 +192,10 @@ impl Material for DaoClouds {
         self.order
     }
 
-    /// Clouds.sta, as the state file says it (`render/state.rs`): SRCALPHA over INVSRCALPHA, no culling, depth tested
-    /// and not written. Its blend has no separate alpha (SEPARATEALPHABLENDENABLE 0 and the colour write mask 15 in
-    /// elgara-agent's capture of the draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof
-    /// ran, is blended by the colour's factors: 1 - a + a^2 over the sky (DAOLib dev/FRAME_EFFECTS.md), where Bevy's
-    /// blend keeps 1.
-    fn specialize(
-        _pipeline: &bevy::pbr::MaterialPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        crate::render::state::apply(descriptor, &key.bind_group_data);
-        Ok(())
-    }
+    // Clouds.sta, as the state file says it (`render/state.rs`): SRCALPHA over INVSRCALPHA, no culling, depth tested
+    // and not written. Its blend has no separate alpha (SEPARATEALPHABLENDENABLE 0 and the colour write mask 15 in
+    // elgara-agent's capture of the draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof
+    // ran, is blended by the colour's factors: 1 - a + a^2 over the sky (DAOLib dev/FRAME_EFFECTS.md), where Bevy's
+    // blend keeps 1.
+    state_pipeline!(specialize);
 }
