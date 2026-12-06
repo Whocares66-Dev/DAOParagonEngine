@@ -472,6 +472,22 @@ fn barks_stand_still_outside_explore_and_combat() {
 
 // ---- Clears.
 
+/// When a dialogue's walk turns it into a bark after a ClearAmbientDialogs was asked, the bark manager shall end only the
+/// barks that stood when it was asked: the new bark lives on. [CLEARAMBIENTDIALOGS 0x006510F0 (Clear 0x006FF8E0 inside the
+/// call); StartAmbient 0x006FF9E0]
+#[test]
+fn a_clear_asked_before_a_bark_is_made_does_not_end_it() {
+    let mut s = Stage::new(bark_lines());
+    s.world.bark_clears.push(BarkClear::script(OBJECT_INVALID));
+    s.ask();
+    s.take();
+    assert!(s.barks.entry(s.owner).is_some(), "made after the clear");
+    assert!(s.world.bark_clears.is_empty(), "the clear done as the bark was made");
+    s.with(|_, barks, talk| barks.clear_asked(talk));
+    s.barks(0.0, &|_| None);
+    assert!(s.barks.entry(s.owner).is_some(), "the bark lives on");
+}
+
 /// When a script runs ClearAmbientDialogs on a creature, the bark manager shall end the barks it owns or takes part in,
 /// each with its face fade cut; on OBJECT_INVALID every bark. [CLEARAMBIENTDIALOGS 0x006510F0: 0x0065111B, 0x0065111E;
 /// Clear 0x006FF8E0: 0x006FF992, 0x006FF99D, 0x006FF9AD, 0x006FF9BA]

@@ -108,7 +108,8 @@ impl BarkClear {
     ///   the loop first (0x006FF9C3).
     /// - a node without an entry (0x006FF9A5): `StartAmbient` (0x006FF9E0) inserts each node with the entry it has just made.
     /// - `HasParticipant` (0x007F0930) false for a conversation being deleted (+0x94): `EndEntry` (0x006FF020) takes the entry
-    ///   off the map before it deletes its conversation, and the clears an end action asks for wait in `World::bark_clears`.
+    ///   off the map before it deletes its conversation, and the clears an end action asks for wait in `World::bark_clears`
+    ///   until the next entry's turn or the next bark made ([`Self::clear_asked`]).
     pub fn ended(&self, live: &[ActiveBark], buckets: &BarkBuckets) -> Vec<usize> {
         let mut ended: Vec<usize> = (0..live.len())
             .filter(|&i| self.takes(live[i].owner, live[i].participants))
@@ -488,7 +489,12 @@ impl AmbientDialogs {
     /// 0, 0)`), a new entry made at the game's clock and put in the map, then the rest of the line played (`PlayLine` from
     /// 0x007F206E). Its answer is not the entry's: a line refused leaves the entry, which the next running update advances.
     /// The sound project's flag (+0x2D) is not held: Paragon reads a line's voice synchronously.
+    ///
+    /// The clears the world asked for before ([`Self::clear_asked`]) are done first: each is synchronous in the exe
+    /// (`ClearAmbientDialogs` 0x006510F0, `BindParticipant`'s at 0x007F1EBA), so none reaches an entry made after it, as a
+    /// dialogue's line action clearing the barks before the walk turns the dialogue into one.
     pub fn start_ambient(&mut self, talk: &mut Talk<'_>, conversation: Conversation, line: u32) {
+        self.clear_asked(talk);
         let owner = conversation.owner();
         self.clear(talk, BarkClear::of(owner, false));
         self.buckets.insert(self.entries.len());
@@ -664,6 +670,8 @@ impl AmbientDialogs {
             if played == Played::Ends {
                 self.end_entry(talk, owner, false);
             }
+            // What this entry's actions asked to clear, done before the next entry runs, as the exe's synchronous `Clear`.
+            self.clear_asked(talk);
         }
         self.remake_saved(talk);
     }
