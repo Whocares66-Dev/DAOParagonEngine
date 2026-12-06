@@ -112,8 +112,8 @@ impl Music {
     }
 }
 
-/// The area shown: the old area's music state goes to 0 (`CCArea::SetSoundsAndMusicActive(false)` from the load's reset:
-/// `SetIntensity(0, 0)`, 0x0067C1F6), its music regions are the new area's, and its `MusicPreset` is the theme
+/// The area shown: the old area's music state goes to 0 (`CCArea::SetSoundsAndMusicActive(false)` from the load's
+/// reset: `SetIntensity(0, 0)`, 0x0067C1F6), its music regions are the new area's, and its `MusicPreset` is the theme
 /// (`SetSoundsAndMusicActive(true)`, 0x0067C201).
 fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Music>, mut mixer: ResMut<Mixer>) {
     if !shown.is_changed() {
@@ -196,11 +196,11 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
     }
 }
 
-/// The controlled creature's crossing of the music regions; a change of the controlled creature leaves the old one's and
-/// enters the new one's (`CCParty::SetSelection` 0x006368F0). Its place is the world's, whether the follow has marked the
-/// new creature yet or not; else its drawing's where it stands this frame, its transforms brought up to date
-/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation, where a creature drawn
-/// this frame would stand at the origin and leave its region).
+/// The controlled creature's crossing of the music regions; a change of the controlled creature leaves the old one's
+/// and enters the new one's (`CCParty::SetSelection` 0x006368F0). Its place is the world's, whether the follow has
+/// marked the new creature yet or not; else its drawing's where it stands this frame, its transforms brought up to date
+/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation, where a creature
+/// drawn this frame would stand at the origin and leave its region).
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
@@ -512,8 +512,8 @@ impl MusicHost for ThemePlayer<'_> {
 mod tests {
     use super::*;
 
-    /// The music regions of an area made from a whole save holding one music region (class 5) with the given music fields,
-    /// as the area shown gives them to the music: the save's load (`overlay_area`) and then `area_theme`.
+    /// The music regions of an area made from a whole save holding one music region (class 5) with the given music
+    /// fields, as the area shown gives them to the music: the save's load (`overlay_area`) and then `area_theme`.
     fn regions_loaded(music: Option<daolib_sys::save::SavedMusic>) -> Vec<(usize, MusicVolumeTrigger)> {
         use bevy::ecs::system::RunSystemOnce;
         let saved = daolib_sys::save::SavedArea {
@@ -540,10 +540,10 @@ mod tests {
         world.resource::<Music>().saved_regions()
     }
 
-    // CCTriggerAudioMusicVolume::LoadFromStruct 0x0079AAA0: 16113 (`PUSH 0x3ef1` at 0x0079AABC) is stored at +0x510, the
-    // enter state, 16114 (0x0079AAD5) at +0x514, the exit state, 16115 and 16116 (0x0079AAFA, 0x0079AB1D) the delays as
-    // the floats they are, in seconds (`FSTP float` at 0x0079AB0C and 0x0079AB29); each read's default is 0 (0x0079AAC3,
-    // 0x0079AAE2, `FLDZ` at 0x0079AAEF and 0x0079AB12).
+    // CCTriggerAudioMusicVolume::LoadFromStruct 0x0079AAA0: 16113 (`PUSH 0x3ef1` at 0x0079AABC) is stored at +0x510,
+    // the enter state, 16114 (0x0079AAD5) at +0x514, the exit state, 16115 and 16116 (0x0079AAFA, 0x0079AB1D) the
+    // delays as the floats they are, in seconds (`FSTP float` at 0x0079AB0C and 0x0079AB29); each read's default is 0
+    // (0x0079AAC3, 0x0079AAE2, `FLDZ` at 0x0079AAEF and 0x0079AB12).
     #[test]
     fn a_saved_music_region_takes_each_field_from_its_own_and_zero_where_the_save_lacks_it() {
         let cases = [

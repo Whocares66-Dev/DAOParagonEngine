@@ -185,8 +185,8 @@ fn cleanup_finished<T: Asset + Decodable>(
 }
 
 /// Whether the application is the foreground one: the one source of truth for it. Vanilla keeps it as the platform's
-/// +0x61 byte (set by WM_ACTIVATEAPP, 0x00414B4E and 0x00414B65, `Eclipse::PlatformWin32::OnWindowMessage` 0x00414970 case 0x1C, read by
-/// `IsWindowActive` 0x004169A0); here the window's focus, which Bevy reports.
+/// +0x61 byte (set by WM_ACTIVATEAPP, 0x00414B4E and 0x00414B65, `Eclipse::PlatformWin32::OnWindowMessage` 0x00414970
+/// case 0x1C, read by `IsWindowActive` 0x004169A0); here the window's focus, which Bevy reports.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppActive(pub bool);
 
@@ -334,8 +334,8 @@ mod tests {
         }
     }
 
-    /// A lost device drops every sink (so each sound plays again on the new stream) and clears the flag. Only the drop is
-    /// run: opening the output would open the machine's sound device.
+    /// A lost device drops every sink (so each sound plays again on the new stream) and clears the flag. Only the drop
+    /// is run: opening the output would open the machine's sound device.
     #[test]
     fn a_lost_device_drops_the_sinks() {
         let mut app = App::new();

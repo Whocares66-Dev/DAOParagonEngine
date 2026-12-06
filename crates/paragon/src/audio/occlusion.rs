@@ -7,12 +7,13 @@
 //! is never written, so it is always 0.
 //!
 //! FMOD turns the direct occlusion into a dry gain and, as the event system is started with software occlusion
-//! (`EventSystem::init` flags 0x88 at 0x005C54B0; 0x08 read as `FMOD_INIT_SOFTWARE_OCCLUSION` from FMOD Ex's header by memory),
-//! a low-pass. The curves are FMOD's and not reachable: the voice is given the gain 1 - occlusion and no filter
-//! (INFERRED, #169), so it is louder and brighter behind a wall than the game's.
+//! (`EventSystem::init` flags 0x88 at 0x005C54B0; 0x08 read as `FMOD_INIT_SOFTWARE_OCCLUSION` from FMOD Ex's header by
+//! memory), a low-pass. The curves are FMOD's and not reachable: the voice is given the gain 1 - occlusion and no
+//! filter (INFERRED, #169), so it is louder and brighter behind a wall than the game's.
 //!
-//! The query's cache of eight rays is not kept: the sound manager's update empties it each pass (`Invalidate` 0x00A2C560), so it only spares casting a
-//! ray already cast in the pass, and the answer is the same (a `left` row of dev/ledger_notes.csv, 0x00A2C7A4).
+//! The query's cache of eight rays is not kept: the sound manager's update empties it each pass (`Invalidate`
+//! 0x00A2C560), so it only spares casting a ray already cast in the pass, and the answer is the same (a `left` row of
+//! dev/ledger_notes.csv, 0x00A2C7A4).
 
 use crate::audio::mixer::{Listener, Mixer, Spatial};
 use crate::scripting::rules::Rules;
@@ -47,7 +48,8 @@ fn placeable_factor(install: &daolib_sys::Index, factors: &mut HashMap<i32, f32>
     })
 }
 
-/// A surface's `LowOcclusionFactor` (`sound_geometry_mat_types`, table 156, hash 0xAE2B65F5), none where its row is not read.
+/// A surface's `LowOcclusionFactor` (`sound_geometry_mat_types`, table 156, hash 0xAE2B65F5), none where its row is not
+/// read.
 fn surface_factor(install: &daolib_sys::Index, rows: &mut HashMap<i32, Option<f32>>, row: i32) -> Option<f32> {
     *rows.entry(row).or_insert_with(|| {
         install
@@ -57,18 +59,19 @@ fn surface_factor(install: &daolib_sys::Index, rows: &mut HashMap<i32, Option<f3
     })
 }
 
-/// Tests every occludable sound against the listener and moves its occlusion (the manager's per-frame pass, 0x005BD880: each
-/// live instance is smoothed, 0x005B6EB0, then tested, 0x005B7220).
+/// Tests every occludable sound against the listener and moves its occlusion (the manager's per-frame pass, 0x005BD880:
+/// each live instance is smoothed, 0x005B6EB0, then tested, 0x005B7220).
 ///
-/// A sound is tested when its voice is spatial and its event says `Occludable` (a sound object's field; every other event
-/// but the conversation and narration voices, which `Load` 0x005BAB98 clears), and the mode is not the party picker's (0x005B724C).
-/// `DisableSoundOcclusion` (the manager's +0x55) is not an option of Paragon's, so occlusion is on.
+/// A sound is tested when its voice is spatial and its event says `Occludable` (a sound object's field; every other
+/// event but the conversation and narration voices, which `Load` 0x005BAB98 clears), and the mode is not the party
+/// picker's (0x005B724C). `DisableSoundOcclusion` (the manager's +0x55) is not an option of Paragon's, so occlusion is
+/// on.
 ///
 /// The ray runs from the sound to the listener, as `Query` is called (0x00A2C852: from = the sound's position).
 ///
-/// The event's audibility (`Event::getInfo`) is FMOD's closed and not reachable: this mixer's is the voice's volume, fade and
-/// category gain times its rolloff at the distance times what the occlusion lets through, 0 once it is beyond its reach or fully
-/// occluded. That is this mixer's design, not the exe's.
+/// The event's audibility (`Event::getInfo`) is FMOD's closed and not reachable: this mixer's is the voice's volume,
+/// fade and category gain times its rolloff at the distance times what the occlusion lets through, 0 once it is beyond
+/// its reach or fully occluded. That is this mixer's design, not the exe's.
 fn occlude(
     time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,

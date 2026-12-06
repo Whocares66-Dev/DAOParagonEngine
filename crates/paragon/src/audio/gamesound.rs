@@ -52,9 +52,9 @@ impl Plugin for GameSoundPlugin {
         .add_message::<SoundRequest>()
         .add_systems(
             Update,
-            // What the scripts asked of the sound in the world pass and what the movies asked in the interface's update,
-            // each in the frame it was asked, as the exe's calls play at once: the rules' messages read every frame, with
-            // no run condition (a reader skipped through a pause would read its backlog late).
+            // What the scripts asked of the sound in the world pass and what the movies asked in the interface's
+            // update, each in the frame it was asked, as the exe's calls play at once: the rules' messages read every
+            // frame, with no run condition (a reader skipped through a pause would read its backlog late).
             ((script_requests, cutscene_sounds, interface_sounds), start_music)
                 .chain()
                 .after(crate::frame::InterfaceUpdateSet),
@@ -103,10 +103,11 @@ impl InterfaceSounds {
 }
 
 /// The interface's sounds (DAOLib dev/AUDIO.md, "The interface's sounds", lib-agent-2's reading of
-/// 0x00522C30, core's `play_gui_sound`): a negative row plays nothing; the cell of `sound_gui` at the row and the column
-/// (the movies send `Click`), else row 0's (empty), is an FMOD event path played as it is, 2-D: by the backend's PlaySound
-/// (0x005BC7F0), so a looping event loops, until `StopGUISound` (0x00522DC0) finds the same cell and calls the backend's
-/// StopSound (0x005BA100; the fade map's background, FadeMap.as:155). The stop is the scripts' StopSound's.
+/// 0x00522C30, core's `play_gui_sound`): a negative row plays nothing; the cell of `sound_gui` at the row and the
+/// column (the movies send `Click`), else row 0's (empty), is an FMOD event path played as it is, 2-D: by the backend's
+/// PlaySound (0x005BC7F0), so a looping event loops, until `StopGUISound` (0x00522DC0) finds the same cell and calls
+/// the backend's StopSound (0x005BA100; the fade map's background, FadeMap.as:155). The stop is the scripts'
+/// StopSound's.
 fn interface_sounds(
     sounds: Res<InterfaceSounds>,
     install: Res<crate::world::level::Install>,
@@ -171,10 +172,11 @@ fn interface_sounds(
     }
 }
 
-/// A creature's sound set (`paragon_core::world::creature::set_sound_set::sound_set`, `ss_<name>`), the line of its entry the exe's backend plays
-/// (`ForScript_PlaySoundSet` 0x006B5740, ported as `paragon_core::audio::sound_set::choose_line`: the shuffle bag, the
-/// probability, the rolls): `sst_<set>` says how many lines the entry has, `sse_<set>` row entry * 100 + i the talk-table
-/// string of line i; the voice is `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
+/// A creature's sound set (`paragon_core::world::creature::set_sound_set::sound_set`, `ss_<name>`), the line of its
+/// entry the exe's backend plays (`ForScript_PlaySoundSet` 0x006B5740, ported as
+/// `paragon_core::audio::sound_set::choose_line`: the shuffle bag, the probability, the rolls): `sst_<set>` says how
+/// many lines the entry has, `sse_<set>` row entry * 100 + i the talk-table string of line i; the voice is
+/// `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
 fn sound_set_line(
     install: &daolib_sys::Index,
     world: &mut paragon_core::world::World,
@@ -236,8 +238,8 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
 }
 
 /// The tracks the events started hand the music controller (`SoundEventInstance::Start` 0x005BAC80 → `PlayTrack`
-/// 0x005B70C0, core's `start_track`), whoever started them (a line, a cut's sound, a script, a creature), as the music's
-/// commands.
+/// 0x005B70C0, core's `start_track`), whoever started them (a line, a cut's sound, a script, a creature), as the
+/// music's commands.
 fn start_music(mut mixer: ResMut<Mixer>, mut music: MessageWriter<MusicCommand>) {
     let _phase = daolib_sys::profile::phase("sys gamesound::start_music");
     for order in mixer.take_music_orders() {
@@ -250,9 +252,9 @@ fn start_music(mut mixer: ResMut<Mixer>, mut music: MessageWriter<MusicCommand>)
     }
 }
 
-/// The voices of the cutscenes' sound actions still sounding, whether each loops, and the actor whose emitter holds it: a seek
-/// stops them all, the cut's release stops them where its +0x1B4 is set, and the cut's end the loops. Each follows its actor's emitter (`SoundEmitter::FlushTransformToInstances`
-/// 0x005B7710).
+/// The voices of the cutscenes' sound actions still sounding, whether each loops, and the actor whose emitter holds it:
+/// a seek stops them all, the cut's release stops them where its +0x1B4 is set, and the cut's end the loops. Each
+/// follows its actor's emitter (`SoundEmitter::FlushTransformToInstances` 0x005B7710).
 #[derive(Resource, Default)]
 struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
 
@@ -260,18 +262,18 @@ struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
 /// cutscene's scale 1), 3-D at its actor where the event is 3-D, its `#music:` order given to the music (the cuts'
 /// switch events, `music/cutscene/arl220_connor_intro_swt`, have no sound of their own), played out to its end; a loop
 /// is let go with its cut (core's `action_sound_destructor`, 0x007D91A0, says why). The start's cutscene
-/// block is the event's (`start_event`: the `cutscene` parameter at 1 and `sound_settings` row 14's widening of the custom
-/// rolloff, 0x005BAC80); it begins at the event's beginning however late in its action it starts (`ActionSound::Update`
-/// 0x007D3100 seeks it, `SetPlaybackPositionMs` at 0x007D32B7, only in the player's state 5, never entered). Its `#duck:` and `#pause:`
-/// orders are its start's (`Mixer::on_start`, 0x005B9170).
+/// block is the event's (`start_event`: the `cutscene` parameter at 1 and `sound_settings` row 14's widening of the
+/// custom rolloff, 0x005BAC80); it begins at the event's beginning however late in its action it starts
+/// (`ActionSound::Update` 0x007D3100 seeks it, `SetPlaybackPositionMs` at 0x007D32B7, only in the player's state 5,
+/// never entered). Its `#duck:` and `#pause:` orders are its start's (`Mixer::on_start`, 0x005B9170).
 ///
-/// A cut's pause does not reach its sounds: `ActionSound::SetPaused` (0x007CD2F0) pauses or resumes the instance, but nothing
-/// calls the actions' `SetPaused` (the player's slot 4; DAOLib dev/CUTSCENES.md finds no caller, and `GameModeCutscene` has no
-/// pause handler), and a cut's clock is the frame's, which plays on through the game's pause.
+/// A cut's pause does not reach its sounds: `ActionSound::SetPaused` (0x007CD2F0) pauses or resumes the instance, but
+/// nothing calls the actions' `SetPaused` (the player's slot 4; DAOLib dev/CUTSCENES.md finds no caller, and
+/// `GameModeCutscene` has no pause handler), and a cut's clock is the frame's, which plays on through the game's pause.
 ///
-/// Not done: the action's curves on the event's parameters (`ActionSound::Update` 0x007D3100: each curve i with vertices sets
-/// the event's parameter i to (value + 100) / 100, clamped to the parameter's range): the mixer chooses an event's parts and
-/// their volumes once, at its start, and has no parameter that moves while it plays.
+/// Not done: the action's curves on the event's parameters (`ActionSound::Update` 0x007D3100: each curve i with
+/// vertices sets the event's parameter i to (value + 100) / 100, clamped to the parameter's range): the mixer chooses
+/// an event's parts and their volumes once, at its start, and has no parameter that moves while it plays.
 fn cutscene_sounds(
     mut asked: MessageReader<crate::conversation::cutscene::CutsceneSound>,
     mut mixer: ResMut<Mixer>,
@@ -302,8 +304,8 @@ fn cutscene_sounds(
                 if let Some(event) = &event {
                     looping = parts(event, &[]).iter().any(|p| p.repeat == Repeat::Loop);
                 }
-                // The instance is attached to the actor's emitter (`AttachInstance` at 0x007DA7C1), which is at the origin until the
-                // actor is placed.
+                // The instance is attached to the actor's emitter (`AttachInstance` at 0x007DA7C1), which is at the
+                // origin until the actor is placed.
                 let at = cutscenes
                     .playing
                     .as_ref()
@@ -321,7 +323,8 @@ fn cutscene_sounds(
                 );
                 kept.0.extend(voices.into_iter().map(|v| (v, looping, *actor)));
             }
-            // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener, not the cut's to stop.
+            // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener, not the cut's to
+            // stop.
             crate::conversation::cutscene::CutsceneSound::Engine { path } => {
                 crate::audio::creature_sound::start_event(
                     &mut mixer,
@@ -340,8 +343,8 @@ fn cutscene_sounds(
                     mixer.stop_event(v);
                 }
             }
-            // The cut let go (each `ActionSound`'s destructor, 0x007D91A0): stopped where the player's +0x1B4 is set, else
-            // left to play out, the cut's no more: a later cut does not move, seek or stop them.
+            // The cut let go (each `ActionSound`'s destructor, 0x007D91A0): stopped where the player's +0x1B4 is set,
+            // else left to play out, the cut's no more: a later cut does not move, seek or stop them.
             crate::conversation::cutscene::CutsceneSound::Release { stop } => {
                 let stopped = paragon_core::conversation::cutscene::actions::action_sound_destructor(
                     &mut kept.0,
@@ -349,7 +352,8 @@ fn cutscene_sounds(
                     |&(_, looping, _)| looping,
                 );
                 for (v, _, _) in stopped {
-                    // `~SoundEventInstance` (CALL 0x007D9220) stops it by `Stop(this, 0)`: the event's own fade (0x005BA350).
+                    // `~SoundEventInstance` (CALL 0x007D9220) stops it by `Stop(this, 0)`: the event's own fade
+                    // (0x005BA350).
                     mixer.stop_event(v);
                 }
             }
@@ -357,8 +361,9 @@ fn cutscene_sounds(
     }
 }
 
-/// What the scripts asked of the sound since the last frame. A sound set's line is `ForScript_PlaySoundSet`'s (0x006B5740), as
-/// `ScriptCommand::PLAYSOUNDSET` calls it (0x006625D3) and the party picker's select does (0x007660F2).
+/// What the scripts asked of the sound since the last frame. A sound set's line is `ForScript_PlaySoundSet`'s
+/// (0x006B5740), as `ScriptCommand::PLAYSOUNDSET` calls it (0x006625D3) and the party picker's select does
+/// (0x007660F2).
 ///
 /// Exclusive: a sound set's line draws from the rules' world and a set's load marks its creature there (core's
 /// `sound_set_line`, `set_ignores_2da_probabilities`), between the mixer's work; the mixer and the area's sound objects
@@ -414,7 +419,8 @@ fn script_requests(
             let mut written = Written::default();
             for request in requests {
                 match request {
-                    // `PlayGUISound` (the party's selection's Click, 0x006368F0): the interface sounds play it (`interface_sounds`).
+                    // `PlayGUISound` (the party's selection's Click, 0x006368F0): the interface sounds play it
+                    // (`interface_sounds`).
                     SoundRequest::Gui { row, column } => {
                         if let Ok(r) = reads.get(world) {
                             r.interface.push(row, column);
@@ -489,8 +495,9 @@ fn script_requests(
                         force,
                     } => {
                         debug!("sound set: object {creature} entry {entry} probability {probability}");
-                        // The object is the backend's own `this`, so the line is drawn whether or not it is in the scene or
-                        // within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is playback alone.
+                        // The object is the backend's own `this`, so the line is drawn whether or not it is in the
+                        // scene or within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is
+                        // playback alone.
                         let (found, voice_playing, forced, female) = {
                             let Ok(r) = reads.get(world) else { continue };
                             let w = rules::rules(world);
@@ -501,8 +508,9 @@ fn script_requests(
                                 .and_then(|entity| {
                                     Some((entity, crate::transforms::world_transform(&r.transforms, entity)?))
                                 });
-                            // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where it has no
-                            // model in the scene. A forced line replaces the slot's voice, as a new one always does.
+                            // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where
+                            // it has no model in the scene. A forced line replaces the slot's voice, as a new one
+                            // always does.
                             let voice_playing = found.is_some_and(|(entity, _)| {
                                 let creature_voice = crate::audio::VoiceSlot::Bark(entity);
                                 r.barking.iter().any(|s| s.0 == creature_voice)
@@ -513,16 +521,16 @@ fn script_requests(
                                 voice_playing,
                                 paragon_core::world::creature::set_sound_set::sound_set(w, creature),
                             );
-                            // `BuildVoiceOverName` (0x007F2B70, called by `PlaySoundSetVoice` 0x0069FE50) asks the party leader's
-                            // gender. PlaySoundSetVoice's CALL to BuildVoiceOverName, 0x0069FED3.
+                            // `BuildVoiceOverName` (0x007F2B70, called by `PlaySoundSetVoice` 0x0069FE50) asks the
+                            // party leader's gender. PlaySoundSetVoice's CALL to BuildVoiceOverName, 0x0069FED3.
                             let female = paragon_core::conversation::voice::voice_female(w);
                             (found, voice_playing, forced, female)
                         };
                         let Some(forced) = forced else {
                             continue;
                         };
-                        // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
-                        // distance), so the shuffle bag and the shared generator advance as the exe's do.
+                        // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the
+                        // listener's distance), so the shuffle bag and the shared generator advance as the exe's do.
                         let Some((set, strref)) = sound_set_line(
                             &install,
                             rules::rules_mut(world),
@@ -538,9 +546,9 @@ fn script_requests(
                             continue;
                         };
                         let Ok(r) = reads.get(world) else { continue };
-                        // `PlaySoundSetVoice` (0x0069FE50) tests no distance: the voice is a 3D event, which the mixer attenuates by the
-                        // creature's place. The party picker's clone is where the camera is (its stage is a place apart from the
-                        // creature's).
+                        // `PlaySoundSetVoice` (0x0069FE50) tests no distance: the voice is a 3D event, which the mixer
+                        // attenuates by the creature's place. The party picker's clone is where the camera is (its
+                        // stage is a place apart from the creature's).
                         #[cfg(feature = "gui")]
                         let at = r
                             .stage
@@ -549,10 +557,11 @@ fn script_requests(
                             .and_then(|(_, clone)| crate::transforms::world_transform(&r.transforms, clone))
                             .unwrap_or(at);
                         let creature_voice = crate::audio::VoiceSlot::Bark(entity);
-                        // `PlaySoundSetVoice` (0x0069FE50), forced (entry 18's included): the creature's voice stopped with its
-                        // face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's stop answers: nothing of
-                        // it, nothing stopped). Unforced, the voice is replaced only by a line that plays, as a `Speak` does.
-                        // The voice takes the reverb preset name the creature's body emitter holds (+0x870, pushed at 0x0069FF3F).
+                        // `PlaySoundSetVoice` (0x0069FE50), forced (entry 18's included): the creature's voice stopped
+                        // with its face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's
+                        // stop answers: nothing of it, nothing stopped). Unforced, the voice is replaced only by a line
+                        // that plays, as a `Speak` does. The voice takes the reverb preset name the creature's body
+                        // emitter holds (+0x870, pushed at 0x0069FF3F).
                         let emitter_reverb = r.emitters.as_ref().map_or("", |e| e.body_reverb_preset(entity));
                         let voice = paragon_core::audio::sound_set::play_sound_set_voice(
                             &set,
@@ -566,10 +575,11 @@ fn script_requests(
                             written.cancel_fade.push(crate::audio::CancelFadeOut(creature_voice));
                             written.hush.push(crate::audio::Hush(creature_voice));
                         }
-                        // A line of its own event of the ambient voice categories is refused while `sound_settings` row 1's limit
-                        // play (`Resolve` 0x005BA530 at 0x005BA66C; DAOLib AUDIO.md Q10); a line played through its set's template
-                        // (a companion's) is never refused by it. The count is the last frame's (the manager's +0x58, read at
-                        // 0x005BA68E), so a voice the force stopped just now is still one of them.
+                        // A line of its own event of the ambient voice categories is refused while `sound_settings` row
+                        // 1's limit play (`Resolve` 0x005BA530 at 0x005BA66C; DAOLib AUDIO.md Q10); a line played
+                        // through its set's template (a companion's) is never refused by it. The count is the last
+                        // frame's (the manager's +0x58, read at 0x005BA68E), so a voice the force stopped just now is
+                        // still one of them.
                         if mixer
                             .bank
                             .event(&voice.event)
@@ -588,11 +598,12 @@ fn script_requests(
                             });
                             continue;
                         }
-                        // A creature's set of cries (`ss_shambling_corpse`, the monsters'): the line is an event of its own,
-                        // `<set>/VO/<strref>_m`, whose definition draws one of several waves (corpse_attack_01..05), not a
-                        // wave of the line's name; played as the event at the creature (PlayVO's event path, 0x0069FE50).
-                        // `PlayVoice` keeping the previous voice (the 1 pushed at 0x0069FF40), which a forced line stopped above
-                        // (an unforced one was turned away while it played, 0x006B57B6).
+                        // A creature's set of cries (`ss_shambling_corpse`, the monsters'): the line is an event of its
+                        // own, `<set>/VO/<strref>_m`, whose definition draws one of several waves
+                        // (corpse_attack_01..05), not a wave of the line's name; played as the event at the creature
+                        // (PlayVO's event path, 0x0069FE50). `PlayVoice` keeping the previous voice (the 1 pushed at
+                        // 0x0069FF40), which a forced line stopped above (an unforced one was turned away while it
+                        // played, 0x006B57B6).
                         let order = paragon_core::audio::voice_play::play_voice(
                             true,
                             voice_playing && !voice.stop_previous,
@@ -624,8 +635,8 @@ fn script_requests(
                             debug!("sound set: object {creature} entry {entry}: no voice for {set} {strref}");
                         }
                     }
-                    // The object's own: the scripts' sound commands name it by its id, an object of the area's own sound list
-                    // that the area's load made (level.rs) and the audio host follows.
+                    // The object's own: the scripts' sound commands name it by its id, an object of the area's own
+                    // sound list that the area's load made (level.rs) and the audio host follows.
                     SoundRequest::StartObject(o) => {
                         let n = ambience.play(o);
                         info!("sound object {o}: played ({n} objects)");
@@ -671,10 +682,11 @@ struct Written {
     cancel_fade: Vec<crate::audio::CancelFadeOut>,
 }
 
-/// What the scripts' sound requests read of the app: the messages, the install's voices, the listener, the emitters, the
-/// interface's sounds, the creatures drawn and the voices sounding. A creature's place is where it stands this frame, its
-/// transforms brought up to date (`transforms`, [`crate::transforms::world_transform`]): the requests are played in
-/// `Update`, before the frame's propagation, and a creature a script made this frame is drawn but not yet propagated.
+/// What the scripts' sound requests read of the app: the messages, the install's voices, the listener, the emitters,
+/// the interface's sounds, the creatures drawn and the voices sounding. A creature's place is where it stands this
+/// frame, its transforms brought up to date (`transforms`, [`crate::transforms::world_transform`]): the requests are
+/// played in `Update`, before the frame's propagation, and a creature a script made this frame is drawn but not yet
+/// propagated.
 #[derive(bevy::ecs::system::SystemParam)]
 struct RequestReads<'w, 's> {
     steps: MessageReader<'w, 's, ProjectStep>,
@@ -699,8 +711,9 @@ mod tests {
         sounds.0.lock().unwrap().clone()
     }
 
-    /// `GUI::GUIManager::PlaySound` 0x00522BF0 calls the backend's PlaySound (0x005BC7F0) on each call, and that makes a
-    /// new instance each time (0x005BC83A): two calls of the same path are two plays, neither taking the other's place.
+    /// `GUI::GUIManager::PlaySound` 0x00522BF0 calls the backend's PlaySound (0x005BC7F0) on each call, and that makes
+    /// a new instance each time (0x005BC83A): two calls of the same path are two plays, neither taking the other's
+    /// place.
     #[test]
     fn play_sound_0x00522bf0_plays_a_new_instance_each_call() {
         let sounds = InterfaceSounds::default();
@@ -724,9 +737,10 @@ mod tests {
         assert_eq!(queued(&sounds), vec![InterfaceSound::Event(" 43 Click ".to_owned())]);
     }
 
-    /// While the game is paused (`Time<Virtual>` paused: no fixed step runs, so Bevy keeps every message written until the
-    /// pause ends), a sound a rule asked for in a frame (the party's selection's click, `PlayGUISound(0x2B, "Click")` of
-    /// `CCParty::SetSelection` 0x006368F0) shall be played in that frame, and not again in the frames the pause goes on.
+    /// While the game is paused (`Time<Virtual>` paused: no fixed step runs, so Bevy keeps every message written until
+    /// the pause ends), a sound a rule asked for in a frame (the party's selection's click, `PlayGUISound(0x2B,
+    /// "Click")` of `CCParty::SetSelection` 0x006368F0) shall be played in that frame, and not again in the frames the
+    /// pause goes on.
     #[test]
     fn a_sound_asked_while_paused_is_played_once_in_the_frame_asked() {
         let Some(install) = crate::test_support::install() else {

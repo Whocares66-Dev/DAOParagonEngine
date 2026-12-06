@@ -77,18 +77,20 @@ pub(super) fn select(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     Ok(json!({ "selected": id }))
 }
 
-/// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as SetLoadHint before it).
+/// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as
+/// SetLoadHint before it).
 pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let area = param_str(&params, "area").ok_or_else(|| bad("travel wants an area"))?;
     let waypoint = param_str(&params, "waypoint").unwrap_or("");
-    // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a transition.
+    // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a
+    // transition.
     let hint = param_i64(&params, "hint");
     let table = param_i64(&params, "table").unwrap_or(206);
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let script = rules::rules_mut(world);
     if let Some(hint) = hint {
-        // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier hint
-        // kept for a table or row not found.
+        // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier
+        // hint kept for a table or row not found.
         let data = crate::scripting::install_data::InstallData::new(&install, None);
         if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
             script.interface_mut().load_hint = Some(strref);
@@ -115,9 +117,9 @@ pub(super) fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     }
 }
 
-/// Debug: one script command called as a script would, for comparing with Eluvian's `script` over the same arguments: `command`
-/// its number, `args` in the command's own order, each `{"int": 1}`, `{"float": 1.0}`, `{"string": "a"}` or `{"object": 130}`.
-/// The cells it leaves on the stack, as text.
+/// Debug: one script command called as a script would, for comparing with Eluvian's `script` over the same arguments:
+/// `command` its number, `args` in the command's own order, each `{"int": 1}`, `{"float": 1.0}`, `{"string": "a"}` or
+/// `{"object": 130}`. The cells it leaves on the stack, as text.
 pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     use paragon_core::scripting::{
         machine::{Machine, Op, Script},
@@ -206,8 +208,8 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     }
     e.data.set_ints(ints);
     if delay == 0.0 {
-        // As a script's SignalEvent with its immediate flag (`AIMaster::DeliverNow` 0x0064AD80): the handler has run when
-        // this answers, in a paused game and in a mode that does not run the world too.
+        // As a script's SignalEvent with its immediate flag (`AIMaster::DeliverNow` 0x0064AD80): the handler has run
+        // when this answers, in a paused game and in a mode that does not run the world too.
         script.deliver_now(object, e, None);
     } else {
         let at = script.world_ms() + (delay * 1000.0) as i64;

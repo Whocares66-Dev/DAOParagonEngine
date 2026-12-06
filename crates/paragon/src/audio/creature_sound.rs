@@ -8,15 +8,16 @@
 //! the Bevy clip, which raises them as it plays at whatever rate, looped or not, and [`ClipSound`]
 //! carries each to the one system here.
 //!
-//! The walk/run parameter is ramped by the creature's movement state (`UpdateMovementSoundState` 0x006AD8F0, read from the
-//! creature's controller: [`paragon_core::ai::movement::movement_controller::MovementController::sound_state`]), not from its speed.
-//! That function's rules (the gait, the vegetation's rustle, the reverb's countdown) are core's
-//! ([`paragon_core::audio::movement_sound_state`]), run in each creature's turn of the client pass ([`movement_sound_turns`]);
-//! the rustles and the presets they tell are played here ([`play_vegetation`], [`update_sound_emitters`]).
+//! The walk/run parameter is ramped by the creature's movement state (`UpdateMovementSoundState` 0x006AD8F0, read from
+//! the creature's controller: [`paragon_core::ai::movement::movement_controller::MovementController::sound_state`]),
+//! not from its speed. That function's rules (the gait, the vegetation's rustle, the reverb's countdown) are core's
+//! ([`paragon_core::audio::movement_sound_state`]), run in each creature's turn of the client pass
+//! ([`movement_sound_turns`]); the rustles and the presets they tell are played here ([`play_vegetation`],
+//! [`update_sound_emitters`]).
 //!
 //! Each sound plays on one of the creature's two emitters, the body's or the main-hand weapon's, which
-//! `UpdateSoundEmitters` (0x006AA4D0, [`update_sound_emitters`]) places every update and gives the reverb preset of their
-//! place; the hit of an ability cast (`|PlayHit`) takes the creature's attack target.
+//! `UpdateSoundEmitters` (0x006AA4D0, [`update_sound_emitters`]) places every update and gives the reverb preset of
+//! their place; the hit of an ability cast (`|PlayHit`) takes the creature's attack target.
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::parts;
@@ -51,8 +52,8 @@ const SOUND_IDS: [u32; 14] = [1, 3, 4, 5, 6, 7, 9, 10, 14, 17, 18, 19, 20, 28];
 #[derive(Message, Clone, Debug)]
 pub struct ClipSound {
     pub entity: Entity,
-    /// The name of the clip that raised it (the event's +0x18, `PlayAnimationEventSound` 0x006B6290): what the sounds it
-    /// keeps are filed under (`KeepClipEventHandle` 0x00A60260).
+    /// The name of the clip that raised it (the event's +0x18, `PlayAnimationEventSound` 0x006B6290): what the sounds
+    /// it keeps are filed under (`KeepClipEventHandle` 0x00A60260).
     pub clip: Arc<str>,
     pub id: u32,
     pub text: String,
@@ -62,12 +63,14 @@ pub struct ClipSound {
 /// The names of the clips `add_events` made, by asset, written where a clip is put into the assets
 /// (`creature::anim::figure_clip`, and the area's drawing as it reserves a clip's handle): a clip let go is
 /// named by its node's clip (the name `SetWeight` 0x00A605E0 gives `ReleaseClipAttachments` 0x00A603C0).
-/// Each with the game clip's length in seconds, which `ReleaseClipAttachments` reads (`GetNodeLengthByName` 0x00A5EE50).
+/// Each with the game clip's length in seconds, which `ReleaseClipAttachments` reads (`GetNodeLengthByName`
+/// 0x00A5EE50).
 #[derive(Resource, Default)]
 pub struct ClipNames(std::collections::HashMap<AssetId<AnimationClip>, (Arc<str>, f32)>);
 
 impl ClipNames {
-    /// Records the name of the clip `handle` holds, made by [`add_events`] for `file`, and the clip's `length` in seconds.
+    /// Records the name of the clip `handle` holds, made by [`add_events`] for `file`, and the clip's `length` in
+    /// seconds.
     pub fn insert(&mut self, handle: &Handle<AnimationClip>, file: &str, length: f32) {
         self.0.insert(handle.id(), (clip_name(file), length));
     }
@@ -103,12 +106,13 @@ pub struct ProjectileSound {
 pub enum ProjectilePhase {
     /// Launched from `from` toward `to` (the game's space), arriving after `seconds`.
     Launched { from: Vec3, to: Vec3, seconds: f32 },
-    /// Its flight is over (`CProjectile::Arrive` 0x007E90B0). `ended` is the object it ended on (its +0x4C0: its target,
-    /// or the object that stopped it) and the projectile's place, in the game's space, where that object's impact plays;
-    /// none for a miss's flight or a wall.
+    /// Its flight is over (`CProjectile::Arrive` 0x007E90B0). `ended` is the object it ended on (its +0x4C0: its
+    /// target, or the object that stopped it) and the projectile's place, in the game's space, where that object's
+    /// impact plays; none for a miss's flight or a wall.
     Arrived { ended: Option<(u32, Vec3)> },
-    /// Stopped by a wall at `at` (the arrow's sweep, 0x007E8C10, at its static hit 0x007E8CCE), whose surface is a row of
-    /// `sound_geometry_mat_types`: the sweep plays the surface's impact there and then (0x007E67F0, see [`wall_impact`]).
+    /// Stopped by a wall at `at` (the arrow's sweep, 0x007E8C10, at its static hit 0x007E8CCE), whose surface is a row
+    /// of `sound_geometry_mat_types`: the sweep plays the surface's impact there and then (0x007E67F0, see
+    /// [`wall_impact`]).
     Wall { at: Vec3, surface: i32 },
 }
 
@@ -125,8 +129,8 @@ fn clip_events(install: &Index, file: &str) -> Vec<daolib_sys::ClipEvent> {
 /// A clip's sound events, for a player that sets the clip's time itself: a cutscene's, which drives its clips by
 /// `set_seek_time` with no speed, so that Bevy's events, which fire only as the player advances a clip, never come.
 /// `EC::Cutscene::Actor::SetAnimationTime` (0x007CE1B0) seeks the node with its events fired (the player's +0x11B), and
-/// the seek (`ModelAnimationTree::Seek` 0x00813B00, replaced in the ledger by Bevy's `seek_to`) sweeps the events between
-/// the node's previous time and its new one as Bevy's forward sweep does: [`ClipSounds::crossed`].
+/// the seek (`ModelAnimationTree::Seek` 0x00813B00, replaced in the ledger by Bevy's `seek_to`) sweeps the events
+/// between the node's previous time and its new one as Bevy's forward sweep does: [`ClipSounds::crossed`].
 pub struct ClipSounds {
     /// The clip's name, what the sounds it keeps are filed under ([`ClipSound::clip`]).
     pub name: Arc<str>,
@@ -147,9 +151,9 @@ impl ClipSounds {
         Self { name, events }
     }
 
-    /// The events the clip's time passed going from `from` to `to`, both within the clip (`from <= time < to`, as Bevy's
-    /// forward sweep takes them); a time that went back has wrapped past the clip's end, and takes those from `from` on
-    /// and those before `to` (Bevy's looping sweep).
+    /// The events the clip's time passed going from `from` to `to`, both within the clip (`from <= time < to`, as
+    /// Bevy's forward sweep takes them); a time that went back has wrapped past the clip's end, and takes those from
+    /// `from` on and those before `to` (Bevy's looping sweep).
     pub fn crossed(&self, from: f32, to: f32) -> impl Iterator<Item = &daolib_sys::ClipEvent> {
         let at = |t: f32| self.events.partition_point(|e| (e.time as f32) < t);
         let (first, second) = if to >= from {
@@ -173,9 +177,9 @@ impl ClipSounds {
 }
 
 /// A clip's events (`<stem>.evt`) put into the Bevy clip: every mark for the game's hand-out (creature/clip_events.rs),
-/// and the sound events for their sounds. A sound is a mark like any other, raised only while its clip has weight (core's
-/// [`marks_raised`](paragon_core::animation::clip_set::marks_raised): `Entry::FireEvents` 0x00811D10 gives `SweepEvents`
-/// `currentWeight > 0`); `PlayAnimationEventSound` (0x006B6290) itself tests no weight.
+/// and the sound events for their sounds. A sound is a mark like any other, raised only while its clip has weight
+/// (core's [`marks_raised`](paragon_core::animation::clip_set::marks_raised): `Entry::FireEvents` 0x00811D10 gives
+/// `SweepEvents` `currentWeight > 0`); `PlayAnimationEventSound` (0x006B6290) itself tests no weight.
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let clip_name = clip_name(file);
     let events = clip_events(install, file);
@@ -231,9 +235,9 @@ pub fn play_event(
 }
 
 /// [`play_event`] for an event that is kept: its looping parts loop (an effect's duration sound)
-/// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument (0x005BAC80):
-/// asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its `cutscene` parameter at 1
-/// ([`paragon_core::audio::sound_manager::cutscene_start`]).
+/// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument
+/// (0x005BAC80): asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its
+/// `cutscene` parameter at 1 ([`paragon_core::audio::sound_manager::cutscene_start`]).
 pub fn start_event(
     mixer: &mut Mixer,
     listener: &Listener,
@@ -315,8 +319,8 @@ pub fn start_event(
     started
 }
 
-/// One voice of each of `event`'s parts as `values` pick them, with the event's category, fade-out and rolloff; heard from
-/// a place at a max-distance scale, or as it is; looped where `keep` and the part loops; `reverb` its preset.
+/// One voice of each of `event`'s parts as `values` pick them, with the event's category, fade-out and rolloff; heard
+/// from a place at a max-distance scale, or as it is; looped where `keep` and the part loops; `reverb` its preset.
 fn play_parts(
     mixer: &mut Mixer,
     event: &crate::audio::soundbank::EventRef,
@@ -334,8 +338,8 @@ fn play_parts(
         let mut spec = VoiceSpec::new(format!("{label} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
         spec.category = e.category.to_ascii_lowercase();
-        // The event's path as its content loaded it, which its reverb send is judged by (`ApplyReverbInstance` 0x005C1B40:
-        // `audio_cat` and the parent group).
+        // The event's path as its content loaded it, which its reverb send is judged by (`ApplyReverbInstance`
+        // 0x005C1B40: `audio_cat` and the parent group).
         spec.reverb_path = event.loaded().to_owned();
         spec.reverb_preset = reverb.to_owned();
         // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
@@ -356,12 +360,13 @@ fn play_parts(
     started
 }
 
-/// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) as `Resolve` (0x005BA530)
-/// finds it, the line's own event or, for most lines, the template of its project that lists it (`SoundBank::event`), through
-/// the mixer, at `at` when the event is 3-D (VOconversation, VOambient and VOambient_ss: mode 0x04080010; VOnarration,
-/// 0x00180008, is 2-D), with the event's own volume, category, fade-out and rolloff. The start passes no cutscene scale
-/// (0x00A5DCFB: 0), and nothing refuses a voice for its distance: the line is timed by its clip. None where there is no
-/// such event, the line is an ambient voice of its own event beyond the limit (0x005BA66C), or the mixer is off.
+/// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) as `Resolve`
+/// (0x005BA530) finds it, the line's own event or, for most lines, the template of its project that lists it
+/// (`SoundBank::event`), through the mixer, at `at` when the event is 3-D (VOconversation, VOambient and VOambient_ss:
+/// mode 0x04080010; VOnarration, 0x00180008, is 2-D), with the event's own volume, category, fade-out and rolloff. The
+/// start passes no cutscene scale (0x00A5DCFB: 0), and nothing refuses a voice for its distance: the line is timed by
+/// its clip. None where there is no such event, the line is an ambient voice of its own event beyond the limit
+/// (0x005BA66C), or the mixer is off.
 pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3, reverb: &str) -> Option<Vec<VoiceId>> {
     if mixer.off {
         return None;
@@ -390,27 +395,30 @@ struct Voice {
     /// The last step of each foot (right, left) and the last foley that played, in the wall clock's milliseconds.
     last_foot: [u32; 2],
     last_foley: u32,
-    /// The sound instances the footsteps and the foley keep, a slot each (CCCreature +0x948 and +0x94C the left and right
-    /// foot, +0x95C and +0x960 the foley's two, 0x006B6290): a sound started in a slot stops the one that was in it
-    /// (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`). The four instances are the body emitter's,
-    /// attached to it as the creature is made (`InitMembers` 0x006B4070, `SoundEmitter::AttachInstance` 0x005B9520 on +0x870).
+    /// The sound instances the footsteps and the foley keep, a slot each (CCCreature +0x948 and +0x94C the left and
+    /// right foot, +0x95C and +0x960 the foley's two, 0x006B6290): a sound started in a slot stops the one that was in
+    /// it (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`). The four instances are the body
+    /// emitter's, attached to it as the creature is made (`InitMembers` 0x006B4070, `SoundEmitter::AttachInstance`
+    /// 0x005B9520 on +0x870).
     feet: [Vec<VoiceId>; 2],
     foley: [Vec<VoiceId>; 2],
     /// Which foley slot the next sound takes (+0x968, flipped after each one that played).
     foley_flip: bool,
-    /// The sounds kept by the clip that raised them, by its name, released with it (`AnimBase::KeepClipEventHandle` 0x00A60260).
+    /// The sounds kept by the clip that raised them, by its name, released with it (`AnimBase::KeepClipEventHandle`
+    /// 0x00A60260).
     attached: Vec<(Arc<str>, VoiceId)>,
-    /// The sounds `PlayOnEmitter` (0x005BC940) started on the creature's two emitters, the body's (CCCreature +0x870) and the
-    /// weapon's (+0x8D0): every clip sound but the footsteps and the foley, which play in the slots above
-    /// (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to `PlayMovementSoundInstance` 0x006AA940; ids 1, 3 to 7, 9,
-    /// 10 and 19 to the weapon's emitter, the rest to the body's). A spider's step is a new instance the body's holds
-    /// (0x006B6584). [`Voice::held_by_body`] is all the body's emitter holds.
+    /// The sounds `PlayOnEmitter` (0x005BC940) started on the creature's two emitters, the body's (CCCreature +0x870)
+    /// and the weapon's (+0x8D0): every clip sound but the footsteps and the foley, which play in the slots above
+    /// (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to `PlayMovementSoundInstance` 0x006AA940; ids 1, 3 to
+    /// 7, 9, 10 and 19 to the weapon's emitter, the rest to the body's). A spider's step is a new instance the body's
+    /// holds (0x006B6584). [`Voice::held_by_body`] is all the body's emitter holds.
     body: Vec<VoiceId>,
     weapon: Vec<VoiceId>,
     /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
     places: Option<(Vec3, Vec3)>,
     /// The reverb preset name the body's emitter holds (its first member, which `SoundEmitter::SetReverbPresetName`
-    /// 0x005B76B0 writes at 0x005B7704 after handing it to the instances): empty until `update_sound_emitters` gives one.
+    /// 0x005B76B0 writes at 0x005B7704 after handing it to the instances): empty until `update_sound_emitters` gives
+    /// one.
     body_reverb_preset: String,
     /// The place its last position change was heard at ([`movement_sound_turns`]), none before its first turn.
     heard_at: Option<paragon_core::math::Vec3>,
@@ -423,10 +431,10 @@ impl Voice {
         self.feet.iter().chain(&self.foley).flatten().chain(&self.body).copied()
     }
 
-    /// `SoundEmitter::SetReverbPresetName` (0x005B76B0) on both the creature's emitters, the body's (CALL 0x006AA787 on +0x870)
-    /// and the weapon's (CALL 0x006AA796 on +0x8D0): every sound each holds now is given the name
-    /// (`SoundEventInstance::SetReverbPresetName` 0x005B69A0, CALL 0x005B76F5), and the body's keeps it (0x005B7704), whether
-    /// or not it holds any. The weapon's kept name is not held: nothing reads it.
+    /// `SoundEmitter::SetReverbPresetName` (0x005B76B0) on both the creature's emitters, the body's (CALL 0x006AA787 on
+    /// +0x870) and the weapon's (CALL 0x006AA796 on +0x8D0): every sound each holds now is given the name
+    /// (`SoundEventInstance::SetReverbPresetName` 0x005B69A0, CALL 0x005B76F5), and the body's keeps it (0x005B7704),
+    /// whether or not it holds any. The weapon's kept name is not held: nothing reads it.
     pub(crate) fn set_reverb_preset_name(&mut self, mixer: &mut Mixer, name: &str) {
         for v in self.held_by_body().chain(self.weapon.iter().copied()) {
             mixer.set_reverb_preset_name(v, name);
@@ -434,11 +442,11 @@ impl Voice {
         name.clone_into(&mut self.body_reverb_preset);
     }
 
-    /// `SoundManager::UnregisterInstance` (0x005B7AC0, from `~SoundEventInstance` 0x005BA350): an instance that has ended
-    /// leaves the list of every emitter that holds it (`VectorRemoveValue` 0x004E9640 on +0x20, CALL 0x005B7B9D). Every copy
-    /// goes, and the others stay in their order. Its leaving the manager's own list (+0xA8, CALL 0x005B7AD6) is the voice
-    /// leaving the [`Mixer`] ([`Mixer::alive`]). The movement slots' instances are replaced where they are kept, and one
-    /// that has ended is no longer in the mixer, so nothing reaches it.
+    /// `SoundManager::UnregisterInstance` (0x005B7AC0, from `~SoundEventInstance` 0x005BA350): an instance that has
+    /// ended leaves the list of every emitter that holds it (`VectorRemoveValue` 0x004E9640 on +0x20, CALL 0x005B7B9D).
+    /// Every copy goes, and the others stay in their order. Its leaving the manager's own list (+0xA8, CALL 0x005B7AD6)
+    /// is the voice leaving the [`Mixer`] ([`Mixer::alive`]). The movement slots' instances are replaced where they are
+    /// kept, and one that has ended is no longer in the mixer, so nothing reaches it.
     pub(crate) fn unregister_ended(&mut self, mixer: &Mixer) {
         self.body.retain(|&v| mixer.alive(v));
         self.weapon.retain(|&v| mixer.alive(v));
@@ -449,15 +457,17 @@ impl Voice {
 pub(crate) struct Voices(HashMap<Entity, Voice>);
 
 impl Voices {
-    /// The reverb preset name a creature's body emitter holds (CCCreature +0x870), which a sound-set line's voice is given
-    /// (`CCCreature::PlaySoundSetVoice` 0x0069FE50, pushed at 0x0069FF3F): empty for a creature whose emitter has none.
+    /// The reverb preset name a creature's body emitter holds (CCCreature +0x870), which a sound-set line's voice is
+    /// given (`CCCreature::PlaySoundSetVoice` 0x0069FE50, pushed at 0x0069FF3F): empty for a creature whose emitter has
+    /// none.
     pub(crate) fn body_reverb_preset(&self, creature: Entity) -> &str {
         self.0.get(&creature).map_or("", |v| v.body_reverb_preset.as_str())
     }
 }
 
-/// `CCCreature::StopAllSounds` (0x0069E590): the creature's emitters stop every sound they hold (`SoundEmitter::StopAllInstances`
-/// 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own fade-out), the movement slots' with the body's.
+/// `CCCreature::StopAllSounds` (0x0069E590): the creature's emitters stop every sound they hold
+/// (`SoundEmitter::StopAllInstances` 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own
+/// fade-out), the movement slots' with the body's.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct StopAllSounds(pub Entity);
 
@@ -478,8 +488,8 @@ pub(crate) fn stop_all_sounds(
     }
 }
 
-/// The fade of a sound stopped by its clip (`StopEvent` 0x005BE650: event property 0x25, the fade-out, set to 400 ms before
-/// `Event::stop`; `sound_settings` row 6).
+/// The fade of a sound stopped by its clip (`StopEvent` 0x005BE650: event property 0x25, the fade-out, set to 400 ms
+/// before `Event::stop`; `sound_settings` row 6).
 pub(crate) const CLIP_RELEASE_FADE: f32 = 0.4;
 
 pub struct CreatureSoundPlugin;
@@ -493,9 +503,9 @@ impl Plugin for CreatureSoundPlugin {
             .init_resource::<Flights>()
             .add_message::<ProjectileSound>()
             .add_message::<StopAllSounds>()
-            // The movement sounds' part of each creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL at
-            // 0x006BD53A in `AIUpdate` 0x006BD4D0), past its throttle, with the movement's position change after it: in
-            // the client pass, after the gate and the movement with its root motion, before the look-at.
+            // The movement sounds' part of each creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL
+            // at 0x006BD53A in `AIUpdate` 0x006BD4D0), past its throttle, with the movement's position change after it:
+            // in the client pass, after the gate and the movement with its root motion, before the look-at.
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
                 movement_sound_turns
@@ -538,14 +548,14 @@ fn movement_sound_allowed(w: &paragon_core::world::World, id: u32, m: &Materials
     )
 }
 
-/// The centre of a model's bounding box in its owner's own space, kept the first time the model's boxes are known: the exe's
-/// box is the model's cached static one (`Object::GetWorldBoundingBoxCorners` 0x00543010 reads the box fields it holds), so a
-/// node an animation moves later does not move it.
+/// The centre of a model's bounding box in its owner's own space, kept the first time the model's boxes are known: the
+/// exe's box is the model's cached static one (`Object::GetWorldBoundingBoxCorners` 0x00543010 reads the box fields it
+/// holds), so a node an animation moves later does not move it.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct ModelCentre(Vec3);
 
-/// Keeps each animated model's [`ModelCentre`] once its meshes have boxes (the first frames after it is drawn, before a clip
-/// can have moved a node far: a placeable's sound is a clip's event).
+/// Keeps each animated model's [`ModelCentre`] once its meshes have boxes (the first frames after it is drawn, before a
+/// clip can have moved a node far: a placeable's sound is a clip's event).
 fn cache_model_centres(
     mut commands: Commands,
     roots: Query<(Entity, &GlobalTransform), (Drawing, With<AnimationPlayer>, Without<ModelCentre>)>,
@@ -567,11 +577,12 @@ fn cache_model_centres(
     }
 }
 
-/// Where a placeable's sound is played: the centre of its model's bounding box, in the placeable's own space (the model's boxes
-/// joined) taken through the placeable's transform. `CCPlaceable::OnAnimationEvent` (0x0074C360) takes two of the corners
-/// `Object::GetWorldBoundingBoxCorners` (0x00543010) gives, the first and the seventh, which are opposite corners of the box, and
-/// puts the sound at half of the way from the one to the other (`ScaledXYZ` by 0.5, the `s = 0.5` of 0x0074C360). None where the
-/// model has no box, as the exe plays at the object's own position (+0x120) then.
+/// Where a placeable's sound is played: the centre of its model's bounding box, in the placeable's own space (the
+/// model's boxes joined) taken through the placeable's transform. `CCPlaceable::OnAnimationEvent` (0x0074C360) takes
+/// two of the corners `Object::GetWorldBoundingBoxCorners` (0x00543010) gives, the first and the seventh, which are
+/// opposite corners of the box, and puts the sound at half of the way from the one to the other (`ScaledXYZ` by 0.5,
+/// the `s = 0.5` of 0x0074C360). None where the model has no box, as the exe plays at the object's own position
+/// (+0x120) then.
 fn model_centre(root: &GlobalTransform, boxes: impl IntoIterator<Item = (GlobalTransform, Aabb)>) -> Option<Vec3> {
     let into_root = root.affine().inverse();
     let (mut least, mut most) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
@@ -598,8 +609,8 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
     to_game(g.translation())
 }
 
-/// What the movement sounds' turns read of the app: each drawing's place as it stands (its transforms brought up to date,
-/// [`crate::transforms::world_transform`]: the client pass runs before the frame's propagation) and its walker.
+/// What the movement sounds' turns read of the app: each drawing's place as it stands (its transforms brought up to
+/// date, [`crate::transforms::world_transform`]: the client pass runs before the frame's propagation) and its walker.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct TurnFrame<'w, 's> {
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,
@@ -608,19 +619,21 @@ pub(crate) struct TurnFrame<'w, 's> {
 
 /// The movement sounds' part of each creature's client update, in the client pass's order (the gate's, its
 /// [`crate::creature::update_gate::ClientAiMaster`] turns), each creature's whole before the next's (#577):
-/// `UpdateMovementSoundState` (0x006AD8F0, core's [`paragon_core::audio::movement_sound_state::update_movement_sound_state`]:
-/// `UpdateSoundEmitters`' rustle in a conversation or a cut and its reverb countdown, then the gait), then, where its place
-/// changed since its last turn, the position change's rustle (`OnPositionChanged` 0x006B5EF0, core's
-/// [`paragon_core::audio::movement_sound_state::position_changed`]). So the CRT stream's draws of the creatures' movement
-/// sounds come in the exe's order, inside the rules' frame.
+/// `UpdateMovementSoundState` (0x006AD8F0, core's
+/// [`paragon_core::audio::movement_sound_state::update_movement_sound_state`]: `UpdateSoundEmitters`' rustle in a
+/// conversation or a cut and its reverb countdown, then the gait), then, where its place changed since its last turn,
+/// the position change's rustle (`OnPositionChanged` 0x006B5EF0, core's
+/// [`paragon_core::audio::movement_sound_state::position_changed`]). So the CRT stream's draws of the creatures'
+/// movement sounds come in the exe's order, inside the rules' frame.
 ///
-/// What the host gives core: the creature's place is its drawing's, which is its model's and its object's alike here, so
-/// the animation's place (`AnimBase::GetPosition`) is the same; its mover's state byte is its walker's (0 with none).
+/// What the host gives core: the creature's place is its drawing's, which is its model's and its object's alike here,
+/// so the animation's place (`AnimBase::GetPosition`) is the same; its mover's state byte is its walker's (0 with
+/// none).
 ///
-/// Differences of timing, each a host's: the exe's `UpdateMovementSoundState` runs before the creature's movement (0x006BD53A
-/// against slot 0x110 at 0x006BD55A) and reads its place before the step, which this turn, after the movement, reads after
-/// it; and the exe rustles inside every call that changes the place, where a place changed outside the movement (a
-/// script's jump in the world update) is heard here at the creature's next turn.
+/// Differences of timing, each a host's: the exe's `UpdateMovementSoundState` runs before the creature's movement
+/// (0x006BD53A against slot 0x110 at 0x006BD55A) and reads its place before the step, which this turn, after the
+/// movement, reads after it; and the exe rustles inside every call that changes the place, where a place changed
+/// outside the movement (a script's jump in the world update) is heard here at the creature's next turn.
 pub(crate) fn movement_sound_turns(world: &mut World, frame: &mut bevy::ecs::system::SystemState<TurnFrame>) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::movement_sound_turns");
     let turns = world
@@ -669,8 +682,8 @@ pub(crate) fn movement_sound_turns(world: &mut World, frame: &mut bevy::ecs::sys
 }
 
 /// The vegetation's rustles the creatures' turns told (core's [`VegetationSound`], `PlayOneShot` 0x006A5644 in
-/// `UpdateVegetationSound` 0x006A5510), each played once at its place, whoever the creature, in the order told; read every
-/// frame, played only once the listener is placed.
+/// `UpdateVegetationSound` 0x006A5510), each played once at its place, whoever the creature, in the order told; read
+/// every frame, played only once the listener is placed.
 fn play_vegetation(mut told: MessageReader<VegetationSound>, listener: Res<Listener>, mut mixer: ResMut<Mixer>) {
     for sound in told.read() {
         if listener.placed {
@@ -688,20 +701,20 @@ fn play_vegetation(mut told: MessageReader<VegetationSound>, listener: Res<Liste
 }
 
 /// `CCCreature::UpdateSoundEmitters` (0x006AA4D0), each creature's update: its two emitters placed
-/// ([`paragon_core::audio::emitters`]), the body's at the creature raised by half its height, the weapon's at its main hand's
-/// model; and the reverb preset of the body's place given to every sound either holds where the creature's turn asked it
-/// (core's [`EmitterReverb`], every 0.3 to 0.5 s for a creature in an area that is not the controlled one: the countdown,
-/// its draw and the test are core's, [`movement_sound_turns`]).
+/// ([`paragon_core::audio::emitters`]), the body's at the creature raised by half its height, the weapon's at its main
+/// hand's model; and the reverb preset of the body's place given to every sound either holds where the creature's turn
+/// asked it (core's [`EmitterReverb`], every 0.3 to 0.5 s for a creature in an area that is not the controlled one: the
+/// countdown, its draw and the test are core's, [`movement_sound_turns`]).
 ///
-/// A sound an emitter holds is moved with it: the emitter keeps its place and marks itself changed (+0x1D, 0x006AA65B and
-/// 0x006AA6D4), and the sound manager's update hands a changed place to every instance it holds
+/// A sound an emitter holds is moved with it: the emitter keeps its place and marks itself changed (+0x1D, 0x006AA65B
+/// and 0x006AA6D4), and the sound manager's update hands a changed place to every instance it holds
 /// (`SoundEmitter::FlushTransformToInstances` 0x005B7710, from `SoundManager::Update` 0x005BD880).
 ///
-/// Each creature's height is read from the rules' world first ([`emitter_rules`]). The body's emitter is at the creature's
-/// place as it stands this frame (+0x120, the object's own), its transforms brought up to date
-/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation); the main hand's model
-/// is read as the graphics last placed it (`GetPlace` 0x0054F6F0). The preset asked is of the place core's turn gave
-/// (the body's emitter as the turn found it). The asks are read every frame.
+/// Each creature's height is read from the rules' world first ([`emitter_rules`]). The body's emitter is at the
+/// creature's place as it stands this frame (+0x120, the object's own), its transforms brought up to date
+/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation); the main hand's
+/// model is read as the graphics last placed it (`GetPlace` 0x0054F6F0). The preset asked is of the place core's turn
+/// gave (the body's emitter as the turn found it). The asks are read every frame.
 fn update_sound_emitters(
     In(heights): In<HashMap<Entity, f32>>,
     mut asked: MessageReader<EmitterReverb>,
@@ -747,8 +760,8 @@ fn update_sound_emitters(
         }
     }
     for ask in asked.read() {
-        // `CCArea::GetReverbPresetAtPoint` (CALL 0x006AA776) at the body's place, then `SetReverbPresetName` on both emitters
-        // (CALL 0x006AA787 on +0x870, CALL 0x006AA796 on +0x8D0).
+        // `CCArea::GetReverbPresetAtPoint` (CALL 0x006AA776) at the body's place, then `SetReverbPresetName` on both
+        // emitters (CALL 0x006AA787 on +0x870, CALL 0x006AA796 on +0x8D0).
         let (Some(area), Some(entity)) = (shown.0.as_ref(), drawings.entity(ask.creature)) else {
             continue;
         };
@@ -762,7 +775,8 @@ fn update_sound_emitters(
     }
 }
 
-/// What [`update_sound_emitters`] reads of each creature of the rules' world, by its entity: its height (`GetHeight(0)`).
+/// What [`update_sound_emitters`] reads of each creature of the rules' world, by its entity: its height
+/// (`GetHeight(0)`).
 fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, f32> {
     let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
         return HashMap::default();
@@ -775,7 +789,8 @@ fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<E
             let o = world
                 .get::<paragon_core::world::state::object::Object>(draws.0)
                 .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)?;
-            // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
+            // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always
+            // asked.
             let height = paragon_core::world::objects::get_height(w, &data, o.id, true); // 0x006AA61C
             Some((entity, height))
         })
@@ -787,8 +802,9 @@ const PLACEABLE_SOUND: u32 = 27;
 
 /// A placeable's clip's sound events put into the Bevy clip: its PlaceableSound, whose text names a column of
 /// placeable_types that its row gives the event of (CCPlaceable's handler 0x0074C360: `ClosedToOpened` is
-/// `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated: `ForScript_PlaySound`
-/// (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a 3-D event's rolloff is the event's own.
+/// `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated:
+/// `ForScript_PlaySound` (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a 3-D event's rolloff
+/// is the event's own.
 pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let clip_name = clip_name(file);
     let events = clip_events(install, file);
@@ -832,9 +848,10 @@ fn release_clip_sounds(
     }
 }
 
-/// What [`clip_sounds`] reads of the rules' world for a clip's sound event of a creature: the placeable's own sound (event
-/// 27), the creature's sound materials and whether its movement sounds play, whether it is the party's controlled one and
-/// stealthed, its appearance, and an impact's or a hit's sound (events 1 and 7, none where the attacker is no object).
+/// What [`clip_sounds`] reads of the rules' world for a clip's sound event of a creature: the placeable's own sound
+/// (event 27), the creature's sound materials and whether its movement sounds play, whether it is the party's
+/// controlled one and stealthed, its appearance, and an impact's or a hit's sound (events 1 and 7, none where the
+/// attacker is no object).
 struct ClipRules {
     /// The creature's id, for the log.
     object: u32,
@@ -869,7 +886,8 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
                 .flatten();
             let materials = (ev.id != PLACEABLE_SOUND).then(|| materials(&data, w, id)).flatten();
             let allowed = materials.as_ref().is_some_and(|m| movement_sound_allowed(w, id, m));
-            // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
+            // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the
+            // event.
             let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
             let hit = match (&materials, ev.id) {
                 (Some(m), 1 | 7) => sound_tables::hit(&data, w, id, m, ev.id, &ev.text, left),
@@ -890,8 +908,8 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
         .collect()
 }
 
-/// The creature's sounds for each sound event its clips raised (0x006B6290), with what [`clip_rules`] read of the rules'
-/// world for each.
+/// The creature's sounds for each sound event its clips raised (0x006B6290), with what [`clip_rules`] read of the
+/// rules' world for each.
 fn clip_sounds(
     In(read): In<Vec<Option<ClipRules>>>,
     mut events: MessageReader<ClipSound>,
@@ -931,12 +949,14 @@ fn clip_sounds(
         if ev.id == PLACEABLE_SOUND {
             match read.placeable {
                 Some(path) => {
-                    // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place (+0x120).
+                    // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place
+                    // (+0x120).
                     let at = centres
                         .get(ev.entity)
                         .map_or_else(|_| game_at(g), |c| to_game(g.transform_point(c.0)));
-                    // 0x0074C6A9: `ForScript_PlaySound(event, position, 0, 0)` (0x005BC7F0): no volume, pitch or parameter block, the
-                    // 3-D position set (`Set3DPosition`), so the event's own rolloff applies: `attenuated` follows its 3-D mode.
+                    // 0x0074C6A9: `ForScript_PlaySound(event, position, 0, 0)` (0x005BC7F0): no volume, pitch or
+                    // parameter block, the 3-D position set (`Set3DPosition`), so the event's own rolloff applies:
+                    // `attenuated` follows its 3-D mode.
                     play_event(&mut mixer, &listener, &path, at, true, &[], "placeable")
                 }
                 None => debug!("sound: placeable {} has no {:?}", read.object, ev.text),
@@ -944,19 +964,21 @@ fn clip_sounds(
             continue;
         }
         let Some(m) = read.materials else { continue };
-        // The footsteps and the foley, and the vegetation's rustle, are the movement sounds the gate refuses for a far model.
+        // The footsteps and the foley, and the vegetation's rustle, are the movement sounds the gate refuses for a far
+        // model.
         if matches!(ev.id, 14 | 17) && !read.allowed {
             continue;
         }
         let ground = game_at(g);
         // A spider's foot downs each take a new instance on the body's emitter, not a foot's slot (0x006B6445).
         let new_step = ev.id == 14 && sound_tables::steps_take_new_instances(&m);
-        // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose `IsControlled`
-        // (0x006A7D30) is the party's controlled creature.
+        // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose
+        // `IsControlled` (0x006A7D30) is the party's controlled creature.
         let movement = matches!(ev.id, 14 | 17) && !new_step;
         let party_controlled = read.party_controlled;
         // The parameter block the other sounds are started with by `PlayOnEmitter` (0x005BC940); a slot's start and a
-        // spider's step pass the cutscene scale (0x006AAA39, 0x006B6596) and leave the occlusion to the slot's own rule.
+        // spider's step pass the cutscene scale (0x006AAA39, 0x006B6596) and leave the occlusion to the slot's own
+        // rule.
         let emitter_start =
             (!matches!(ev.id, 14 | 17)).then(|| paragon_core::audio::emitters::emitter_start(ev.id, party_controlled));
         let cutscene_scale = emitter_start.is_none_or(|s| s.cutscene_scale);
@@ -964,8 +986,8 @@ fn clip_sounds(
         let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
         let state = voices.0.entry(ev.entity).or_default();
-        // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no creature has
-        // none: its own place).
+        // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no
+        // creature has none: its own place).
         let on_weapon = paragon_core::audio::emitters::plays_on_weapon_emitter(ev.id);
         let (body, weapon) = state.places.unwrap_or((ground, ground));
         let at = if on_weapon { weapon } else { body };
@@ -982,9 +1004,9 @@ fn clip_sounds(
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
             Some(p) => {
                 tried.set(true);
-                // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a movement
-                // slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the block's flag 8)
-                // only have their occlusion test refused.
+                // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a
+                // movement slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the
+                // block's flag 8) only have their occlusion test refused.
                 let voices = start_event(&mut mixer, &listener, &p, at, true, false, cutscene_scale, values, what);
                 let refused = if movement {
                     Some(party_controlled)
@@ -997,9 +1019,10 @@ fn clip_sounds(
                     }
                 }
                 // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
-                // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters play
-                // (ids 14 and 17). A sound started after the change keeps the volume: the slot instances persist, and the content's gain
-                // (+0x68) is written only by its constructor and `SetVolume` (0x005BF570), which `ApplyVolumeAndPitch` 0x005C3D10 applies.
+                // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters
+                // play (ids 14 and 17). A sound started after the change keeps the volume: the slot instances persist,
+                // and the content's gain (+0x68) is written only by its constructor and `SetVolume` (0x005BF570), which
+                // `ApplyVolumeAndPitch` 0x005C3D10 applies.
                 if stealthed && movement {
                     for &v in &voices {
                         mixer.add_decibels(v, stealth_db);
@@ -1013,12 +1036,14 @@ fn clip_sounds(
                 read.object, m
             ),
         };
-        // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and is attached to the clip that played it
-        // (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle` 0x00A60260; only ids 14 and 17 fill the handle).
+        // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and
+        // is attached to the clip that played it (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle`
+        // 0x00A60260; only ids 14 and 17 fill the handle).
         let mut to_stop = Vec::new();
         let mut keep = |slot: &mut Vec<VoiceId>, attached: &mut Vec<(Arc<str>, VoiceId)>| {
             let new = std::mem::take(&mut *started.borrow_mut());
-            // `PlayMovementSoundInstance` is called only for a path (0x006B6612, 0x006B664F and 0x006B66AF of 0x006B6290).
+            // `PlayMovementSoundInstance` is called only for a path (0x006B6612, 0x006B664F and 0x006B66AF of
+            // 0x006B6290).
             if !tried.replace(false) {
                 return false;
             }
@@ -1027,9 +1052,9 @@ fn clip_sounds(
         let weapon_action = |left: bool, column: &str| sound_tables::weapon_action(&data, &m, left, column);
         match ev.id {
             14 => {
-                // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while its
-                // gait is up (0x006AAB15); the sound is not played. `IsControlled` (0x006A7D30) is the party's controlled
-                // creature, not the hero.
+                // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while
+                // its gait is up (0x006AAB15); the sound is not played. `IsControlled` (0x006A7D30) is the party's
+                // controlled creature, not the hero.
                 if !paragon_core::game::creature_update::build_foot_down_sound_key(
                     party_controlled,
                     read.appearance,
@@ -1041,8 +1066,8 @@ fn clip_sounds(
                 let walk_run = read.gait;
                 let parameters = paragon_core::audio::movement_sounds::movement_sound_parameters(walk_run);
                 if new_step {
-                    // The spider's step (0x006B64F2..0x006B65CF): the body's emitter holds it, nothing keeps it, no foot
-                    // is stamped.
+                    // The spider's step (0x006B64F2..0x006B65CF): the body's emitter holds it, nothing keeps it, no
+                    // foot is stamped.
                     play(path, &parameters, "footstep");
                 } else {
                     let foot = usize::from(left);
@@ -1137,8 +1162,8 @@ struct Flights(Vec<InFlight>);
 /// A flying sound left without its arrival (the shot cleared in flight) is stopped this long after it was due.
 const FLIGHT_GRACE: f32 = 1.0;
 
-/// The impact sound of each projectile's arrival on an object (`arrival_on`, read from the rules' world), in the order the
-/// projectiles' sounds are asked; none for any other phase.
+/// The impact sound of each projectile's arrival on an object (`arrival_on`, read from the rules' world), in the order
+/// the projectiles' sounds are asked; none for any other phase.
 fn projectile_rules(world: &World, mut events: MessageReader<ProjectileSound>) -> Vec<Option<String>> {
     let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
         return events.read().map(|_| None).collect();
@@ -1206,8 +1231,8 @@ fn projectile_sounds(
                 }
             }
             ProjectilePhase::Arrived { ended } => {
-                // The flight sound stops (0x007E9155). A projectile stopped on its way, or a miss, has another target than
-                // it was heard leaving for: then its shooter's oldest flight is its own.
+                // The flight sound stops (0x007E9155). A projectile stopped on its way, or a miss, has another target
+                // than it was heard leaving for: then its shooter's oldest flight is its own.
                 if let Some(i) = flights
                     .0
                     .iter()
@@ -1248,7 +1273,8 @@ mod tests {
     use super::*;
     use crate::audio::mixer::tests::{spatial, test_mixer, test_spec};
 
-    /// `ForScript_PlaySound` 0x005BC7F0 returns at once on a path of length 0 (0x005BC819): no instance, nothing played.
+    /// `ForScript_PlaySound` 0x005BC7F0 returns at once on a path of length 0 (0x005BC819): no instance, nothing
+    /// played.
     #[test]
     fn for_script_play_sound_plays_nothing_for_an_empty_path() {
         let mut m = test_mixer();
@@ -1283,8 +1309,9 @@ mod tests {
     }
 
     /// `ActionSound::ActionSound` (0x007DA670): a cut's sound action whose event the bank does not resolve (`Resolve`
-    /// 0x005BA530 false, `JNZ` not taken at 0x007DA794) has its instance destroyed and nulled (0x007DA79F-0x007DA7AD), so its
-    /// start, kept and at the cutscene's scale as `cutscene_sounds` asks it, sounds nothing at its actor's emitter.
+    /// 0x005BA530 false, `JNZ` not taken at 0x007DA794) has its instance destroyed and nulled (0x007DA79F-0x007DA7AD),
+    /// so its start, kept and at the cutscene's scale as `cutscene_sounds` asks it, sounds nothing at its actor's
+    /// emitter.
     #[test]
     fn action_sound_0x007da670_plays_nothing_for_an_event_that_does_not_resolve() {
         let mut m = test_mixer();
@@ -1304,8 +1331,8 @@ mod tests {
         assert!(m.take_music_orders().is_empty());
     }
 
-    /// 0x006B62FB..0x006B6315: the first switch on `id - 1` builds a key for 1, 3 to 7, 9, 10, 14, 17, 18 and 19 and plays
-    /// 20 and 28 themselves; every other id is its default (0x006B6331), which plays nothing.
+    /// 0x006B62FB..0x006B6315: the first switch on `id - 1` builds a key for 1, 3 to 7, 9, 10, 14, 17, 18 and 19 and
+    /// plays 20 and 28 themselves; every other id is its default (0x006B6331), which plays nothing.
     #[test]
     fn only_the_events_the_handler_switches_on_make_a_sound() {
         let event = |id: u32| daolib_sys::ClipEvent {
@@ -1319,9 +1346,10 @@ mod tests {
         assert_eq!(ids, [1, 3, 4, 5, 6, 7, 9, 10, 14, 17, 18, 19, 20, 28]);
     }
 
-    /// A clip whose time is set by its player (`SetAnimationTime` 0x007CE1B0's seek, 0x00813B00) raises the sound events its
-    /// time passed, from the previous time on and short of the new one; a time that wrapped past the end takes the rest of
-    /// the clip and its start; and only the sound events of the `.evt` (an attack's impact, 2, makes none: SOUND_IDS).
+    /// A clip whose time is set by its player (`SetAnimationTime` 0x007CE1B0's seek, 0x00813B00) raises the sound
+    /// events its time passed, from the previous time on and short of the new one; a time that wrapped past the end
+    /// takes the rest of the clip and its start; and only the sound events of the `.evt` (an attack's impact, 2, makes
+    /// none: SOUND_IDS).
     #[test]
     fn a_seeked_clip_raises_the_sound_events_its_time_passed() {
         let event = |time: f64, id: u32, text: &str| daolib_sys::ClipEvent {
@@ -1349,7 +1377,8 @@ mod tests {
         assert_eq!((&*message.clip, message.id, message.weight), ("cut_clip", 17, 0.75));
     }
 
-    // Object::GetWorldBoundingBoxCorners 0x00543010 reads the model's cached box: a node moved after it was kept moves nothing.
+    // Object::GetWorldBoundingBoxCorners 0x00543010 reads the model's cached box: a node moved after it was kept moves
+    // nothing.
     #[test]
     fn a_models_centre_is_kept_and_a_node_moved_later_does_not_shift_it() {
         let mut app = App::new();
@@ -1389,7 +1418,8 @@ mod tests {
         assert_eq!(*app.world().get::<ModelCentre>(root).unwrap(), kept);
     }
 
-    // CCPlaceable::OnAnimationEvent 0x0074C360: the sound is at the middle of the model's box, taken through the placeable.
+    // CCPlaceable::OnAnimationEvent 0x0074C360: the sound is at the middle of the model's box, taken through the
+    // placeable.
     #[test]
     fn a_placeables_sound_is_at_the_centre_of_its_models_box_through_its_transform() {
         let root = GlobalTransform::from(Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
@@ -1450,8 +1480,8 @@ mod tests {
         );
         // The click of the button row.
         assert!(text("sound_gui", 1, "Click").is_some_and(|p| p.starts_with("glo_gui/gui/")));
-        // An arrow (prj_base SoundMatType 21) on a wall: surface 5 is Stone, 12 "Hollow_wood" (the column "Hollow_Wood"),
-        // a row past the table none; no SoundMatType none.
+        // An arrow (prj_base SoundMatType 21) on a wall: surface 5 is Stone, 12 "Hollow_wood" (the column
+        // "Hollow_Wood"), a row past the table none; no SoundMatType none.
         assert_eq!(
             sound_tables::wall_impact(&data, Some(21), 5).as_deref(),
             Some("glo_fly_wep/weapon_impacts/arrow/impact_materials/metal")
@@ -1464,8 +1494,8 @@ mod tests {
         assert_eq!(sound_tables::wall_impact(&data, None, 5), None);
     }
 
-    /// Five voices at the origin, the first four held by `voice` as its body's, its weapon's, a foot's and a foley slot's
-    /// sounds; the fifth held by none.
+    /// Five voices at the origin, the first four held by `voice` as its body's, its weapon's, a foot's and a foley
+    /// slot's sounds; the fifth held by none.
     fn hold_four(mixer: &mut Mixer, voice: &mut Voice) -> [VoiceId; 5] {
         let voices = std::array::from_fn(|_| test_voice(mixer, Vec3::ZERO));
         voice.body.push(voices[0]);
@@ -1488,9 +1518,9 @@ mod tests {
         })
     }
 
-    /// `CCCreature::StopAllSounds` (0x0069E590, the calls at 0x0069E599 and 0x0069E5A5): every sound the creature's two emitters
-    /// hold is stopped by its own fade-out, the movement slots' too (the body's emitter holds them, `InitMembers` 0x006B4070);
-    /// another creature's sounds play on.
+    /// `CCCreature::StopAllSounds` (0x0069E590, the calls at 0x0069E599 and 0x0069E5A5): every sound the creature's two
+    /// emitters hold is stopped by its own fade-out, the movement slots' too (the body's emitter holds them,
+    /// `InitMembers` 0x006B4070); another creature's sounds play on.
     #[test]
     fn stop_all_sounds_ends_every_sound_the_creatures_emitters_hold() {
         let mut mixer = test_mixer();
@@ -1517,8 +1547,8 @@ mod tests {
         assert_eq!(voices[&b].body, vec![other]);
     }
 
-    /// `SoundEmitter::SetReverbPresetName` (0x005B76B0, CALL 0x005B76F5): every sound the emitters hold is given the name, the
-    /// body's movement slots and the weapon's sounds with the body's own; another creature's sounds are not.
+    /// `SoundEmitter::SetReverbPresetName` (0x005B76B0, CALL 0x005B76F5): every sound the emitters hold is given the
+    /// name, the body's movement slots and the weapon's sounds with the body's own; another creature's sounds are not.
     #[test]
     fn set_reverb_preset_name_gives_every_held_sound_the_name() {
         let mut mixer = test_mixer();
@@ -1532,7 +1562,8 @@ mod tests {
     }
 
     /// 0x005B7704: the body's emitter keeps the name after handing it out, the one a sound-set line's voice is given
-    /// (0x0069FF3F); a creature whose emitter was never given one has an empty name, and a later name replaces the kept one.
+    /// (0x0069FF3F); a creature whose emitter was never given one has an empty name, and a later name replaces the kept
+    /// one.
     #[test]
     fn set_reverb_preset_name_keeps_the_name_on_the_body_emitter() {
         let mut mixer = test_mixer();
@@ -1565,7 +1596,8 @@ mod tests {
     }
 
     /// The name is handed out when it is given, not after: a sound the emitter takes on later keeps its own
-    /// (`SoundEmitter::AttachInstance` 0x005B9520 copies the place, not the name), while the emitter's kept name stands.
+    /// (`SoundEmitter::AttachInstance` 0x005B9520 copies the place, not the name), while the emitter's kept name
+    /// stands.
     #[test]
     fn set_reverb_preset_name_does_not_reach_a_sound_held_later() {
         let mut mixer = test_mixer();
@@ -1585,11 +1617,20 @@ mod tests {
         app.update();
     }
 
-    /// The world, mixer and area `update_sound_emitters` runs over: an area holding a creature of apr_base row 1 at (10, 20, 0),
-    /// the hero (the controlled creature) itself where `controlled` and elsewhere where not, and the area shown with its own
-    /// preset `hall` and a reverb region of preset `cave` over the creature's place (outline (5, 15) to (15, 25)). The
-    /// creature's drawing has its transform and no propagation, as in the frame it is drawn: `UpdateSoundEmitters` reads the
-    /// creature's place as it stands (crate::transforms), not its `GlobalTransform`, still at the origin.
+    /// A voice at the origin that `entity`'s body emitter holds.
+    fn held_on_body(app: &mut App, entity: Entity) -> VoiceId {
+        let body = test_voice(&mut app.world_mut().resource_mut::<Mixer>(), Vec3::ZERO);
+        let mut voices = app.world_mut().resource_mut::<Voices>();
+        voices.0.entry(entity).or_default().body.push(body);
+        body
+    }
+
+    /// The world, mixer and area `update_sound_emitters` runs over: an area holding a creature of apr_base row 1 at
+    /// (10, 20, 0), the hero (the controlled creature) itself where `controlled` and elsewhere where not, and the area
+    /// shown with its own preset `hall` and a reverb region of preset `cave` over the creature's place (outline (5, 15)
+    /// to (15, 25)). The creature's drawing has its transform and no propagation, as in the frame it is drawn:
+    /// `UpdateSoundEmitters` reads the creature's place as it stands (crate::transforms), not its `GlobalTransform`,
+    /// still at the origin.
     fn emitter_app(install: Arc<Index>, controlled: bool) -> (App, Entity) {
         use paragon_core::math::Vec3 as CoreVec3;
         use paragon_core::world::state::object::ObjectType;
@@ -1664,10 +1705,11 @@ mod tests {
         );
     }
 
-    /// `UpdateSoundEmitters` (0x006AA4D0) over the install's apr_base: the body's emitter is the creature's place raised by half its
-    /// `GetHeight(0)`, and the sounds the body's emitter holds (a footstep's slot with them) are moved there; the weapon's emitter is the
-    /// body's where the figure holds nothing in its main hand. The first turn runs out the countdown of `InitMembers` and asks
-    /// the preset of the body's place, which every sound either holds is given.
+    /// `UpdateSoundEmitters` (0x006AA4D0) over the install's apr_base: the body's emitter is the creature's place
+    /// raised by half its `GetHeight(0)`, and the sounds the body's emitter holds (a footstep's slot with them) are
+    /// moved there; the weapon's emitter is the body's where the figure holds nothing in its main hand. The first turn
+    /// runs out the countdown of `InitMembers` and asks the preset of the body's place, which every sound either holds
+    /// is given.
     #[test]
     fn the_emitters_are_placed_at_half_the_creatures_height_and_take_their_places_reverb() {
         let Some(install) = crate::test_support::install() else {
@@ -1699,8 +1741,9 @@ mod tests {
         assert_eq!(app.world().resource::<Voices>().0[&entity].body_reverb_preset, "cave");
     }
 
-    /// 0x006AA548..0x006AA580: in a dialog or a cutscene the emitters are placed from the model's place (`AnimBase::GetPosition`
-    /// 0x00A5D9B0), which for a creature acting in a cut is not its object's: the drawn entity's place is the one taken.
+    /// 0x006AA548..0x006AA580: in a dialog or a cutscene the emitters are placed from the model's place
+    /// (`AnimBase::GetPosition` 0x00A5D9B0), which for a creature acting in a cut is not its object's: the drawn
+    /// entity's place is the one taken.
     #[test]
     fn an_acting_creatures_emitters_follow_its_model_not_its_object() {
         let Some(install) = crate::test_support::install() else {
@@ -1718,23 +1761,16 @@ mod tests {
         assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
     }
 
-    /// 0x006AA74C: the controlled creature's emitters are placed but their sounds are given no preset, and the countdown is drawn
-    /// all the same (0x006AA6FE comes before the test): the CRT stream moves on, in the creature's turn.
+    /// 0x006AA74C: the controlled creature's emitters are placed but their sounds are given no preset, and the
+    /// countdown is drawn all the same (0x006AA6FE comes before the test): the CRT stream moves on, in the creature's
+    /// turn.
     #[test]
     fn the_controlled_creatures_emitters_take_no_preset() {
         let Some(install) = crate::test_support::install() else {
             return;
         };
         let (mut app, entity) = emitter_app(install, true);
-        let mut mixer = app.world_mut().resource_mut::<Mixer>();
-        let body = test_voice(&mut mixer, Vec3::ZERO);
-        app.world_mut()
-            .resource_mut::<Voices>()
-            .0
-            .entry(entity)
-            .or_default()
-            .body
-            .push(body);
+        let body = held_on_body(&mut app, entity);
         let mut stream = *app.world().resource::<paragon_core::random::Randoms>();
         turn(&mut app, entity);
         step(&mut app);
@@ -1748,10 +1784,11 @@ mod tests {
         assert!((0.3..0.5).contains(&countdown), "{countdown}");
     }
 
-    /// The movement sounds' part of a creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL 0x006BD53A in
-    /// `AIUpdate` 0x006BD4D0) shall run in the client pass, after the gate (`ThrottleUpdate` 0x006A5200, whose turns it walks)
-    /// and the movement with its root motion, and before the look-at (`UpdateLookAt` 0x0069EAF0, CALL 0x006BD575); and in no
-    /// schedule of `Update` itself, where it would draw the CRT stream outside the rules' frame (#577).
+    /// The movement sounds' part of a creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL 0x006BD53A
+    /// in `AIUpdate` 0x006BD4D0) shall run in the client pass, after the gate (`ThrottleUpdate` 0x006A5200, whose turns
+    /// it walks) and the movement with its root motion, and before the look-at (`UpdateLookAt` 0x0069EAF0, CALL
+    /// 0x006BD575); and in no schedule of `Update` itself, where it would draw the CRT stream outside the rules' frame
+    /// (#577).
     #[test]
     fn the_movement_sounds_turns_run_in_the_client_pass_before_the_look_at() {
         let mut app = App::new();
@@ -1804,10 +1841,10 @@ mod tests {
         at.expect("3-D")
     }
 
-    /// `SoundEmitter::FlushTransformToInstances` (0x005B7710): each instance the emitter holds is put at the emitter's place
-    /// (`Set3DPosition` 0x005B67D0, CALL 0x005B7761). A 3-D voice is moved; a voice heard as it is has no place to take
-    /// (`Set3DPosition` returns on an instance with no 3-D event, 0x005B67D4), and an instance that has ended is not there to
-    /// move (the null skip, 0x005B7753).
+    /// `SoundEmitter::FlushTransformToInstances` (0x005B7710): each instance the emitter holds is put at the emitter's
+    /// place (`Set3DPosition` 0x005B67D0, CALL 0x005B7761). A 3-D voice is moved; a voice heard as it is has no place
+    /// to take (`Set3DPosition` returns on an instance with no 3-D event, 0x005B67D4), and an instance that has ended
+    /// is not there to move (the null skip, 0x005B7753).
     #[test]
     fn flush_transform_to_instances_0x005b7710_moves_a_3d_sound_and_no_other() {
         let mut mixer = test_mixer();
@@ -1823,9 +1860,10 @@ mod tests {
         assert!(mixer.place_and_preset(ended).is_none());
     }
 
-    /// 0x005B7730..0x005B7781: every instance an emitter holds is moved with it, none left out: the body's emitter holds the
-    /// two feet's and the two foley slots' (attached at `InitMembers` 0x006B4070) and the sounds played on it, the weapon's
-    /// the sounds played on it. The creature moves and the next update moves them all to its new places.
+    /// 0x005B7730..0x005B7781: every instance an emitter holds is moved with it, none left out: the body's emitter
+    /// holds the two feet's and the two foley slots' (attached at `InitMembers` 0x006B4070) and the sounds played on
+    /// it, the weapon's the sounds played on it. The creature moves and the next update moves them all to its new
+    /// places.
     #[test]
     fn flush_transform_to_instances_0x005b7710_every_sound_an_emitter_holds_follows_it() {
         let Some(install) = crate::test_support::install() else {
@@ -1860,23 +1898,15 @@ mod tests {
         assert_eq!(heard_at(&app, weapon), at_weapon);
     }
 
-    /// 0x005B7755 and 0x005B7784: an emitter that has not moved since its last flush leaves its instances where the last one
-    /// put them; they are at its place all the same.
+    /// 0x005B7755 and 0x005B7784: an emitter that has not moved since its last flush leaves its instances where the
+    /// last one put them; they are at its place all the same.
     #[test]
     fn flush_transform_to_instances_0x005b7710_an_unmoved_emitter_leaves_its_sounds_at_its_place() {
         let Some(install) = crate::test_support::install() else {
             return;
         };
         let (mut app, entity) = emitter_app(install, false);
-        let mut mixer = app.world_mut().resource_mut::<Mixer>();
-        let body = test_voice(&mut mixer, Vec3::ZERO);
-        app.world_mut()
-            .resource_mut::<Voices>()
-            .0
-            .entry(entity)
-            .or_default()
-            .body
-            .push(body);
+        let body = held_on_body(&mut app, entity);
         step(&mut app);
         let first = heard_at(&app, body);
         step(&mut app);
@@ -1901,8 +1931,8 @@ mod tests {
     /// An instance that has ended: an id the mixer does not hold.
     const ENDED: VoiceId = 9999;
 
-    /// `SoundManager::UnregisterInstance` (0x005B7AC0, CALL 0x005B7B9D in the loop over every emitter, 0x005B7B14): the ended
-    /// instance leaves every emitter that holds it, the body's and the weapon's alike.
+    /// `SoundManager::UnregisterInstance` (0x005B7AC0, CALL 0x005B7B9D in the loop over every emitter, 0x005B7B14): the
+    /// ended instance leaves every emitter that holds it, the body's and the weapon's alike.
     #[test]
     fn unregister_instance_0x005b7ac0_every_emitter_drops_the_ended_instance() {
         let mut mixer = test_mixer();
@@ -1916,8 +1946,8 @@ mod tests {
         assert_eq!(voice.weapon, vec![weapon]);
     }
 
-    /// `VectorRemoveValue` (0x004E9640, `std::remove` then `erase`): every copy of the instance leaves the list, and the
-    /// others stay in their order.
+    /// `VectorRemoveValue` (0x004E9640, `std::remove` then `erase`): every copy of the instance leaves the list, and
+    /// the others stay in their order.
     #[test]
     fn unregister_instance_0x005b7ac0_drops_every_copy_and_keeps_the_others_in_order() {
         let mut mixer = test_mixer();
@@ -1928,8 +1958,8 @@ mod tests {
         assert_eq!(voice.body, vec![a, b, c]);
     }
 
-    /// 0x005B7B8C and 0x005B7B53: an emitter that does not hold the instance keeps what it holds, and one holding nothing
-    /// stays empty.
+    /// 0x005B7B8C and 0x005B7B53: an emitter that does not hold the instance keeps what it holds, and one holding
+    /// nothing stays empty.
     #[test]
     fn unregister_instance_0x005b7ac0_leaves_an_emitter_without_it_as_it_is() {
         let mut mixer = test_mixer();
@@ -1941,8 +1971,8 @@ mod tests {
         assert!(voice.weapon.is_empty());
     }
 
-    /// Once dropped, the ended instance is not reached by the emitters' later work: `SetReverbPresetName` (0x005B76B0) gives
-    /// the name to the instances still held, and the dropped one is not in the mixer to take it.
+    /// Once dropped, the ended instance is not reached by the emitters' later work: `SetReverbPresetName` (0x005B76B0)
+    /// gives the name to the instances still held, and the dropped one is not in the mixer to take it.
     #[test]
     fn unregister_instance_0x005b7ac0_a_dropped_instance_takes_no_later_name() {
         let mut mixer = test_mixer();

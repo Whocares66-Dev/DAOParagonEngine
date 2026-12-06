@@ -1,9 +1,9 @@
 //! The player's hands through the remote control (`paragon/input`): keys, mouse buttons, the mouse's motion, the wheel
 //! and the pointer's place, written as the window's own input messages (KeyboardInput, MouseButtonInput, MouseMotion,
 //! MouseWheel, CursorMoved), each beside its record in the window's ordered stream (`WindowEvent`, as bevy_winit writes
-//! both, which the input's read takes), and a pointer of its own, so Bevy's input systems make of them what they make of a player's: the camera,
-//! the walk, the quickbar and the interface take them by the same path. A test or a helper drives the hero with the
-//! controls instead of around them.
+//! both, which the input's read takes), and a pointer of its own, so Bevy's input systems make of them what they make
+//! of a player's: the camera, the walk, the quickbar and the interface take them by the same path. A test or a helper
+//! drives the hero with the controls instead of around them.
 //!
 //! The parameters, any together, applied in this order:
 //! - `cursor`: [x, y], the pointer's place in the window's logical pixels (from its top left).
@@ -11,7 +11,8 @@
 //!   pressed now and released after `seconds` (absent or 0: at the next frame, a tap); `action` "press" or "release"
 //!   instead holds or lets go without a timed release.
 //! - `button`: "Left", "Right" or "Middle", the same way (with `seconds` and `action`).
-//! - `motion`: [dx, dy] of the mouse (the raw motion the camera's orbit reads), spread evenly over `frames` (default 1).
+//! - `motion`: [dx, dy] of the mouse (the raw motion the camera's orbit reads), spread evenly over `frames` (default
+//!   1).
 //! - `wheel`: notches (positive away from the player: in toward the close view), as lines.
 
 use crate::remote::bad;
@@ -30,7 +31,8 @@ pub struct PendingInput {
     releases: Vec<(f64, Release)>,
     motion: Option<(Vec2, u32)>,
     /// Buttons pressed the frame after the cursor set in the same call, each with a tap's hold (none for a press): the
-    /// pick reads the cursor's place of the frame before, so a click sent with its cursor acted where the cursor had been.
+    /// pick reads the cursor's place of the frame before, so a click sent with its cursor acted where the cursor had
+    /// been.
     presses: Vec<(MouseButton, Option<f64>)>,
 }
 
@@ -111,8 +113,8 @@ fn button(name: &str) -> Option<MouseButton> {
 
 fn send_key(world: &mut World, window: Entity, code: KeyCode, name: &str, state: ButtonState) {
     // The key's logical value: its character for a letter or digit (with its text when pressed), else unidentified
-    // (Paragon reads the key codes; the interface's text fields read the text). A letter is a capital while a Shift is held
-    // (pressed by an earlier call), as the system's keyboard layout gives it.
+    // (Paragon reads the key codes; the interface's text fields read the text). A letter is a capital while a Shift is
+    // held (pressed by an earlier call), as the system's keyboard layout gives it.
     let shift = world
         .get_resource::<ButtonInput<KeyCode>>()
         .is_some_and(|keys| keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));

@@ -4,15 +4,15 @@
 //!
 //! The game plays everything through FMOD Ex events (`.fev` projects over `.fsb` sample banks). A
 //! line's voice is the event `<bank>/VO/<strref>_m` of its conversation's voice bank, or `_f` when
-//! the party leader is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe` or `_f`, as the event. Most
-//! lines have no event of their own and are played by the template of their project that lists them (`Resolve` 0x005BA530:
-//! VOconversation, VOambient, VOambient_ss, VOnarration). The event is played by the mixer as `PlayVO` (0x00A5DA60) plays
-//! it, 3-D at its speaker with the event's volume, category and rolloff ([`speak`], `creature_sound::start_voice`; the
-//! `#music:` order of the line's event is gamesound.rs's).
+//! the party leader is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe` or `_f`, as the event.
+//! Most lines have no event of their own and are played by the template of their project that lists them (`Resolve`
+//! 0x005BA530: VOconversation, VOambient, VOambient_ss, VOnarration). The event is played by the mixer as `PlayVO`
+//! (0x00A5DA60) plays it, 3-D at its speaker with the event's volume, category and rolloff ([`speak`],
+//! `creature_sound::start_voice`; the `#music:` order of the line's event is gamesound.rs's).
 //!
-//! The test tone, which no event plays, is played apart by Bevy's audio (bevy_audio over rodio) as samples made in code,
-//! [`Pcm`]. A line's time comes from its sample's length in the bank, not from the sound playing, so a machine without an
-//! audio device times lines as one with does.
+//! The test tone, which no event plays, is played apart by Bevy's audio (bevy_audio over rodio) as samples made in
+//! code, [`Pcm`]. A line's time comes from its sample's length in the bank, not from the sound playing, so a machine
+//! without an audio device times lines as one with does.
 //!
 //! PARAGON_VOICE chooses where voice comes from: the install's banks unless it says `off` (none:
 //! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
@@ -118,8 +118,8 @@ impl Decodable for Pcm {
     }
 }
 
-/// A line's voice, found: its sample's name and its length (the line is played as its event, by the mixer); the test tone
-/// has its samples, played apart.
+/// A line's voice, found: its sample's name and its length (the line is played as its event, by the mixer); the test
+/// tone has its samples, played apart.
 #[derive(Clone, Debug)]
 pub struct VoiceClip {
     pub name: String,
@@ -157,9 +157,9 @@ impl VoiceSource for Tone {
     }
 }
 
-/// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`): the campaign's, then the core's, in
-/// the voice's language ([`daolib_sys::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO 0x0041058A
-/// name), then the add-ins' own (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
+/// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`): the campaign's, then the core's,
+/// in the voice's language ([`daolib_sys::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
+/// 0x0041058A name), then the add-ins' own (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
 /// `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`). INFERRED: every installed add-in's folder, enabled or not, in the
 /// directory's order rather than AddIns.xml's (listed on #169); a bank's name is the speaker's, so a clash is rare.
 pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
@@ -188,8 +188,8 @@ pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
     folders
 }
 
-/// The install's VO banks (paragon-formats' reader) in [`voice_folders`], each opened once: a line's sample found by its
-/// name, for its length.
+/// The install's VO banks (paragon-formats' reader) in [`voice_folders`], each opened once: a line's sample found by
+/// its name, for its length.
 pub struct InstallVoices {
     folders: Vec<PathBuf>,
     banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
@@ -227,8 +227,9 @@ impl VoiceSource for InstallVoices {
         if bank.is_empty() || strref == u32::MAX {
             return None;
         }
-        // `BuildVoiceOverName` (core's `build_voice_over_name`): the `_f` line where the leader is female and the bank has its
-        // event, which is its sample here (`<line>.wav`, the event path's last part); else `_m`, not looked for.
+        // `BuildVoiceOverName` (core's `build_voice_over_name`): the `_f` line where the leader is female and the bank
+        // has its event, which is its sample here (`<line>.wav`, the event path's last part); else `_m`, not looked
+        // for.
         let sample_of = |line: &str| format!("{line}.wav");
         let has = |name: &str| {
             self.folders
@@ -285,13 +286,13 @@ pub enum VoiceSlot {
 pub struct Speak {
     pub slot: VoiceSlot,
     pub clip: VoiceClip,
-    /// The script object that speaks it, whose face moves with it (face.rs), where it has one. A voice with a speaker waits for
-    /// its speaker's face to start it ([`StartVoice`]), as `FacialAnimationPlayer::Update` 0x00850FB0 starts the voice it has
-    /// attached; one with none is heard at once (`PlayVoice` 0x00A5DA60 starts it in its own call, 0x00A5DCFB, as does a cut
-    /// line's first run, 0x007CF9E9, with no face).
+    /// The script object that speaks it, whose face moves with it (face.rs), where it has one. A voice with a speaker
+    /// waits for its speaker's face to start it ([`StartVoice`]), as `FacialAnimationPlayer::Update` 0x00850FB0 starts
+    /// the voice it has attached; one with none is heard at once (`PlayVoice` 0x00A5DA60 starts it in its own call,
+    /// 0x00A5DCFB, as does a cut line's first run, 0x007CF9E9, with no face).
     pub speaker: Option<u32>,
-    /// The reverb preset its event is given (`SoundEventInstance::SetReverbPresetName` 0x005B69A0), empty for none: a cut's line
-    /// sets the one of its actor's place at its start (`ActionSpeakLine::Update`, CALL 0x007CF913).
+    /// The reverb preset its event is given (`SoundEventInstance::SetReverbPresetName` 0x005B69A0), empty for none: a
+    /// cut's line sets the one of its actor's place at its start (`ActionSpeakLine::Update`, CALL 0x007CF913).
     pub reverb: String,
     /// `AnimBase::PlayVoice`'s keepPrevious (0x00A5DA60) where the voice is one it makes: a conversation's line clear
     /// (0x0068E8EF), a sound set's and an ambient line's set (0x0069FF40, 0x006FE6F6). None for a cut's line, which
@@ -299,15 +300,16 @@ pub struct Speak {
     pub keep_previous: Option<bool>,
 }
 
-/// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the face's first
-/// tick that is past local time 0), or, where no face was made for it, `PlayVoice`'s own `Start` (0x00A5DCFB) at once.
+/// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the
+/// face's first tick that is past local time 0), or, where no face was made for it, `PlayVoice`'s own `Start`
+/// (0x00A5DCFB) at once.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct StartVoice {
     pub slot: VoiceSlot,
 }
 
-/// A looping face finished and begins again: its voice is stopped (`SoundEventInstance::Stop`, 0x008511D2) and is started once more
-/// by the face's next first tick past time 0.
+/// A looping face finished and begins again: its voice is stopped (`SoundEventInstance::Stop`, 0x008511D2) and is
+/// started once more by the face's next first tick past time 0.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct RestartVoice(pub VoiceSlot);
 
@@ -322,9 +324,9 @@ pub struct VoiceBegan {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Hush(pub VoiceSlot);
 
-/// The face of the speaker whose voice of a slot is stopped is reset at once, not eased to rest over 2 s (`FacialAnimationPlayer::
-/// CancelFadeOut` 0x0084E790, which `AnimBase::StopVoice` 0x00A5D360 calls after `StopAnimation` when its cancelFade is set): written
-/// with the `Hush` or the `Speak` that stops the voice.
+/// The face of the speaker whose voice of a slot is stopped is reset at once, not eased to rest over 2 s
+/// (`FacialAnimationPlayer:: CancelFadeOut` 0x0084E790, which `AnimBase::StopVoice` 0x00A5D360 calls after
+/// `StopAnimation` when its cancelFade is set): written with the `Hush` or the `Speak` that stops the voice.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CancelFadeOut(pub VoiceSlot);
 
@@ -332,8 +334,8 @@ pub struct CancelFadeOut(pub VoiceSlot);
 #[derive(Component)]
 pub struct Speaking(pub VoiceSlot);
 
-/// A voice played by the mixer as its event (`<bank>/VO/<strref>_m`), 3-D at its speaker where the event is: its voices, and
-/// the script object whose emitter it follows.
+/// A voice played by the mixer as its event (`<bank>/VO/<strref>_m`), 3-D at its speaker where the event is: its
+/// voices, and the script object whose emitter it follows.
 #[derive(Component, Clone, Debug)]
 pub struct MixerVoice {
     pub voices: Vec<crate::audio::mixer::VoiceId>,
@@ -358,9 +360,9 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    // The speakers' places are read once the frame's transforms are propagated: a speaker drawn, moved or
-                    // put in its place this frame is heard where it stands (crate::transforms), not at the origin or a
-                    // frame behind; the mixer's drive, after it, hears the voices placed.
+                    // The speakers' places are read once the frame's transforms are propagated: a speaker drawn, moved
+                    // or put in its place this frame is heard where it stands (crate::transforms), not at the origin or
+                    // a frame behind; the mixer's drive, after it, hears the voices placed.
                     paper_creature
                         .pipe(speak)
                         .in_set(SpeakSet)
@@ -375,15 +377,15 @@ impl Plugin for SoundPlugin {
     }
 }
 
-/// The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure made:
-/// read from the rules' world for [`speak`].
+/// The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure
+/// made: read from the rules' world for [`speak`].
 fn paper_creature(world: &World, paper: Query<(), With<crate::world::level::figures::Paperdoll>>) -> Option<u32> {
     (crate::scripting::rules::has_rules(world) && !paper.is_empty())
         .then(|| crate::scripting::rules::rules(world).hero())
 }
 
-/// [`speak`] with the paper creature it is piped from, which the faces' clips begin before: a piped system is named by a
-/// set, as a system with an input or an output is no set of its own.
+/// [`speak`] with the paper creature it is piped from, which the faces' clips begin before: a piped system is named by
+/// a set, as a system with an input or an output is no set of its own.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SpeakSet;
 
@@ -413,8 +415,8 @@ pub(crate) fn speak(
         .iter()
         .map(|(e, s, m)| (s.0, e, m.map(|m| m.voices.clone()).unwrap_or_default()))
         .collect();
-    // A voice stopped is stopped as its event is (`StopVO` 0x00A5D360 deletes the content, which stops the event by its own
-    // fade-out): the mixer's voices of it fade out, the others end with their entity.
+    // A voice stopped is stopped as its event is (`StopVO` 0x00A5D360 deletes the content, which stops the event by its
+    // own fade-out): the mixer's voices of it fade out, the others end with their entity.
     let stop = |slot: VoiceSlot,
                 voices: &mut Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)>,
                 commands: &mut Commands,
@@ -481,15 +483,16 @@ pub(crate) fn speak(
         });
         sounding.retain(|p| p.slot != s.slot);
         sounding.push(s.clone());
-        // The line's event, its own or its project's template that lists it, played by the mixer: 3-D at its speaker where
-        // the event is, with the event's volume and category. A line whose event does not resolve is not heard (`PlayVoice`
-        // starts nothing, 0x00A5DB1E); the test tone, which no event plays, is played apart.
+        // The line's event, its own or its project's template that lists it, played by the mixer: 3-D at its speaker
+        // where the event is, with the event's volume and category. A line whose event does not resolve is not heard
+        // (`PlayVoice` starts nothing, 0x00A5DB1E); the test tone, which no event plays, is played apart.
         if let (Some(mixer), Some(listener), Some(path)) =
             (mixer.as_mut(), listener.as_ref(), voice_event_path(&s.clip.name))
         {
-            // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no model
-            // gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its `voiceAtListener` byte
-            // (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its voice is at the listener.
+            // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no
+            // model gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its
+            // `voiceAtListener` byte (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its voice
+            // is at the listener.
             let at_listener = paragon_core::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener(
                 s.speaker,
                 paper_creature,
@@ -532,8 +535,8 @@ fn emitter_at(position: Vec3) -> Vec3 {
     paragon_core::audio::voice_play::emitter_at(position.core()).glam()
 }
 
-/// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position plus
-/// 1.8 in z into the emitter whenever it changes.
+/// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position
+/// plus 1.8 in z into the emitter whenever it changes.
 fn follow_speakers(
     voices: Query<&MixerVoice>,
     speakers: Query<&GlobalTransform>,
@@ -621,8 +624,8 @@ mod tests {
     }
 
     /// The game's own banks, where this machine has them (PARAGON_GAME names another install):
-    /// Jowan's first line found by its name, and the wave its event plays (through its project's VOconversation template,
-    /// `Resolve` 0x005BA530) decoded to as many samples as its header says.
+    /// Jowan's first line found by its name, and the wave its event plays (through its project's VOconversation
+    /// template, `Resolve` 0x005BA530) decoded to as many samples as its header says.
     #[test]
     fn a_line_of_the_mage_origin_decodes_from_its_bank() {
         let Some(game) = crate::audio::soundbank::tests::game() else {

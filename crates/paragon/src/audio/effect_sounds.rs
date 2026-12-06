@@ -34,7 +34,8 @@ pub(crate) fn effect_sounds(
     let loading = *mode.get() == GameMode::Loading;
     for (entity, effect) in &effects {
         let (seen, voice) = sounds.seen.entry(entity).or_insert((None, Vec::new()));
-        // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is both.
+        // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is
+        // both.
         let at = globals
             .get(effect.root)
             .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
@@ -42,8 +43,9 @@ pub(crate) fn effect_sounds(
             mixer.set_at(v, at);
         }
         // An unstarted effect has entered no phase (SetPhase 0x007EAB50 sounds a phase as it sets it). A phase already
-        // sounded, and any in the Loading mode, sound nothing and leave the duration's instance playing; any other change
-        // stops it first (core's `plays_phase_sound`, 0x007EA220). The phase is the effect's whether or not it sounded.
+        // sounded, and any in the Loading mode, sound nothing and leave the duration's instance playing; any other
+        // change stops it first (core's `plays_phase_sound`, 0x007EA220). The phase is the effect's whether or not it
+        // sounded.
         let phase = effect.life.phase();
         if phase == Phase::Unstarted {
             continue;
@@ -61,10 +63,11 @@ pub(crate) fn effect_sounds(
             continue;
         };
         let row = &effect.asset.row;
-        // The impact's and the cessation's are `ForScript_PlaySound(name, &position, 0, &params)` with the flags 3 and the
-        // row's volume and pitch (0x007EA36C, 0x007EA4D1): an instance of no one's, at the place of the call, played out.
-        // The duration's is the effect's own instance (+0x458), given its row's volume and pitch by `SetVolume` and
-        // `SetPitchOffset` after its Resolve (0x007EA406, 0x007EA41C), kept and stopped at the next phase.
+        // The impact's and the cessation's are `ForScript_PlaySound(name, &position, 0, &params)` with the flags 3 and
+        // the row's volume and pitch (0x007EA36C, 0x007EA4D1): an instance of no one's, at the place of the call,
+        // played out. The duration's is the effect's own instance (+0x458), given its row's volume and pitch by
+        // `SetVolume` and `SetPitchOffset` after its Resolve (0x007EA406, 0x007EA41C), kept and stopped at the next
+        // phase.
         let (path, what, (volume, pitch)) = match sound {
             PhaseSound::Impact => (
                 row.sound_impact.trim(),
@@ -96,8 +99,8 @@ pub(crate) fn effect_sounds(
             &[],
             what,
         );
-        // The volume and pitch are the entry's floats (0x007E9D00..0x007E9DE0). Where daolib-sys's `load_row` gives `None`
-        // they are 0 here; the exe's entry, reused from the cache's queue (0x004E1140), keeps an earlier row's.
+        // The volume and pitch are the entry's floats (0x007E9D00..0x007E9DE0). Where daolib-sys's `load_row` gives
+        // `None` they are 0 here; the exe's entry, reused from the cache's queue (0x004E1140), keeps an earlier row's.
         let params = paragon_core::audio::event_properties::SoundPlayParams {
             volume: Some(volume.unwrap_or(0.0)),
             pitch_offset: Some(pitch.unwrap_or(0.0)),

@@ -9,8 +9,8 @@ use bevy::remote::BrpResult;
 use serde_json::{Value, json};
 
 /// Gives the item `item` (an id from the party's backpack) to the follower `tag` (or `id`), as the gift screen does
-/// (GiftItemMessage: EVENT_TYPE_GIFT_ITEM to the follower; the scripts reckon the approval, move the item and destroy it).
-/// The answer: the follower's approval before, and the pending approval notices; read the approval after a frame.
+/// (GiftItemMessage: EVENT_TYPE_GIFT_ITEM to the follower; the scripts reckon the approval, move the item and destroy
+/// it). The answer: the follower's approval before, and the pending approval notices; read the approval after a frame.
 pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let follower = named_object(world, &params)?.ok_or_else(|| bad("gift wants a follower tag or id"))?;
     let item = param_u64(&params, "item").ok_or_else(|| bad("gift wants an item id"))? as u32;
@@ -42,8 +42,8 @@ pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 
 /// A store (`tag`, as `store_camp_bodahn`) as the trade sees it, after what is asked of it, in this order: `markup` and
 /// `markdown` set (SetStoreMarkUp, SetStoreMarkDown), `sell` (an item id the party holds) sold to it, `buy` (an item id
-/// of its stock) bought from it, `count` of each (1), as the store screen's SellItemMessage and BuyItemMessage (store.rs): a sale
-/// is `Store::SellItem` as `HandleMessage_SellItemMessage` calls it (CALL 0x007EC839).
+/// of its stock) bought from it, `count` of each (1), as the store screen's SellItemMessage and BuyItemMessage
+/// (store.rs): a sale is `Store::SellItem` as `HandleMessage_SellItemMessage` calls it (CALL 0x007EC839).
 /// The answer: the store's values, its stock (id, template, stack, infinite), the party's purse and each trade's price
 /// or why it was refused.
 pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -105,7 +105,8 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 }
 
 /// Equips `item` (an object id held by the creature or its party) on the creature of `tag`, in `slot` (script.ldf's
-/// INVENTORY_SLOT_*, the main hand's 0 by default), as the inventory screen does (`equip_item_gui`: EQUIP events and all).
+/// INVENTORY_SLOT_*, the main hand's 0 by default), as the inventory screen does (`equip_item_gui`: EQUIP events and
+/// all).
 pub(super) fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param_str(&params, "tag").ok_or_else(|| bad("equip wants a tag"))?;
     let item = param_u64(&params, "item").ok_or_else(|| bad("equip wants an item id"))? as u32;
@@ -117,9 +118,10 @@ pub(super) fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
 }
 
-/// Uses an item as the quickbar's click does (`spending::use_item`): `tag` the user, `item` the item's object id, `target`
-/// a tag (the user itself by default), `ability` in place of the item's own. Answers the ability ordered, or why it was
-/// refused (not an item, not carried, no ability, no stack, on cooldown, disabled, a target it may not take).
+/// Uses an item as the quickbar's click does (`spending::use_item`): `tag` the user, `item` the item's object id,
+/// `target` a tag (the user itself by default), `ability` in place of the item's own. Answers the ability ordered, or
+/// why it was refused (not an item, not carried, no ability, no stack, on cooldown, disabled, a target it may not
+/// take).
 pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param_str(&params, "tag").ok_or_else(|| bad("use_item wants a tag"))?;
     let item = param_u64(&params, "item").ok_or_else(|| bad("use_item wants an item id"))? as u32;
@@ -137,9 +139,10 @@ pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 }
 
 /// A creature's quick bars (`tag`, else the controlled creature): the bar shown, the lock, and each slot's bar, number,
-/// ability, item id (whether it still exists), its copies (tag and template), and on the bar shown whether it may be used
-/// now with CanUseAbility's reason and its text (`paragon_core::gui::quickbar::quickslot_usable`). `set` {slot, ability, tag, learn} first puts
-/// a slot as SetQuickslot does (`paragon_core::gui::quickbar::set_quickslot`, on the bar shown).
+/// ability, item id (whether it still exists), its copies (tag and template), and on the bar shown whether it may be
+/// used now with CanUseAbility's reason and its text (`paragon_core::gui::quickbar::quickslot_usable`). `set` {slot,
+/// ability, tag, learn} first puts a slot as SetQuickslot does (`paragon_core::gui::quickbar::set_quickslot`, on the
+/// bar shown).
 pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let o = match param_str(&params, "tag") {
         Some(t) => object_of(world, t)?,
@@ -267,11 +270,11 @@ pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     })?
 }
 
-/// The loot panel's buttons (`paragon_core::game::items::loot::acquire_all_items`, `acquire_item`, `container_acquire_item`):
-/// `{container, item?, into?}`, the container and the receiver `into` ("selected", the controlled creature, by
-/// default, or a tag or id) as a tag or an id. With no `item`: Take All from the container into the receiver.
-/// With one: that item (which the container, when given, must hold) taken into the receiver, or, where `into`
-/// is a placeable, put into it (`Container.AcquireItem`). Answers the items moved and whether any failed (the
+/// The loot panel's buttons (`paragon_core::game::items::loot::acquire_all_items`, `acquire_item`,
+/// `container_acquire_item`): `{container, item?, into?}`, the container and the receiver `into` ("selected", the
+/// controlled creature, by default, or a tag or id) as a tag or an id. With no `item`: Take All from the container into
+/// the receiver. With one: that item (which the container, when given, must hold) taken into the receiver, or, where
+/// `into` is a placeable, put into it (`Container.AcquireItem`). Answers the items moved and whether any failed (the
 /// panel's `Inventory.FlashFullOverlay`).
 pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let container = param(&params, "container")

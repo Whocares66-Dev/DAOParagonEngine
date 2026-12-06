@@ -12,16 +12,16 @@ use paragon_core::game::commands::mirror_facing;
 use paragon_core::game::commands::{CommandData, Location};
 use serde_json::{Value, json};
 
-/// AddCommand's nOverrideAddBehavior where a script gives none (-1, 0x0066E165): commands.gda's row for the command's type
-/// decides what the new command clears.
+/// AddCommand's nOverrideAddBehavior where a script gives none (-1, 0x0066E165): commands.gda's row for the command's
+/// type decides what the new command clears.
 const TABLE_DECIDES: i32 = -1;
 
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
 /// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
-/// tagged `target` (S5: one swing, as CommandAttack; `result` is its nForcedResult), `deathblow` the creature tagged `target`
-/// (CommandDeathBlow as the combat scripts queue it; `death` its type), `sheathe` or draw the weapons, `wait`, use `ability`
-/// (an abi_base ID) at the creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `targetId` names the
-/// target by its id where several share a tag; `clear` first if asked.
+/// tagged `target` (S5: one swing, as CommandAttack; `result` is its nForcedResult), `deathblow` the creature tagged
+/// `target` (CommandDeathBlow as the combat scripts queue it; `death` its type), `sheathe` or draw the weapons, `wait`,
+/// use `ability` (an abi_base ID) at the creature tagged `target`, or at the ground `to` (S5: CommandUseAbility);
+/// `targetId` names the target by its id where several share a tag; `clear` first if asked.
 pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let object = tagged(world, &params, "command")?;
     let kind = param_str(&params, "kind").unwrap_or("");
@@ -35,9 +35,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         ("ability" | "talk" | "use" | "interact", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
-    // A use as a click gives it carries the action the placeable's state offers (`interact::use_object`: a stair or door
-    // transitions only with its AREA_TRANSITION action, a bare 0 runs placeable_core's use and nothing comes of it); `action`
-    // says another.
+    // A use as a click gives it carries the action the placeable's state offers (`interact::use_object`: a stair or
+    // door transitions only with its AREA_TRANSITION action, a bare 0 runs placeable_core's use and nothing comes of
+    // it); `action` says another.
     let use_action = (kind == "use" && param(&params, "action").is_none())
         .then(|| {
             let install = world.resource::<crate::world::level::Install>().0.clone();
@@ -53,9 +53,10 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     let grid = crate::movement::walk::shown_grid_in(world).cloned();
     let script = rules::rules_mut(world);
     // The controlled creature's player move is the click's: the party's group move (0x00764020, 0x006389F0), which also
-    // plans the follow at once and swaps the formation's sides for a point behind the leader (`group_move`), as Eluvian's
-    // `order` move does in the game (the followers' first orders come about 1.0 s after it) and `paragon/party` `order`
-    // does here. A bare queued command skips that, and the followers then move into the leader's way (#341).
+    // plans the follow at once and swaps the formation's sides for a point behind the leader (`group_move`), as
+    // Eluvian's `order` move does in the game (the followers' first orders come about 1.0 s after it) and
+    // `paragon/party` `order` does here. A bare queued command skips that, and the followers then move into the
+    // leader's way (#341).
     if kind == "move"
         && param_bool(&params, "player")
             .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script.party_state()) == object)
@@ -93,9 +94,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     let c = match kind {
         "move" | "jump" => {
             let to = place().ok_or_else(|| bad("move and jump want `to`: [x, y]"))?;
-            // A move of the creature the player controls is the player's order, as the click's and Eluvian's `order` move
-            // (flag 6, PARTY.md "Orders to the selected"): run or walked as the party's run/walk toggle says (on, as the
-            // game's party runs until told to walk). Any other creature's move is a script's AddCommand
+            // A move of the creature the player controls is the player's order, as the click's and Eluvian's `order`
+            // move (flag 6, PARTY.md "Orders to the selected"): run or walked as the party's run/walk toggle says (on,
+            // as the game's party runs until told to walk). Any other creature's move is a script's AddCommand
             // (CommandMoveToLocation, bRun 0: a walk). `player` and `run` say otherwise.
             let player = kind == "move"
                 && param_bool(&params, "player").unwrap_or_else(|| {
@@ -129,15 +130,16 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             ..CommandData::default()
         },
         // A use of an object as CommandUseObject gives one (the click's order, interact.rs): its walk to the use spot,
-        // then EVENT_TYPE_USE; `action` the placeable action asked (the one the placeable's state offers by default, as a click's).
+        // then EVENT_TYPE_USE; `action` the placeable action asked (the one the placeable's state offers by default, as
+        // a click's).
         "use" => CommandData {
             kind: paragon_core::game::commands::USE_OBJECT,
             ints: vec![num("action").map_or(use_action.unwrap_or(0), |a| a as i32)],
             objects: vec![target.ok_or_else(|| bad("use wants a target (a tag or #id)"))?],
             ..CommandData::default()
         },
-        // InteractWithObject's command on this creature (the initiator): `animation` the interaction's row, `loops`, pose 1 with
-        // its exit, and `player` to skip the reposition.
+        // InteractWithObject's command on this creature (the initiator): `animation` the interaction's row, `loops`,
+        // pose 1 with its exit, and `player` to skip the reposition.
         "interact" => CommandData {
             kind: paragon_core::game::commands::INTERACT,
             ints: vec![
@@ -172,10 +174,10 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             ..CommandData::default()
         },
         // S5: CommandAttack(target, nForcedResult) as `ScriptCommand::COMMANDATTACK` (0x0066E710) makes it: the forced
-        // result is the command's int 2 there (`SetInteger(2, ..)` at 0x0066E7F3), the first int here, 0 without `result`.
-        // With a result the swing rolls nothing: it runs no COMMAND_PENDING, plays the row of that result for both hands
-        // and raises no impact (`Swing` 0x007A87C0 at 0x007A8935..0x007A8984), so a forced COMBAT_RESULT_DEATHBLOW (4)
-        // queues no deathblow; `deathblow` below is the kill.
+        // result is the command's int 2 there (`SetInteger(2, ..)` at 0x0066E7F3), the first int here, 0 without
+        // `result`. With a result the swing rolls nothing: it runs no COMMAND_PENDING, plays the row of that result for
+        // both hands and raises no impact (`Swing` 0x007A87C0 at 0x007A8935..0x007A8984), so a forced
+        // COMBAT_RESULT_DEATHBLOW (4) queues no deathblow; `deathblow` below is the kill.
         "attack" => CommandData {
             kind: paragon_core::game::commands::ATTACK,
             ints: vec![num("result").unwrap_or(0.0) as i32],
@@ -246,9 +248,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             crate::scripting::queue_player_order(rules, install, cache, talks, object, c)
         })?;
     } else if c.kind == paragon_core::game::commands::DEATHBLOW {
-        // AddCommand(attacker, CommandDeathBlow(..), TRUE, TRUE) (0x0066E0E0 to `QueueCommand` 0x0073CD10): commands.gda's
-        // add behaviour for the type clears what the attacker was doing (the attack that found the kill), then the
-        // command goes in front.
+        // AddCommand(attacker, CommandDeathBlow(..), TRUE, TRUE) (0x0066E0E0 to `QueueCommand` 0x0073CD10):
+        // commands.gda's add behaviour for the type clears what the attacker was doing (the attack that found the
+        // kill), then the command goes in front.
         game(world, |f| {
             paragon_core::game::commands::queue::queue_new_command(&mut f.game, object, c, TABLE_DECIDES, true)
         })?;
@@ -282,8 +284,8 @@ fn with_orders<T>(
 /// `all` toggles select all, `hold` sets HoldPositions, `run` the party's run/walk toggle,
 /// `follow` {tag, on} sets a follower's follow flag, `ai` {tag, on} its party AI, `order` [x, y]
 /// gives the player's move order to the selection (the click's), and `attack` (a tag or an id)
-/// sends every selected creature at it (the click's attack). Answers the selection, the controlled creature, the leader and
-/// each member's slot, place, command and whether the controlled creature perceives it.
+/// sends every selected creature at it (the click's attack). Answers the selection, the controlled creature, the leader
+/// and each member's slot, place, command and whether the controlled creature perceives it.
 pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let control = param(&params, "control").map(|v| object_named(world, v)).transpose()?;
     let add = param(&params, "add").map(|v| object_named(world, v)).transpose()?;

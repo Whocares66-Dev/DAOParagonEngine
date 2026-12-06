@@ -318,8 +318,9 @@ pub struct VoiceSpec {
     /// The event's fade-out in seconds, which stopping it runs (`Event::stop(e, false)`); at least 34 ms
     /// (`CContent_FMOD::LoadEvent` 0x005C3390 raises every event's to it, `sound_settings` row 5).
     pub fade_out: f32,
-    /// The event's path and the reverb preset of the place it plays at (the instance's +0x54 and the content's +0x70, set by
-    /// `SetReverbPresetName` 0x005B69A0; empty for none): the reverb it sends to is [`paragon_core::audio::reverb_groups::reverb_send`]'s.
+    /// The event's path and the reverb preset of the place it plays at (the instance's +0x54 and the content's +0x70,
+    /// set by `SetReverbPresetName` 0x005B69A0; empty for none): the reverb it sends to is
+    /// [`paragon_core::audio::reverb_groups::reverb_send`]'s.
     pub reverb_path: String,
     pub reverb_preset: String,
 }
@@ -371,7 +372,8 @@ enum State {
 struct Entry {
     spec: VoiceSpec,
     occlusion: OcclusionState,
-    /// The categories the event pauses while it sounds (its `#pause:` orders, the instance's +0x88), given back as it ends.
+    /// The categories the event pauses while it sounds (its `#pause:` orders, the instance's +0x88), given back as it
+    /// ends.
     pauses: Vec<String>,
     state: State,
     /// A fade asked for while it loaded.
@@ -379,8 +381,9 @@ struct Entry {
     /// The name of the event instance the voice plays (`SoundEventInstance::GetEventPath` 0x005B6860), set as the event
     /// starts ([`Mixer::on_start`]); none for a voice of no event.
     event: Option<String>,
-    /// The event instance the voice is of, by the instance's first voice ([`Mixer::on_start`]); its own id for a voice of
-    /// no event. The manager counts instances (`SoundManager::Update` 0x005BD880), and an event of several parts is one.
+    /// The event instance the voice is of, by the instance's first voice ([`Mixer::on_start`]); its own id for a voice
+    /// of no event. The manager counts instances (`SoundManager::Update` 0x005BD880), and an event of several parts is
+    /// one.
     instance: VoiceId,
     /// Held by its owner (`Event::setPaused`), apart from its category's pause.
     paused: bool,
@@ -404,7 +407,8 @@ struct PlaybackLimit {
     max_distance: f32,
 }
 
-/// The event's user property that registers its instances for the playback limits (the string `Resolve` 0x005BA530 asks).
+/// The event's user property that registers its instances for the playback limits (the string `Resolve` 0x005BA530
+/// asks).
 const USE_MAX_PLAYBACKS_FIX: &str = "UseMaxPlaybacksFix";
 
 /// Every voice, and the sound files they come from.
@@ -425,19 +429,19 @@ pub struct Mixer {
     pub settings: SoundSettings,
     /// The three reverb instances' buses, which every voice's wet send goes to (reverb.rs).
     pub buses: Arc<ReverbBuses>,
-    /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice of one
-    /// does not move on, whether it began before the pause or after.
+    /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice
+    /// of one does not move on, whether it began before the pause or after.
     paused_categories: std::collections::HashSet<String>,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
-    /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which stands
-    /// for the instance: their ducks run while it sounds (ducking.rs).
+    /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which
+    /// stands for the instance: their ducks run while it sounds (ducking.rs).
     ducking: Vec<(VoiceId, EventRef)>,
     /// The tracks the events started since the last frame hand the music controller ([`Mixer::on_start`],
     /// `paragon_core::audio::event::start_track`), taken by gamesound.rs.
     music: Vec<paragon_core::audio::event::MusicOrder>,
-    /// The category ducking events and each category's count of sounds started (the manager's +0xF4), loaded once from the
-    /// `audio_categories` project.
+    /// The category ducking events and each category's count of sounds started (the manager's +0xF4), loaded once from
+    /// the `audio_categories` project.
     pub category_ducking: CategoryDucking,
 }
 
@@ -503,13 +507,14 @@ impl Mixer {
         std::mem::take(&mut self.music)
     }
 
-    /// `SoundEventInstance::OnStart` (0x005B9170) for an event started on these voices, whatever started it (an effect, a
-    /// creature, a sound object, a script, a cut, a line): its ducks (`SoundDuck::OnStart` for each `#duck:` order the instance
-    /// holds, the walk 0x005B917A..0x005B91BF), which ducking.rs runs while the event's first voice sounds and lets hold and
-    /// release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses ([`Mixer::start_pauses`]). Each voice
-    /// takes the instance's name, which [`Mixer::stop_sound`] compares ([`EventRef::event_path`]). A voice line played through a
-    /// template first stops every other instance of the asked path (`StopByPath` 0x005BA100 in `Resolve`'s fallback,
-    /// 0x005BA530), here where the instance starts, as each caller resolves and starts in one call.
+    /// `SoundEventInstance::OnStart` (0x005B9170) for an event started on these voices, whatever started it (an effect,
+    /// a creature, a sound object, a script, a cut, a line): its ducks (`SoundDuck::OnStart` for each `#duck:` order
+    /// the instance holds, the walk 0x005B917A..0x005B91BF), which ducking.rs runs while the event's first voice sounds
+    /// and lets hold and release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses
+    /// ([`Mixer::start_pauses`]). Each voice takes the instance's name, which [`Mixer::stop_sound`] compares
+    /// ([`EventRef::event_path`]). A voice line played through a template first stops every other instance of the asked
+    /// path (`StopByPath` 0x005BA100 in `Resolve`'s fallback, 0x005BA530), here where the instance starts, as each
+    /// caller resolves and starts in one call.
     pub fn on_start(&mut self, voices: &[VoiceId], event: &EventRef) {
         if event.line.is_some() {
             self.stop_sound(&event.asked);
@@ -555,8 +560,8 @@ impl Mixer {
             self.ducking.push((first, event.clone()));
         }
         self.start_pauses(voices, event);
-        // `SoundEventInstance::Start` (0x005BAC80): after `OnStart`, a non-empty track goes to `PlayTrack` (0x005BACD7..0x005BAD02),
-        // whether or not the event then sounds.
+        // `SoundEventInstance::Start` (0x005BAC80): after `OnStart`, a non-empty track goes to `PlayTrack`
+        // (0x005BACD7..0x005BAD02), whether or not the event then sounds.
         if let Some(order) =
             paragon_core::audio::event::start_track(event.event().parameters.iter().map(|p| p.name.as_str()))
         {
@@ -564,23 +569,24 @@ impl Mixer {
         }
     }
 
-    /// The events whose ducks run ([`Mixer::on_start`]), each by its first voice, those whose voice has ended let go: their
-    /// ducks are ducking.rs's to hold and release.
+    /// The events whose ducks run ([`Mixer::on_start`]), each by its first voice, those whose voice has ended let go:
+    /// their ducks are ducking.rs's to hold and release.
     pub fn ducking_events(&mut self) -> &[(VoiceId, EventRef)] {
         let voices = &self.voices;
         self.ducking.retain(|(v, _)| voices.contains_key(v));
         &self.ducking
     }
 
-    /// `SoundManager::SetCategoryPaused` (0x005B7540): with the backend up (+0x90, 0x005B7583) the category is held or let go.
-    /// The exe does it twice: the backend's category (`EventCategory::setPaused`, 0x005B7684, 0x005C1A70) always, and, for the
-    /// names `ambient` (0x005B75A7), `vfxamb_combat` (0x005B75B7) and those starting `VO` (0x005B75BB), each of its instances
-    /// whose category is the name (0x005B763C: `Pause` or `Resume`, 0x005B7645). Both reach the voices of that name, so the
-    /// gate's effect cannot be heard here: one set of held names gives what is heard, looked up per voice instead of walking
-    /// the instances. A voice sounds while its category is not in the set, whether it began before the pause or after.
+    /// `SoundManager::SetCategoryPaused` (0x005B7540): with the backend up (+0x90, 0x005B7583) the category is held or
+    /// let go. The exe does it twice: the backend's category (`EventCategory::setPaused`, 0x005B7684, 0x005C1A70)
+    /// always, and, for the names `ambient` (0x005B75A7), `vfxamb_combat` (0x005B75B7) and those starting `VO`
+    /// (0x005B75BB), each of its instances whose category is the name (0x005B763C: `Pause` or `Resume`, 0x005B7645).
+    /// Both reach the voices of that name, so the gate's effect cannot be heard here: one set of held names gives what
+    /// is heard, looked up per voice instead of walking the instances. A voice sounds while its category is not in the
+    /// set, whether it began before the pause or after.
     ///
-    /// A pause reaches the category's children (`paragon_core::audio::categories::parent_category`): a voice is held by its category's own
-    /// pause or its parent's, as a channel group is beneath its parent's.
+    /// A pause reaches the category's children (`paragon_core::audio::categories::parent_category`): a voice is held by
+    /// its category's own pause or its parent's, as a channel group is beneath its parent's.
     pub fn set_category_paused(&mut self, category: &str, paused: bool) {
         if self.off {
             return;
@@ -593,9 +599,9 @@ impl Mixer {
         }
     }
 
-    /// `SoundEventInstance::OnStart` (0x005B9170), the `#pause:` half: each of the event's categories is paused as it starts
-    /// (0x005B9235: `SetCategoryPaused(category, true)`), and given back as its instance ends (`OnStop` 0x005B9250, from
-    /// 0x005BD880's sweep). The event's first voice stands for its instance.
+    /// `SoundEventInstance::OnStart` (0x005B9170), the `#pause:` half: each of the event's categories is paused as it
+    /// starts (0x005B9235: `SetCategoryPaused(category, true)`), and given back as its instance ends (`OnStop`
+    /// 0x005B9250, from 0x005BD880's sweep). The event's first voice stands for its instance.
     pub fn start_pauses(&mut self, voices: &[VoiceId], event: &EventRef) {
         self.begin_pauses(voices, pause_orders(event));
     }
@@ -613,8 +619,8 @@ impl Mixer {
     /// A voice's instance ends: `SoundEventInstance::OnStop` (0x005B9250) resumes each category its event paused
     /// (0x005B930F: `SetCategoryPaused(category, false)`), the list is then cleared with the instance. The sweep
     /// (0x005BD880) gives an instance that ended by itself `OnStop` only where its length is known and above 0; an
-    /// instance here has a wave, so a length. The game's `#pause:` orders are all on `audio_categories`' `OnGamePause` and
-    /// `OnGameloading`, which hold no wave (length 0) and are let go by their stop alone.
+    /// instance here has a wave, so a length. The game's `#pause:` orders are all on `audio_categories`' `OnGamePause`
+    /// and `OnGameloading`, which hold no wave (length 0) and are let go by their stop alone.
     fn end_voice(&mut self, id: VoiceId) {
         if let Some(entry) = self.voices.remove(&id) {
             for category in entry.pauses {
@@ -661,7 +667,8 @@ impl Mixer {
         self.voices.get(&id).is_some_and(|e| matches!(e.state, State::Live(_)))
     }
 
-    /// Moves a voice to a place in its wave, ms (`SetChannelGroupPositionMs` 0x005BF470): one still loading starts there.
+    /// Moves a voice to a place in its wave, ms (`SetChannelGroupPositionMs` 0x005BF470): one still loading starts
+    /// there.
     pub fn set_position_ms(&mut self, id: VoiceId, ms: u32) {
         let Some(e) = self.voices.get_mut(&id) else { return };
         let secs = Duration::from_millis(u64::from(ms)).as_secs_f32();
@@ -676,10 +683,10 @@ impl Mixer {
     }
 
     /// `SoundManager::UpdatePlaybackLimits` (0x005BBFF0), once a frame: each event's registered instances, by the path
-    /// they were asked by, ordered by distance to the listener ([`paragon_core::audio::playback_limits::update_playback_limits`]);
-    /// an instance past the limit is stopped and stays wanted (silent, held), one within it that is silent is started again
-    /// from its start. Each stop and start moves its category's ducking count as the instance's own do (0x005B93D0,
-    /// 0x005BAE7E).
+    /// they were asked by, ordered by distance to the listener
+    /// ([`paragon_core::audio::playback_limits::update_playback_limits`]); an instance past the limit is stopped and
+    /// stays wanted (silent, held), one within it that is silent is started again from its start. Each stop and start
+    /// moves its category's ducking count as the instance's own do (0x005B93D0, 0x005BAE7E).
     fn update_playback_limits(&mut self, listener: Vec3) {
         let mut groups: BTreeMap<&str, Vec<paragon_core::audio::playback_limits::LimitedVoice>> = BTreeMap::new();
         for (&id, e) in &self.voices {
@@ -743,10 +750,10 @@ impl Mixer {
             .collect()
     }
 
-    /// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for an event's channel group: the position of
-    /// the first channel that gives one (`paragon_core::audio::sound_manager::channel_group_position_ms`). A voice here is the one channel of
-    /// its group, so its own position is the answer, with no group built (a loop's wrapped); none before it sounds, as a group
-    /// with no channel yet gives none.
+    /// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for an event's channel group: the
+    /// position of the first channel that gives one (`paragon_core::audio::sound_manager::channel_group_position_ms`).
+    /// A voice here is the one channel of its group, so its own position is the answer, with no group built (a loop's
+    /// wrapped); none before it sounds, as a group with no channel yet gives none.
     pub fn position_ms(&self, id: VoiceId) -> Option<u32> {
         let State::Live(l) = &self.voices.get(&id)?.state else {
             return None;
@@ -786,9 +793,9 @@ impl Mixer {
         Some((e.spec.spatial.as_ref().map(|s| s.at), e.spec.reverb_preset.clone()))
     }
 
-    /// `SoundManager::Update`'s restore (0x005BD970): once the mode is neither a conversation nor a cutscene, a voice left
-    /// widened by its start goes back to the scale 1.0, and `ApplyMaxDistanceScale` (0x005B6AF0) is run again, which here is
-    /// [`Spatial::reach`] reading the scale.
+    /// `SoundManager::Update`'s restore (0x005BD970): once the mode is neither a conversation nor a cutscene, a voice
+    /// left widened by its start goes back to the scale 1.0, and `ApplyMaxDistanceScale` (0x005B6AF0) is run again,
+    /// which here is [`Spatial::reach`] reading the scale.
     fn restore_scales(&mut self) {
         let mode = self.mode;
         for s in self.voices.values_mut().filter_map(|e| e.spec.spatial.as_mut()) {
@@ -798,16 +805,16 @@ impl Mixer {
         }
     }
 
-    /// Whether the event is refused at its start ([`voice::refuses_ambient_vo`], the resolver, 0x005BA66C): a voice event
-    /// of its own path ([`EventRef::own_category`]) of the ambient VO categories while the instances counted last frame have
-    /// reached row 1's limit.
+    /// Whether the event is refused at its start ([`voice::refuses_ambient_vo`], the resolver, 0x005BA66C): a voice
+    /// event of its own path ([`EventRef::own_category`]) of the ambient VO categories while the instances counted last
+    /// frame have reached row 1's limit.
     pub fn refuses_ambient_vo(&self, event: &EventRef) -> bool {
         let full = voice::ambient_vo_full(self.settings.ambient_vo_limit, self.ambient_vo);
         voice::refuses_ambient_vo(&event.asked, event.own_category(), full)
     }
 
-    /// Every sounding spatial voice with its occlusion and the gain it has before distance and occlusion: its volume, its
-    /// fade, its category's options volume and duck (occlusion.rs).
+    /// Every sounding spatial voice with its occlusion and the gain it has before distance and occlusion: its volume,
+    /// its fade, its category's options volume and duck (occlusion.rs).
     pub fn each_spatial(&mut self, volumes: &Volumes, mut f: impl FnMut(&Spatial, &mut OcclusionState, f32)) {
         for e in self.voices.values_mut() {
             if let (State::Live(l), Some(s)) = (&e.state, &e.spec.spatial) {
@@ -875,9 +882,9 @@ impl Mixer {
         }
     }
 
-    /// `ScriptBackend::ForScript_StopSound` (0x005BA100): every instance the manager holds (+0xAC), whoever started it, whose
-    /// name is the one asked ([`paragon_core::audio::music_ducks::stop_sound_matches`]) is stopped with its fade (`Stop(false)`, 0x005BA1D9:
-    /// [`Mixer::stop_event`]).
+    /// `ScriptBackend::ForScript_StopSound` (0x005BA100): every instance the manager holds (+0xAC), whoever started it,
+    /// whose name is the one asked ([`paragon_core::audio::music_ducks::stop_sound_matches`]) is stopped with its fade
+    /// (`Stop(false)`, 0x005BA1D9: [`Mixer::stop_event`]).
     pub fn stop_sound(&mut self, name: &str) {
         let ids: Vec<VoiceId> = self
             .voices
@@ -900,17 +907,18 @@ impl Mixer {
         self.fade_out(id, 0.0);
     }
 
-    /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB, `DecibelsToGain`
-    /// 0x005B6110, so never above 1).
+    /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB,
+    /// `DecibelsToGain` 0x005B6110, so never above 1).
     pub fn add_decibels(&mut self, id: VoiceId, db: f32) {
         if let Some(e) = self.voices.get_mut(&id) {
             e.spec.gain *= paragon_core::audio::event_properties::decibels_to_gain(db);
         }
     }
 
-    /// `ForScript_PlaySound`'s settings (0x005BC7F0, [`paragon_core::audio::event_properties::SoundPlayParams`]) on the voices of the
-    /// instance just started: the volume's gain on each one's, the pitch offset added to each one's pitch. The pitch is
-    /// taken when a voice's wave is loaded, so this is for voices not yet sounding, as the exe sets both before `Start`.
+    /// `ForScript_PlaySound`'s settings (0x005BC7F0, [`paragon_core::audio::event_properties::SoundPlayParams`]) on the
+    /// voices of the instance just started: the volume's gain on each one's, the pitch offset added to each one's
+    /// pitch. The pitch is taken when a voice's wave is loaded, so this is for voices not yet sounding, as the exe sets
+    /// both before `Start`.
     pub fn apply_play_params(
         &mut self,
         ids: &[VoiceId],
@@ -925,8 +933,9 @@ impl Mixer {
     }
 
     /// A footstep's or a foley's voice, of a movement slot: whether it is tested for occlusion is
-    /// [`paragon_core::audio::occlusion::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the instance's +0xBD),
-    /// by whether its creature is the controlled one and its event's category. A voice heard as it is has no occlusion test.
+    /// [`paragon_core::audio::occlusion::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the
+    /// instance's +0xBD), by whether its creature is the controlled one and its event's category. A voice heard as it
+    /// is has no occlusion test.
     pub fn set_movement_instance_occludable(&mut self, id: VoiceId, controlled: bool) {
         if let Some(e) = self.voices.get_mut(&id)
             && let Some(s) = e.spec.spatial.as_mut()
@@ -946,8 +955,9 @@ impl Mixer {
         }
     }
 
-    /// `SoundEventInstance::SetReverbPresetName` (0x005B69A0): the instance keeps the name (+0x54) and hands it to its content
-    /// (slot +0x8C), whose send follows it from the next frame ([`paragon_core::audio::reverb_groups::reverb_send`]).
+    /// `SoundEventInstance::SetReverbPresetName` (0x005B69A0): the instance keeps the name (+0x54) and hands it to its
+    /// content (slot +0x8C), whose send follows it from the next frame
+    /// ([`paragon_core::audio::reverb_groups::reverb_send`]).
     pub fn set_reverb_preset_name(&mut self, id: VoiceId, name: &str) {
         if let Some(e) = self.voices.get_mut(&id) {
             name.clone_into(&mut e.spec.reverb_preset);
@@ -1038,9 +1048,9 @@ impl Plugin for MixerPlugin {
 }
 
 /// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. One of the two callers of
-/// `SetCategoryPaused` outside the sound events is taken from the frame's facts too: `CClientExoApp::SetPaused` (0x005D6740) as
-/// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::ducking::Ducking::set_paused`).
-/// The other is the switch's ([`picker_categories`]).
+/// `SetCategoryPaused` outside the sound events is taken from the frame's facts too: `CClientExoApp::SetPaused`
+/// (0x005D6740) as the game's pause flag changes, with the mode it is then in (its duck too:
+/// `paragon_core::audio::ducking::Ducking::set_paused`). The other is the switch's ([`picker_categories`]).
 fn track_mode(
     controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
@@ -1059,8 +1069,8 @@ fn track_mode(
     }
 }
 
-/// `GameModePartyPicker::Enter` and `Leave` (0x0076CF40, 0x0076BEC0) on the categories, for each switch as it is published
-/// (crate::modes): the picker's enter holds them and its leave lets them go
+/// `GameModePartyPicker::Enter` and `Leave` (0x0076CF40, 0x0076BEC0) on the categories, for each switch as it is
+/// published (crate::modes): the picker's enter holds them and its leave lets them go
 /// (`paragon_core::audio::categories::party_picker_categories`).
 fn picker_categories(mut switches: MessageReader<StateTransitionEvent<GameMode>>, mut mixer: ResMut<Mixer>) {
     for switch in switches.read() {
@@ -1085,8 +1095,8 @@ pub struct Volumes {
     pub effects: f32,
     pub music: f32,
     pub dialog: f32,
-    /// Whether a movie's sound is on ([`paragon_core::video::movie_player::sound_enabled`]): the sound effects' switch and
-    /// slider alone.
+    /// Whether a movie's sound is on ([`paragon_core::video::movie_player::sound_enabled`]): the sound effects' switch
+    /// and slider alone.
     pub movie_sound: bool,
 }
 
@@ -1129,11 +1139,11 @@ impl Volumes {
 }
 
 /// FMOD's listener, placed as `CClientExoApp::UpdateSoundListener` (0x005D6610) and a playing cut place it
-/// ([`paragon_core::audio::listener::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way (sound_settings row 17)
-/// from the controlled creature's place 1.8 m up to the camera; in one, where a cut plays, its camera actor's place and
-/// orientation (`CutscenePlayer::Step` 0x007DD4C0: `SoundManager::SetListenerPosition(camera position, null)` at 0x007DD717,
-/// `SetListenerOrientationFromQuat` after it), else the game camera's (`CutscenePlayer::Update`, 0x007E3DAC), and with no cut
-/// left where it was.
+/// ([`paragon_core::audio::listener::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way
+/// (sound_settings row 17) from the controlled creature's place 1.8 m up to the camera; in one, where a cut plays, its
+/// camera actor's place and orientation (`CutscenePlayer::Step` 0x007DD4C0: `SoundManager::SetListenerPosition(camera
+/// position, null)` at 0x007DD717, `SetListenerOrientationFromQuat` after it), else the game camera's
+/// (`CutscenePlayer::Update`, 0x007E3DAC), and with no cut left where it was.
 fn place_listener(
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     mode: Res<bevy::state::state::State<paragon_core::gui::GameMode>>,
@@ -1178,30 +1188,30 @@ fn place_listener(
 
 /// Polls the loads, starts what has loaded, and sets every voice's gain for the frame.
 ///
-/// It is the mixer's share of `SoundManager::Update` (0x005BD880), whose walk over the manager's instances (+0xAC) is, per
-/// instance: the cutscene's wider reach undone once the mode is neither 4 nor 5 ([`Mixer::restore_scales`], 0x005BD970);
-/// for one that plays (`IsPlaying(1)`, 0x005BD9DD) the ambient VO count (the end of this system,
+/// It is the mixer's share of `SoundManager::Update` (0x005BD880), whose walk over the manager's instances (+0xAC) is,
+/// per instance: the cutscene's wider reach undone once the mode is neither 4 nor 5 ([`Mixer::restore_scales`],
+/// 0x005BD970); for one that plays (`IsPlaying(1)`, 0x005BD9DD) the ambient VO count (the end of this system,
 /// [`voice::update_ambient_vo_count`]) and its volume and pitch set again from its category's and its own
 /// (`ApplyVolumeAndPitch` 0x005B6630, the gains computed here each frame); for one that does not, `OnStop` (0x005BDA0C,
 /// [`Mixer::end_voice`], as the voice ends). The rest of the function is other systems': the mode ([`track_mode`]), the
-/// ducks (ducking.rs, 0x005BD8DE), the occlusion (occlusion.rs: the cache's reset 0x005BD8E9, `SmoothOcclusion` 0x005BD952,
-/// `TestOcclusion` 0x005BDBEB), the playback limits (0x005BDC26), the emitters' places handed to their sounds
-/// (creature_sound.rs, 0x005BDC7B) and the music's controller (music.rs, 0x005BDC98).
+/// ducks (ducking.rs, 0x005BD8DE), the occlusion (occlusion.rs: the cache's reset 0x005BD8E9, `SmoothOcclusion`
+/// 0x005BD952, `TestOcclusion` 0x005BDBEB), the playback limits (0x005BDC26), the emitters' places handed to their
+/// sounds (creature_sound.rs, 0x005BDC7B) and the music's controller (music.rs, 0x005BDC98).
 ///
 /// A voice still loading is counted as playing: the exe's start is FMOD's own and answers `IsPlaying` at once
 /// (`Start` 0x005BAEB9 asks it), the load's delay is this mixer's.
 ///
 /// Left:
-/// - The `cutscene` parameter set back to 0.0 with the reach (`SetParameter`, 0x005BD993..0x005BD9BB), and the stop of an
-///   instance the manager owns (+0xBE, set by `PinProject` 0x005BAF30) once it has played 3 s past the end of its `time`
-///   parameter's range (+0x20, `Resolve` 0x005BAA4A; the range's end is the info's +0xC, `getRange` at 0x005BF7E4;
-///   0x005BDB2F..0x005BDB6A). Both act on a parameter FMOD moves while the event plays; this mixer picks an event's parts
-///   from its parameters once, at its start, runs no `time`, and a voice ends with its wave.
+/// - The `cutscene` parameter set back to 0.0 with the reach (`SetParameter`, 0x005BD993..0x005BD9BB), and the stop of
+///   an instance the manager owns (+0xBE, set by `PinProject` 0x005BAF30) once it has played 3 s past the end of its
+///   `time` parameter's range (+0x20, `Resolve` 0x005BAA4A; the range's end is the info's +0xC, `getRange` at
+///   0x005BF7E4; 0x005BDB2F..0x005BDB6A). Both act on a parameter FMOD moves while the event plays; this mixer picks an
+///   event's parts from its parameters once, at its start, runs no `time`, and a voice ends with its wave.
 /// - The owned instance's deletion (0x005BDA13..0x005BDB23): one that no longer plays is deleted once it has played and
 ///   been started (+0xC and +0x8 at 0 or more), or 2 s after a start that never played (0x00AE1998), unless its `time`
 ///   has not run out, a duck of its is not done (state 4) or it still holds a paused category. A voice here is its
-///   instance and is let go as it ends, for every owner; what the exe keeps the object for is not heard (the ducks hold and
-///   release after it, ducking.rs), and the 2 s are FMOD's load, which this mixer's own stands for.
+///   instance and is let go as it ends, for every owner; what the exe keeps the object for is not heard (the ducks hold
+///   and release after it, ducking.rs), and the 2 s are FMOD's load, which this mixer's own stands for.
 /// - The backend's own update (the manager's +0x90, slot +0xC, 0x005BDCB3): FMOD's.
 fn drive(
     time: Res<Time<crate::frame::Frame>>,
@@ -1326,8 +1336,8 @@ fn drive(
         mixer.end_voice(id);
     }
     mixer.update_playback_limits(listener.at);
-    // The manager's recount of the ambient VO instances (0x005BD8EE..0x005BDBC1), for the next frame's starts. Without a
-    // backend (the `JZ` at 0x005BD8CB; here the mixer off) the count is left as it was.
+    // The manager's recount of the ambient VO instances (0x005BD8EE..0x005BDBC1), for the next frame's starts. Without
+    // a backend (the `JZ` at 0x005BD8CB; here the mixer off) the count is left as it was.
     if mixer.off {
         return;
     }
@@ -1336,11 +1346,11 @@ fn drive(
 }
 
 /// The reverb instance a voice sends to ([`NO_SEND`] for none), by `ApplyReverbInstance` (0x005C1B40) and
-/// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_groups::reverb_send) with its dry flag
-/// ([`paragon_core::audio::reverb_groups::reverb_dry`]).
-/// An event with `audio_cat` in its path keeps its authored sends (0x005C1B40 returns before `SetEventReverbInstance`): the
-/// events of that project, `audio_categories.fev`, are the ducks and pauses of the categories and hold no wave to send, so
-/// there is nothing to send here.
+/// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_groups::reverb_send) with
+/// its dry flag ([`paragon_core::audio::reverb_groups::reverb_dry`]).
+/// An event with `audio_cat` in its path keeps its authored sends (0x005C1B40 returns before `SetEventReverbInstance`):
+/// the events of that project, `audio_categories.fev`, are the ducks and pauses of the categories and hold no wave to
+/// send, so there is nothing to send here.
 fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::reverb_groups::ReverbGroups) -> u32 {
     use paragon_core::audio::reverb_groups::ReverbSend;
     use paragon_core::audio::reverb_groups::reverb_send;
@@ -1355,8 +1365,8 @@ fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::
     }
 }
 
-/// The reverb buses: starts their outputs once, reads the presets of `master_reverb.fev` once, and each frame gives every
-/// instance the design of the preset its group holds, faded as the exe fades it (reverb.rs, [`GroupProps`]).
+/// The reverb buses: starts their outputs once, reads the presets of `master_reverb.fev` once, and each frame gives
+/// every instance the design of the preset its group holds, faded as the exe fades it (reverb.rs, [`GroupProps`]).
 fn reverb_buses(
     mixer: Res<Mixer>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
@@ -1508,9 +1518,9 @@ pub(crate) mod tests {
         })
     }
 
-    /// `GameModePartyPicker::Enter` (0x0076CF40) shall hold `ambient` and `vfxamb_combat` (0x0076CFD5, 0x0076D00B) as the switch
-    /// enters the picker, and its `Leave` (0x0076BEC0) let them go (0x0076C0B8, 0x0076C0F0) as the switch leaves it, at the
-    /// switch; a switch between other modes shall touch neither.
+    /// `GameModePartyPicker::Enter` (0x0076CF40) shall hold `ambient` and `vfxamb_combat` (0x0076CFD5, 0x0076D00B) as
+    /// the switch enters the picker, and its `Leave` (0x0076BEC0) let them go (0x0076C0B8, 0x0076C0F0) as the switch
+    /// leaves it, at the switch; a switch between other modes shall touch neither.
     #[test]
     fn the_pickers_enter_and_leave_hold_and_release_its_categories_at_the_switch() {
         let mut m = test_mixer();
@@ -1535,8 +1545,8 @@ pub(crate) mod tests {
     }
 
     /// `ForScript_PlaySound` 0x005BC7F0 sets the block's volume (0x005BC8AC) and pitch offset (0x005BC8BF) on its new
-    /// instance before `Start` (0x005BC8FC): each voice of the instance, not yet sounding, takes the gain on its own and
-    /// the offset added to its own pitch; a voice of another instance is untouched.
+    /// instance before `Start` (0x005BC8FC): each voice of the instance, not yet sounding, takes the gain on its own
+    /// and the offset added to its own pitch; a voice of another instance is untouched.
     #[test]
     fn for_script_play_sound_settings_reach_only_the_new_instances_voices_before_they_sound() {
         let mut m = test_mixer();
@@ -1557,7 +1567,8 @@ pub(crate) mod tests {
         assert_eq!((m.voices[&other].spec.gain, m.voices[&other].spec.pitch), (1.0, 0.0));
     }
 
-    /// A block of no flags (the null block of every caller but `PlayPhaseSound`) leaves the voices as the event made them.
+    /// A block of no flags (the null block of every caller but `PlayPhaseSound`) leaves the voices as the event made
+    /// them.
     #[test]
     fn for_script_play_sound_without_settings_leaves_the_voices_as_they_are() {
         let mut m = test_mixer();
@@ -1566,8 +1577,8 @@ pub(crate) mod tests {
         assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (1.0, 0.0));
     }
 
-    // SetCategoryPaused 0x005B7540, 0x005B7684: the backend's category is paused whatever the name, one the instance walk
-    // never reaches (footsteps is neither ambient, vfxamb_combat nor VO…, 0x005B75BB) included.
+    // SetCategoryPaused 0x005B7540, 0x005B7684: the backend's category is paused whatever the name, one the instance
+    // walk never reaches (footsteps is neither ambient, vfxamb_combat nor VO…, 0x005B75BB) included.
     #[test]
     fn set_category_paused_0x005b7540_holds_the_backends_category_for_any_name() {
         let mut m = test_mixer();
@@ -1576,7 +1587,8 @@ pub(crate) mod tests {
         assert!(m.is_held(steps));
     }
 
-    // 0x005B7684: the category itself is held (the backend's), so a voice of it begun after the pause is held too, until resumed.
+    // 0x005B7684: the category itself is held (the backend's), so a voice of it begun after the pause is held too,
+    // until resumed.
     #[test]
     fn set_category_paused_0x005b7540_holds_voices_begun_after_the_pause() {
         let mut m = test_mixer();
@@ -1587,9 +1599,10 @@ pub(crate) mod tests {
         assert!(!m.is_held(later));
     }
 
-    // 0x005B75A7 ambient, 0x005B75B7 vfxamb_combat and 0x005B75BB a name with VO at its start: the instances of that category
-    // (0x005B763C) are paused (0x005B6670) in the same call, and resumed (0x005B6690) by the call that lets it go. The callers'
-    // names: the party picker's (0x0076CFD5, 0x0076D00B) and the pause's speech (0x005D687B..0x005D68E3).
+    // 0x005B75A7 ambient, 0x005B75B7 vfxamb_combat and 0x005B75BB a name with VO at its start: the instances of that
+    // category (0x005B763C) are paused (0x005B6670) in the same call, and resumed (0x005B6690) by the call that lets it
+    // go. The callers' names: the party picker's (0x0076CFD5, 0x0076D00B) and the pause's speech
+    // (0x005D687B..0x005D68E3).
     #[test]
     fn set_category_paused_0x005b7540_holds_the_walked_names_instances_at_once() {
         let mut m = test_mixer();
@@ -1641,8 +1654,8 @@ pub(crate) mod tests {
         assert!(m.paused_categories.is_empty());
     }
 
-    // 0x005B7684 with false, and 0x005B6690 for the walked names: a voice held since before the call sounds again, and the
-    // other categories held stay held.
+    // 0x005B7684 with false, and 0x005B6690 for the walked names: a voice held since before the call sounds again, and
+    // the other categories held stay held.
     #[test]
     fn set_category_paused_0x005b7540_resuming_lets_the_held_voices_go() {
         let mut m = test_mixer();
@@ -1658,13 +1671,13 @@ pub(crate) mod tests {
         assert!(m.paused_categories.is_empty());
     }
 
-    // OnStart 0x005B9170 pauses each category of its #pause: orders; OnStop 0x005B9250 resumes them and clears the list.
-    // OnStart: 0x005B917A and 0x005B918F (the duck list, none or empty: the pauses follow), 0x005B9196 and 0x005B91A5 (the
-    // walk's bounds, Rust's slices), 0x005B91BF (the next duck); then 0x005B91C9 and 0x005B91EE (no categories: return),
-    // 0x005B91FB and 0x005B921A (bounds), 0x005B9242 (the next category). OnStop: the same at 0x005B925A, 0x005B926F,
-    // 0x005B9276, 0x005B9285, 0x005B929F (ducks) and 0x005B92AF, 0x005B92D1, 0x005B92DB, 0x005B92F7, 0x005B931C (categories).
-    // The ducks' half is ducking.rs's, where a duck restarts per envelope; an event with no `#pause:` order has no category
-    // to walk and starts and ends with nothing paused.
+    // OnStart 0x005B9170 pauses each category of its #pause: orders; OnStop 0x005B9250 resumes them and clears the
+    // list. OnStart: 0x005B917A and 0x005B918F (the duck list, none or empty: the pauses follow), 0x005B9196 and
+    // 0x005B91A5 (the walk's bounds, Rust's slices), 0x005B91BF (the next duck); then 0x005B91C9 and 0x005B91EE (no
+    // categories: return), 0x005B91FB and 0x005B921A (bounds), 0x005B9242 (the next category). OnStop: the same at
+    // 0x005B925A, 0x005B926F, 0x005B9276, 0x005B9285, 0x005B929F (ducks) and 0x005B92AF, 0x005B92D1, 0x005B92DB,
+    // 0x005B92F7, 0x005B931C (categories). The ducks' half is ducking.rs's, where a duck restarts per envelope; an
+    // event with no `#pause:` order has no category to walk and starts and ends with nothing paused.
     #[test]
     fn an_event_pauses_its_categories_as_it_starts_and_gives_them_back_as_it_ends() {
         let names = [
@@ -1778,8 +1791,8 @@ pub(crate) mod tests {
         }
     }
 
-    // OnStart 0x005B9170, 0x005B917A..0x005B91BF: every `#duck:` order of the instance starts as it does (SoundDuck::OnStart
-    // 0x005B6240), its ducks run while it sounds, the first voice standing for the instance.
+    // OnStart 0x005B9170, 0x005B917A..0x005B91BF: every `#duck:` order of the instance starts as it does
+    // (SoundDuck::OnStart 0x005B6240), its ducks run while it sounds, the first voice standing for the instance.
     #[test]
     fn on_start_0x005b9170_starts_the_events_ducks() {
         let mut m = test_mixer();
@@ -1815,8 +1828,8 @@ pub(crate) mod tests {
         assert!(!m.is_held(other), "a category no order names plays on");
     }
 
-    // The list at +0x8C holds each name once (ParseEventParameters' FindOrAppend), so OnStart pauses a twice-named category
-    // once, and OnStop gives it back once.
+    // The list at +0x8C holds each name once (ParseEventParameters' FindOrAppend), so OnStart pauses a twice-named
+    // category once, and OnStop gives it back once.
     #[test]
     fn on_start_0x005b9170_pauses_a_category_named_twice_once() {
         let event = event_named("x/cs/score", &["#pause:movement", "#pause:movement,1"]);
@@ -1839,8 +1852,9 @@ pub(crate) mod tests {
         assert!(m.paused_categories.is_empty());
     }
 
-    // SoundEventInstance::Start 0x005BACD2..0x005BAD02: OnStart (the ducks, the pauses), then a non-empty track to PlayTrack,
-    // whoever started the event and with no voice sounding (an event out of earshot, a cut's switch event of no sound).
+    // SoundEventInstance::Start 0x005BACD2..0x005BAD02: OnStart (the ducks, the pauses), then a non-empty track to
+    // PlayTrack, whoever started the event and with no voice sounding (an event out of earshot, a cut's switch event of
+    // no sound).
     #[test]
     fn a_start_runs_its_pauses_and_hands_its_track_with_or_without_a_voice() {
         let mut m = test_mixer();
@@ -1863,8 +1877,8 @@ pub(crate) mod tests {
         assert!(m.take_music_orders().is_empty());
     }
 
-    // ForScript_StopSound 0x005BA100: every voice of the event's instances, whoever started them, is stopped by its own fade
-    // (`Stop(false)`, PUSH 0x0 at 0x005BA1D7), not at once; another event's voice and a voice of no event play on.
+    // ForScript_StopSound 0x005BA100: every voice of the event's instances, whoever started them, is stopped by its own
+    // fade (`Stop(false)`, PUSH 0x0 at 0x005BA1D7), not at once; another event's voice and a voice of no event play on.
     #[test]
     fn stop_sound_fades_every_voice_of_the_event_and_no_other() {
         /// Fixture: the voices' own fade-out, seconds.
@@ -1890,8 +1904,8 @@ pub(crate) mod tests {
         assert_eq!(m.voices[&c].stop_after, None, "another case stops nothing (0x005BA1B0)");
     }
 
-    // 0x005BA19B: the name compared is the instance's GetEventPath (0x005B6860), the path as it was asked, not the bank's
-    // path: the asked string stops it, the bank's spelling does not.
+    // 0x005BA19B: the name compared is the instance's GetEventPath (0x005B6860), the path as it was asked, not the
+    // bank's path: the asked string stops it, the bank's spelling does not.
     #[test]
     fn stop_sound_compares_the_name_the_event_was_asked_by() {
         let mut m = test_mixer();
@@ -1908,9 +1922,9 @@ pub(crate) mod tests {
         assert!(m.voices[&v].stop_after.is_some());
     }
 
-    // Resolve 0x005BA530's fallback: a line played through a template first stops every instance named as the asked path
-    // (StopByPath 0x005BA100), and its own voices go by GetEventPath 0x005B6860, the template's folder as loaded and the
-    // line's name; another line's instance plays on.
+    // Resolve 0x005BA530's fallback: a line played through a template first stops every instance named as the asked
+    // path (StopByPath 0x005BA100), and its own voices go by GetEventPath 0x005B6860, the template's folder as loaded
+    // and the line's name; another line's instance plays on.
     #[test]
     fn a_template_line_stops_the_asked_paths_instances_and_goes_by_its_own_name() {
         let mut m = test_mixer();
@@ -1938,9 +1952,10 @@ pub(crate) mod tests {
         assert!(m.voices[&now].stop_after.is_none());
     }
 
-    // SoundEventInstance::OnStart 0x005B9170: every instance's start walks its ducks (0x005B917A..0x005B91BF, SoundDuck::OnStart)
-    // and then its pauses, whoever started it; OnStop 0x005B9250 lets the ducks go on to hold and release. So an event's
-    // `#duck:` orders run while its first voice sounds, from any start, and an event with none has nothing to run.
+    // SoundEventInstance::OnStart 0x005B9170: every instance's start walks its ducks (0x005B917A..0x005B91BF,
+    // SoundDuck::OnStart) and then its pauses, whoever started it; OnStop 0x005B9250 lets the ducks go on to hold and
+    // release. So an event's `#duck:` orders run while its first voice sounds, from any start, and an event with none
+    // has nothing to run.
     #[test]
     fn every_event_started_runs_its_ducks_while_its_voice_sounds() {
         let mut m = test_mixer();
@@ -1975,8 +1990,9 @@ pub(crate) mod tests {
         assert!(m.ducking_events().is_empty());
     }
 
-    // TestOcclusion 0x005B72E8: an event that is not there has no occlusion test; here only a voice that sounds is visited. And
-    // the start's distance 0x005B7273 is the position itself for a head-relative voice (`Spatial::offset`, tested above).
+    // TestOcclusion 0x005B72E8: an event that is not there has no occlusion test; here only a voice that sounds is
+    // visited. And the start's distance 0x005B7273 is the position itself for a head-relative voice (`Spatial::offset`,
+    // tested above).
     #[test]
     fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
         let mut m = test_mixer();
@@ -1999,10 +2015,10 @@ pub(crate) mod tests {
     }
 
     // SoundEventInstance::Start 0x005BAC80: 0x005BACB7 and 0x005BAD27: an event that does not load starts nothing;
-    // 0x005BACDE and 0x005BACEC: a music order of the event goes to the music controller (gamesound.rs's `#music:` orders, which
-    // `PlayTrack` refuses without a theme); 0x005BAE2A: this mixer's play always takes the voice; 0x005BAE5C and 0x005BAE90 (the
-    // category's count of instances), 0x005BAEBD (the length of the event) and 0x005BAEEC (the result) have no part in what is
-    // heard here.
+    // 0x005BACDE and 0x005BACEC: a music order of the event goes to the music controller (gamesound.rs's `#music:`
+    // orders, which `PlayTrack` refuses without a theme); 0x005BAE2A: this mixer's play always takes the voice;
+    // 0x005BAE5C and 0x005BAE90 (the category's count of instances), 0x005BAEBD (the length of the event) and
+    // 0x005BAEEC (the result) have no part in what is heard here.
     #[test]
     fn a_voice_event_that_does_not_exist_starts_nothing() {
         let mut m = test_mixer();
@@ -2012,8 +2028,8 @@ pub(crate) mod tests {
         assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
     }
 
-    // SetReverbPresetName 0x005B69A0, 0x005B69AC: the name is assigned to the instance's +0x54, replacing the one it had; an
-    // empty name (PlayVoice's caller with none, 0x00A5DB7A) replaces it with empty.
+    // SetReverbPresetName 0x005B69A0, 0x005B69AC: the name is assigned to the instance's +0x54, replacing the one it
+    // had; an empty name (PlayVoice's caller with none, 0x00A5DB7A) replaces it with empty.
     #[test]
     fn set_reverb_preset_name_0x005b69a0_the_instance_keeps_the_name_given() {
         let mut m = test_mixer();
@@ -2027,7 +2043,8 @@ pub(crate) mod tests {
     }
 
     // 0x005B69C3: the name goes to the content (slot +0x8C, its +0x70), the preset its reverb send is chosen by
-    // (ApplyReverbInstance 0x005C1B40, core's reverb_send): after the call the send is the group holding the new name's.
+    // (ApplyReverbInstance 0x005C1B40, core's reverb_send): after the call the send is the group holding the new
+    // name's.
     #[test]
     fn set_reverb_preset_name_0x005b69a0_the_send_follows_the_new_name() {
         use paragon_core::audio::reverb_groups::ReverbGroups;
@@ -2080,8 +2097,8 @@ pub(crate) mod tests {
         app
     }
 
-    // SoundEventInstance::IsPlaying 0x005B6560..0x005B6564, 0x005B6570: an instance with no content (+0x70 null) answers false
-    // and asks nothing. Here the instance without content is an id that holds no voice of the mixer.
+    // SoundEventInstance::IsPlaying 0x005B6560..0x005B6564, 0x005B6570: an instance with no content (+0x70 null)
+    // answers false and asks nothing. Here the instance without content is an id that holds no voice of the mixer.
     #[test]
     fn an_instance_with_no_content_is_not_playing() {
         let mut m = test_mixer();
@@ -2096,9 +2113,9 @@ pub(crate) mod tests {
         assert!(!m.alive(started + 1), "an id not given yet");
     }
 
-    // SoundEventInstance::IsPlaying 0x005B6566..0x005B656E: an instance with content answers what its content's slot +0x10
-    // says, unchanged: true while its event plays, false once it has ended; each instance for its own content alone. The
-    // event here ends as the mixer's frame finds its wave does not load (the bank is not there).
+    // SoundEventInstance::IsPlaying 0x005B6566..0x005B656E: an instance with content answers what its content's slot
+    // +0x10 says, unchanged: true while its event plays, false once it has ended; each instance for its own content
+    // alone. The event here ends as the mixer's frame finds its wave does not load (the bank is not there).
     #[test]
     fn an_instance_with_content_plays_until_its_event_ends() {
         let mut m = test_mixer();
@@ -2122,7 +2139,8 @@ pub(crate) mod tests {
         assert!(!m.alive(id), "and the ended one stays ended");
     }
 
-    // GetChannelGroupPositionMs 0x005BF2C0 for this mixer's one-channel group; none before the voice sounds (no channel).
+    // GetChannelGroupPositionMs 0x005BF2C0 for this mixer's one-channel group; none before the voice sounds (no
+    // channel).
     #[test]
     fn a_voice_answers_its_position_in_ms_wrapped_in_its_wave() {
         let mut m = test_mixer();
@@ -2174,7 +2192,8 @@ pub(crate) mod tests {
         live(app.world().resource::<Mixer>(), id).controls.get()
     }
 
-    // SoundManager::Update 0x005BD8BB..0x005BD8C8: the manager's mode (+0x5C) is the one each call is given, whatever it was.
+    // SoundManager::Update 0x005BD8BB..0x005BD8C8: the manager's mode (+0x5C) is the one each call is given, whatever
+    // it was.
     #[test]
     fn update_0x005bd880_takes_the_mode_each_frame_gives() {
         let mut app = App::new();
@@ -2189,8 +2208,8 @@ pub(crate) mod tests {
         }
     }
 
-    // SoundManager::Update 0x005BD8DE: the ducks are updated before the instances are walked, so a duck that stands as the
-    // call begins is in the volume the walk applies in that same call (0x005BDBF2).
+    // SoundManager::Update 0x005BD8DE: the ducks are updated before the instances are walked, so a duck that stands as
+    // the call begins is in the volume the walk applies in that same call (0x005BDBF2).
     #[test]
     fn update_0x005bd880_the_frames_ducks_reach_the_instances_it_walks() {
         let mut app = driven(test_mixer());
@@ -2224,8 +2243,9 @@ pub(crate) mod tests {
         assert_eq!(gains(&app, id), [0.5, 0.5]);
     }
 
-    // SoundManager::Update 0x005BD8EE..0x005BDBC1: the count is zeroed and raised by one per playing instance of VOambient,
-    // VOambient_ss or CRambient_ss: an event of two sounds is one instance, an instance of another category is none.
+    // SoundManager::Update 0x005BD8EE..0x005BDBC1: the count is zeroed and raised by one per playing instance of
+    // VOambient, VOambient_ss or CRambient_ss: an event of two sounds is one instance, an instance of another category
+    // is none.
     #[test]
     fn update_0x005bd880_recounts_the_ambient_vo_by_instance() {
         let mut app = driven(test_mixer());
@@ -2313,8 +2333,8 @@ pub(crate) mod tests {
         assert_eq!(out[6], 0.0);
     }
 
-    // PlayMovementSoundInstance 0x006AA940: the controlled creature's footstep is refused only its occlusion test (+0xBD); it
-    // stays heard from its place (the body's emitter), and another creature's stays occludable.
+    // PlayMovementSoundInstance 0x006AA940: the controlled creature's footstep is refused only its occlusion test
+    // (+0xBD); it stays heard from its place (the body's emitter), and another creature's stays occludable.
     #[test]
     fn the_controlled_creatures_movement_sound_stays_3d_and_is_only_not_occluded() {
         let mut m = test_mixer();
@@ -2354,8 +2374,8 @@ pub(crate) mod tests {
         }
     }
 
-    // StopEvent 0x005BE650: property 0x25 set to 0x190 ms (0x005BE671), then Event::stop(event, false) (0x005BE681): the
-    // event fades to silence over 400 ms and then ends.
+    // StopEvent 0x005BE650: property 0x25 set to 0x190 ms (0x005BE671), then Event::stop(event, false) (0x005BE681):
+    // the event fades to silence over 400 ms and then ends.
     #[test]
     fn an_event_stopped_by_stop_event_fades_out_over_400_ms_and_then_ends() {
         assert_eq!(CLIP_RELEASE_FADE, 0.4, "0x190 ms");
@@ -2373,8 +2393,8 @@ pub(crate) mod tests {
         );
     }
 
-    // StopEvent sets property 0x25 before the stop: the 400 ms replaces the fade-out the event was loaded with (at least
-    // MIN_FADE_OUT_MS), which a plain Event::stop (Mixer::stop_event) would run.
+    // StopEvent sets property 0x25 before the stop: the 400 ms replaces the fade-out the event was loaded with (at
+    // least MIN_FADE_OUT_MS), which a plain Event::stop (Mixer::stop_event) would run.
     #[test]
     fn stop_events_400_ms_replaces_the_events_own_fade_out() {
         let mut m = test_mixer();
@@ -2409,8 +2429,8 @@ pub(crate) mod tests {
         assert!((voice::fade_rate(m.voices[&id].stop_after, 0.0) - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4);
     }
 
-    // ForScript_StopSoundObject 0x007C1FF0 stops the object's event with Stop(false) (PUSH 0x0 at 0x007C1FFC): the voice
-    // the app stops for it (`Mixer::stop_event`) fades out by its own fade-out, not at once.
+    // ForScript_StopSoundObject 0x007C1FF0 stops the object's event with Stop(false) (PUSH 0x0 at 0x007C1FFC): the
+    // voice the app stops for it (`Mixer::stop_event`) fades out by its own fade-out, not at once.
     #[test]
     fn stop_sound_object_0x007c1ff0_fades_the_event_by_its_own_fade_out() {
         /// Fixture: the voice's own fade-out, seconds.
@@ -2434,9 +2454,9 @@ pub(crate) mod tests {
         assert_eq!(m.voices.len(), 1);
     }
 
-    /// `SoundManager::UnregisterInstance` (0x005B7AC0, CALL 0x005B7AD6): the ended instance leaves the manager's list (+0xA8)
-    /// and the others stay. Nothing asked of it afterwards reaches it: a stop asked of the ended one stops nothing, and the
-    /// others play on.
+    /// `SoundManager::UnregisterInstance` (0x005B7AC0, CALL 0x005B7AD6): the ended instance leaves the manager's list
+    /// (+0xA8) and the others stay. Nothing asked of it afterwards reaches it: a stop asked of the ended one stops
+    /// nothing, and the others play on.
     #[test]
     fn unregister_instance_0x005b7ac0_takes_the_ended_instance_off_the_managers_list() {
         let mut m = test_mixer();

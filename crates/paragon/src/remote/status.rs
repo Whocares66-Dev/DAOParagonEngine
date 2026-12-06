@@ -48,9 +48,10 @@ fn status_of(world: &World, loading: bool) -> Value {
         "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden(world) })
 }
 
-/// Whether the interface key has the main interface down (the tree's `interface_hidden`: `DragonAgeGUISystem::HandleMessage`
-/// 0x00606720 flips +0x1F8 on `ToggleMainInterfaceMessage`), so a driver that wants the frame alone (tools/paragon_mcp.py's
-/// paragon_compare, #84) knows whether to press it; None without the game's interface.
+/// Whether the interface key has the main interface down (the tree's `interface_hidden`:
+/// `DragonAgeGUISystem::HandleMessage` 0x00606720 flips +0x1F8 on `ToggleMainInterfaceMessage`), so a driver that wants
+/// the frame alone (tools/paragon_mcp.py's paragon_compare, #84) knows whether to press it; None without the game's
+/// interface.
 #[cfg(feature = "gui")]
 fn interface_hidden(world: &World) -> Option<bool> {
     world
@@ -63,11 +64,11 @@ fn interface_hidden(_: &World) -> Option<bool> {
     None
 }
 
-/// The remote control answering while an area load holds the main thread (#207: a status took over 20 s, and a quit sent
-/// then was lost). Bevy's server hands each request to the main world's mailbox, which is read once a frame; while a load
-/// runs (a transition, a save loaded) a thread of the gate's reads it instead: `paragon/status` is answered with the
-/// state as the load began and `loading` true, `paragon/quit` is answered and the app quits once the load returns, and
-/// every other request is put back in the mailbox for the frame after the load, in the order it came.
+/// The remote control answering while an area load holds the main thread (#207: a status took over 20 s, and a quit
+/// sent then was lost). Bevy's server hands each request to the main world's mailbox, which is read once a frame; while
+/// a load runs (a transition, a save loaded) a thread of the gate's reads it instead: `paragon/status` is answered with
+/// the state as the load began and `loading` true, `paragon/quit` is answered and the app quits once the load returns,
+/// and every other request is put back in the mailbox for the frame after the load, in the order it came.
 pub struct LoadGate {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<(Vec<bevy::remote::BrpMessage>, bool)>>,
@@ -156,8 +157,8 @@ mod tests {
         assert!(!loading(&world), "the screen down");
     }
 
-    /// The status says the main interface is up until the interface key takes it down, and down after (the constructor leaves
-    /// +0x1F8 at 1, shown; 0x00606720 flips it on each press), for paragon_compare's picture without it (#84).
+    /// The status says the main interface is up until the interface key takes it down, and down after (the constructor
+    /// leaves +0x1F8 at 1, shown; 0x00606720 flips it on each press), for paragon_compare's picture without it (#84).
     #[cfg(feature = "gui")]
     #[test]
     fn the_status_says_whether_the_interface_key_has_the_interface_down() {

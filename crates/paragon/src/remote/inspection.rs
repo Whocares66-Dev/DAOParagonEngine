@@ -57,7 +57,8 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "dark": room.map(|r| rooms.dark_of(r)),
             "shown": paragon_core::world::creature::room_visibility::shown_in_its_room(script, rooms, id),
             "conversation": dialog,
-            // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController` [+0x134]).
+            // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController`
+            // [+0x134]).
             "speed": speed,
         }));
     }
@@ -310,10 +311,10 @@ fn mode_name(mode: GameMode) -> &'static str {
 
 /// One frame's state in Eluvian's snapshot schema ("eluvian/snapshot 1", DAOEluvianMCP #167, its src/game/Snapshot.cpp
 /// read field by field), for its snapshot_diff to compare with the game's at the same moment of the same save. Every
-/// creature of the hero's area, inactive ones too, keyed `tag|template#k`, k counting that tag and template in the order
-/// they were made (the ids' order, as the game's). `plots` [name, ...] adds every named flag of each (a defined flag
-/// answered by its plot's script, as GetPartyPlotFlag with nCallScript FALSE does); `vars` [{object, name, type}] adds
-/// locals, the object module, area, hero, controlled, a creature's key or an id, the type int, float, string or
+/// creature of the hero's area, inactive ones too, keyed `tag|template#k`, k counting that tag and template in the
+/// order they were made (the ids' order, as the game's). `plots` [name, ...] adds every named flag of each (a defined
+/// flag answered by its plot's script, as GetPartyPlotFlag with nCallScript FALSE does); `vars` [{object, name, type}]
+/// adds locals, the object module, area, hero, controlled, a creature's key or an id, the type int, float, string or
 /// object; `file` writes it there as well. Not given: the events `cursor`, Paragon having no events bus.
 pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     use paragon_core::scripting::value::OBJECT_INVALID;
@@ -386,8 +387,8 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "template": o.resref,
                 "name": o.name.text.as_ref(),
                 "position": { "x": place.position.x, "y": place.position.y, "z": place.position.z },
-                // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
-                // that Place::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
+                // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine
+                // angle that Place::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
                 "facingDegrees": mirror_facing(place.facing()),
                 // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
                 "health": depletable(o.id, 7),
@@ -560,8 +561,8 @@ pub(super) fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 mod tests {
     use super::mirror_facing;
 
-    /// The report mirrors the engine angle as `GetFacing` does: a creature walking +y (engine angle 0) reads 180 and one
-    /// walking -y (180) reads 0, as Eluvian's do; along x the two angles agree (#376).
+    /// The report mirrors the engine angle as `GetFacing` does: a creature walking +y (engine angle 0) reads 180 and
+    /// one walking -y (180) reads 0, as Eluvian's do; along x the two angles agree (#376).
     #[test]
     fn the_facing_reported_is_the_script_facing() {
         assert_eq!(mirror_facing(0.0).abs(), 180.0);

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 /// What the cursor's pick answers at `cursor` [x, y] in window pixels from the camera as placed, or along a ray given
 /// as `origin` and `direction` in the game's axes (controls.rs
-/// `cursor_pick`): `kind` object, ground or nothing, with the object's `id`, `tag` and `type` or the ground's `walkable`, and the `hits` the pick walked.
-/// The camera's transform takes a frame to settle after `paragon/camera`.
+/// `cursor_pick`): `kind` object, ground or nothing, with the object's `id`, `tag` and `type` or the ground's
+/// `walkable`, and the `hits` the pick walked. The camera's transform takes a frame to settle after `paragon/camera`.
 pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let from = match (float3(param(&params, "origin")), float3(param(&params, "direction"))) {
         (Some(origin), Some(direction)) => {
@@ -90,8 +90,9 @@ pub(super) fn record_frames(mut commands: Commands, time: Res<Time<Real>>, mut r
 
 /// Reads the camera, or with `position` and `target` (game coordinates) places it.
 pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom), the game's camera is set and
-    // drives the camera; with a position and target, the camera is placed and the game's let go.
+    // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom),
+    // the game's camera is set and drives the camera; with a position and target, the camera is placed and the game's
+    // let go.
     if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
         let degrees = |k: &str| param_f64(&params, k).map(|v| v as f32);
         world.resource_mut::<crate::camera::GameCamera>().set_view(

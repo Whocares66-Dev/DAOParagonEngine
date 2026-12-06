@@ -75,12 +75,12 @@ pub fn rand() -> f32 {
 pub struct EventRef {
     pub fev: Arc<Project>,
     pub index: usize,
-    /// The path the event was asked by, as it was asked: the content's +0x1C (`CContent_FMOD::LoadEvent` 0x005C3390) for an
-    /// event of its own, and for any event the key its instances are limited by (`Resolve`'s name, 0x005BAB36).
+    /// The path the event was asked by, as it was asked: the content's +0x1C (`CContent_FMOD::LoadEvent` 0x005C3390)
+    /// for an event of its own, and for any event the key its instances are limited by (`Resolve`'s name, 0x005BAB36).
     pub asked: String,
     /// The voice line found in a template where the path has no event of its own (`Resolve`'s fallback,
-    /// [`paragon_core::audio::sound_manager::resolve_voice_template`]): the event is the template, which plays the line's
-    /// entry; none for an event of its own.
+    /// [`paragon_core::audio::sound_manager::resolve_voice_template`]): the event is the template, which plays the
+    /// line's entry; none for an event of its own.
     pub line: Option<TemplateLine>,
 }
 
@@ -99,14 +99,14 @@ impl EventRef {
     }
 
     /// The name an instance of the event goes by (`SoundEventInstance::GetEventPath` 0x005B6860, core's
-    /// [`get_event_path`](paragon_core::audio::music_ducks::get_event_path)): the loaded path, a template's line by its own
-    /// name in the template's folder.
+    /// [`get_event_path`](paragon_core::audio::music_ducks::get_event_path)): the loaded path, a template's line by its
+    /// own name in the template's folder.
     pub fn event_path(&self) -> String {
         paragon_core::audio::music_ducks::get_event_path(self.loaded(), self.line.as_ref().map(|l| l.line.as_str()))
     }
 
-    /// The event's own category where it is the asked path's own event, what `IsAmbientVO` (0x005C32D0) reads before the
-    /// resolve: none for a template's line, whose path loads no event (`GetEventFromSystem` 0x005C1C20 fails).
+    /// The event's own category where it is the asked path's own event, what `IsAmbientVO` (0x005C32D0) reads before
+    /// the resolve: none for a template's line, whose path loads no event (`GetEventFromSystem` 0x005C1C20 fails).
     pub fn own_category(&self) -> Option<&str> {
         self.line.is_none().then(|| self.event().category.as_str())
     }
@@ -129,8 +129,8 @@ pub struct Part {
 }
 
 impl Part {
-    /// The entry to play, not `last` where the play mode says so and there is a choice; a template's line's own entry where
-    /// the definition is programmer selected; its index among the entries ([`pick_entry`]).
+    /// The entry to play, not `last` where the play mode says so and there is a choice; a template's line's own entry
+    /// where the definition is programmer selected; its index among the entries ([`pick_entry`]).
     pub fn pick(&self, last: Option<usize>) -> Option<usize> {
         let weights: Vec<u32> = self.entries.iter().map(|e| e.1).collect();
         let selected = self.event.line.as_ref().map(|l| l.index);
@@ -296,9 +296,10 @@ impl SoundBank {
             .clone()
     }
 
-    /// An event by its path (`global_amb_glo/fire_emitter/amb_ext_smfire_lp`), as `SoundEventInstance::Resolve` (0x005BA530)
-    /// finds it: its project is the first segment; the event of that path, else, for a voice line, the template of its
-    /// folder that lists it ([`resolve_voice_template`]). Its being found is `SoundManager::EventExists` (0x005BBBD0).
+    /// An event by its path (`global_amb_glo/fire_emitter/amb_ext_smfire_lp`), as `SoundEventInstance::Resolve`
+    /// (0x005BA530) finds it: its project is the first segment; the event of that path, else, for a voice line, the
+    /// template of its folder that lists it ([`resolve_voice_template`]). Its being found is
+    /// `SoundManager::EventExists` (0x005BBBD0).
     pub fn event(&self, path: &str) -> Option<EventRef> {
         let asked = path;
         let path = path.replace('\\', "/");
@@ -458,10 +459,11 @@ pub(crate) mod tests {
         assert!(parts(&fire, &[]).iter().all(|p| p.repeat == Repeat::Loop));
     }
 
-    /// `SoundEventInstance::Resolve` 0x005BA530 over the install: Jowan's line 36667_m has no event of its own and plays
-    /// through `bhm100_jowan`'s VOconversation template (the first of the table at 0x00BF9820), at its place in the list,
-    /// its entry the line's own wave; 36451_m has an event of its own; Alistair's bark 179932_m, of a companion's set with no
-    /// per-line events, plays through `ss_alistair`'s VOambient_ss, a 3-D event the ambient limit never refuses by its path.
+    /// `SoundEventInstance::Resolve` 0x005BA530 over the install: Jowan's line 36667_m has no event of its own and
+    /// plays through `bhm100_jowan`'s VOconversation template (the first of the table at 0x00BF9820), at its place in
+    /// the list, its entry the line's own wave; 36451_m has an event of its own; Alistair's bark 179932_m, of a
+    /// companion's set with no per-line events, plays through `ss_alistair`'s VOambient_ss, a 3-D event the ambient
+    /// limit never refuses by its path.
     #[test]
     fn a_voice_line_without_its_own_event_plays_through_its_projects_template() {
         let Some(game) = game() else { return };

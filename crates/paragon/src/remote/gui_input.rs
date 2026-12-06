@@ -5,8 +5,8 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use serde_json::{Value, json};
 
-/// The interface's pointer: `action` move, press, release or wheel at (`x`, `y`) in the window's pixels, with `button` (0 left,
-/// 1 right, 2 middle) or the wheel's `amount` in notches.
+/// The interface's pointer: `action` move, press, release or wheel at (`x`, `y`) in the window's pixels, with `button`
+/// (0 left, 1 right, 2 middle) or the wheel's `amount` in notches.
 #[cfg(feature = "gui")]
 pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let number = |name: &str| param_f64(&params, name);

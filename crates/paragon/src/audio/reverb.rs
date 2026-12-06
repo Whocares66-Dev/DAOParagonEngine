@@ -4,16 +4,16 @@
 //! The exe: the renderer's groups 1 to 3 each hold a preset's name and drive FMOD's reverb instance `group - 1` (the
 //! listener's preset on group 1, two other configured ones on 2 and 3; 0x005C30A0, 0x005C23E0, 0x005C37F0, 0x005B6B80);
 //! an event is wet into exactly one instance, at full send, and dry in the gui, music and master groups (0x005C1B40,
-//! 0x005BE6A0, 0x005B69D0, 0x005B69A0; [`paragon_core::audio::reverb_groups::reverb_send`]). The wet signal is the channel's, after its
-//! volume and 3-D gain, and the occlusion lowers only the dry (the reverb occlusion the exe hands FMOD is always 0,
-//! 0x005B6EB0, `occlusion.rs`). The reverb is FMOD's own closed DSP, so the effect here is a design of ours, not a port:
-//! a network of eight delay lines in the manner of Jot's feedback delay networks (a Householder feedback matrix, a loop
-//! gain per line from the decay time, a one-pole low-pass per line for the high-frequency decay), early taps and
-//! two input allpass stages, textbook structures with no code from elsewhere. How the preset's values map onto it is
-//! core's [`ReverbDesign`] (INFERRED).
+//! 0x005BE6A0, 0x005B69D0, 0x005B69A0; [`paragon_core::audio::reverb_groups::reverb_send`]). The wet signal is the
+//! channel's, after its volume and 3-D gain, and the occlusion lowers only the dry (the reverb occlusion the exe hands
+//! FMOD is always 0, 0x005B6EB0, `occlusion.rs`). The reverb is FMOD's own closed DSP, so the effect here is a design
+//! of ours, not a port: a network of eight delay lines in the manner of Jot's feedback delay networks (a Householder
+//! feedback matrix, a loop gain per line from the decay time, a one-pole low-pass per line for the high-frequency
+//! decay), early taps and two input allpass stages, textbook structures with no code from elsewhere. How the preset's
+//! values map onto it is core's [`ReverbDesign`] (INFERRED).
 //!
-//! Routing in the mixer: a voice's source ([`crate::audio::mixer::ClipDecoder`]) writes its wet signal, resampled to the
-//! buses' rate by nearest sample, into the instance's ring ([`ReverbInstance::write`]); the instance's own source
+//! Routing in the mixer: a voice's source ([`crate::audio::mixer::ClipDecoder`]) writes its wet signal, resampled to
+//! the buses' rate by nearest sample, into the instance's ring ([`ReverbInstance::write`]); the instance's own source
 //! ([`BusOut`]) reads the ring, runs the effect and is mixed with the voices by the device's mixer. The wet is sent
 //! ahead of the read position by [`LATENCY`] frames, so the order the device pulls its sources in does not matter.
 

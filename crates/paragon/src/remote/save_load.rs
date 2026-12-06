@@ -56,7 +56,8 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             json!({ "asked": "quick", "taken": asked, "busy": world.resource::<crate::save::saving::Saving>().busy() }),
         );
     }
-    // `kind` "manual" (`slot`, default 1, and `name`) or "auto": as the save screen and DoAutoSave ask, in the loading mode.
+    // `kind` "manual" (`slot`, default 1, and `name`) or "auto": as the save screen and DoAutoSave ask, in the loading
+    // mode.
     if let Some(kind @ ("manual" | "auto")) = param_str(&params, "kind") {
         let name = param_str(&params, "name").unwrap_or_default().to_owned();
         let slot = param_i64(&params, "slot").unwrap_or(1) as i32;
@@ -81,8 +82,8 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             }
         };
         let file = file_of(slot);
-        // As the game's handler does (0x006D1C60), a save its gate refuses is not taken (and said so here); `ignore_save_gate`
-        // takes it anyway, for tests of a state the game never offers a save in.
+        // As the game's handler does (0x006D1C60), a save its gate refuses is not taken (and said so here);
+        // `ignore_save_gate` takes it anyway, for tests of a state the game never offers a save in.
         let taken = if param_bool(&params, "ignore_save_gate") == Some(true) {
             let kind = if manual {
                 paragon_core::save::ask::SaveKind::Manual

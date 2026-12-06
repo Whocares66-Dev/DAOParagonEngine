@@ -45,8 +45,9 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     Ok(json!({ "object": object }))
 }
 
-/// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at` ([x, y],
-/// the game's) the kinds and ring counters of the cells about it (rows from the north) and with `tag` that creature's stamp.
+/// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at`
+/// ([x, y], the game's) the kinds and ring counters of the cells about it (rows from the north) and with `tag` that
+/// creature's stamp.
 pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let Some(grid) = crate::movement::walk::shown_grid_in(world) else {
         return Err(bad("no walk grid"));
@@ -89,8 +90,9 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     Ok(out)
 }
 
-/// Debug: what a ray between two points (`from`, `to`, game coordinates) meets under a mask (`mask`, the eye-to-eye 0x24 by
-/// default) in the area's static physics and placeables: `clear`, or the hit's point, distance, mask bits, room and prop.
+/// Debug: what a ray between two points (`from`, `to`, game coordinates) meets under a mask (`mask`, the eye-to-eye
+/// 0x24 by default) in the area's static physics and placeables: `clear`, or the hit's point, distance, mask bits, room
+/// and prop.
 pub(super) fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let from = float3(param(&params, "from")).ok_or_else(|| bad("sight wants from: [x, y, z]"))?;
     let to = float3(param(&params, "to")).ok_or_else(|| bad("sight wants to: [x, y, z]"))?;
@@ -107,9 +109,9 @@ pub(super) fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     })
 }
 
-/// SetPosition's snap alone (issue #144, paragon-core's `placement.rs`): the creature `tag` put at `to` [x, y, z] as the
-/// script command does with safe 0, so the jump's walk-grid pre-check (GetSafeLocation) is not in the way. Answers where it
-/// landed.
+/// SetPosition's snap alone (issue #144, paragon-core's `placement.rs`): the creature `tag` put at `to` [x, y, z] as
+/// the script command does with safe 0, so the jump's walk-grid pre-check (GetSafeLocation) is not in the way. Answers
+/// where it landed.
 pub(super) fn set_position(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let object = tagged(world, &params, "setposition")?;
     let to = float3(param(&params, "to")).ok_or_else(|| bad("setposition wants `to`: [x, y, z]"))?;
@@ -136,7 +138,8 @@ pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 }
 
 /// Debug (#33): an effect of a type kept on a creature without its scripts, or taken off by its id, so that its pose
-/// can be looked at: `{tag, type}` answers the effect's id, `{tag, remove: id}` takes it off. The scripts' rules (a stun's penalties) are not run.
+/// can be looked at: `{tag, type}` answers the effect's id, `{tag, remove: id}` takes it off. The scripts' rules (a
+/// stun's penalties) are not run.
 pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param_str(&params, "tag").ok_or_else(|| bad("effect wants a tag"))?;
     let at = param(&params, "at").and_then(Value::as_array).map(|a| {
@@ -161,7 +164,8 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let script = rules::rules_mut(world);
     let id = 900_000 + script.effects(object).map_or(0, |o| o.with_invalid().len() as i32);
-    // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is disabled.
+    // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is
+    // disabled.
     let (flags, animation) = {
         use paragon_core::world::game::Data;
         let data = crate::scripting::install_data::InstallData::new(&install, None);
@@ -197,8 +201,8 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     Ok(json!({ "object": object, "effect": id }))
 }
 
-/// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2 active) that pin's
-/// status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
+/// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2
+/// active) that pin's status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
 pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let wm = rules::rules_mut(world).world_map_mut();
     if let Some(tag) = param_str(&params, "pin") {
@@ -244,8 +248,8 @@ pub(super) fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     Ok(json!({ "plot": name, "flag": flag, "value": now, "set": value.is_some() }))
 }
 
-/// The tutorials' control (paragon-core's tutorials.rs), debug: `{consume?: "head" | "all"}` first takes the head or all
-/// (`ConsumeTutorial`), then answers the pages waiting (title and text resolved), `enabled`, `paused` and `show`.
+/// The tutorials' control (paragon-core's tutorials.rs), debug: `{consume?: "head" | "all"}` first takes the head or
+/// all (`ConsumeTutorial`), then answers the pages waiting (title and text resolved), `enabled`, `paused` and `show`.
 pub(super) fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let consume = match param_str(&params, "consume") {
         None => None,

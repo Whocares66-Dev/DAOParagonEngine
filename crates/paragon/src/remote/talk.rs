@@ -64,10 +64,10 @@ pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     if !world.resource::<Dialogue>().is_playing() {
         return Err(bad("no conversation is playing"));
     }
-    // A reply is refused, not kept, unless the next update takes it as this line's (#258): while none is on offer (the line
-    // still playing, its cut holding them) the game shows none to choose, and in the lockout after a continue was taken it
-    // ignores a reply (0x0068D0A6). A choice answered as chosen and then dropped made a driver send it again, onto the next
-    // line. Going on (no reply) is always taken.
+    // A reply is refused, not kept, unless the next update takes it as this line's (#258): while none is on offer (the
+    // line still playing, its cut holding them) the game shows none to choose, and in the lockout after a continue was
+    // taken it ignores a reply (0x0068D0A6). A choice answered as chosen and then dropped made a driver send it again,
+    // onto the next line. Going on (no reply) is always taken.
     let held = replies_held(world);
     if reply.is_some() {
         let dialogue = world.resource::<Dialogue>();

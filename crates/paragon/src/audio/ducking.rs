@@ -21,12 +21,13 @@
 //!   category are started (the counts are the mixer's, `paragon_core::audio::ducking::CategoryDucking`; 0x005BD486);
 //! - every event started as an instance, while its first voice sounds (`Mixer::on_start`, `SoundEventInstance::OnStart`
 //!   0x005B9170, which every start runs whatever plays it): a voice line's own (`bhm100_jowan/VO/36451_m`'s
-//!   `#duck:music,500,0,2000,-6`), the music's stingers, the cutscenes' sound actions (`arl100cs_sunset`'s own score ducks
-//!   the music by 60 dB and the ambience by 45), the scripts' PlaySound, the effects', creatures' and sound objects'.
+//!   `#duck:music,500,0,2000,-6`), the music's stingers, the cutscenes' sound actions (`arl100cs_sunset`'s own score
+//!   ducks the music by 60 dB and the ambience by 45), the scripts' PlaySound, the effects', creatures' and sound
+//!   objects'.
 //!
 //! A duck reaches its category's direct children too, and one with no category name every category
-//! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80). The duck's pitch is not kept (`paragon_core::audio::ducking::parse_duck_order`
-//! says why: no event the game plays has one).
+//! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80). The duck's pitch is not kept
+//! (`paragon_core::audio::ducking::parse_duck_order` says why: no event the game plays has one).
 
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
