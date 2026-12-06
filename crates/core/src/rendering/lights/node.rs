@@ -226,8 +226,12 @@ const PROBE_LEAST_DISTANCE: f32 = 1e-5;
 /// - 0: |intensity| x (reach - distance), so a stronger light and a nearer one win;
 /// - 1: the share of the reach left, (reach - distance) / reach, times |intensity| and the colour's brightness
 ///   (`RefreshBrightness` 0x0053CE60, the mean of |r|, |g| and |b|, which `LightList::RefreshBrightness` 0x00462790 runs
-///   over the level's lists each frame; read here from the colour as it stands). The reciprocal of the reach is the
-///   exact one (the exe's `Math::ReciprocalNR` 0x004CB490 is an estimate with a Newton step);
+///   over the level's lists each frame, and `SetColor` 0x0053CE10 on any; read here from the colour as it stands, the
+///   same: a figure list's is never refreshed by the frame, but the only lights whose colour changes once they joined are
+///   an effect's, whose nodes are version 0 and score without it, [`super::effect`]). The reciprocal of the reach is the
+///   exact one (the exe's `Math::ReciprocalNR` 0x004CB490 is an estimate with a Newton step), and so is the distance (the
+///   exe's `Math::FastSqrtNoRefine` is the squared distance times the processor's `rsqrtss` estimate, about 12 bits, whose
+///   low bits differ by processor make, so no one value is the exe's: lights within that of a tie may rank either way);
 /// - any other version scores nothing (the node's stored score, 0 from the constructor, is left as it is).
 ///
 /// A body exactly at the reach's edge is within it. The second room the exe tries where the first fails (0x0053D32D) is
@@ -249,7 +253,8 @@ pub fn point_score(light: &PointLight, colour: [f32; 4], place: Vec3, body: &Bod
 }
 
 /// `ObjectNodeLightProbe::Score` (0x0053D3E0): one over the distance to the body's centre (a distance of 0 taken as
-/// 1e-5), so the nearest probe wins.
+/// 1e-5), so the nearest probe wins. The root and the quotient are exact (the exe's are `Math::FastSqrt` 0x0052CFF0 and an
+/// `rcpss` estimate with one Newton step, the processor's estimates, as [`point_score`] says).
 pub fn probe_score(place: Vec3, centre: Vec3) -> f32 {
     let distance = place.distance(centre);
     1.0 / if distance == 0.0 {
