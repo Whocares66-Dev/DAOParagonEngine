@@ -9,13 +9,6 @@ use crate::scripting::delivery::through_functions;
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
 pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
 
-/// script.ldf's `PROPERTY_VALUE_TOTAL`, `PROPERTY_VALUE_BASE` and `PROPERTY_VALUE_MODIFIER`.
-#[cfg(test)]
-pub(crate) const VALUE_TOTAL: crate::world::properties::PropertyValue = crate::world::properties::TOTAL;
-#[cfg(test)]
-pub(crate) const VALUE_BASE: crate::world::properties::PropertyValue = crate::world::properties::BASE;
-pub(crate) const VALUE_MODIFIER: crate::world::properties::PropertyValue = crate::world::properties::MODIFIER;
-
 /// A modify property effect's changes made to (or, `sign` -1, taken from) a creature's
 /// property modifiers, as the exe's ApplyEffectModifyProperty does: the first pair always,
 /// the second and third while their property is not 0; -1000 for all six attributes. The
@@ -40,7 +33,7 @@ pub(crate) fn modify_properties(game: &mut Game<'_>, object: u32, e: &EffectData
                     &mut f.game,
                     object,
                     p,
-                    VALUE_MODIFIER,
+                    crate::world::properties::MODIFIER,
                     change,
                     true,
                 )

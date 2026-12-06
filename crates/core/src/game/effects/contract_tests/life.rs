@@ -6,7 +6,7 @@ use super::*;
 use crate::game::effects::EFFECT as EFFECT_KIND;
 use crate::game::effects::life::Notify;
 use crate::game::effects::manager::{Callback, EffectFilter, Test};
-use crate::game::effects::modify_property::{ALL_ATTRIBUTES, VALUE_BASE, VALUE_MODIFIER, VALUE_TOTAL};
+use crate::game::effects::modify_property::ALL_ATTRIBUTES;
 use crate::game::effects::{DURATION_EQUIPPED, TYPE_AOE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_VISUAL_EFFECT};
 use crate::scripting::commands::names::{
     APPLY_EFFECT_MODIFY_PROPERTY, EFFECT_AREA_OF_EFFECT, EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY,
@@ -15,6 +15,7 @@ use crate::scripting::commands::names::{
     REMOVE_EFFECT_MODIFY_PROPERTY, SET_EFFECT_ENGINE_VECTOR, SET_FOLLOWER_STATE,
 };
 use crate::scripting::value::Engine;
+use crate::world::properties::{BASE, MODIFIER, TOTAL};
 use crate::world::state::engine_structures::EngineData;
 use Value::{Float as F, Int as I, Object as O};
 
@@ -1065,7 +1066,7 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
 fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() {
     let mut world = World::default();
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
-    world.properties_mut(c).unwrap().store(5, VALUE_BASE, 10.0);
+    world.properties_mut(c).unwrap().store(5, BASE, 10.0);
     // e = EffectModifyProperty(5, 2.0, -1000, 1.5, 0, 0.0); ApplyEffectModifyProperty(e).
     let stack = run(
         &mut world,
@@ -1097,8 +1098,8 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         "the constructor keeps -1000 out: it is above 0 for none"
     );
     let o = world.properties(c).unwrap();
-    let total = crate::game::combat::property(o, 5, VALUE_TOTAL);
-    assert_eq!((o.value(5, VALUE_MODIFIER), total), (2.0, 12.0), "one property");
+    let total = crate::game::combat::property(o, 5, TOTAL);
+    assert_eq!((o.value(5, MODIFIER), total), (2.0, 12.0), "one property");
     let mut all = effect_of(&stack[0]);
     all.script.push_int(ALL_ATTRIBUTES);
     all.script.push_float(1.5);
@@ -1107,11 +1108,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
     run(&mut world, None, c, one(APPLY_EFFECT_MODIFY_PROPERTY, all.clone()));
     let p = world.properties(c).unwrap();
     assert_eq!(
-        (
-            p.value(5, VALUE_MODIFIER),
-            p.value(1, VALUE_MODIFIER),
-            p.value(6, VALUE_MODIFIER)
-        ),
+        (p.value(5, MODIFIER), p.value(1, MODIFIER), p.value(6, MODIFIER)),
         (5.5, 1.5, 1.5),
         "all attributes"
     );
@@ -1125,9 +1122,9 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
     let o = world.properties(c).unwrap();
     assert_eq!(
         (
-            o.value(5, VALUE_MODIFIER),
-            crate::game::combat::property(o, 5, VALUE_TOTAL),
-            o.value(1, VALUE_MODIFIER)
+            o.value(5, MODIFIER),
+            crate::game::combat::property(o, 5, TOTAL),
+            o.value(1, MODIFIER)
         ),
         (0.0, 10.0, 0.0),
         "both removed: back where they were"
