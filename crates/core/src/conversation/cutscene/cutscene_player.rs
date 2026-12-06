@@ -28,6 +28,7 @@ use crate::conversation::cutscene::player::is_finished;
 use crate::math::Quat;
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// The bytes a `.cut` resource must exceed to be read (`CutscenePlayer::CutscenePlayer` 0x007E26E0, `CMP EBP, 0x1C; JBE` at
@@ -359,6 +360,30 @@ impl CutscenePlayer {
             _ => None,
         }
     }
+
+    /// The bound object set at its end place ([`Self::end_place`]; `CutscenePlayer::~CutscenePlayer` 0x007E10A0, daodecomp
+    /// CutscenePlayer.cpp:475-518): its place through `CCObject::SetPosition(p, true)` (0x00695540,
+    /// [`crate::world::placement::set_position`]), then the facing the end gives it: the record's for an object put back,
+    /// its stage end place's for a creature sent there, none for one left where it stands. So the only snap is
+    /// SetPosition's own: a creature's `OnPositionChanged` (0x006B5EF0) snaps a place more than 0.05 squared from its
+    /// controller, which the cut never moved (it moves the model's AnimBase: `Actor::GetPosition` and `SetOrientation`),
+    /// so a creature sent to its stage end place is snapped and one put back or left where a script put it is not; a
+    /// placeable's (`CCPlaceable::OnPositionChanged` 0x0074BB70) only updates its room, and it is put back exactly.
+    pub fn place_at_end(&self, world: &mut World, tables: &dyn Data, record: &BindRecord) -> Option<EndPlace> {
+        let place = self.end_place(world, record)?;
+        let (position, facing) = match place {
+            EndPlace::Bound => (record.position, Some(record.facing)),
+            EndPlace::Current => (world.place(record.object)?.position, None),
+            EndPlace::Stage { position, facing } => (position, Some(facing)),
+        };
+        crate::world::placement::set_position(world, tables, record.object, position, true);
+        if let Some(facing) = facing
+            && let Some(o) = world.place_mut(record.object)
+        {
+            o.set_facing(facing);
+        }
+        Some(place)
+    }
 }
 
 /// The world place and bearing of an actor's final place on the stage (0x007E1402..0x007E14CA): the stage's position plus
@@ -595,6 +620,49 @@ mod tests {
         w.place_mut(c).unwrap().position = at;
         w.place_mut(c).unwrap().set_facing(55.0);
         assert_eq!(p.end_place(&w, &kept), Some(EndPlace::Current), "turned");
+    }
+
+    /// `~CutscenePlayer` 0x007E10A0 (CutscenePlayer.cpp:475-518) sets each place through `SetPosition(p, true)` 0x00695540
+    /// alone: a creature sent to its stage end place, far from the controller the cut never moved, is snapped to the
+    /// ground (`CCCreature::OnPositionChanged` 0x006B5EF0); a creature put back stands where it was bound, and a placeable
+    /// (`CCPlaceable::OnPositionChanged` 0x0074BB70, its room only) goes back exactly, whatever the ground under it.
+    #[test]
+    fn place_at_end_0x007e10a0_snaps_only_a_creature_sent_to_its_stage_end_place() {
+        const GROUND: crate::test_support::Collision = crate::ai::pathfinding::contract_support::flat_ground(2.0);
+        let p = script_cut(1.0, Vec::new());
+        let above = Vec3::new(1.0, 2.0, 5.0);
+        let (mut w, c) = one(ObjectType::Creature, above, 45.0);
+        w.activity_mut(c).unwrap().active = true;
+        let sent = record(&w, c, false);
+        assert!(matches!(
+            p.place_at_end(&mut w, &GROUND, &sent),
+            Some(EndPlace::Stage { .. })
+        ));
+        assert_eq!(
+            w.place(c).unwrap().position,
+            Vec3::new(10.0, 0.0, 2.0),
+            "snapped at its stage end place"
+        );
+        assert!(w.place(c).unwrap().facing().abs() < 1e-4);
+
+        let (mut w, c) = one(ObjectType::Creature, above, 45.0);
+        w.activity_mut(c).unwrap().active = true;
+        let put_back = record(&w, c, true);
+        assert_eq!(p.place_at_end(&mut w, &GROUND, &put_back), Some(EndPlace::Bound));
+        assert_eq!(
+            w.place(c).unwrap().position,
+            above,
+            "put back where it was bound, unsnapped"
+        );
+        assert!((w.place(c).unwrap().facing() - put_back.facing).abs() < 1e-4);
+
+        let (mut w, placeable) = one(ObjectType::Placeable, above, 90.0);
+        let kept = record(&w, placeable, false);
+        w.place_mut(placeable).unwrap().position = Vec3::ZERO;
+        w.place_mut(placeable).unwrap().set_facing(0.0);
+        assert_eq!(p.place_at_end(&mut w, &GROUND, &kept), Some(EndPlace::Bound));
+        assert_eq!(w.place(placeable).unwrap().position, above, "a placeable back exactly");
+        assert!((w.place(placeable).unwrap().facing() - kept.facing).abs() < 1e-4);
     }
 
     /// 0x007E142D..0x007E14A5: the stage end place is the stage's place plus the final place turned by the stage; the facing

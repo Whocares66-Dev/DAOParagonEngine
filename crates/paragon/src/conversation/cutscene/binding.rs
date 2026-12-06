@@ -446,39 +446,25 @@ pub(super) fn release(
         if let Some(m) = world.model_state_mut(record.object) {
             m.shown_automatic = true;
         }
-        let place = playing.player.end_place(world, &record);
-        let at = |(p, facing): (paragon_core::math::Vec3, f32)| {
-            acted.bound_at.map(|b| {
-                b.with_translation(p.glam())
-                    .with_rotation(Quat::from_rotation_z(facing.to_radians()))
-            })
+        // Its place and facing set by core's rule (`CutscenePlayer::place_at_end`: SetPosition 0x00695540 with its own snap,
+        // only a creature sent to its stage end place moved far enough to snap), the drawing put where the world has it.
+        let place =
+            world.with_installed_tables(|f| playing.player.place_at_end(f.game.world, f.game.tables(), &record));
+        let landed = world.place(record.object).map(|o| (o.position.glam(), o.facing()));
+        let back = match (place, landed, acted.bound_at) {
+            (Some(EndPlace::Bound), Some((p, _)), Some(b)) => Some(b.with_translation(p)),
+            (Some(_), Some((p, facing)), Some(b)) => Some(
+                b.with_translation(p)
+                    .with_rotation(Quat::from_rotation_z(facing.to_radians())),
+            ),
+            _ => None,
         };
-        let back = match place {
-            Some(EndPlace::Bound) => acted.bound_at,
-            Some(EndPlace::Current) => world
-                .place(record.object)
-                .map(|o| (o.position, o.facing()))
-                .and_then(at),
-            Some(EndPlace::Stage { position, facing }) => at((position, facing)),
-            None => None,
-        };
-        if let (Some(entity), Some(mut back)) = (acted.entity, back) {
-            // Put on the ground as a run-time SetPosition puts a creature (its snap 0x006B1790, for a move over 0.05 m
-            // outside loading: GroundHeight with both rays; lib-agent-2, #72). That the release goes through SetPosition
-            // is inferred. A cutscene's end place with a z under the ground left the creature walking below the level for
-            // good.
-            if let Some(ground) = crate::movement::ground::current() {
-                back.translation.z = ground.height(back.translation.to_array());
-            }
+        if let (Some(entity), Some(back)) = (acted.entity, back) {
             on_entity(queue, entity, move |mut e| {
                 e.insert(back);
             });
             // Kept by the world as a script's place is, so the drawn one follows.
             world.mark_placed(record.object);
-            if let Some(o) = world.place_mut(record.object) {
-                o.position = back.translation.core();
-                o.set_facing(back.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
-            }
         }
         // Set at its stage end place, a creature's areas of effect go with it (`CCCreature::ReattachAreasOfEffect`
         // 0x006B3070, CALL at 0x007E14FC).
