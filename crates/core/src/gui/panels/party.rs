@@ -20,9 +20,29 @@ pub struct PickerView {
     pub order: Vec<String>,
     /// The stage's entries ([`build_entries`], the mode's +0x88): one for each creature the stage shows.
     pub entries: Vec<PickerStageEntry>,
-    /// The stage's camera (the mode's rig, +0x58): placed by the stage (picker_stage.rs) and panned by the movie's
-    /// PanCameraLeft and PanCameraRight ([`handle_message_pan_camera_left_message`]).
-    pub rig: CameraRig,
+    /// The movie's PanCameraLeft and PanCameraRight since the stage's camera last ran, in the order they came: each made on
+    /// the game's one rig (the mode's +0x58 is the game-mode controller's) by the stage's camera (picker_stage.rs,
+    /// [`StagePan::apply`]).
+    pub pans: Vec<StagePan>,
+}
+
+/// A pan of the stage's camera the movie asked for: its handler's, made on the game's rig.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StagePan {
+    /// `HandleMessage_PanCameraLeftMessage` (0x00765990, [`handle_message_pan_camera_left_message`]).
+    Left,
+    /// `HandleMessage_PanCameraRightMessage` (0x007659E0, [`handle_message_pan_camera_right_message`]).
+    Right,
+}
+
+impl StagePan {
+    /// The pan's handler on the rig.
+    pub fn apply(self, rig: &mut CameraRig) -> bool {
+        match self {
+            Self::Left => handle_message_pan_camera_left_message(rig),
+            Self::Right => handle_message_pan_camera_right_message(rig),
+        }
+    }
 }
 
 /// The seconds a pan of the stage's camera takes: the `FLD1` at 0x007659B0 handed to `CameraRig::SetPosition`.
@@ -81,8 +101,10 @@ pub const STAGE_HEIGHT_OFFSET: f32 = 2.5;
 /// The height over the hero's clone the stage camera looks at: the float 0.75 at 0x00B0EB38 (loaded at 0x0076752B).
 pub const STAGE_LOOK_HEIGHT: f32 = 0.75;
 
-/// `GameModePartyPicker::SetStageCamera` (0x007672C0): the picker's rig (+0x58) set on the stage at once. Its behaviours are
-/// cleared (`ClearBehaviours` 0x006C4410, so a pan asked for before the stage stood is gone), its field of view is
+/// `GameModePartyPicker::SetStageCamera` (0x007672C0): the game's rig (the mode's +0x58, the game-mode controller's) set on
+/// the stage at once. Its behaviours are cleared (`ClearBehaviours` 0x006C4410, so a pan asked for before the stage stood is
+/// gone), its collision turned off with the pull-in cleared (`SetCollisionMode(0, true)` 0x006C2890 at 0x007672DD, so no
+/// pull the explore view left draws the stage's camera toward the orbit's centre), its field of view is
 /// [`STAGE_FIELD_OF_VIEW`] (`SetFOV` with no seconds), and it is placed from the hero's clone (`hero`: the place, +0x120, and
 /// the orientation vector, +0x130, of the first entry whose hero byte +0x10 is set, 0x00767385). The distance is [`STAGE_DISTANCE_NARROW`], or
 /// [`STAGE_DISTANCE_WIDE`] where the stage's view has an aspect (`aspect`, the virtual +0x1C at 0x00767441 of the object
@@ -92,14 +114,12 @@ pub const STAGE_LOOK_HEIGHT: f32 = 0.75;
 /// (`Vector3::Normalized` 0x00451A30, `ToAngle` 0x004EE570, `Elevation` 0x004EE5A0, `Quaternion::FromYawPitchRoll` 0x004EE200,
 /// roll 0).
 ///
-/// Left: `SetCollisionMode(0, true)` (0x006C2890 at 0x007672DD) and the fields `ClearBehaviours` zeroes besides the list
-/// (+0x24, +0x28, +0x44, +0x48). They are the scene camera's pull-in, which the picker's own [`CameraRig`] does not have: the stage's
-/// view is the rig's place and orientation as they stand. The rig's fourth lanes are left at 0. Left too: the stage with no
-/// hero entry (the origin, facing (1, 0, 0), 0x007672FE to 0x0076731A). The one caller (`Update` 0x0076C720) builds the
+/// Left: the rig's fourth lanes, left at 0; the stage with no hero entry (the origin, facing (1, 0, 0), 0x007672FE to 0x0076731A). The one caller (`Update` 0x0076C720) builds the
 /// entries first (`BuildEntries` 0x0076C170), one for each creature of the party's pool, the leader's marked the hero's, so
 /// the camera is never set without one.
 pub fn set_stage_camera(rig: &mut CameraRig, hero: (Vec3, Vec3), aspect: Option<f32>) {
-    rig.release_all_behaviours();
+    rig.clear_behaviours();
+    rig.set_collision_mode(crate::camera::CollisionMode::Off, true);
     rig.set_fov(STAGE_FIELD_OF_VIEW, 0.0, 0);
     let (place, facing) = hero;
     let distance = match aspect {
@@ -589,8 +609,15 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
             t.gui_sounds
                 .extend(std::iter::repeat_n(crate::game_modes::screens::PICKER_CLICK, clicks));
         }
-        "PanCameraLeft" | "PanCameraLeftMessage" => return handle_message_pan_camera_left_message(&mut picker.rig),
-        "PanCameraRight" | "PanCameraRightMessage" => return handle_message_pan_camera_right_message(&mut picker.rig),
+        // Always handled (`MOV AL, 0x1` at 0x007659D5 and 0x00765A25), made on the game's rig by the stage's camera.
+        "PanCameraLeft" | "PanCameraLeftMessage" => {
+            picker.pans.push(StagePan::Left);
+            return true;
+        }
+        "PanCameraRight" | "PanCameraRightMessage" => {
+            picker.pans.push(StagePan::Right);
+            return true;
+        }
         "SelectPartyMemberUnderCursorMessage" => {
             // The message comes as text with no pointer (the remote's or a script's), over no interface; the entry under
             // the cursor is the one the update last picked (+0x9C).
@@ -1458,16 +1485,14 @@ mod tests {
         assert_ne!(rig.place, [0.0; 4]);
     }
 
-    /// `MOV AL, 0x1` (0x007659D5): handled, whatever the rig; the movie's message reaches the picker's own rig.
+    /// `MOV AL, 0x1` (0x007659D5): handled, whatever the rig; the movie's message is kept for the game's one rig, on which
+    /// it pans the camera.
     #[test]
-    fn pan_left_0x00765990_is_always_handled_on_the_pickers_rig() {
+    fn pan_left_0x00765990_is_always_handled_on_the_games_rig() {
         assert!(handle_message_pan_camera_left_message(&mut CameraRig::default()));
         let mut world = World::default();
         let mut t = Tree {
-            picker: Some(PickerView {
-                rig: rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY),
-                ..Default::default()
-            }),
+            picker: Some(PickerView::default()),
             ..Default::default()
         };
         let mut log = Vec::new();
@@ -1477,7 +1502,11 @@ mod tests {
             &mut world,
             &mut log
         ));
-        assert_eq!(pan_target(&t.picker.as_ref().unwrap().rig), [1.0, 0.0, 0.0, 0.0]);
+        let pans = std::mem::take(&mut t.picker.as_mut().unwrap().pans);
+        assert_eq!(pans, [StagePan::Left]);
+        let mut rig = rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY);
+        assert!(pans[0].apply(&mut rig));
+        assert_eq!(pan_target(&rig), [1.0, 0.0, 0.0, 0.0]);
     }
 
     /// The right twin (0x007659E0, `ADDPS` at 0x00765A17) adds the axis: the two pans go opposite ways, the same length and
@@ -1566,16 +1595,14 @@ mod tests {
         assert_eq!(rig.place, [midway[0] + 1.0, 0.0, 0.0, 0.0]);
     }
 
-    /// `MOV AL, 0x1` (0x00765A25): handled, whatever the rig; the movie's message reaches the picker's own rig.
+    /// `MOV AL, 0x1` (0x00765A25): handled, whatever the rig; the movie's message is kept for the game's one rig, on which
+    /// it pans the camera.
     #[test]
-    fn pan_right_0x007659e0_is_always_handled_on_the_pickers_rig() {
+    fn pan_right_0x007659e0_is_always_handled_on_the_games_rig() {
         assert!(handle_message_pan_camera_right_message(&mut CameraRig::default()));
         let mut world = World::default();
         let mut t = Tree {
-            picker: Some(PickerView {
-                rig: rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY),
-                ..Default::default()
-            }),
+            picker: Some(PickerView::default()),
             ..Default::default()
         };
         let mut log = Vec::new();
@@ -1585,7 +1612,11 @@ mod tests {
             &mut world,
             &mut log
         ));
-        assert_eq!(pan_target(&t.picker.as_ref().unwrap().rig), [3.0, 0.0, 0.0, 0.0]);
+        let pans = std::mem::take(&mut t.picker.as_mut().unwrap().pans);
+        assert_eq!(pans, [StagePan::Right]);
+        let mut rig = rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY);
+        assert!(pans[0].apply(&mut rig));
+        assert_eq!(pan_target(&rig), [3.0, 0.0, 0.0, 0.0]);
     }
 
     fn close(a: Vec3, b: Vec3) -> bool {
@@ -1608,6 +1639,21 @@ mod tests {
         set_stage_camera(&mut rig, (Vec3::new(1.0, 2.0, 0.0), Vec3::Y), None);
         assert!(rig.behaviours().is_empty(), "{:?}", rig.behaviours());
         assert!(!rig.is_position_blending());
+    }
+
+    /// `SetCollisionMode(0, true)` (0x006C2890 at 0x007672DD): the game's rig, which the explore view left in its close
+    /// collision with a pull, stands on the stage with no collision and no pull, so its update places the camera where the
+    /// stage put it.
+    #[test]
+    fn set_stage_camera_0x007672c0_clears_the_pull_in() {
+        let mut rig = CameraRig::default();
+        rig.set_collision_mode(crate::camera::CollisionMode::Close, false);
+        set_stage_camera(&mut rig, (Vec3::new(1.0, 2.0, 0.0), Vec3::Y), None);
+        assert_eq!(rig.collision_mode(), crate::camera::CollisionMode::Off);
+        assert_eq!(rig.pull_in(), 0.0);
+        let placed = rig.place;
+        rig.update_blends(0.1);
+        assert_eq!(rig.place, placed);
     }
 
     /// `SetFOV(s_fieldOfView, 0, 0)` at 0x007672F9: 30 degrees at once, no field of view blend.

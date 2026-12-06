@@ -25,7 +25,8 @@
 //! takes its layout's effects and its grade, and the set and the clones its atmosphere's fog, the area's again at the close.
 //!
 //! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
-//! (`panels::party`), on the picker's rig; `camera` places that rig and runs its blends.
+//! (`panels::party`), kept by the movie's message and made on the game's one rig by `camera`, which places the rig on the
+//! stage and runs its blends.
 
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
@@ -51,7 +52,7 @@ pub(crate) struct PickerStage {
     made: bool,
     /// The hero's clone: position and facing (the game's frame).
     hero: Option<(Vec3, Vec3)>,
-    /// The picker's rig (core's `PickerView::rig`) is placed on the stage: once per opening.
+    /// The game's rig is placed on the stage (`SetStageCamera` 0x007672C0): once per opening.
     placed: bool,
     /// The level root the stage's set was asked for under (the set is a child of it and goes with it).
     set_for: Option<Entity>,
@@ -1085,6 +1086,7 @@ fn look(
     time: Res<Time<Real>>,
     stage: Res<PickerStage>,
     tree: Res<SharedTree>,
+    game: Res<crate::camera::GameCamera>,
     mut random: ResMut<paragon_core::random::Randoms>,
     clones: Query<(), With<PickerClone>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
@@ -1102,9 +1104,11 @@ fn look(
         if !t.picker_phase.runs() {
             return;
         }
-        let Some(picker) = t.picker.as_ref() else { return };
-        let [x, y, z, _] = picker.rig.place;
-        Vec3::new(x, y, z) + OFFSET
+        if t.picker.is_none() {
+            return;
+        }
+        let [x, y, z, _] = game.rig.place;
+        Vec3::new(x, y, z)
     };
     let Ok(root) = roots.single() else { return };
     let to_level = root.affine().inverse();
@@ -1145,7 +1149,11 @@ fn pose_looks(
     }
 }
 
-/// The camera over the stage while the picker is up (its pose; the rig gives back what it found at the leave, camera/rig.rs).
+/// The camera over the stage while the picker is up, on the game's one rig (the mode's +0x58 is the game-mode controller's;
+/// the scene's camera gives back what it found at the leave, camera/rig.rs): placed on the stage at once, once per opening,
+/// the movie's pans made on it (core's `StagePan`), and the rig updated by the open picker's update alone
+/// (`GameModePartyPicker::Update` 0x0076C720 replaces `GameMode::Update` and calls `UpdateCamera` in its running phase, at
+/// 0x0076CBF7; explore.rs leaves the mode's rig to it).
 fn camera(
     time: Res<Time<Real>>,
     mut stage: ResMut<PickerStage>,
@@ -1165,22 +1173,26 @@ fn camera(
     let Some(picker) = t.picker.as_mut() else {
         return;
     };
-    // The picker's rig (core's `PickerView::rig`), which the movie's PanCameraLeft and PanCameraRight move (core's
-    // `handle_message_pan_camera_left_message` 0x00765990 and its right twin 0x007659E0): placed on the stage at once, once
-    // per opening, looking from the eye to the target.
-    let rig = &mut picker.rig;
+    let rig = &mut game.rig;
     if !stage.placed {
         stage.placed = true;
-        // `SetStageCamera` (0x007672C0, core's `set_stage_camera`): the view's aspect is the window's.
+        // `SetStageCamera` (0x007672C0, core's `set_stage_camera`) on the hero's clone where the stage stands: the view's
+        // aspect is the window's. Its `ClearBehaviours` drops a pan asked for before the stage stood.
+        picker.pans.clear();
         let aspect = window.single().ok().map(|w| w.width() / w.height().max(1.0));
-        paragon_core::gui::panels::party::set_stage_camera(rig, (p.core(), f.core()), aspect);
+        paragon_core::gui::panels::party::set_stage_camera(rig, ((p + OFFSET).core(), f.core()), aspect);
     }
-    // `CameraRig::Update`'s blends: a pan under way, run by the open picker's update alone (slot +0x58 at 0x0076CBF7).
+    // The movie's PanCameraLeft and PanCameraRight (core's `handle_message_pan_camera_left_message` 0x00765990 and its right
+    // twin 0x007659E0), in the order they came.
+    for pan in picker.pans.drain(..) {
+        pan.apply(rig);
+    }
+    // `CameraRig::Update`: a pan under way, run by the open picker's update alone (slot +0x58 at 0x0076CBF7). The stage's
+    // clear left no collision and no orbit, so the rig's blends are its whole update.
     if runs {
         rig.update_blends(time.delta_secs());
     }
-    let eye = Vec3::new(rig.place[0], rig.place[1], rig.place[2]) + OFFSET;
-    game.show(eye.core(), rig.orientation, rig.fov);
+    game.wrote_pose();
 }
 
 #[cfg(test)]

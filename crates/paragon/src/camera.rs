@@ -143,6 +143,12 @@ impl GameCamera {
         self.written = true;
     }
 
+    /// A mode's camera work moved the rig itself this frame (the party picker's stage): its pose is given to the scene's
+    /// camera.
+    pub(crate) fn wrote_pose(&mut self) {
+        self.written = true;
+    }
+
     /// [`Self::show`] looking along `way` with no roll.
     pub(crate) fn show_looking(&mut self, place: paragon_core::math::Vec3, way: paragon_core::math::Vec3, fov: f32) {
         self.show(place, paragon_core::camera::camera_rig::looking_along(way), fov);

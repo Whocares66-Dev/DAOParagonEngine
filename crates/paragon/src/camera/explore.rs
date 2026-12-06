@@ -339,8 +339,10 @@ pub(super) fn update_camera(
             game.written = true;
             crate::camera::publish_focus(Some(game.controller.focus()));
         }
-    } else {
-        // Every other mode's `UpdateCamera` (0x006942C0) is the rig's update alone: the controller stands as it was.
+    } else if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
+        // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update alone: the
+        // controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update` and updates the
+        // rig itself, in its running phase alone (ui/picker_stage.rs).
         game.rig.update_around(dt, &frame.around);
     }
     if reset {
