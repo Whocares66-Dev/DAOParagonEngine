@@ -5967,16 +5967,11 @@ fn achievement_rows() -> crate::test_support::TableRows {
 /// Runs one command with its arguments over the achievements table above; the stack it leaves.
 fn achievement_command(world: &mut World, command: u16, args: Vec<Op>) -> Vec<Value> {
     let rows = achievement_rows();
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(&rows);
     let n = args.len() as u8;
     let mut ops: Vec<Op> = args.into_iter().rev().collect();
     ops.push(Op::Action { command, args: n });
     ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.run(&script, &mut functions).unwrap();
-    machine.stack().to_vec()
+    execute(world, Some(&rows), ops).unwrap().1
 }
 
 /// GetHasAchievementByID's answer for an id.
@@ -6083,91 +6078,50 @@ fn named_achievements() -> crate::test_support::TableRows {
 
 /// Runs `UnlockAchievement(name)` against [`named_achievements`] and answers what it left on the script's stack.
 fn unlock_by_name(world: &mut World, name: &str) -> Vec<Value> {
-    let rows = named_achievements();
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(&rows);
-    let script = Arc::new(Script::assemble(
-        "test",
-        vec![
-            s(name),
-            Op::Action {
-                command: UNLOCK_ACHIEVEMENT,
-                args: 1,
-            },
-            Op::Retn,
-        ],
-    ));
-    let mut machine = Machine::default();
-    machine.run(&script, &mut functions).unwrap();
-    machine.stack().to_vec()
+    let ops = vec![
+        s(name),
+        Op::Action {
+            command: UNLOCK_ACHIEVEMENT,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    execute(world, Some(&named_achievements()), ops).unwrap().1
 }
 
 /// An empty name unlocks nothing (`UnlockAchievementByName` 0x0047D7C0 returns at once on a length of 0, 0x0047D7F9), even
-/// with a row of the table whose name is empty.
-#[test]
-fn unlock_achievement_by_an_empty_name_unlocks_nothing() {
-    let mut world = World::default();
-    unlock_by_name(&mut world, "");
-    assert!(world.interface().achievements.is_empty());
-    assert!(world.interface().achievement_names.is_empty());
-}
-
-/// A name no record has unlocks nothing (the records' walk ends at 0x0047D837 and returns).
+/// with a row of the table whose name is empty. A name no record has unlocks nothing (the records' walk ends at
+/// 0x0047D837 and returns). The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047D872): another case is no
+/// record.
 #[test]
 fn unlock_achievement_by_a_name_no_record_has_unlocks_nothing() {
-    let mut world = World::default();
-    unlock_by_name(&mut world, "ACH_NONE");
-    assert!(world.interface().achievements.is_empty());
-    assert!(world.interface().achievement_names.is_empty());
+    for name in ["", "ACH_NONE", "ach_a"] {
+        let mut world = World::default();
+        unlock_by_name(&mut world, name);
+        assert!(world.interface().achievements.is_empty(), "{name:?}");
+        assert!(world.interface().achievement_names.is_empty(), "{name:?}");
+    }
 }
-
-/// A record's name unlocks that record (+0x10C set at 0x0047D912): its id and its name are both had.
+/// A record's name unlocks that record (+0x10C set at 0x0047D912): its id and its name are both had. Of two records with
+/// the same name, the smaller id is unlocked whatever the rows' order: the records are walked from index 0 up
+/// (0x0047D80C..0x0047D884), each at its row's id, and the first match ends the walk. A record already unlocked is left as
+/// it is (0x0047D8C4: +0x10C set returns at once): unlocking it again unlocks no other. UnlockAchievement answers the
+/// script nothing: its handler drops the result (CALL 0x0047D7C0 at 0x00651C72, then 0x00651CB5), found or not.
 #[test]
-fn unlock_achievement_by_name_unlocks_its_record() {
+fn unlock_achievement_by_name_unlocks_the_first_record_of_the_name_once_and_pushes_nothing() {
     let mut world = World::default();
-    unlock_by_name(&mut world, "ACH_A");
+    assert!(unlock_by_name(&mut world, "ACH_A").is_empty());
     assert_eq!(world.interface().achievements.iter().copied().collect::<Vec<_>>(), [3]);
     assert!(world.interface().achievement_names.contains("ACH_A"));
-}
-
-/// The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047D872): another case is no record.
-#[test]
-fn unlock_achievement_by_name_compares_case() {
-    let mut world = World::default();
-    unlock_by_name(&mut world, "ach_a");
-    assert!(world.interface().achievements.is_empty());
-    assert!(world.interface().achievement_names.is_empty());
-}
-
-/// Of two records with the same name, the smaller id is unlocked whatever the rows' order: the records are walked from
-/// index 0 up (0x0047D80C..0x0047D884), each at its row's id, and the first match ends the walk.
-#[test]
-fn unlock_achievement_by_a_shared_name_unlocks_the_smallest_id() {
+    assert!(unlock_by_name(&mut world, "ACH_A").is_empty());
+    assert!(unlock_by_name(&mut world, "ACH_NONE").is_empty());
     let mut world = World::default();
     unlock_by_name(&mut world, "DUP");
     assert_eq!(world.interface().achievements.iter().copied().collect::<Vec<_>>(), [5]);
-}
-
-/// A record already unlocked is left as it is (0x0047D8C4: +0x10C set returns at once): unlocking it again unlocks no other.
-#[test]
-fn unlock_achievement_by_name_twice_changes_nothing() {
-    let mut world = World::default();
-    unlock_by_name(&mut world, "DUP");
     unlock_by_name(&mut world, "DUP");
     assert_eq!(world.interface().achievements.iter().copied().collect::<Vec<_>>(), [5]);
     assert_eq!(world.interface().achievement_names.len(), 1);
 }
-
-/// UnlockAchievement answers the script nothing: its handler drops the result (CALL 0x0047D7C0 at 0x00651C72, then
-/// 0x00651CB5), found or not.
-#[test]
-fn unlock_achievement_pushes_nothing() {
-    let mut world = World::default();
-    assert!(unlock_by_name(&mut world, "ACH_A").is_empty());
-    assert!(unlock_by_name(&mut world, "ACH_A").is_empty());
-    assert!(unlock_by_name(&mut world, "ACH_NONE").is_empty());
-}
-
 /// `OnlineFeatures::HasAchievementByName` (0x0047A610) over [`named_achievements`].
 fn has_by_name(world: &World, name: &str) -> bool {
     world
@@ -6175,21 +6129,18 @@ fn has_by_name(world: &World, name: &str) -> bool {
         .has_achievement_by_name(Some(&named_achievements()), name)
 }
 
-/// A record whose name is the string answers its unlocked byte (+0x10C, 0x0047A6D4): unlocked, true.
+/// A record whose name is the string answers its unlocked byte (+0x10C, 0x0047A6D4): still locked, false; unlocked, true.
+/// The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047A68A): another case, or a prefix, is no record.
 #[test]
-fn has_achievement_by_name_answers_an_unlocked_record_true() {
+fn has_achievement_by_name_answers_the_unlocked_byte_of_the_record_named_exactly() {
     let mut world = World::default();
+    assert!(!has_by_name(&world, "ACH_A"));
     unlock_by_name(&mut world, "ACH_A");
     assert!(has_by_name(&world, "ACH_A"));
+    assert!(!has_by_name(&world, "ach_a"));
+    assert!(!has_by_name(&world, "ACH"));
+    assert!(!has_by_name(&world, "ACH_A "));
 }
-
-/// A record whose name is the string and which is still locked answers false (its +0x10C is 0).
-#[test]
-fn has_achievement_by_name_answers_a_locked_record_false() {
-    let world = World::default();
-    assert!(!has_by_name(&world, "ACH_A"));
-}
-
 /// A name no record has is false (the walk ends at the records' count, `XOR AL, AL` at 0x0047A6F5), even where the name
 /// is among the names held (a profile's unlocked name the table lacks).
 #[test]
@@ -6199,16 +6150,6 @@ fn has_achievement_by_a_name_no_record_has_is_false() {
         .interface_mut()
         .set_achievements(&["ACH_NONE".to_owned()], &[], &[]);
     assert!(!has_by_name(&world, "ACH_NONE"));
-}
-
-/// The name is compared exactly (`std::operator==` 0x004C0DE0 at 0x0047A68A): another case, or a prefix, is no record.
-#[test]
-fn has_achievement_by_name_compares_exactly() {
-    let mut world = World::default();
-    unlock_by_name(&mut world, "ACH_A");
-    assert!(!has_by_name(&world, "ach_a"));
-    assert!(!has_by_name(&world, "ACH"));
-    assert!(!has_by_name(&world, "ACH_A "));
 }
 
 /// Of two records with the same name the first by index, the smallest id, answers (the walk from index 0, ending at the
@@ -6239,23 +6180,15 @@ fn has_achievement_by_name_with_no_records_is_false() {
 #[test]
 fn get_has_achievement_answers_has_achievement_by_name() {
     let ask = |world: &mut World, name: &str| {
-        let rows = named_achievements();
-        let mut functions = crate::scripting::delivery::functions(world);
-        functions.game.tables = Some(&rows);
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                s(name),
-                Op::Action {
-                    command: GET_HAS_ACHIEVEMENT,
-                    args: 1,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        machine.run(&script, &mut functions).unwrap();
-        machine.stack().to_vec()
+        let ops = vec![
+            s(name),
+            Op::Action {
+                command: GET_HAS_ACHIEVEMENT,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        execute(world, Some(&named_achievements()), ops).unwrap().1
     };
     let mut world = World::default();
     world.interface_mut().unlock_achievement(9, "DUP".to_owned());
@@ -7142,17 +7075,11 @@ fn offline_achievement_command(
     command: u16,
     arguments: Vec<Op>,
 ) -> Vec<Value> {
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(table);
     let args = arguments.len() as _;
     let mut ops = arguments;
     ops.push(Op::Action { command, args });
     ops.push(Op::Retn);
-    let mut machine = Machine::default();
-    machine
-        .run(&Arc::new(Script::assemble("test", ops)), &mut functions)
-        .unwrap();
-    machine.stack().to_vec()
+    execute(world, Some(table), ops).unwrap().1
 }
 
 /// `IncrementAchievementCountByID(id, by)` against the table: its answer.
@@ -7305,50 +7232,34 @@ fn increment_achievement_count_by_id_without_a_record_changes_nothing() {
 }
 
 /// The amount is added to the count (0x0047EB8B); while the count is below the target (`JL` at 0x0047EBB5) it is kept as
-/// added, nothing unlocks and the answer is FALSE.
+/// added, nothing unlocks and the answer is FALSE. A count that passes the target is set to the target exactly
+/// (0x0047EBD2): the overshoot is not kept. A record locked before the call that reaches its target is unlocked
+/// (`UnlockAchievementByIndex`, CALL 0x0047DAC0 at 0x0047EBDF), by id and by name, and the answer is TRUE (0x0047EBE7). A
+/// record already unlocked (+0x10C read at 0x0047EB79, `JNZ` at 0x0047EBD8) that reaches its target again answers FALSE,
+/// its count still pinned to the target and the record unlocked once.
 #[test]
-fn increment_achievement_count_by_id_below_the_target_keeps_the_count() {
-    let table = offline_rows(&[(2, "ACH_B", Some(10))]);
+fn increment_achievement_count_by_id_adds_pins_at_the_target_and_unlocks_once() {
+    let table = offline_rows(&[(2, "ACH_B", Some(10)), (3, "ACH_C", Some(3))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, 4), [Value::Int(0)]);
     assert_eq!(offline_increment(&mut world, &table, 2, 5), [Value::Int(0)]);
     assert_eq!(world.interface().achievement_counts[&2], 9);
     assert!(world.interface().achievements.is_empty());
-}
-
-/// A count that passes the target is set to the target exactly (0x0047EBD2): the overshoot is not kept.
-#[test]
-fn increment_achievement_count_by_id_pins_the_count_at_the_target() {
-    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
-    let mut world = World::default();
     offline_increment(&mut world, &table, 2, 50);
-    assert_eq!(world.interface().achievement_counts[&2], 3);
-}
-
-/// A record locked before the call that reaches its target is unlocked (`UnlockAchievementByIndex`, CALL 0x0047DAC0 at
-/// 0x0047EBDF), by id and by name, and the answer is TRUE (0x0047EBE7).
-#[test]
-fn increment_achievement_count_by_id_unlocks_a_locked_record_on_reaching_its_target() {
-    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
+    assert_eq!(
+        world.interface().achievement_counts[&2],
+        10,
+        "the overshoot is not kept"
+    );
     let mut world = World::default();
-    assert_eq!(offline_increment(&mut world, &table, 2, 3), [Value::Int(1)]);
-    assert!(world.interface().achievements.contains(&2));
-    assert!(world.interface().achievement_names.contains("ACH_B"));
-}
-
-/// A record already unlocked (+0x10C read at 0x0047EB79, `JNZ` at 0x0047EBD8) that reaches its target again answers FALSE,
-/// its count still pinned to the target and the record unlocked once.
-#[test]
-fn increment_achievement_count_by_id_on_an_unlocked_record_answers_false_and_pins() {
-    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
-    let mut world = World::default();
-    assert_eq!(offline_increment(&mut world, &table, 2, 3), [Value::Int(1)]);
-    assert_eq!(offline_increment(&mut world, &table, 2, 7), [Value::Int(0)]);
-    assert_eq!(world.interface().achievement_counts[&2], 3);
+    assert_eq!(offline_increment(&mut world, &table, 3, 3), [Value::Int(1)]);
+    assert!(world.interface().achievements.contains(&3));
+    assert!(world.interface().achievement_names.contains("ACH_C"));
+    assert_eq!(offline_increment(&mut world, &table, 3, 7), [Value::Int(0)]);
+    assert_eq!(world.interface().achievement_counts[&3], 3);
     assert_eq!(world.interface().achievements.len(), 1);
     assert_eq!(world.interface().achievement_names.len(), 1);
 }
-
 /// A row whose `UnlockedAt` is empty, and an id in range with no row (the default record), have the target 1
 /// (`FIRST_ACHIEVEMENT_TARGET`): one increment of 1 reaches it, and the count is held there.
 #[test]
@@ -7391,34 +7302,21 @@ fn two_argument_command_over_cells(command: u16, cells: &[Value]) -> (bool, Vec<
     (ok, stack, world)
 }
 
-/// The string is popped first (StackPopString at 0x0065209A), the int second (StackPopInteger at 0x006520C9), nothing
-/// more: the cell beneath the two stays, under the one answer.
+/// GetStat (0x00652050): the string is popped first (StackPopString at 0x0065209A), the int second (StackPopInteger at
+/// 0x006520C9), nothing more: the cell beneath the two stays, under the one answer. A first cell that is no string (an
+/// int, a resource) or an empty stack returns -0x27F (`JNZ` at 0x006520A1): the script fails and nothing is pushed. A
+/// second cell that is no int, or none at all, returns -0x27F (`JZ` at 0x006520D0): the script fails, nothing pushed.
+/// Whatever the name and the int, the answer is the one float 0.0 (`FLDZ` at 0x00652110, StackPushFloat at 0x0065211C):
+/// the online request (0x00480980) puts nothing in it, and no achievement state changes.
 #[test]
-fn get_stat_0x00652050_pops_the_string_then_the_int_alone() {
+fn get_stat_0x00652050_pops_a_string_and_an_int_and_answers_0() {
     let (ok, stack, _) = get_stat_over_cells(&[Value::Int(9), Value::Int(3), Value::String("kills".into())]);
     assert!(ok);
     assert_eq!(stack, [Value::Int(9), Value::Float(0.0)]);
-}
-
-/// A first cell that is no string (an int, a resource) or an empty stack returns -0x27F (`JNZ` at 0x006520A1): the
-/// script fails and nothing is pushed.
-#[test]
-fn get_stat_0x00652050_fails_the_script_when_the_string_pop_fails() {
     for cells in [
         vec![],
         vec![Value::String("kills".into()), Value::Int(3)],
         vec![Value::Int(3), Value::Resource("kills".into())],
-    ] {
-        let (ok, stack, _) = get_stat_over_cells(&cells);
-        assert!(!ok, "cells {cells:?}");
-        assert!(!stack.contains(&Value::Float(0.0)), "cells {cells:?}");
-    }
-}
-
-/// A second cell that is no int, or none at all, returns -0x27F (`JZ` at 0x006520D0): the script fails, nothing pushed.
-#[test]
-fn get_stat_0x00652050_fails_the_script_when_the_int_pop_fails() {
-    for cells in [
         vec![Value::String("kills".into())],
         vec![Value::String("x".into()), Value::String("kills".into())],
         vec![Value::Float(3.0), Value::String("kills".into())],
@@ -7427,12 +7325,6 @@ fn get_stat_0x00652050_fails_the_script_when_the_int_pop_fails() {
         assert!(!ok, "cells {cells:?}");
         assert!(!stack.contains(&Value::Float(0.0)), "cells {cells:?}");
     }
-}
-
-/// Whatever the name and the int, the answer is the one float 0.0 (`FLDZ` at 0x00652110, StackPushFloat at 0x0065211C):
-/// the online request (0x00480980) puts nothing in it, and no achievement state changes.
-#[test]
-fn get_stat_0x00652050_answers_0_whatever_it_is_asked() {
     for (stat, n) in [("kills", 0), ("", -1), ("gold", 1000)] {
         let (ok, stack, world) = get_stat_over_cells(&[Value::Int(n), Value::String(stat.into())]);
         assert!(ok);
@@ -7441,25 +7333,22 @@ fn get_stat_0x00652050_answers_0_whatever_it_is_asked() {
         assert!(world.interface().achievements.is_empty());
     }
 }
-
 /// IsPRC (0x00652260) with the cells as given, under its two arguments.
 fn is_prc_over_cells(cells: &[Value]) -> (bool, Vec<Value>, World) {
     two_argument_command_over_cells(crate::scripting::commands::names::IS_PRC, cells)
 }
 
-/// The string is popped first (StackPopString at 0x006522B2), the int second (StackPopInteger at 0x006522DE), nothing
-/// more: the cell beneath the two stays, under the one answer.
+/// IsPRC (0x00652260): the string is popped first (StackPopString at 0x006522B2), the int second (StackPopInteger at
+/// 0x006522DE), nothing more: the cell beneath the two stays, under the one answer. A first cell that is no string (an
+/// int, a resource) or an empty stack returns -0x27F (`JNZ` at 0x006522B9): the script fails and nothing is pushed. A
+/// second cell that is no int, or none at all, returns -0x27F (`JZ` at 0x006522E5): the script fails, nothing pushed.
+/// Whatever the string and the int, the answer is the one int 0 (`PUSH 0x0` at 0x006522ED, StackPushInteger at
+/// 0x006522EF), and the interface is as it was.
 #[test]
-fn is_prc_0x00652260_pops_the_string_then_the_int_alone() {
+fn is_prc_0x00652260_pops_a_string_and_an_int_and_answers_false() {
     let (ok, stack, _) = is_prc_over_cells(&[Value::Int(9), Value::Int(3), Value::String("dlc".into())]);
     assert!(ok);
     assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
-}
-
-/// A first cell that is no string (an int, a resource) or an empty stack returns -0x27F (`JNZ` at 0x006522B9): the
-/// script fails and nothing is pushed.
-#[test]
-fn is_prc_0x00652260_fails_the_script_when_the_string_pop_fails() {
     for cells in [
         vec![],
         vec![Value::String("dlc".into()), Value::Int(3)],
@@ -7469,11 +7358,6 @@ fn is_prc_0x00652260_fails_the_script_when_the_string_pop_fails() {
         assert!(!ok, "cells {cells:?}");
         assert!(stack.len() <= cells.len(), "cells {cells:?}: nothing pushed");
     }
-}
-
-/// A second cell that is no int, or none at all, returns -0x27F (`JZ` at 0x006522E5): the script fails, nothing pushed.
-#[test]
-fn is_prc_0x00652260_fails_the_script_when_the_int_pop_fails() {
     for cells in [
         vec![Value::String("dlc".into())],
         vec![Value::String("x".into()), Value::String("dlc".into())],
@@ -7483,12 +7367,6 @@ fn is_prc_0x00652260_fails_the_script_when_the_int_pop_fails() {
         assert!(!ok, "cells {cells:?}");
         assert!(!stack.contains(&Value::Int(0)), "cells {cells:?}");
     }
-}
-
-/// Whatever the string and the int, the answer is the one int 0 (`PUSH 0x0` at 0x006522ED, StackPushInteger at
-/// 0x006522EF), and the interface is as it was.
-#[test]
-fn is_prc_0x00652260_answers_false_whatever_it_is_asked() {
     for (name, n) in [("dlc", 0), ("", -1), ("pack_1", 1)] {
         let (ok, stack, world) = is_prc_over_cells(&[Value::Int(n), Value::String(name.into())]);
         assert!(ok);
@@ -7498,7 +7376,6 @@ fn is_prc_0x00652260_answers_false_whatever_it_is_asked() {
         assert!(world.told::<crate::gui::views::Invoke>().is_empty());
     }
 }
-
 /// IncrementAchievementCountByID (0x00651E20) with the cells as given, under its two arguments: the run's result and the
 /// stack it leaves.
 fn increment_over_cells(
