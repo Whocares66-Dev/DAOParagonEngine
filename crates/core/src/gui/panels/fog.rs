@@ -46,11 +46,13 @@ pub struct Grid {
 
 impl Grid {
     /// The grid over a rectangle (left, bottom, right, top): its width and height in cells truncated (0x007C9580), the bits
-    /// `W * H / 8 + 1` bytes, none set.
+    /// `W * H / 8 + 1` bytes, none set. Each side's `FSUBRP` and `FDIV` by [`CELL`] (0x007C95AA, 0x007C95B2, 0x007C95BB,
+    /// 0x007C95C2) runs on the x87 at the game thread's single precision (the device made without D3DCREATE_FPU_PRESERVE:
+    /// [`crate::math::quat`]'s `Mul` says where), so the side and its cells are each a float before the truncation.
     pub fn new(left: f32, bottom: f32, right: f32, top: f32) -> Self {
         let (min, max) = ((f64::from(left), f64::from(bottom)), (f64::from(right), f64::from(top)));
-        let w = ((max.0 - min.0) / CELL).max(0.0) as usize;
-        let h = ((max.1 - min.1) / CELL).max(0.0) as usize;
+        let w = ((right - left) / CELL as f32).max(0.0) as usize;
+        let h = ((top - bottom) / CELL as f32).max(0.0) as usize;
         Self {
             min,
             max,
@@ -86,15 +88,21 @@ impl Grid {
         true
     }
 
-    /// `MapExploredGrid::WorldToCell` (0x007C9740), the cell of a place: on each axis the place's fraction of the rectangle,
-    /// rounded to a float (the stores at 0x007C975E and 0x007C9770), times the cell count plus [`CELL_ROUND`], truncated by
+    /// `MapExploredGrid::WorldToCell` (0x007C9740), the cell of a place: on each axis the place's fraction of the rectangle
+    /// (`FSUB`, `FSUB`, `FDIVP` at 0x007C974D-0x007C975C and 0x007C9765-0x007C976E, each a float at the game thread's single
+    /// precision, as in [`Grid::new`]), times the cell count (`FILD`, `FMUL`) plus [`CELL_ROUND`] (`FADD`), each a float too,
+    /// truncated by
     /// `_ftol2_sse` (0x008E34F0: the sum stored as a double, then `CVTTSD2SI`, so a NaN or a sum past the int range is the
     /// indefinite 0x80000000), then kept from 0 (the `SETLE`/`AND` at 0x007C978B and 0x007C97C5) to W and H (0x007C9797,
     /// 0x007C97D1): the cell at the top edge is outside the grid, and a place too far past it for an int is cell 0.
     fn cell(&self, x: f32, y: f32) -> (i64, i64) {
         let axis = |p: f32, min: f64, max: f64, n: usize| {
-            let fraction = ((f64::from(p) - min) / (max - min)) as f32;
-            let sum = f64::from(fraction) * n as f64 + CELL_ROUND;
+            // The rectangle's sides are the floats it was made with.
+            let (min, max) = (min as f32, max as f32);
+            let fraction = (p - min) / (max - min);
+            // `FILD` loads the count whole; the product is rounded once to a float.
+            let product = (n as f64 * f64::from(fraction)) as f32;
+            let sum = f64::from(product + CELL_ROUND as f32);
             let truncated = if (-2_147_483_648.0..2_147_483_648.0).contains(&sum) {
                 sum as i32
             } else {
@@ -1648,6 +1656,22 @@ mod tests {
         // Exactly 10 cells across stays 10.
         let whole = Grid::new(0.0, 0.0, 10.0 * CELL as f32, 3.0 * CELL as f32);
         assert_eq!((whole.w, whole.h), (10, 3));
+    }
+
+    /// When a side of the rectangle is a hair under a whole number of cells in double precision but not in single, the
+    /// grid shall count the whole number: the side and its cells are floats on the game thread's x87.
+    /// [`MapExploredGrid::Init` 0x007C9580: `FSUBRP` 0x007C95AA, `FDIV` 0x007C95B2 by the double 6.0 at 0xB1B7C0, at single
+    /// precision]
+    #[test]
+    fn map_explored_grid_init_0x007c9580_counts_cells_in_single_precision() {
+        // 0.1 to 6.1 m: 6.0 m and 1 cell as floats (6.1f32 - 0.1f32 rounds to 6.0), 5.99999998 m and 0 cells in doubles.
+        let (left, right) = (0.1f32, 6.1f32);
+        assert!(
+            (f64::from(right) - f64::from(left)) / CELL < 1.0,
+            "the doubles' count is 0"
+        );
+        let g = Grid::new(left, 0.0, right, 6.0);
+        assert_eq!((g.w, g.h), (1, 1));
     }
 
     /// `MapExploredGrid::Init` (0x007C9580): the bits are W * H / 8 + 1 bytes (0x007C95CC-0x007C95D8), all zero (the memset at
