@@ -1,7 +1,7 @@
 //! A saved object applied to the world: a creature, a placeable, a store, with their variables, effects and items.
 
 use crate::save::savegame::SavedObject;
-use crate::save::savegame::world_restore::{APPEARANCE_RACE_INDEX, RACES_TABLE};
+use crate::save::savegame::world_restore::RACES_TABLE;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use daolib_sys::save::{SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, Var, VarValue};
@@ -293,10 +293,13 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if let Some(kind) = c.appearance.kind {
             // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races table (table 5)
             // at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL 0x0074A8F7..0x0074A931). A saved original
-            // type (below) replaces it.
-            // INFERRED: the row (+0x54) is the constructor's 0 (0x0074A440)
+            // type (below) replaces it. +0x54 is the creature's race: `CCCreature::SetRacialType` (0x006A7D50) writes the stats'
+            // race and `SetUnk54` together, every writer of the race goes through it (the template's Race, the save's 0x404C
+            // above, SetCreatureRace), and the save's race is set before the appearance is loaded (CCCreature.cpp:13432-13436
+            // before :13485).
+            let race = f.game.world.creature(id).map_or(0, |cd| cd.identity.race);
             let from_race = data
-                .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", APPEARANCE_RACE_INDEX, ""))
+                .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", race, ""))
                 .filter(|&t| t != 0);
             if let Some(cd) = f.game.world.creature_mut(id) {
                 cd.original_appearance = Some(from_race.unwrap_or(kind));

@@ -476,9 +476,6 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
 /// creature's original type from.
 pub(super) const RACES_TABLE: i32 = 5;
 
-/// The appearance's +0x54, the races table's index `LoadFromStruct` reads (0x0074A8FC): the value the constructor gives it (0x0074A440).
-pub(super) const APPEARANCE_RACE_INDEX: i32 = 0;
-
 /// The AI master's queue as the save keeps it (SavegameEventQueue), as core's [`World::load`] (`AIMaster::Load`
 /// 0x0064AAD0), which keeps or deletes each record and queues it at its own due moment. An
 /// event whose target isn't in the world (in an area not entered) stays queued, and is dropped when it
@@ -533,13 +530,16 @@ mod tests {
     use super::*;
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the original derived from
-    /// the races table's Appearance column at the race (0x0074A910), the type itself where that is 0; a saved original of 0 is
-    /// ignored (the `JZ` at 0x0074A965).
+    /// the races table's Appearance column at the appearance's +0x54 (0x0074A8FC, 0x0074A910), the creature's race as the save
+    /// set it before (`CCCreature::SetRacialType` 0x006A7D50 stores it there), the type itself where that is 0; a saved original
+    /// of 0 is ignored (the `JZ` at 0x0074A965).
     #[test]
     fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
-        /// Fixture: a race the save names, which the load does not use.
+        /// Fixture: the race the save names.
         const RACE: i32 = 3;
-        /// Fixture: the races table's appearance for index `APPEARANCE_RACE_INDEX`.
+        /// Fixture: a race whose row has no Appearance.
+        const NO_APPEARANCE_RACE: i32 = 4;
+        /// Fixture: the races table's appearance at row `RACE`.
         const RACE_APPEARANCE: i32 = 40;
         /// Fixture: the saved appearance type.
         const TYPE: i32 = 9;
@@ -548,8 +548,7 @@ mod tests {
         struct Races;
         impl paragon_core::world::game::Data for Races {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == RACES_TABLE && column == "Appearance" && row == APPEARANCE_RACE_INDEX)
-                    .then_some(RACE_APPEARANCE)
+                (table == RACES_TABLE && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
             }
             fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
                 None
@@ -584,6 +583,11 @@ mod tests {
         assert_eq!(load(RACE, None), Some(RACE_APPEARANCE));
         assert_eq!(load(RACE, Some(0)), Some(RACE_APPEARANCE));
         assert_eq!(load(RACE, Some(SAVED_ORIGINAL)), Some(SAVED_ORIGINAL));
+        assert_eq!(
+            load(NO_APPEARANCE_RACE, None),
+            Some(TYPE),
+            "a race whose row gives 0 keeps the type"
+        );
     }
 
     /// The saved queue comes due from the loading world's clock, as far on as it was from the save's
