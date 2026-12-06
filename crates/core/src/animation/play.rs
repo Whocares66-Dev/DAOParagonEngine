@@ -443,12 +443,12 @@ mod tests {
         }
     }
 
-    /// `QueueAnimationRequest`, held (0x0069A6E0) and once (0x0069A740): each pushes onto the end of its own queue (+0x178 at
-    /// 0x0069A734, +0x168 at 0x0069A794), the other left as it was; the request holds the row and the speed given
-    /// (0x0069A713 and 0x0069A718, 0x0069A773 and 0x0069A778), queued not started (+0x10 = 0, 0x0069A722, 0x0069A782) with
-    /// its timer 0 (0x00694CC4): a pass without a base leaves it waiting, the next with one starts it (0x00697D3D). Each call
-    /// allocates its own request (0x0069A6F0, 0x0069A750): the same row queued twice is two requests, the last queued started
-    /// first (the walk from the end, 0x00697DE2, 0x00697CFA).
+    /// `QueueAnimationRequest`, held (0x0069A6E0) and once (0x0069A740): each pushes onto the end of its own queue
+    /// (+0x178 at 0x0069A734, +0x168 at 0x0069A794), the other left as it was; the request holds the row and the speed
+    /// given (0x0069A713 and 0x0069A718, 0x0069A773 and 0x0069A778), queued not started (+0x10 = 0, 0x0069A722,
+    /// 0x0069A782) with its timer 0 (0x00694CC4): a pass without a base leaves it waiting, the next with one starts it
+    /// (0x00697D3D). Each call allocates its own request (0x0069A6F0, 0x0069A750): the same row queued twice is two
+    /// requests, the last queued started first (the walk from the end, 0x00697DE2, 0x00697CFA).
     #[test]
     fn queue_animation_request_appends_an_unstarted_request_to_its_queue() {
         for held in [true, false] {
@@ -518,8 +518,8 @@ mod tests {
         r
     }
 
-    /// `GetPlayingAnimation` (0x006956B0): an object with no animation base answers 0 (0x006956C1); with a base, its current
-    /// animation (+0x13C) as it stands, 0 included (0x006956BA).
+    /// `GetPlayingAnimation` (0x006956B0): an object with no animation base answers 0 (0x006956C1); with a base, its
+    /// current animation (+0x13C) as it stands, 0 included (0x006956BA).
     #[test]
     fn get_playing_animation_0x006956b0_is_the_base_current_or_0() {
         for (base, playing) in [(None, 0), (Some(20), 20), (Some(1), 1), (Some(0), 0)] {

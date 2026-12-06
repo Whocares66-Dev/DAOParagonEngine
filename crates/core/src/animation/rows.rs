@@ -213,12 +213,12 @@ die
     }
 
     /// `GetAnimName` (0x005CB720): a row with an AnimName cell in worksheet 0 is found with its name (0x005CB767 /
-    /// 0x005CB76A), filed by LoadAnimNames trimmed of [`ANIM_NAME_TRIM`], spaces and tabs, at both ends only (0x005CB5C2 with
-    /// the set at 0x00ADEE0C): case, inner spaces and other whitespace kept, not lowercased. The trim comes before the row is
-    /// filed (0x005CB5DA) and throws on a name that is empty or only spaces and tabs, so no name is filed under such a row,
-    /// and a found name is never empty. A row the table lacks, one with no AnimName, or a name only worksheet 1 has is not
-    /// found (0x005CB75B to 0x005CB73A) and answers the empty string (0x005CB73A), which `GetAnimNameOrEmpty` (0x005CB810)
-    /// passes on, its found flag dropped (0x005CB815).
+    /// 0x005CB76A), filed by LoadAnimNames trimmed of [`ANIM_NAME_TRIM`], spaces and tabs, at both ends only
+    /// (0x005CB5C2 with the set at 0x00ADEE0C): case, inner spaces and other whitespace kept, not lowercased. The trim
+    /// comes before the row is filed (0x005CB5DA) and throws on a name that is empty or only spaces and tabs, so no
+    /// name is filed under such a row, and a found name is never empty. A row the table lacks, one with no AnimName, or
+    /// a name only worksheet 1 has is not found (0x005CB75B to 0x005CB73A) and answers the empty string (0x005CB73A),
+    /// which `GetAnimNameOrEmpty` (0x005CB810) passes on, its found flag dropped (0x005CB815).
     #[test]
     fn get_anim_name_0x005cb720() {
         assert_eq!(ANIM_NAME_TRIM, [' ', '\t']);
@@ -260,9 +260,9 @@ die
         );
     }
 
-    /// GetAnimState (0x005CA710) answers the row's State cell from the Animations table, a stored 0 as 0; a row with no State,
-    /// a row the table lacks, a cell only another table has, or a stored -1 answers -1 (0x005CA735). The row is looked up as
-    /// given, not masked (0x005CA71E pushes it unchanged).
+    /// GetAnimState (0x005CA710) answers the row's State cell from the Animations table, a stored 0 as 0; a row with no
+    /// State, a row the table lacks, a cell only another table has, or a stored -1 answers -1 (0x005CA735). The row is
+    /// looked up as given, not masked (0x005CA71E pushes it unchanged).
     #[test]
     fn get_anim_state_0x005ca710() {
         for (row, state) in [
@@ -279,10 +279,10 @@ die
         }
     }
 
-    /// GetAnimReplacement (0x005CA6E0) answers the row's Replacement cell from the Animations table (table 0); a row with no
-    /// Replacement, a row the table lacks, a cell only another table has, or a stored 0 answers 0, never a failure (GetInt's
-    /// false masked to 0 at 0x005CA6FC). The row is looked up as given, not masked to 16 bits (0x005CA6EE pushes it
-    /// unchanged); CCObject::Play masks it before asking.
+    /// GetAnimReplacement (0x005CA6E0) answers the row's Replacement cell from the Animations table (table 0); a row
+    /// with no Replacement, a row the table lacks, a cell only another table has, or a stored 0 answers 0, never a
+    /// failure (GetInt's false masked to 0 at 0x005CA6FC). The row is looked up as given, not masked to 16 bits
+    /// (0x005CA6EE pushes it unchanged); CCObject::Play masks it before asking.
     #[test]
     fn get_anim_replacement_0x005ca6e0() {
         for (row, replacement) in [
@@ -408,10 +408,11 @@ die
         get_animation_id(&SHARED, row, |name| get_anim_id(&names, load, name))
     }
 
-    /// AnimationEvent::GetAnimationId 0x00694C40: GetAnimId 0x005CB780 of the event's clip name (+0x18), which for the clip
-    /// played for a row of its own name is that row. The clip name is the row's AnimName as the play kept it; GetAnimId files
-    /// a name under the first row of it (trimmed, A to Z lowercased): a later row sharing it answers the earlier one, not
-    /// itself. A row with no AnimName, or one the table lacks, has an empty clip name, which GetAnimId answers 0 for.
+    /// AnimationEvent::GetAnimationId 0x00694C40: GetAnimId 0x005CB780 of the event's clip name (+0x18), which for the
+    /// clip played for a row of its own name is that row. The clip name is the row's AnimName as the play kept it;
+    /// GetAnimId files a name under the first row of it (trimmed, A to Z lowercased): a later row sharing it answers
+    /// the earlier one, not itself. A row with no AnimName, or one the table lacks, has an empty clip name, which
+    /// GetAnimId answers 0 for.
     #[test]
     fn get_animation_id_0x00694c40_is_the_first_row_of_the_clips_name() {
         for (row, id) in [(30, 30), (10, 10), (20, 10), (40, 0), (99, 0)] {

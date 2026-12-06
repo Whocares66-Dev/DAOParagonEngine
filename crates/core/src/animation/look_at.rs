@@ -1339,11 +1339,11 @@ mod tests {
             })
     }
 
-    /// `Animation::InitializeLookAtThresholds` (0x006C9E80): the attack target's slot and slot 1 are limited to 65505.0 squared
-    /// metres (the float at 0x00B07ECC, stored at 0x006C9E88 and 0x006C9E8E), whatever the globals hold; the player-select
-    /// slot's limit is the square of global row 9 (`GetGlobalFloat(9, Value)` at 0x006C9EAC, squared at 0x006C9EBC) and the
-    /// nearby-NPC slot's of row 10 (0x006C9ED0, squared at 0x006C9EDD), not swapped; a row the table lacks reads the default
-    /// 0.0 (FLDZ at 0x006C9EA0 and 0x006C9EC4), so that slot's limit is 0.
+    /// `Animation::InitializeLookAtThresholds` (0x006C9E80): the attack target's slot and slot 1 are limited to 65505.0
+    /// squared metres (the float at 0x00B07ECC, stored at 0x006C9E88 and 0x006C9E8E), whatever the globals hold; the
+    /// player-select slot's limit is the square of global row 9 (`GetGlobalFloat(9, Value)` at 0x006C9EAC, squared at
+    /// 0x006C9EBC) and the nearby-NPC slot's of row 10 (0x006C9ED0, squared at 0x006C9EDD), not swapped; a row the
+    /// table lacks reads the default 0.0 (FLDZ at 0x006C9EA0 and 0x006C9EC4), so that slot's limit is 0.
     #[test]
     fn initialize_look_at_thresholds_0x006c9e80() {
         assert_eq!(SLOT_LIMIT, f32::from_bits(0x477F_E100));
@@ -1525,11 +1525,11 @@ mod tests {
         })
     }
 
-    /// LookAt::EnsureConfigsLoaded 0x007F62F0: the loop at 0x007F6320 loads row 0, 1 and 2 of table 229 into the eyes', head's
-    /// and body's settings, once (the byte at 0x00C39098), every look-at after taking the same. LookAt::GetPartConfig 0x007F6350
-    /// answers part i row i's loaded settings (0x00C390E8 + i * 0x34: PartConfig::Load's 0x007F5C40 radians and cosines, not
-    /// the table's degrees), and LookAt::LookAt (0x006CA690) hands 0, 1 and 2 to the eyes', head's and body's controllers
-    /// (+0x10, +0x54, +0x98).
+    /// LookAt::EnsureConfigsLoaded 0x007F62F0: the loop at 0x007F6320 loads row 0, 1 and 2 of table 229 into the eyes',
+    /// head's and body's settings, once (the byte at 0x00C39098), every look-at after taking the same.
+    /// LookAt::GetPartConfig 0x007F6350 answers part i row i's loaded settings (0x00C390E8 + i * 0x34:
+    /// PartConfig::Load's 0x007F5C40 radians and cosines, not the table's degrees), and LookAt::LookAt (0x006CA690)
+    /// hands 0, 1 and 2 to the eyes', head's and body's controllers (+0x10, +0x54, +0x98).
     #[test]
     fn ensure_configs_loaded_0x007f62f0_and_get_part_config_0x007f6350() {
         let config = PartConfig::load_all(&look_at_table()).expect("three rows");
@@ -1580,8 +1580,8 @@ mod tests {
     }
 
     /// `UpdateLookAtOffset` (0x0070B7D0): the yaw is the rig's heading (`ToAngle`, atan2(-x, y)) less the facing's
-    /// (0x0070B896-0x0070B8D6), wrapped by `Angle::Wrap` (0x004EDD70) with -180 and 180 (170 less -170 is -20, not 340); the
-    /// pitch is the rig's elevation (atan2(z, hypot(x, y))) less the facing's (0x0070B846-0x0070B883).
+    /// (0x0070B896-0x0070B8D6), wrapped by `Angle::Wrap` (0x004EDD70) with -180 and 180 (170 less -170 is -20, not
+    /// 340); the pitch is the rig's elevation (atan2(z, hypot(x, y))) less the facing's (0x0070B846-0x0070B883).
     #[test]
     fn update_look_at_offset_is_the_views_heading_and_elevation_less_the_facings() {
         let ahead = Vec3::new(0.0, 1.0, 0.0);
@@ -1608,10 +1608,10 @@ mod tests {
         }
     }
 
-    /// `UpdateLookAtOffset` (0x0070B7D0) gives no offset, the pitch too, whatever the camera's height: with FreeLookMode
-    /// (input 25) held (0x0070B811); past 120 degrees of yaw (the double at 0x00AFE6B8, 0x0070B8F0; under it the pitch
-    /// stays); and with no view, as `GameModeExplore::UpdateCamera` (0x0070B6C0) with no rig (`this+0x58` null, the JZ at
-    /// 0x0070B6EE) does not call it.
+    /// `UpdateLookAtOffset` (0x0070B7D0) gives no offset, the pitch too, whatever the camera's height: with
+    /// FreeLookMode (input 25) held (0x0070B811); past 120 degrees of yaw (the double at 0x00AFE6B8, 0x0070B8F0; under
+    /// it the pitch stays); and with no view, as `GameModeExplore::UpdateCamera` (0x0070B6C0) with no rig (`this+0x58`
+    /// null, the JZ at 0x0070B6EE) does not call it.
     #[test]
     fn update_look_at_offset_zeroes_for_free_look_past_120_degrees_or_no_rig() {
         let ahead = Vec3::new(0.0, 1.0, 0.0);
@@ -1739,12 +1739,12 @@ mod tests {
     /// Fixture: a target off every axis.
     const EYE_TARGET: Vec3 = Vec3::new(3.0, 4.0, 1.0);
 
-    /// `SetEyePlacement` (0x006CA040): each part given is stored and each one not given is kept: the eyes (+0xE0, 0x006CA056),
-    /// the orientation (+0x100, 0x006CA064 to 0x006CA081) and the eye offset rotation (+0x110, 0x006CA08E to 0x006CA0AB). The
-    /// reference (+0xF0) is the orientation times the offset, the orientation the first operand of `Quaternion::Multiply`
-    /// (0x004CB640, called at 0x006CA0C4 with +0x100 then +0x110), from the values held after this call's stores; it is
-    /// recomputed even with nothing given (0x006CA0B1 to 0x006CA0E9 run unconditionally), and every call marks the aim to be
-    /// rebuilt (+0x144 = 1, 0x006CA0EF).
+    /// `SetEyePlacement` (0x006CA040): each part given is stored and each one not given is kept: the eyes (+0xE0,
+    /// 0x006CA056), the orientation (+0x100, 0x006CA064 to 0x006CA081) and the eye offset rotation (+0x110, 0x006CA08E
+    /// to 0x006CA0AB). The reference (+0xF0) is the orientation times the offset, the orientation the first operand of
+    /// `Quaternion::Multiply` (0x004CB640, called at 0x006CA0C4 with +0x100 then +0x110), from the values held after
+    /// this call's stores; it is recomputed even with nothing given (0x006CA0B1 to 0x006CA0E9 run unconditionally), and
+    /// every call marks the aim to be rebuilt (+0x144 = 1, 0x006CA0EF).
     #[test]
     fn set_eye_placement_0x006ca040_stores_what_is_given_and_keeps_the_rest() {
         let (eye, orientation, offset) = (
@@ -1783,9 +1783,9 @@ mod tests {
         );
     }
 
-    /// `ClearEyeOffsetRotation` (0x006CA130): the offset becomes `UnitW` (0x004CC020, no turn) whatever offset was held; it
-    /// passes null eyes and orientation (0x006CA139, 0x006CA13B), so both stay as held; through `SetEyePlacement` the reference
-    /// becomes the orientation alone and the aim is marked to be rebuilt (0x006CA0EF).
+    /// `ClearEyeOffsetRotation` (0x006CA130): the offset becomes `UnitW` (0x004CC020, no turn) whatever offset was
+    /// held; it passes null eyes and orientation (0x006CA139, 0x006CA13B), so both stay as held; through
+    /// `SetEyePlacement` the reference becomes the orientation alone and the aim is marked to be rebuilt (0x006CA0EF).
     #[test]
     fn clear_eye_offset_rotation_0x006ca130_puts_the_offset_to_no_turn() {
         let eye = Vec3::new(1.0, 1.0, 0.0);
@@ -1826,10 +1826,10 @@ mod tests {
         assert_eq!(aim.recompute_target_rotation(), taken.recompute_target_rotation());
     }
 
-    /// `SetTargetPosition` (0x006CA100): a target given is held (+0x130 = 1, +0x120) and an automatic look-at aims toward it
-    /// from the eyes (`RecomputeTargetRotation` 0x006CA250), a second target replacing the first; with none (+0x130 = 0) it is
-    /// no longer aimed and aims at its neutral (+0x134). Every call marks the aim to be rebuilt (+0x144 = 1, 0x006CA120), with
-    /// a target or without, even one that changes nothing.
+    /// `SetTargetPosition` (0x006CA100): a target given is held (+0x130 = 1, +0x120) and an automatic look-at aims
+    /// toward it from the eyes (`RecomputeTargetRotation` 0x006CA250), a second target replacing the first; with none
+    /// (+0x130 = 0) it is no longer aimed and aims at its neutral (+0x134). Every call marks the aim to be rebuilt
+    /// (+0x144 = 1, 0x006CA120), with a target or without, even one that changes nothing.
     #[test]
     fn set_target_position_0x006ca100_aims_at_the_place_given_or_the_neutral() {
         let mut aim = placed_at(Vec3::new(-2.0, 5.0, 0.0), Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
@@ -1893,11 +1893,11 @@ mod tests {
         hover
     }
 
-    /// `ClearCursorLookTarget` (0x0070BF00): with nothing remembered nothing happens (0x0070BF2A): no clear of slot 2 (a
-    /// `SelectTarget` look stays) and no cursor set. With an object remembered, whether its look was given or its delay still
-    /// runs, slot 2 is cleared (`SetLookAtTarget(-1, 2)`, 0x0070BF80) and the cursor set to "standard" (0x0070BF64, which the
-    /// caller reads from the clear returned: the app's `ResetCursor`); the object goes to -1 (0x0070BF2C), so a second call
-    /// finds nothing, and the same object hovered again is a new one with a fresh delay.
+    /// `ClearCursorLookTarget` (0x0070BF00): with nothing remembered nothing happens (0x0070BF2A): no clear of slot 2
+    /// (a `SelectTarget` look stays) and no cursor set. With an object remembered, whether its look was given or its
+    /// delay still runs, slot 2 is cleared (`SetLookAtTarget(-1, 2)`, 0x0070BF80) and the cursor set to "standard"
+    /// (0x0070BF64, which the caller reads from the clear returned: the app's `ResetCursor`); the object goes to -1
+    /// (0x0070BF2C), so a second call finds nothing, and the same object hovered again is a new one with a fresh delay.
     #[test]
     fn clear_cursor_look_target_0x0070bf00_forgets_the_remembered_object() {
         let globals = Globals::shipped();
@@ -1917,10 +1917,10 @@ mod tests {
         assert!((250..500).contains(&given.countdown), "{}", given.countdown);
     }
 
-    /// `UpdateCursorShape` 0x0070F600 at 0x0070FE4F-0x0070FE74: the same object counts its countdown down by the frame's
-    /// seconds times 1000, truncated, held at 0, drawing nothing and giving no look on that frame; at 0x0070FE7F-0x0070FE9E a
-    /// countdown of 0 gives `SetLookAtTarget(object, 2)` the frame after and goes to -1, after which the object does nothing
-    /// more.
+    /// `UpdateCursorShape` 0x0070F600 at 0x0070FE4F-0x0070FE74: the same object counts its countdown down by the
+    /// frame's seconds times 1000, truncated, held at 0, drawing nothing and giving no look on that frame; at
+    /// 0x0070FE7F-0x0070FE9E a countdown of 0 gives `SetLookAtTarget(object, 2)` the frame after and goes to -1, after
+    /// which the object does nothing more.
     #[test]
     fn update_cursor_shape_0x0070f600_counts_the_hover_down_then_gives_the_look_once() {
         let globals = Globals::shipped();
@@ -2679,13 +2679,14 @@ mod tests {
         assert_eq!(aim, expected);
     }
 
-    /// `CCCreature::CCCreature` (0x006B9ED0) leaves the look-at null (+0x768, 0x006BA377), so the first `GetLookAt` makes it as
-    /// `LookAt::LookAt` (0x006CA690) and `LookAt::InitState` (0x006C9F80) do: both part sets have the eyes and head on and the
-    /// body off (+0x08..+0x0A and +0x0B..+0x0D = 1, 1, 0) and the primary set is in use (+0x0E = 0), the loaded shot's record
-    /// starting from the same alternate set; the mode (+0xDC) off; no target (+0x130 = 0), so an automatic look-at aims at its
-    /// neutral, the identity; the aim dirty (+0x144 = 1), so the first recompute rebuilds it; enabled (+0x16C = 1) with the eye
-    /// offset not kept (+0x16D = 0), so a placement takes the model's offset; the glance countdown (+0x148) at 0, so the first
-    /// automatic update decides at once and draws the time to the next decision; the glance slot (slot 3, +0x158) empty.
+    /// `CCCreature::CCCreature` (0x006B9ED0) leaves the look-at null (+0x768, 0x006BA377), so the first `GetLookAt`
+    /// makes it as `LookAt::LookAt` (0x006CA690) and `LookAt::InitState` (0x006C9F80) do: both part sets have the eyes
+    /// and head on and the body off (+0x08..+0x0A and +0x0B..+0x0D = 1, 1, 0) and the primary set is in use (+0x0E =
+    /// 0), the loaded shot's record starting from the same alternate set; the mode (+0xDC) off; no target (+0x130 = 0),
+    /// so an automatic look-at aims at its neutral, the identity; the aim dirty (+0x144 = 1), so the first recompute
+    /// rebuilds it; enabled (+0x16C = 1) with the eye offset not kept (+0x16D = 0), so a placement takes the model's
+    /// offset; the glance countdown (+0x148) at 0, so the first automatic update decides at once and draws the time to
+    /// the next decision; the glance slot (slot 3, +0x158) empty.
     #[test]
     fn init_state_0x006c9f80_makes_the_look_at_in_its_initial_state() {
         let parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
@@ -2761,12 +2762,13 @@ mod tests {
         }
     }
 
-    /// `ResetToNeutralNoRestart` (0x006CAB40) ends with the mode 0 whatever it was (0x006CAB74): an automatic look-at is not
-    /// enabled again, unlike `ResetToNeutral` (0x006CAB90). A look-at not off (the mode-not-0 test at 0x006CAB43, a returning
-    /// one too) has one `Apply` (0x006CA990) with the returning aim (the identity) and [`RESET_TO_NEUTRAL_DT`], which snaps every
-    /// turned part to neutral, one switched off but left turned as well (`ApplyPart` 0x006CA150 updates an off part toward the
-    /// identity); an off look-at is not applied (`Apply` exits in mode 0, 0x006CA996), a part left turned staying where it is.
-    /// `StartPartClips` (0x006C9EF0) then writes the clips at where the parts are, a part without clips none.
+    /// `ResetToNeutralNoRestart` (0x006CAB40) ends with the mode 0 whatever it was (0x006CAB74): an automatic look-at
+    /// is not enabled again, unlike `ResetToNeutral` (0x006CAB90). A look-at not off (the mode-not-0 test at
+    /// 0x006CAB43, a returning one too) has one `Apply` (0x006CA990) with the returning aim (the identity) and
+    /// [`RESET_TO_NEUTRAL_DT`], which snaps every turned part to neutral, one switched off but left turned as well
+    /// (`ApplyPart` 0x006CA150 updates an off part toward the identity); an off look-at is not applied (`Apply` exits
+    /// in mode 0, 0x006CA996), a part left turned staying where it is. `StartPartClips` (0x006C9EF0) then writes the
+    /// clips at where the parts are, a part without clips none.
     #[test]
     fn reset_to_neutral_no_restart_0x006cab40_snaps_an_on_look_at_and_leaves_it_off() {
         for mode in [Mode::Off, Mode::Automatic, Mode::Returning] {
@@ -3148,11 +3150,11 @@ mod tests {
         assert_eq!(parts, lost, "no draw: the parts keep the multiplier drawn last");
     }
 
-    /// `CCCreature::UpdateLookAt` (0x0069EAF0) tests the updating byte (+0x76C) before anything `LookAt::Update` does (the JZ
-    /// at 0x0069EAFA jumps past the call at 0x0069EB16): with it clear the look-at holds whatever its death, distance, aim or
-    /// mode. With it set `LookAt::Update` (0x006CAD80) runs, whose head decides: a dead owner holds (slot 0x1D0, the JNZ at
-    /// 0x006CADD3); a far one snaps when automatic and aimed (0x006CAE0C) and holds otherwise (0x006CADE8); a near returning
-    /// one skips the mode-1 block (0x006CAE34) and goes toward neutral; the rest runs.
+    /// `CCCreature::UpdateLookAt` (0x0069EAF0) tests the updating byte (+0x76C) before anything `LookAt::Update` does
+    /// (the JZ at 0x0069EAFA jumps past the call at 0x0069EB16): with it clear the look-at holds whatever its death,
+    /// distance, aim or mode. With it set `LookAt::Update` (0x006CAD80) runs, whose head decides: a dead owner holds
+    /// (slot 0x1D0, the JNZ at 0x006CADD3); a far one snaps when automatic and aimed (0x006CAE0C) and holds otherwise
+    /// (0x006CADE8); a near returning one skips the mode-1 block (0x006CAE34) and goes toward neutral; the rest runs.
     #[test]
     fn update_look_at_0x0069eaf0_runs_the_look_at_update_by_its_head() {
         for dead in [false, true] {
@@ -3180,9 +3182,9 @@ mod tests {
         }
     }
 
-    /// LookAt::Update 0x006CAD80: a far owner automatic and aimed is snapped ([`FAR_SNAP_SECONDS`], 0x006CAE0C) with its target
-    /// cleared (`SetTargetPosition(0)` at 0x006CAE07). The cleared target is what the next near update's tail reads: with none
-    /// found it draws nothing.
+    /// LookAt::Update 0x006CAD80: a far owner automatic and aimed is snapped ([`FAR_SNAP_SECONDS`], 0x006CAE0C) with
+    /// its target cleared (`SetTargetPosition(0)` at 0x006CAE07). The cleared target is what the next near update's
+    /// tail reads: with none found it draws nothing.
     #[test]
     fn look_at_update_0x006cad80_snaps_a_far_aimed_owner_and_clears_its_target() {
         let globals = Globals::shipped();
@@ -3554,8 +3556,8 @@ mod tests {
         );
     }
 
-    /// LookAt::SetTargetSlot 0x006CA950: another object is stored as it is (0x006CA97C); the creature's own id is stored as -1,
-    /// none (0x006CA961 to 0x006CA969).
+    /// LookAt::SetTargetSlot 0x006CA950: another object is stored as it is (0x006CA97C); the creature's own id is
+    /// stored as -1, none (0x006CA961 to 0x006CA969).
     #[test]
     fn look_at_set_target_slot_0x006ca950() {
         for (own, object, stored) in [
@@ -3714,11 +3716,11 @@ mod tests {
         assert_eq!(at(&[2, 1]), Vec3::new(1.0, 0.0, 1.7));
     }
 
-    /// Actor::GetModelPlacement 0x007D07A0: with no model, or a model with none of hooks 5, 6 and 1, the eyes are the actor's
-    /// own place (Actor::GetPosition 0x007CDD30, the call at 0x007D07F3), the orientation the actor's whole quaternion
-    /// (Actor::GetOrientation 0x007CDEA0 at 0x007D0809, its four floats copied 0x007D080E to 0x007D0821), its pitch and roll
-    /// kept, not the facing's yaw that GetObjectEyePlacement (0x006CABF0) gives, and the eye offset `Vector4f::UnitW`
-    /// (0x004CC020, at 0x007D082B), the identity, whatever the parts.
+    /// Actor::GetModelPlacement 0x007D07A0: with no model, or a model with none of hooks 5, 6 and 1, the eyes are the
+    /// actor's own place (Actor::GetPosition 0x007CDD30, the call at 0x007D07F3), the orientation the actor's whole
+    /// quaternion (Actor::GetOrientation 0x007CDEA0 at 0x007D0809, its four floats copied 0x007D080E to 0x007D0821),
+    /// its pitch and roll kept, not the facing's yaw that GetObjectEyePlacement (0x006CABF0) gives, and the eye offset
+    /// `Vector4f::UnitW` (0x004CC020, at 0x007D082B), the identity, whatever the parts.
     #[test]
     fn actor_get_model_placement_0x007d07a0_no_eye_hook_gives_the_actors_own_placement() {
         let (place, turn) = actor_at();
@@ -3955,9 +3957,9 @@ mod tests {
         arrow
     }
 
-    /// LookAt::FillAttackTargetSlot 0x006CACD0: with no live front projectile (GetProjectileById null, the JZ at 0x006CAD03) the slot is
-    /// the combat target (0x006CACDF), none without one, and the aim info is the caller's, hook 0 and no point. A queue whose
-    /// front is no projectile is the same.
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: with no live front projectile (GetProjectileById null, the JZ at
+    /// 0x006CAD03) the slot is the combat target (0x006CACDF), none without one, and the aim info is the caller's, hook
+    /// 0 and no point. A queue whose front is no projectile is the same.
     #[test]
     fn look_at_fill_attack_target_slot_0x006cacd0_is_the_combat_target_without_a_shot() {
         let (mut world, archer, foe) = archer_with_foe();
@@ -4087,10 +4089,10 @@ mod tests {
         );
     }
 
-    /// LookAt::Disable 0x006C9E60: an automatic look-at (mode 1) goes to returning (mode 2, 0x006C9E69) with its aim dirty
-    /// (+0x144, 0x006C9E73), so the aim it rebuilds is neutral, not the target's. The test at 0x006C9E60 is only against 0, so
-    /// a returning look-at stays returning with its aim marked dirty again, and an off one (mode 0) is left untouched: the JZ
-    /// at 0x006C9E67 skips both writes.
+    /// LookAt::Disable 0x006C9E60: an automatic look-at (mode 1) goes to returning (mode 2, 0x006C9E69) with its aim
+    /// dirty (+0x144, 0x006C9E73), so the aim it rebuilds is neutral, not the target's. The test at 0x006C9E60 is only
+    /// against 0, so a returning look-at stays returning with its aim marked dirty again, and an off one (mode 0) is
+    /// left untouched: the JZ at 0x006C9E67 skips both writes.
     #[test]
     fn look_at_disable_0x006c9e60_sends_an_on_look_at_back_to_neutral() {
         for (from, to) in [
@@ -4308,11 +4310,11 @@ mod tests {
         assert_eq!(none.apply(target, LONG_FRAME), target);
     }
 
-    /// LookAt::Apply 0x006CA990, the tail (0x006CAA59 to 0x006CAAA7): returning ends in off when the leftover's x is under
-    /// 0.0001 and its w between 0.9999 and 1.0001, each float compared with the double: an x of 0.0001 as a float is under
-    /// the double 0.0001; x is signed, so a large negative x passes; y and z are not tested. An x at or over the bound, a w
-    /// outside 0.9999 to 1.0001 (0.9999 and 1.0001 as floats are outside the doubles), or a NaN leaves it returning
-    /// (0x006CAA75, 0x006CAA98, 0x006CAAA5).
+    /// LookAt::Apply 0x006CA990, the tail (0x006CAA59 to 0x006CAAA7): returning ends in off when the leftover's x is
+    /// under 0.0001 and its w between 0.9999 and 1.0001, each float compared with the double: an x of 0.0001 as a float
+    /// is under the double 0.0001; x is signed, so a large negative x passes; y and z are not tested. An x at or over
+    /// the bound, a w outside 0.9999 to 1.0001 (0.9999 and 1.0001 as floats are outside the doubles), or a NaN leaves
+    /// it returning (0x006CAA75, 0x006CAA98, 0x006CAAA5).
     #[test]
     fn look_at_apply_0x006ca990_ends_returning_at_a_leftover_near_neutral_in_double() {
         for (x, yz, w, ends) in [
@@ -4472,10 +4474,10 @@ mod tests {
         assert_eq!(still.current(), Quat::IDENTITY);
     }
 
-    /// PartLookAtController::PartLookAtController 0x007F5BC0: the part stands at the identity (+0x24 to +0x30 = 0, 0, 0, 1,
-    /// 0x007F5BF1 to 0x007F5BFC), with clips or without; with no owner (the JZ at 0x007F5C24) or no centre clip (StartClips'
-    /// JZ at 0x007F5AB9) nothing is written: the pose stays all 0 (+0x34 to +0x40, 0x007F5C09 to 0x007F5C12) and the part has
-    /// no clips.
+    /// PartLookAtController::PartLookAtController 0x007F5BC0: the part stands at the identity (+0x24 to +0x30 = 0, 0,
+    /// 0, 1, 0x007F5BF1 to 0x007F5BFC), with clips or without; with no owner (the JZ at 0x007F5C24) or no centre clip
+    /// (StartClips' JZ at 0x007F5AB9) nothing is written: the pose stays all 0 (+0x34 to +0x40, 0x007F5C09 to
+    /// 0x007F5C12) and the part has no clips.
     #[test]
     fn part_look_at_controller_0x007f5bc0_stands_at_the_identity() {
         for part in PartConfig::shipped() {
@@ -4825,10 +4827,10 @@ mod tests {
         assert!(shots.look_loaded);
     }
 
-    /// LookAt::ResetToNeutral 0x006CAB90: an automatic or returning look-at goes to mode 2 with the aim dirty (0x006CAB9E,
-    /// 0x006CABA8), and its one Apply (0x006CABBB) of [`RESET_TO_NEUTRAL_DT`] snaps all three parts to neutral; an off look-at
-    /// is not applied (Apply's mode-0 exit, 0x006CA996): every part stays where it was and it stays off. Only mode 1 passes
-    /// `CMP EDI, 1` (0x006CABC6) to Enable: a returning look-at ends off (0x006CABCC).
+    /// LookAt::ResetToNeutral 0x006CAB90: an automatic or returning look-at goes to mode 2 with the aim dirty
+    /// (0x006CAB9E, 0x006CABA8), and its one Apply (0x006CABBB) of [`RESET_TO_NEUTRAL_DT`] snaps all three parts to
+    /// neutral; an off look-at is not applied (Apply's mode-0 exit, 0x006CA996): every part stays where it was and it
+    /// stays off. Only mode 1 passes `CMP EDI, 1` (0x006CABC6) to Enable: a returning look-at ends off (0x006CABCC).
     #[test]
     fn reset_to_neutral_0x006cab90_snaps_the_parts_only_when_the_look_at_was_on() {
         for (from, to) in [

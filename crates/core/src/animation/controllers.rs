@@ -223,9 +223,9 @@ mod tests {
     /// How near two blended floats must be: the exe's mean is x87 arithmetic, the port's f32.
     const MEAN_NEAR: f32 = 1e-5;
 
-    /// AccumulateWeightedFloat (0x00810E30): the accumulated value at its total weight and the new one at its weight give
-    /// (accum W + v w) / (W + w): equal weights blend to the midpoint, a weight three times the total so far lands three
-    /// quarters of the way, and with no weight yet (W = 0) it is the new value whatever the accumulated one held.
+    /// AccumulateWeightedFloat (0x00810E30): the accumulated value at its total weight and the new one at its weight
+    /// give (accum W + v w) / (W + w): equal weights blend to the midpoint, a weight three times the total so far lands
+    /// three quarters of the way, and with no weight yet (W = 0) it is the new value whatever the accumulated one held.
     #[test]
     fn accumulate_weighted_float_0x00810e30_gives_the_weighted_mean() {
         for (acc, total, v, w, mean) in [
