@@ -1698,9 +1698,12 @@ mod tests {
     }
 
     /// 0x007C01D3 to 0x007C0255: the first call makes the screenshot paperdoll (+0x30C), its target named
-    /// `CharGenScreenshot` and the counter's value in decimal, and raises the counter (0x007C022F).
+    /// `CharGenScreenshot` and the counter's value in decimal, and raises the counter (0x007C022F). 0x007C01D9: with the
+    /// screenshot paperdoll made already the making is jumped over: the same one and its name are kept, the counter is
+    /// not raised and `rand` is not drawn again. 0x007C021E to 0x007C022F: the counter is the function's static
+    /// (0x00C38BE4), so another paperdoll's first screenshot takes the next count.
     #[test]
-    fn update_char_gen_screenshot_0x007c0190_first_call_makes_the_paperdoll_named_by_the_counter() {
+    fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counter_once() {
         let mut doll = Paperdoll::new(|| 0);
         assert!(doll.screenshot.is_none(), "0x007C0141: none as constructed");
         let mut index = 12;
@@ -1709,12 +1712,7 @@ mod tests {
         assert_eq!(screenshot.target, "CharGenScreenshot12");
         assert_eq!(screenshot.target, format!("{CHAR_GEN_SCREENSHOT_NAME}12"));
         assert_eq!(index, 13);
-    }
 
-    /// 0x007C01D9: with the screenshot paperdoll made already the making is jumped over: the same one and its name
-    /// are kept, the counter is not raised and `rand` is not drawn again.
-    #[test]
-    fn update_char_gen_screenshot_0x007c0190_later_calls_keep_the_one_paperdoll() {
         let mut doll = Paperdoll::new(|| 0);
         let (mut index, mut draws) = (0, 0);
         for _ in 0..3 {
@@ -1724,13 +1722,8 @@ mod tests {
             }));
         }
         assert_eq!(doll.screenshot.as_ref().expect("made").target, "CharGenScreenshot0");
-        assert_eq!((index, draws), (1, 1));
-    }
+        assert_eq!((index, draws), (1, 1), "later calls keep the one paperdoll");
 
-    /// 0x007C021E to 0x007C022F: the counter is the function's static (0x00C38BE4), so another paperdoll's first
-    /// screenshot takes the next count.
-    #[test]
-    fn update_char_gen_screenshot_0x007c0190_each_paperdoll_takes_the_next_count() {
         let mut index = 0;
         let names: Vec<String> = (0..3)
             .map(|_| {
