@@ -305,8 +305,8 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
         return false;
     };
     let (x, y) = (&x.allegiance, &y.allegiance);
-    if x.group != y.group && (x.reaction_override.is_some() || y.reaction_override.is_some()) {
-        return x.reaction_override == Some(1) || y.reaction_override == Some(1);
+    if x.group != y.group && (x.reaction_set == 1 || y.reaction_set == 1) {
+        return x.reaction_value == 1 || y.reaction_value == 1;
     }
     world.hostile(x.group, y.group)
 }
@@ -323,7 +323,7 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
     if group == own {
         return false;
     }
-    match c.allegiance.reaction_override {
+    match c.allegiance.reaction_override() {
         Some(v) => v == 1,
         None => world.hostile(group, own),
     }

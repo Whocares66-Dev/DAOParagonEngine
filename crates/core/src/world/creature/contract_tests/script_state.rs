@@ -609,8 +609,8 @@ fn a_failed_pop_fails_the_script_and_stores_nothing() {
     }
     #[rustfmt::skip]
     let cases = [
-        Pop { case: "SetReactionOverride, an int for its object", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_override", wrong: Wrong::Object },
-        Pop { case: "SetReactionOverride, a float for its int", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_override", wrong: Wrong::Int },
+        Pop { case: "SetReactionOverride, an int for its object", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_value", wrong: Wrong::Object },
+        Pop { case: "SetReactionOverride, a float for its int", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_value", wrong: Wrong::Int },
         Pop { case: "SetCreatureRacialType, an int for its object", command: SET_CREATURE_RACIAL_TYPE, key: "creature.identity.race", wrong: Wrong::Object },
         Pop { case: "SetCreatureRacialType, a float for its int", command: SET_CREATURE_RACIAL_TYPE, key: "creature.identity.race", wrong: Wrong::Int },
     ];

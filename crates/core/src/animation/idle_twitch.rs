@@ -597,7 +597,10 @@ mod idle_twitch_tests {
         let hero = w.hero();
         w.standing_mut(hero).unwrap().allegiance.group = 0;
         let c = creature(&mut w, area, 1, Vec3::ZERO);
-        w.standing_mut(c).unwrap().allegiance.reaction_override = Some(i32::from(hostile));
+        w.standing_mut(c)
+            .unwrap()
+            .allegiance
+            .set_reaction_override(i32::from(hostile));
         assert_eq!(crate::game::combat::hostile_to(&w, c, hero), hostile);
         let party = Party {
             controlled: hero,

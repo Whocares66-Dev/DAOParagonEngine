@@ -463,7 +463,7 @@ fn set_override(w: &mut World, caller: u32, o: u32, value: i32) -> Vec<Value> {
 
 /// The reaction override an object holds (+0x3BC, which `IsObjectHostile` 0x0064B900 reads where +0x3B8 is set).
 fn override_of(w: &World, o: u32) -> Option<i32> {
-    w.standing(o).unwrap().allegiance.reaction_override
+    w.standing(o).unwrap().allegiance.reaction_override()
 }
 
 /// A case of an override: the other creature's group, the overrides given it in order, IsObjectHostile after.
@@ -502,6 +502,38 @@ fn a_reaction_override_of_1_is_hostile_and_any_other_value_not() {
             case.case
         );
     }
+}
+
+/// When either of two creatures of different groups has its override's set word at 1, IsObjectHostile shall answer from
+/// both value words, a creature whose set word is 0 counting too; a set word other than 1 (an instance's GroupOverridden
+/// of 2) leaves IsObjectHostile to the groups, while the group test takes any set word but 0. [IsCreatureHostile 0x0064B900:
+/// `reactionOverrideSet == 1` of either, then `reactionOverrideValue == 1` of either; IsCreatureHostileToGroup 0x0064B9E0:
+/// `!= 0`; ReadFields 0x0069AAD0 reads the two bytes apart]
+#[test]
+fn either_set_word_of_1_asks_both_value_words() {
+    let (mut w, area) = world();
+    let me = creature(&mut w, area, GROUP_PC, Vec3::ZERO);
+    let other = creature(&mut w, area, GROUP_FRIENDLY, Vec3::new(5.0, 0.0, 0.0));
+    w.standing_mut(other).unwrap().allegiance.reaction_value = 1;
+    assert_eq!(object_hostile(&mut w, me, other), 0, "no set word: the groups");
+    set_override(&mut w, me, me, 0);
+    assert_eq!(
+        object_hostile(&mut w, me, other),
+        1,
+        "my set word, the other's value word"
+    );
+    set_override(&mut w, me, me, 0);
+    w.standing_mut(me).unwrap().allegiance.reaction_set = 2;
+    assert_eq!(
+        object_hostile(&mut w, me, other),
+        0,
+        "a set word of 2 is not 1: the groups"
+    );
+    w.standing_mut(other).unwrap().allegiance.reaction_set = 2;
+    assert!(
+        crate::game::combat::hostile_to_group(&w, GROUP_PC, other),
+        "the group test takes a set word of 2, value 1"
+    );
 }
 
 /// When a script sets a reaction override, the creature shall immediately store the value raw on the object its id

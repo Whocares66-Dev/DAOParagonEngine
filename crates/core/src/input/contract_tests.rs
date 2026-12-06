@@ -568,7 +568,7 @@ fn cast() -> (World, u32, u32, u32, u32, u32) {
     let foe = w.add(ObjectType::Creature, "foe", "foe", area, at);
     let foe_side = &mut w.standing_mut(foe).unwrap().allegiance;
     foe_side.group = 1;
-    foe_side.reaction_override = Some(1);
+    foe_side.set_reaction_override(1);
     // The cached IsHostile byte (+0x4E8) the click's kind and `ValidTarget` read, as the group's refresh writes it.
     w.creature_data_mut(foe).hostility.is_hostile = true;
     for living in [hero, member, friend, foe] {

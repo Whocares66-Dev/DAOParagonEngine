@@ -24,11 +24,36 @@ pub struct Allegiance {
     /// `CCObject::ReadFields` (0x0069AAD0) writes into both teams (0x0069B154, 0x0069B15A). SetTeamId and the save's
     /// load write the current team alone.
     pub original_team: i32,
-    /// SetReactionOverride's int (+0x3BC) while its set flag (+0x3B8) is on, hostile only for 1: both 0 as made
-    /// (0x00699B2E, 0x00699B34), none; ResetReaction clears the flag.
-    pub reaction_override: Option<i32>,
+    /// The reaction override's set word (+0x3B8): 0 as made (0x00699B2E); SetReactionOverride writes 1, ResetReaction 0,
+    /// and an instance's GroupOverridden its byte (`CCObject::ReadFields` 0x0069AAD0). Read `== 1` by `IsCreatureHostile`
+    /// (0x0064B900) and `!= 0` by `IsCreatureHostileToGroup` (0x0064B9E0).
+    pub reaction_set: i32,
+    /// The reaction override's value word (+0x3BC), hostile only for 1: 0 as made (0x00699B34); SetReactionOverride writes
+    /// its int, ResetReaction 0, and an instance's GroupForceHsti its byte. Kept whatever the set word, and
+    /// `IsCreatureHostile` reads it of both creatures whenever either's set word is 1.
+    pub reaction_value: i32,
     /// The last object hostile to it (+0x3B4): OBJECT_INVALID as made (0x00699B16), none.
     pub last_hostile_actor: Option<u32>,
+}
+
+impl Allegiance {
+    /// `ScriptCommand::SETREACTIONOVERRIDE` (0x0065BB70) on the object: the set word 1 (0x0065BBB8) and the value the
+    /// script's int (0x0065BBC6).
+    pub fn set_reaction_override(&mut self, value: i32) {
+        self.reaction_set = 1;
+        self.reaction_value = value;
+    }
+
+    /// `ScriptCommand::RESETREACTION` (0x0065BBE0) on the object: both words 0.
+    pub fn reset_reaction(&mut self) {
+        self.reaction_set = 0;
+        self.reaction_value = 0;
+    }
+
+    /// The override as `IsCreatureHostileToGroup` (0x0064B9E0) reads it: the value where the set word is not 0.
+    pub fn reaction_override(&self) -> Option<i32> {
+        (self.reaction_set != 0).then_some(self.reaction_value)
+    }
 }
 
 impl Default for Allegiance {
@@ -37,7 +62,8 @@ impl Default for Allegiance {
             group: -1,
             team: crate::world::area_objects::NO_TEAM,
             original_team: crate::world::area_objects::NO_TEAM,
-            reaction_override: None,
+            reaction_set: 0,
+            reaction_value: 0,
             last_hostile_actor: None,
         }
     }
@@ -50,8 +76,9 @@ crate::record! { Allegiance {
     // (LoadFromStruct 0x00698ED0, written by SaveToStruct 0x0074D600 always).
     team: Int, template "TeamId" I32, save TEAM_ID I32;
     original_team: Int, template "TeamId" I32;
-    // GroupOverridden and GroupForceHsti read as one state, the instance's reader's code.
-    reaction_override: MaybeInt;
+    // GroupOverridden and GroupForceHsti, the instance's reader's code (`read_instance_reactions`).
+    reaction_set: Int;
+    reaction_value: Int;
     last_hostile_actor: Object, template "LastHostileActor" U32;
 } }
 

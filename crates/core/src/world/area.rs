@@ -178,10 +178,8 @@ impl World {
     /// - the EventScripts' EnabledEvents: each EventId inserted in the object's switched-off set (+0x28C, CALL 0x00600F00 at
     ///   0x0069AF5F, the set `SetEventEnabled` 0x00698C00 puts a type in to switch it off), added to what the template has;
     /// - the EventListeners appended to the object's list (0x0069B0B1 loops over the records, each pushed with its ids);
-    /// - LastHostileActor, GroupOverridden and GroupForceHsti (the reads from 0x0069B0CB on). The override pair is one state,
-    ///   `reaction_override` (`SetReactionOverride`: +0x3B8 = 1, +0x3BC = bHostile; present while overridden, its value the
-    ///   hostility), so an instance's overridden byte of 0 takes it off and a nonzero one puts it on with GroupForceHsti (the
-    ///   current hostility where the instance lacks it);
+    /// - LastHostileActor, GroupOverridden and GroupForceHsti (the reads from 0x0069B0CB on), each byte into its own word
+    ///   (+0x3B8 and +0x3BC, [`crate::world::state::standing::Allegiance::reaction_set`] and `reaction_value`);
     /// - GroupId (+0x3C0, 0x0069B13C);
     /// - AILevel, only where written: the object's slot 0x150 (`CCObject::SetAILevel` 0x00699FC0, CALL at 0x0069B18B), which
     ///   stores the value as given in +0x2B0 and does not go through `AIMaster::SetAILevel`'s range check or level lists,
@@ -223,13 +221,11 @@ impl World {
         if let Some(actor) = r.last_hostile_actor {
             side.last_hostile_actor = Some(actor);
         }
-        let current = side.reaction_override;
-        let overridden = r.group_overridden.map_or(current.is_some(), |v| v != 0);
-        let hostile = r.group_force_hostile.unwrap_or_else(|| current.unwrap_or(0));
-        if overridden {
-            side.reaction_override = Some(hostile);
-        } else {
-            side.reaction_override = None;
+        if let Some(set) = r.group_overridden {
+            side.reaction_set = set;
+        }
+        if let Some(value) = r.group_force_hostile {
+            side.reaction_value = value;
         }
         if let Some(group) = r.group_id {
             side.group = group as i32;

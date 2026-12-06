@@ -72,7 +72,7 @@ impl Functions<'_> {
         // perception.
         let o = m.pop_object()?;
         if let Some(o) = self.game.world.standing_mut(o) {
-            o.allegiance.reaction_override = None;
+            o.allegiance.reset_reaction();
         }
         Ok(())
     }
@@ -325,8 +325,8 @@ mod tests {
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         let left = call(&mut w, me, RESET_REACTION, &[O(other)]);
         assert!(left.is_empty(), "{left:?}");
-        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override, None);
-        assert_eq!(w.standing(me).unwrap().allegiance.reaction_override, Some(1));
+        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
+        assert_eq!(w.standing(me).unwrap().allegiance.reaction_override(), Some(1));
     }
 
     /// The flag cleared (+0x3B8 = 0 at 0x0065BC12): a creature of a group not hostile, overridden hostile, is not hostile.
@@ -356,14 +356,14 @@ mod tests {
     fn resetreaction_0x0065bbe0_clears_flag_and_value() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
         call(&mut w, me, RESET_REACTION, &[O(other)]);
-        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override, None);
+        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
         assert!(!crate::game::combat::hostile_to(&w, me, other));
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         call(&mut w, me, RESET_REACTION, &[O(other)]);
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         assert!(crate::game::combat::hostile_to(&w, me, other));
         call(&mut w, me, RESET_REACTION, &[O(other)]);
-        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override, None);
+        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
     }
 
     /// Whatever `GetObjectById` finds is reset, a placeable as a creature.
@@ -374,7 +374,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_REACTION_OVERRIDE, &[O(p), I(1)]);
         call(&mut w, c, RESET_REACTION, &[O(p)]);
-        assert_eq!(w.standing(p).unwrap().allegiance.reaction_override, None);
+        assert_eq!(w.standing(p).unwrap().allegiance.reaction_override(), None);
     }
 
     /// Nothing is called after the stores (0x0065BC1E): no one is queued and no cached IsHostile is written.
@@ -401,7 +401,7 @@ mod tests {
         for id in [area, w.module(), w.party(), 0x7777_7777] {
             assert!(call(&mut w, c, RESET_REACTION, &[O(id)]).is_empty(), "{id}");
         }
-        assert_eq!(w.standing(c).unwrap().allegiance.reaction_override, Some(1));
+        assert_eq!(w.standing(c).unwrap().allegiance.reaction_override(), Some(1));
     }
 
     /// `ScriptCommand::RESETREACTION` (0x0065BBE0): a failed object pop fails the command (-0x27F, 0x0065BBF4) and clears
@@ -428,6 +428,6 @@ mod tests {
                 .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                 .is_err()
         );
-        assert_eq!(w.standing(c).unwrap().allegiance.reaction_override, Some(1));
+        assert_eq!(w.standing(c).unwrap().allegiance.reaction_override(), Some(1));
     }
 }

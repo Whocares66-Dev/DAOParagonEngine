@@ -1091,7 +1091,7 @@ pub(super) fn in_group(w: &mut World, o: u32, group: i32, over: Option<i32>) {
     let side = &mut w.standing_mut(o).unwrap().allegiance;
     side.group = group;
     if let Some(over) = over {
-        side.reaction_override = Some(over);
+        side.set_reaction_override(over);
     }
 }
 

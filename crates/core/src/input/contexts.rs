@@ -304,7 +304,7 @@ mod tests {
         let foe = w.add(Creature, "foe", "foe", area, at);
         let foe_side = &mut w.standing_mut(foe).unwrap().allegiance;
         foe_side.group = 1;
-        foe_side.reaction_override = Some(1);
+        foe_side.set_reaction_override(1);
         w.creature_data_mut(foe).hostility.is_hostile = true;
         let corpse = w.add(Creature, "corpse", "corpse", area, at);
         for living in [hero, member, friend, foe] {

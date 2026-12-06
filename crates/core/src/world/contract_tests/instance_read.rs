@@ -172,52 +172,24 @@ struct Override {
     overridden: Option<i32>,
     force_hostile: Option<i32>,
     last_hostile: Option<u32>,
-    /// The override then (none: off) and the last hostile actor.
-    then: (Option<i32>, Option<i32>),
+    /// The set and value words then, and the last hostile actor.
+    then: ((i32, i32), Option<i32>),
 }
 
-/// When an object is read from its area instance, the object shall immediately read GroupOverridden and GroupForceHsti
-/// each defaulting to its current value, and LastHostileActor where given. [`CCObject:: ReadFields` 0x0069AAD0:
-/// 0x0069B0CB, 0x0069B0EB, 0x0069B10E]
+/// When an object is read from its area instance, the object shall immediately read GroupOverridden into the override's
+/// set word and GroupForceHsti into its value word, each apart and each defaulting to its current value, and
+/// LastHostileActor where given. [`CCObject::ReadFields` 0x0069AAD0: 0x0069B0CB, 0x0069B0EB, 0x0069B10E]
 #[test]
-fn the_reaction_override_pair_defaults_each_to_its_current_value() {
+fn the_reaction_override_pair_reads_each_word_apart() {
+    #[rustfmt::skip]
     let reads = [
-        Override {
-            overridden: None,
-            force_hostile: None,
-            last_hostile: None,
-            then: (None, None),
-        },
-        Override {
-            overridden: Some(1),
-            force_hostile: Some(1),
-            last_hostile: Some(7),
-            then: (Some(1), Some(7)),
-        },
-        Override {
-            overridden: Some(1),
-            force_hostile: None,
-            last_hostile: None,
-            then: (Some(1), Some(7)),
-        },
-        Override {
-            overridden: None,
-            force_hostile: Some(0),
-            last_hostile: None,
-            then: (Some(0), Some(7)),
-        },
-        Override {
-            overridden: None,
-            force_hostile: None,
-            last_hostile: None,
-            then: (Some(0), Some(7)),
-        },
-        Override {
-            overridden: Some(0),
-            force_hostile: None,
-            last_hostile: None,
-            then: (None, Some(7)),
-        },
+        Override { overridden: None, force_hostile: None, last_hostile: None, then: ((0, 0), None) },
+        Override { overridden: Some(1), force_hostile: Some(1), last_hostile: Some(7), then: ((1, 1), Some(7)) },
+        Override { overridden: Some(1), force_hostile: None, last_hostile: None, then: ((1, 1), Some(7)) },
+        Override { overridden: None, force_hostile: Some(0), last_hostile: None, then: ((1, 0), Some(7)) },
+        Override { overridden: Some(0), force_hostile: None, last_hostile: None, then: ((0, 0), Some(7)) },
+        Override { overridden: None, force_hostile: Some(1), last_hostile: None, then: ((0, 1), Some(7)) },
+        Override { overridden: Some(2), force_hostile: None, last_hostile: None, then: ((2, 1), Some(7)) },
     ];
     let (mut w, area) = world();
     let c = object(&mut w, area, ObjectType::Creature, "c", Vec3::ZERO);
@@ -229,11 +201,13 @@ fn the_reaction_override_pair_defaults_each_to_its_current_value() {
             ..instance()
         };
         read_instance(&mut w, c, &block);
-        let then = (
-            state_of(&w, c, "allegiance.reaction_override"),
-            state_of(&w, c, "allegiance.last_hostile_actor"),
+        let words = (
+            state_of(&w, c, "allegiance.reaction_set"),
+            state_of(&w, c, "allegiance.reaction_value"),
         );
-        assert_eq!(then, read.then, "read {i}");
+        let then = (words, state_of(&w, c, "allegiance.last_hostile_actor"));
+        let ((set, value), actor) = read.then;
+        assert_eq!(then, ((Some(set), Some(value)), actor), "read {i}");
     }
 }
 

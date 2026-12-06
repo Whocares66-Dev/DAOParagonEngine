@@ -447,7 +447,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
         if let Some(x) = self.game.world.object_standing_mut(o) {
-            x.allegiance.reaction_override = Some(v);
+            x.allegiance.set_reaction_override(v);
         }
         Ok(())
     }
