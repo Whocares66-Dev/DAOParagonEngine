@@ -5,8 +5,8 @@
 //! - [`Smoother::smooth`] (0x00A4C790) grows a run while the polyline's length equals the octile distance within
 //!   [`TOLERANCE`]; at the break it collapses the run, the breaking point included, and goes on from there.
 //! - [`Smoother::collapse`] (0x00A4C2A0) erases the interior points of a range when the straight walk
-//!   ([`WalkGrid::direct`], 0x00A4BB80 with flags 0, 0) between its ends passes (re-spacing the points every
-//!   [`SMOOTH_SIZE`] when the gap is over twice that), else halves the range.
+//!   ([`WalkGrid::direct`], 0x00A4BB80 with flags 0, 0) between its ends passes (putting back a point per
+//!   [`SMOOTH_SIZE`] when the gap is over twice that, bunched toward the start), else halves the range.
 //! - [`Smoother::corner_pass`] (0x00A4C930, run by 0x00A4D030 and 0x00A4D110) works near the follower: it drops
 //!   duplicates, spikes and collinear points and cuts a corner to the midpoints of its edges.
 //!
@@ -200,8 +200,16 @@ impl Smoother {
     /// `Pathfinding::Pathfinder::Collapse` (0x00A4C2A0) over `lo..=hi`: the net points removed (negative if re-spacing
     /// added more). A range of fewer than two steps is left alone. Where the straight walk between the ends passes, the
     /// points between them go, and ends more than twice [`SMOOTH_SIZE`] apart in x and y get
-    /// `trunc(Distance2D / SMOOTH_SIZE)` points put back, evenly spaced. Where it does not, the range is split at
-    /// `hi - n / 2` and each half collapsed, the second shifted by what the first removed.
+    /// `k = trunc(Distance2D / SMOOTH_SIZE)` points put back between them, each inserted next to `p0`. The exe reads the
+    /// far end through a pointer into the vector (`GetWaypoint(first + 1)` held in EDI at 0x00A4C3A6, `fld [edi]`,
+    /// `[edi+4]`, `[edi+8]` reloaded each pass at 0x00A4C3DD, 0x00A4C40A, 0x00A4C41C, the back-jump at 0x00A4C442 to
+    /// 0x00A4C3D6), and each insert at `first + 1` shifts the vector under it: from the second pass on that slot holds
+    /// the point just inserted. So the points are `q_j = q_(j-1) - (q_(j-1) - p0) * j / (k + 1)` from `q_0 = p1`,
+    /// bunched toward `p0`, not evenly spaced: a 10 m run gets points 0.15, 0.93, 2.78, 5.56 and 8.33 m from `p0`. Where
+    /// the exe's insert reallocates (more put back than erased, past the vector's capacity) both pointers dangle, which is
+    /// the exe's undefined behaviour; Paragon, which does not model the capacity, keeps the in-place rule throughout.
+    /// Where the walk does not pass, the range is split at `hi - n / 2` and each half collapsed, the second shifted by
+    /// what the first removed.
     ///
     /// The exe has no guard on a range outside the vector (Path::GetWaypoint 0x00A47620 hands it the zero vector there);
     /// its callers (Smooth 0x00A4C790, CollapseTail 0x00A4C5E0) pass indices of points, so that case is not ported and
@@ -217,18 +225,19 @@ impl Smoother {
             let mut added = 0;
             if far(p0, p1, 2.0 * SMOOTH_SIZE) {
                 let k = (distance_2d(p0, p1) / SMOOTH_SIZE) as i64;
-                // Each component `p1 - (p1 - p0) * j / (k + 1)`, the count and `j` stored as floats (0x00A4C3D2,
-                // 0x00A4C3EC), the difference, product and quotient kept on the x87 stack and only the point stored
-                // as floats (0x00A4C3D6 to 0x00A4C42C). Inserted at `lo + 1` each time, so `j = k` ends nearest `p0`.
+                // Each component `w1 - (w1 - p0) * j / (k + 1)`, `w1` the point at `lo + 1` (`p1`, then the one last
+                // inserted), the count and `j` stored as floats (0x00A4C3D2, 0x00A4C3EC), the difference, product and
+                // quotient kept on the x87 stack and only the point stored as floats (0x00A4C3D6 to 0x00A4C42C).
                 let count = f64::from((k + 1) as f32);
+                let mut w1 = p1;
                 for j in 1..=k {
                     let j = f64::from(j as f32);
-                    let lerp = |a: f32, b: f32| {
+                    let toward = |a: f32, b: f32| {
                         let (a, b) = (f64::from(a), f64::from(b));
                         (b - (b - a) * j / count) as f32
                     };
-                    let point = Vec3::new(lerp(p0.x, p1.x), lerp(p0.y, p1.y), lerp(p0.z, p1.z));
-                    self.points.insert(lo as usize + 1, point);
+                    w1 = Vec3::new(toward(p0.x, w1.x), toward(p0.y, w1.y), toward(p0.z, w1.z));
+                    self.points.insert(lo as usize + 1, w1);
                 }
                 added = k;
             }
@@ -1082,20 +1091,24 @@ mod tests {
     }
 
     /// When a clear range's ends are more than twice 2 m apart in x and y, the pathfinder shall immediately put back
-    /// trunc(Distance2D / 2) points evenly between them in x, y and z, each `p1 - (p1 - p0) * j / (k + 1)` as a float.
-    /// [Collapse 0x00A4C2A0: 0x00A4C384-0x00A4C453; the smooth size 0x00B59318]
+    /// k = trunc(Distance2D / 2) points between them, each next to p0 and each `w1 - (w1 - p0) * j / (k + 1)` as a float
+    /// with `w1` the point next to p0 before it (p1 for the first), so they bunch toward p0: on a 10 m run 0.15, 0.93,
+    /// 2.78, 5.56 and 8.33 m from it, in x, y and z alike. (This test stated even spacing, Paragon's old reading, before
+    /// the pointer the exe reads the far end through was seen to follow the inserts.) [Collapse 0x00A4C2A0:
+    /// 0x00A4C384-0x00A4C453, w1 = GetWaypoint(first + 1) in EDI at 0x00A4C3A6 and reloaded at 0x00A4C3DD, 0x00A4C40A,
+    /// 0x00A4C41C each pass; the smooth size 0x00B59318]
     #[test]
-    fn a_long_clear_range_is_respaced_evenly_between_its_ends() {
+    fn a_long_clear_range_is_respaced_toward_its_start_as_the_exes_pointer_follows_the_inserts() {
         let g = open(30);
         let mut s = small_mover();
         s.points = pts(&[(2.0, 2.0), (5.0, 2.0), (8.0, 2.0), (11.0, 2.0)]);
         assert_eq!(s.collapse(&g, 0, 3), -2, "9 m: four put back for two removed");
         assert_eq!(s.points.len(), 6);
-        assert!(
-            s.points
-                .windows(2)
-                .all(|w| (distance_2d(w[0], w[1]) - 9.0 / 5.0).abs() < 1e-4)
-        );
+        // 9 x 4/5, then x 3/5, x 2/5, x 1/5: 7.2, 4.32, 1.728 and 0.3456 m from p0, nearest first.
+        let from_start: Vec<f32> = s.points.iter().map(|p| p.x - 2.0).collect();
+        for (got, want) in from_start.iter().zip([0.0, 0.3456, 1.728, 4.32, 7.2, 9.0]) {
+            assert!((got - want).abs() < 1e-4, "{from_start:?}");
+        }
         // Each component as the exe rounds it, the last inserted (j = k) next to p0.
         let mut s = small_mover();
         let (p0, p1) = (Vec3::new(2.0, 2.0, 0.0), Vec3::new(12.0, 2.0, 3.0));
@@ -1105,21 +1118,24 @@ mod tests {
         assert_eq!(s.collapse(&g, 0, 2), -4);
         assert_eq!(s.points.len() as i64, 2 + k);
         assert_eq!((s.points[0], s.points[(k + 1) as usize]), (p0, p1));
-        let exe = |a: f32, b: f32, j: i64| {
-            let (a, b) = (f64::from(a), f64::from(b));
+        // The report's points: 10 x 5/6, x 4/6, x 3/6, x 2/6, x 1/6 from p0, nearest first; z 3/10 of each.
+        let along = [0.0, 0.1543, 0.9259, 2.7778, 5.5556, 8.3333, 10.0];
+        for (i, d) in along.into_iter().enumerate() {
+            let p = s.points[i];
+            assert!(
+                (p.x - 2.0 - d).abs() < 1e-3 && p.y == 2.0 && (p.z - 0.3 * d).abs() < 1e-3,
+                "point {i}: {p:?}"
+            );
+        }
+        let exe = |a: f32, w1: f32, j: i64| {
+            let (a, b) = (f64::from(a), f64::from(w1));
             (b - (b - a) * j as f64 / (k + 1) as f64) as f32
         };
-        for i in 1..=k {
-            let j = k + 1 - i;
-            let want = Vec3::new(exe(p0.x, p1.x, j), exe(p0.y, p1.y, j), exe(p0.z, p1.z, j));
-            assert_eq!(s.points[i as usize], want, "point {i}");
+        let mut w1 = p1;
+        for j in 1..=k {
+            w1 = Vec3::new(exe(p0.x, w1.x, j), exe(p0.y, w1.y, j), exe(p0.z, w1.z, j));
+            assert_eq!(s.points[(k + 1 - j) as usize], w1, "the point inserted {j}th");
         }
-        assert!(
-            s.points
-                .windows(2)
-                .all(|w| w[1].x > w[0].x && (w[1].x - w[0].x - 10.0 / 6.0).abs() < 1e-4)
-        );
-        assert!(s.points.windows(2).all(|w| (w[1].z - w[0].z - 0.5).abs() < 1e-6));
         // Inside a path: the ends stay at first and at last less the count, the points after move up.
         let mut s = small_mover();
         s.points = pts(&[(1.0, 1.0), (2.0, 2.0), (7.0, 2.5), (12.0, 2.0), (14.0, 14.0)]);
@@ -1192,13 +1208,16 @@ mod tests {
         let t = 0.25_f32;
         let zigzag = pts(&[(1.0, 1.0), (1.5, 1.5), (2.0, 1.0)]);
         let (a, b, c) = (flat(1.0, 1.0), flat(2.5, 1.75), flat(4.0, 2.5));
-        // A 6 m detour's ends: k = trunc(6 / 2) = 3 points re-spaced between them.
-        let k = 3_i64;
-        let mut respaced = vec![flat(1.0, 1.0)];
-        for j in (1..=k).rev() {
-            respaced.push(flat(7.0 - 6.0 * j as f32 / (k + 1) as f32, 1.0));
-        }
-        respaced.extend([flat(7.0, 1.0), flat(7.0, 3.0)]);
+        // A 6 m detour's ends: k = trunc(6 / 2) = 3 points put back between them, 6 x 3/4, x 2/4, x 1/4 from the start
+        // (Collapse 0x00A4C2A0's pointer following its inserts).
+        let respaced = pts(&[
+            (1.0, 1.0),
+            (1.5625, 1.0),
+            (3.25, 1.0),
+            (5.5, 1.0),
+            (7.0, 1.0),
+            (7.0, 3.0),
+        ]);
         #[rustfmt::skip]
         let cases = [
             Case { name: "a range of one step: nothing", points: zigzag.clone(), lo: 0, hi: 1, removed: 0, after: zigzag.clone() },
