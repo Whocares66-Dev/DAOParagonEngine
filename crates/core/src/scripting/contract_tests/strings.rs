@@ -215,8 +215,7 @@ fn the_case_commands_change_ascii_letters_alone() {
 /// stores 0x42 at 0x00A2E5D9]
 #[test]
 fn split_string_answers_an_empty_array() {
-    /// The string array's tag.
-    const STRINGS: u8 = 0x42;
+    use crate::scripting::value::STRINGS;
     for text in ["a,b,,c", "", "x", "abc", "a,b", ",,,", "a b;c", " , "] {
         assert_eq!(
             one_pushed(EC_SPLIT_STRING, &[st(text)]),

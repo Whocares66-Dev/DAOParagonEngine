@@ -239,9 +239,6 @@ fn is_tie_at_six_places(f: f32) -> bool {
     m != 0 && e + m.trailing_zeros() as i32 == -7
 }
 
-/// The type byte of a string array.
-pub(crate) const STRINGS: u8 = 0x42;
-
 #[cfg(test)]
 mod tests {
     use super::*;

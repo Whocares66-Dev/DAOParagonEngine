@@ -6,9 +6,9 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{STRING_LEFT, STRING_UPPER_CASE};
 use crate::scripting::machine::Machine;
 use crate::scripting::strings::{
-    STRINGS, find_sub_string, insert_string, msvc_fixed, string_left, string_right, sub_string, text, wcstod_f32,
+    find_sub_string, insert_string, msvc_fixed, string_left, string_right, sub_string, text, wcstod_f32,
 };
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::{OBJECT_INVALID, STRINGS, Value};
 
 impl Functions<'_> {
     // StringToFloat 0x0064F7C0: handler (DAOLib dev/script_commands)
