@@ -375,6 +375,16 @@ mod tests {
         frame_delta: 0.0,
     };
 
+    /// An age key at `life_elapsed` of these scales and colour.
+    fn age_key(life_elapsed: f32, scale_x: f32, scale_y: f32, colour: Colour) -> AgeKey {
+        AgeKey {
+            life_elapsed,
+            scale_x,
+            scale_y,
+            colour,
+        }
+    }
+
     /// The fill of an emitter at the origin, unscaled and opaque.
     fn fill(
         sim: &mut EmitterSim,
@@ -391,12 +401,7 @@ mod tests {
     /// own time is that key's.
     #[test]
     fn evaluate_age_map_takes_the_first_key_past_t() {
-        let key = |t: f32, s: f32| AgeKey {
-            life_elapsed: t,
-            scale_x: s,
-            scale_y: s,
-            colour: [1.0; 4],
-        };
+        let key = |t: f32, s: f32| age_key(t, s, s, [1.0; 4]);
         let keys = [key(0.2, 1.0), key(0.5, 2.0), key(0.5, 4.0), key(1.0, 6.0)];
         // Before the first key: key 0 (0x0056082D).
         assert_eq!(evaluate_age_map(&keys, 0.1).1, 1.0);
@@ -412,11 +417,7 @@ mod tests {
     /// itself.
     #[test]
     fn prepare_age_map_halves_every_keys_scales() {
-        let key = |x: f32, y: f32| AgeKey {
-            scale_x: x,
-            scale_y: y,
-            ..Default::default()
-        };
+        let key = |x: f32, y: f32| age_key(0.0, x, y, [0.0; 4]);
         let mut keys = [key(2.0, 6.0), key(3.0, -1.0), key(0.5, 8.0), key(0.0, 5.0)];
         prepare_age_map(&mut keys);
         let scales: Vec<_> = keys.iter().map(|k| (k.scale_x, k.scale_y)).collect();
@@ -430,12 +431,7 @@ mod tests {
     /// 0x005606B3, 0x0056079B): its time and its colour stay as the file gave them, in key 0 and the rest.
     #[test]
     fn prepare_age_map_leaves_each_keys_time_and_colour() {
-        let key = |t: f32, c: [f32; 4]| AgeKey {
-            life_elapsed: t,
-            scale_x: 2.0,
-            scale_y: 2.0,
-            colour: c,
-        };
+        let key = |t: f32, c: [f32; 4]| age_key(t, 2.0, 2.0, c);
         let mut keys = [
             key(0.5, [0.1, 0.2, 0.3, 0.4]),
             key(0.75, [2.0, 4.0, 6.0, 8.0]),
@@ -463,12 +459,7 @@ mod tests {
     /// EvaluateAgeMap scales `t - lower.time` by: between keys of unequal gaps the prepared map is linear in each.
     #[test]
     fn a_prepared_age_map_is_linear_across_each_keys_own_gap() {
-        let key = |t: f32, s: f32| AgeKey {
-            life_elapsed: t,
-            scale_x: s,
-            scale_y: s,
-            colour: [s; 4],
-        };
+        let key = |t: f32, s: f32| age_key(t, s, s, [s; 4]);
         let mut keys = [key(0.0, 0.0), key(0.25, 2.0), key(1.0, 8.0)];
         prepare_age_map(&mut keys);
         assert_eq!(evaluate_age_map(&keys, 0.125).1, 0.5);
@@ -493,12 +484,7 @@ mod tests {
     /// (0x0056093A), however far before it.
     #[test]
     fn evaluate_age_map_reads_key_0_flat_before_the_first_key() {
-        let key = |t: f32, s: f32| AgeKey {
-            life_elapsed: t,
-            scale_x: s,
-            scale_y: -s,
-            colour: [s; 4],
-        };
+        let key = |t: f32, s: f32| age_key(t, s, -s, [s; 4]);
         let keys = [key(0.3, 2.0), key(0.6, 5.0)];
         for t in [0.29, 0.0, -4.0, f32::NEG_INFINITY] {
             assert_eq!(evaluate_age_map(&keys, t), ([2.0; 4], 2.0, -2.0), "t {t}");
@@ -509,12 +495,7 @@ mod tests {
     /// own time and past it; a NaN `t` is unordered with every key's time, passes them all and reads the last too.
     #[test]
     fn evaluate_age_map_reads_the_last_key_at_or_past_it_and_for_a_nan() {
-        let key = |t: f32, s: f32| AgeKey {
-            life_elapsed: t,
-            scale_x: s,
-            scale_y: s + 1.0,
-            colour: [s, 0.0, 0.0, s],
-        };
+        let key = |t: f32, s: f32| age_key(t, s, s + 1.0, [s, 0.0, 0.0, s]);
         let keys = [key(0.0, 1.0), key(0.5, 3.0), key(0.8, 7.0)];
         for t in [0.8, 0.9, 50.0, f32::NAN] {
             assert_eq!(evaluate_age_map(&keys, t), ([7.0, 0.0, 0.0, 7.0], 7.0, 8.0), "t {t}");
@@ -529,18 +510,8 @@ mod tests {
     /// lower * (1 - s) + upper * s, s = (t - lower.time) / (upper.time - lower.time), each channel its own.
     #[test]
     fn evaluate_age_map_blends_every_channel_by_the_share_of_the_gap() {
-        let lower = AgeKey {
-            life_elapsed: 0.5,
-            scale_x: 4.0,
-            scale_y: 0.0,
-            colour: [0.0, 1.0, 0.5, 2.0],
-        };
-        let upper = AgeKey {
-            life_elapsed: 1.0,
-            scale_x: 0.0,
-            scale_y: 8.0,
-            colour: [1.0, 0.0, 0.5, 6.0],
-        };
+        let lower = age_key(0.5, 4.0, 0.0, [0.0, 1.0, 0.5, 2.0]);
+        let upper = age_key(1.0, 0.0, 8.0, [1.0, 0.0, 0.5, 6.0]);
         // s = (0.625 - 0.5) / 0.5 = 0.25.
         assert_eq!(
             evaluate_age_map(&[lower, upper], 0.625),
@@ -765,12 +736,7 @@ mod tests {
             life: 1.0,
             age_map_scale_x_multiplier: 1.0,
             age_map_scale_y_multiplier: 1.0,
-            age_map: vec![AgeKey {
-                life_elapsed: 0.0,
-                scale_x: sx,
-                scale_y: sy,
-                colour: [1.0; 4],
-            }],
+            age_map: vec![age_key(0.0, sx, sy, [1.0; 4])],
             ..Default::default()
         }
     }
@@ -933,12 +899,7 @@ mod tests {
     /// times the live colour (+0x39C), scale multipliers (+0x3AC, +0x3B0) and size (+0x28).
     #[test]
     fn a_particles_colour_and_size_are_its_age_maps_times_the_multipliers_and_its_size() {
-        let key = |t: f32, s: f32, r: f32| AgeKey {
-            life_elapsed: t,
-            scale_x: s,
-            scale_y: s,
-            colour: [r, 0.5, 0.5, 0.5],
-        };
+        let key = |t: f32, s: f32, r: f32| age_key(t, s, s, [r, 0.5, 0.5, 0.5]);
         let emitter = Emitter {
             life: 1.0,
             age_map: vec![key(0.0, 1.0, 0.0), key(1.0, 3.0, 0.5)],
