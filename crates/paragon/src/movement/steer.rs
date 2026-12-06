@@ -163,9 +163,7 @@ pub(crate) fn drive_leader(
         if explore_or_combat {
             *steering_reset = true;
         }
-        let install = world
-            .get_resource::<crate::world::level::Install>()
-            .map(|i| i.0.clone());
+        let install = crate::world::level::Install::of(world);
         let data = install
             .as_deref()
             .map(|i| crate::scripting::install_data::InstallData::new(i, None));

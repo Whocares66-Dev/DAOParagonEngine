@@ -657,9 +657,7 @@ fn ended_clip(
 /// the sets' order.
 pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
     let has_rules = rules::has_rules(world);
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
+    let install = crate::world::level::Install::of(world);
     let plain = ClipKinds::default();
     let (dt, raised) = {
         let Ok(mut f) = frame.get_mut(world) else { return };

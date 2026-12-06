@@ -643,7 +643,7 @@ pub(crate) fn movement_sound_turns(world: &mut World, frame: &mut bevy::ecs::sys
     if !rules::has_rules(world) {
         return;
     }
-    let Some(install) = world.get_resource::<Install>().map(|i| i.0.clone()) else {
+    let Some(install) = crate::world::level::Install::of(world) else {
         return;
     };
     let hosts: Vec<(Entity, u32, f32, MovementSoundHost)> = {

@@ -166,9 +166,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
                 .collect()
         })
         .unwrap_or_default();
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
+    let install = crate::world::level::Install::of(world);
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));

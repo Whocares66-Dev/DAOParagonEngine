@@ -381,10 +381,7 @@ fn script_requests(
     {
         return;
     }
-    let Some(install) = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    else {
+    let Some(install) = crate::world::level::Install::of(world) else {
         return;
     };
     let (steps, requests): (Vec<ProjectStep>, Vec<SoundRequest>) = {

@@ -544,9 +544,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
     if !rules::has_rules(world) {
         return;
     }
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
+    let install = crate::world::level::Install::of(world);
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
