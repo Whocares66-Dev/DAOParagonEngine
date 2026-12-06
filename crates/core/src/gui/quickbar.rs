@@ -407,10 +407,11 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
     let Some(keys) = f.game.world.interface().quickbars.get(&o).map(Quickbar::current_slots) else {
         return;
     };
-    for (n, key) in keys.into_iter().enumerate() {
-        if at.is_some_and(|at| at as usize != n) {
-            continue;
-        }
+    for (_, key) in keys
+        .into_iter()
+        .enumerate()
+        .filter(|&(n, _)| at.is_none_or(|at| at as usize == n))
+    {
         let Some((ability, tag)) = f.game.world.interface().quickbars[&o]
             .slots
             .get(&key)
@@ -418,11 +419,9 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
         else {
             continue;
         };
-        let reason = match crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, &tag) {
-            Ok(reason) => reason,
-            Err(refusal) => refusal.reason,
-        }
-        .unwrap_or(-1);
+        let reason = crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, &tag)
+            .unwrap_or_else(|refusal| refusal.reason)
+            .unwrap_or(-1);
         if let Some(s) = f
             .game
             .world
@@ -791,7 +790,7 @@ pub fn load_quickbars(
 /// A creature's quick bars as the writer 0x0062B1E0 puts them: per bar its list (SavegameQuickslots, then 1 to 4), each
 /// slot its ability, its item's tag and template (an item used from: the slot's copies, kept when the item is gone; DAOLib
 /// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written), in slot order.
-/// None for a creature without party data.
+/// Empty for a creature without party data.
 pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
     let Some(bars) = world.interface().quickbars.get(&id) else {
         return Vec::new();

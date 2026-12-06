@@ -694,13 +694,11 @@ impl SaveView {
         let Some(entry) = self.files.get(save) else {
             return false;
         };
-        match import(entry) {
-            Some(folder) => {
-                self.hero = folder;
-                true
-            }
-            None => false,
-        }
+        let Some(folder) = import(entry) else {
+            return false;
+        };
+        self.hero = folder;
+        true
     }
 }
 
