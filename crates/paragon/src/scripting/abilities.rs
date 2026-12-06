@@ -736,10 +736,7 @@ pub(super) fn abilities_frame(
     if !rules::has_rules(world) {
         return;
     }
-    let Some(install) = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    else {
+    let Some(install) = crate::world::level::Install::of(world) else {
         return;
     };
     // The conjure effects of the uses that ended other than in success, taken off

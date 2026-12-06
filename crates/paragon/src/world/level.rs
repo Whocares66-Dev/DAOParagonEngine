@@ -51,6 +51,13 @@ pub struct GameDir(pub std::path::PathBuf);
 #[derive(Resource, Clone)]
 pub struct Install(pub Arc<Index>);
 
+impl Install {
+    /// The install a world holds, shared; none before it is read.
+    pub fn of(world: &World) -> Option<Arc<Index>> {
+        world.get_resource::<Self>().map(|i| i.0.clone())
+    }
+}
+
 /// The game's material definitions (materials.erf), which a material object names.
 #[derive(Resource, Clone)]
 pub struct MaterialDefinitions(pub Arc<Materials>);

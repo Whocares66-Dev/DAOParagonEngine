@@ -107,9 +107,7 @@ pub(super) fn stance(world: &mut World) {
         return;
     };
     let clip_tree = world.get::<crate::world::level::ClipTree>(entity).copied();
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
+    let install = crate::world::level::Install::of(world);
     let now = creature_clock(rules::rules(world));
     let replay = with_body(world, entity, |world, performer, player, transitions, rows, walker| {
         // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0,

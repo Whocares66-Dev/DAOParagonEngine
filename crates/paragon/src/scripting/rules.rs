@@ -299,10 +299,7 @@ pub(crate) fn with_game<T>(
 /// `SetVisible` 0x0069A950): the install's tables where the app has the install, else those of the machine installed in
 /// the rules' world (none in a test's app).
 pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::game::Game<'_>) -> T) -> T {
-    match world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    {
+    match crate::world::level::Install::of(world) {
         Some(install) => super::install_data::with_install_data(rules_mut(world), &install, |f| call(&mut f.game)),
         None => rules_mut(world).with_installed_tables(|f| call(&mut f.game)),
     }

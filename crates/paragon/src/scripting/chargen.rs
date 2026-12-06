@@ -4,16 +4,12 @@
 
 use super::{ScriptCache, event_now, rules};
 use bevy::prelude::*;
-use paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd;
-use paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep;
+use paragon_core::game_modes::chargen::gui_char_gen_base::{CharGenEnd, CharGenEndStep};
+use paragon_core::game_modes::chargen::{CHOICES, Chargen};
 use paragon_core::world::World;
 
-#[allow(unused_imports)] // the interface (feature `ruffle`) names the choices through this path
-use paragon_core::game_modes::chargen::{CHOICES, Chargen};
-
-// A character made as the character creation screen makes one is `paragon_core::game_modes::chargen::Chargen`: what the choices are
-// and the events they make; these run them on the script world.
-
+/// The character `c` ([`Chargen`]: what the choices are and the events they make) made on the script world: each choice's
+/// event run, then the creation finished.
 pub fn make_character(
     world: &mut World,
     install: &daolib_sys::Index,

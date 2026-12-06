@@ -69,9 +69,7 @@ pub(in crate::scripting) fn additive_animations(
     if !rules::has_rules(world) {
         return;
     }
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
+    let install = crate::world::level::Install::of(world);
     let Ok((ids, asked)) = creatures.get_mut(world).map(|(creatures, objects, _, mut told)| {
         let ids = creatures
             .iter()
@@ -228,9 +226,7 @@ pub(in crate::scripting) fn evade(
     if !rules::has_rules(world) {
         return;
     }
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
+    let install = crate::world::level::Install::of(world);
     // The tables the target's ranged weapon and the attacker's reach are read from.
     let data = install.as_deref().map(|install| InstallData::new(install, None));
     let asked: Vec<(u32, u32)> = {

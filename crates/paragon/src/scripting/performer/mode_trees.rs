@@ -47,9 +47,7 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
     if !rules::has_rules(world) {
         return;
     }
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
+    let install = crate::world::level::Install::of(world);
     // Each creature drawn, in the order the figures are walked, and whether its trees' list was built anew (the mark taken).
     let (creatures, fresh): (Vec<(Entity, u32)>, Vec<bool>) = {
         let Ok(mut t) = trees.get_mut(world) else {

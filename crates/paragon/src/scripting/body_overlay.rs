@@ -99,10 +99,7 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
     if !rules::has_rules(world) {
         return;
     }
-    let Some(install) = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    else {
+    let Some(install) = crate::world::level::Install::of(world) else {
         return;
     };
     let data = InstallData::new(&install, None);

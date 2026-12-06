@@ -24,10 +24,7 @@ pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
 ///
 /// Exclusive, at the creature's turn in the world pass: the rows are read from core's world, then loaded on the figures.
 pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemState<FetchFigures>) {
-    let Some(install) = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    else {
+    let Some(install) = crate::world::level::Install::of(world) else {
         return;
     };
     let Some((pass_id, pass_entity)) = world

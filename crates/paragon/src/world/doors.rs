@@ -284,10 +284,7 @@ pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>)
     if !rules::has_rules(world) {
         return;
     }
-    let Some(install) = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    else {
+    let Some(install) = crate::world::level::Install::of(world) else {
         return;
     };
     let now = matches!(

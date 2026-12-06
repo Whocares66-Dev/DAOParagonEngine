@@ -262,10 +262,7 @@ pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlay
 /// creature asked in turn: its clips loaded and its step's lengths and events read, the play made over the whole world,
 /// then the clip played on its body.
 pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemState<PlayBodies>) {
-    let Some(install) = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone())
-    else {
+    let Some(install) = crate::world::level::Install::of(world) else {
         return;
     };
     if !rules::has_rules(world) {
@@ -519,9 +516,7 @@ pub(in crate::scripting) struct PlayBodies<'w, 's> {
 /// clips started and stopped.
 pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut SystemState<RequestBodies>) {
     let (Some(install), Some(dt)) = (
-        world
-            .get_resource::<crate::world::level::Install>()
-            .map(|i| i.0.clone()),
+        crate::world::level::Install::of(world),
         world.get_resource::<Time>().map(Time::delta_secs),
     ) else {
         return;
@@ -647,9 +642,7 @@ pub(in crate::scripting) fn idle_twitch(
     )>,
 ) {
     let (Some(install), Some(dt), Some((pass_id, pass_entity))) = (
-        world
-            .get_resource::<crate::world::level::Install>()
-            .map(|i| i.0.clone()),
+        crate::world::level::Install::of(world),
         world.get_resource::<Time>().map(Time::delta_secs),
         world
             .get_resource::<crate::scripting::world_pass::PassCreature>()
