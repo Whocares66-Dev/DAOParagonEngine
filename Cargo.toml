@@ -89,6 +89,13 @@ opt-level = 3
 [profile.dev.package.paragon-gui]
 opt-level = 3
 
+# Ruffle's twips arithmetic as its release build has it, wrapping (#587): a clip placed past what an i32 of twips holds (a
+# script's `_x` of a far place or an infinity, which Flash and the game's Scaleform take) has its bounds wrapped by design
+# (`Matrix * Rectangle`) and its width taken by a checked subtraction, which ended a debug build with "attempt to
+# subtract with overflow" (swf's twips.rs).
+[profile.dev.package.swf]
+overflow-checks = false
+
 # winit 0.30.13 (the version Bevy 0.20.0 resolves) with the monitor queries that panic when a display goes
 # answering defaults instead (#221): our fork's branch paragon-0.30.13, its PARAGON.md lists every change.
 # Re-apply on a new branch when Bevy's winit moves.

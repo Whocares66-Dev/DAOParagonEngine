@@ -2373,6 +2373,46 @@ mod bitmap_tests {
         [data[at], data[at + 1], data[at + 2], data[at + 3]]
     }
 
+    /// Ruffle keeps a clip's place in whole twips in an `i32` (`swf::Twips`, 20 a pixel): the farthest pixel it holds.
+    const TWIPS_REACH: f64 = i32::MAX as f64 / TWIPS as f64;
+
+    /// The movie with a script's view of it: its first frame run on a renderer that draws nothing, so no device is needed.
+    fn headless() -> Gui {
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: STAGE.0,
+            height: STAGE.1,
+            scale_factor: view_scale(STAGE),
+        });
+        let mut g = Gui::new(
+            Box::new(renderer),
+            &movie(),
+            "test",
+            STAGE,
+            Box::new(|_| None),
+            None,
+            &[],
+        )
+        .unwrap();
+        g.tick(0.0);
+        g
+    }
+
+    /// #587: a clip placed past what Ruffle's twips hold (an engine's place far off the stage, or a script's infinity:
+    /// the game's Scaleform keeps places as floats and takes either) still gives its `_width` to a script, as the movies'
+    /// layouts read it straight after a place (FloatyLayer's `SetFloatyPosition`), and is stepped and drawn. Ruffle wraps
+    /// its place into the bounds (`Matrix * Rectangle`) and took the width with a checked subtraction, which ended a debug
+    /// build (`twips.rs:187: attempt to subtract with overflow`); its release build wraps there too.
+    #[test]
+    fn a_clip_placed_past_the_twips_reach_gives_its_width() {
+        for x in [TWIPS_REACH * 2.0, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut g = headless();
+            g.set_variable("_root._x", Value::Number(x));
+            g.tick(0.0);
+            g.render();
+            assert!(matches!(g.get_variable("_root._width"), Value::Number(_)), "x {x}");
+        }
+    }
+
     /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: a movie with an image under the name is given the target, which
     /// its shapes then draw in the picture's place.
     #[test]
