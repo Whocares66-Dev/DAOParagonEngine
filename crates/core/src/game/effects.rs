@@ -1,8 +1,9 @@
-//! Effects: what is on an object, an item or an area now (a visual, a paralysis, a death, a scripted rule's marker), and
-//! the life of each such record on its holder. The area owns that life: taking an effect in or refusing it, telling the
-//! holder's script, starting and stopping what goes with it, ageing it, ending it, and saving it. What an effect means is
-//! not the area's: for the engine's own eleven types it starts or ends something another part of the game runs, and for
-//! every other type the meaning is the scripts', reached through the APPLY_EFFECT and REMOVE_EFFECT events.
+//! Effects: what is on an object, an item or an area now (a visual, a paralysis, a death, a scripted rule's marker),
+//! and the life of each such record on its holder. The area owns that life: taking an effect in or refusing it, telling
+//! the holder's script, starting and stopping what goes with it, ageing it, ending it, and saving it. What an effect
+//! means is not the area's: for the engine's own eleven types it starts or ends something another part of the game
+//! runs, and for every other type the meaning is the scripts', reached through the APPLY_EFFECT and REMOVE_EFFECT
+//! events.
 //!
 //! The mechanisms, a module each:
 //! - [`record`]: what an effect is and how one is made; the holder's list.
@@ -19,8 +20,8 @@
 //! - [`manager`]: the walk over a holder's effects that the removals, the update and the suspension share.
 //!
 //! The rest are other classes' that call the holder: [`engine_adds`] (the visual effects the engine adds on its own),
-//! [`modify_property`], [`projectiles`], `hand_items`, [`property_vfx`], [`paperdoll`], [`holder`] (the summon link) and
-//! [`script_commands`] (the script machine's effect cells).
+//! [`modify_property`], [`projectiles`], `hand_items`, [`property_vfx`], [`paperdoll`], [`holder`] (the summon link)
+//! and [`script_commands`] (the script machine's effect cells).
 
 pub mod age;
 pub mod animation;

@@ -10,9 +10,9 @@
 //! ([`Running::keeping`](super::life::Running), so a visual it stops is cut at once rather than played out).
 //!
 //! What happens, in order:
-//! 1. **Suspended** ([`remove_all_effects_keep`](crate::game::effects::suspend::remove_all_effects_keep)): the immediate byte set; every effect listed, valid or not,
-//!    has its type's removal run ([`Functions::remove`](super::life)) with the holder's events off, and stays listed and
-//!    valid; the holder told its effects changed after each; the byte cleared.
+//! 1. **Suspended** ([`remove_all_effects_keep`]): the immediate byte set; every effect listed, valid or not, has its
+//!    type's removal run ([`Functions::remove`](super::life)) with the holder's events off, and stays listed and valid;
+//!    the holder told its effects changed after each; the byte cleared.
 //! 2. **Resumed** ([`apply_all_effects`]): every effect listed and valid is applied again with the events off
 //!    ([`super::life::Applying::Again`]): what was made once (a visual, a creature's dying) is not made twice; then the
 //!    holder told its effects changed, once. An object's resume ([`resume_effects`]) then plays its top effect's
@@ -25,8 +25,8 @@
 //! `RemoveAllEffectsAndDropQuiet` 0x007A16F0, `CCObject::ResumeEffects` 0x006978F0, `CCCreature::SetEffectsActive`
 //! 0x006A0F10 and `SetEquippedItemsEffectsActive` 0x006A00D0.
 //!
-//! Each is made inside the call that causes it, as the exe makes it: an object's activation and show, a cutscene actor's
-//! hide and show and a conversation's abort are handed the [`Game`], whose tables an apply reads.
+//! Each is made inside the call that causes it, as the exe makes it: an object's activation and show, a cutscene
+//! actor's hide and show and a conversation's abort are handed the [`Game`], whose tables an apply reads.
 
 use super::life::{Applying, Notify};
 use super::manager::{Callback, EffectFilter};
@@ -34,8 +34,9 @@ use crate::game::Game;
 use crate::scripting::commands::Functions;
 use crate::scripting::delivery::through_functions;
 
-/// Runs `walk` with the holder's immediate byte (+5) set to 1, then 0 (not what it was): `SEffectsHolder::RemoveAllEffects`
-/// (0x007A171F, 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE, 0x00674953 and 0x00674978).
+/// Runs `walk` with the holder's immediate byte (+5) set to 1, then 0 (not what it was):
+/// `SEffectsHolder::RemoveAllEffects` (0x007A171F, 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE,
+/// 0x00674953 and 0x00674978).
 pub(super) fn keeping(game: &mut Game<'_>, holder: u32, walk: impl FnOnce(&mut Functions<'_>)) {
     game.world.effect_events.keeping.push(holder);
     through_functions(game, walk);
@@ -44,9 +45,9 @@ pub(super) fn keeping(game: &mut Game<'_>, holder: u32, walk: impl FnOnce(&mut F
 
 /// Suspends a holder's effects: step 1 of the module's head (`SEffectsHolder::RemoveAllEffects` 0x007A1710, through
 /// `RemoveAllEffectsKeep` 0x007A15E0). With the immediate byte set, a visual it stops goes at once, its cessation not
-/// played (`RemoveVisualEffect` 0x007A0150). Its callers: a creature's or item's effects hidden ([`set_effects_active`],
-/// [`set_equipped_items_effects_active`]) and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`,
-/// `reapply_hand_item_effects`).
+/// played (`RemoveVisualEffect` 0x007A0150). Its callers: a creature's or item's effects hidden
+/// ([`set_effects_active`], [`set_equipped_items_effects_active`]) and a hand item's before its weapon model is rebuilt
+/// (`CallVisualSlot6`, `reapply_hand_item_effects`).
 pub(crate) fn remove_all_effects_keep(game: &mut Game<'_>, holder: u32) {
     keeping(game, holder, |f| {
         super::manager::for_each_matching_effect(
@@ -86,27 +87,29 @@ pub(crate) fn remove_all_effects_and_drop_quiet(game: &mut crate::game::Game<'_>
 /// Its callers: an object shown (`set_visible`, CALL at 0x0069AA02) and activated ([`resume_effects`], 0x006978FE); an
 /// item equipped outside the weapon slots (the on-equip 0x006C16E0, CALL at 0x006C1864, after the owner, the appearance
 /// and the wield and before the stats' recompute and EQUIP; the on-unequip's suspension is the host's, which draws an
-/// item's effects only while it is drawn on its wearer); a model built for a changed appearance (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0) and a
-/// hand item's weapon model rebuilt (`reapply_hand_item_effects`, CALL at 0x006B1BA2); an object whose location is set in
-/// another area (`set_location`, CALL at 0x00697057), whose equipped items follow
-/// ([`set_equipped_items_effects_active`]); a cutscene actor shown ([`set_effects_active`]); a loaded object's placement.
+/// item's effects only while it is drawn on its wearer); a model built for a changed appearance (`build_model_effects`,
+/// CALLs at 0x006BE0AF and 0x006BE0F0) and a hand item's weapon model rebuilt (`reapply_hand_item_effects`, CALL at
+/// 0x006B1BA2); an object whose location is set in another area (`set_location`, CALL at 0x00697057), whose equipped
+/// items follow ([`set_equipped_items_effects_active`]); a cutscene actor shown ([`set_effects_active`]); a loaded
+/// object's placement.
 pub(crate) fn apply_all_effects(game: &mut Game<'_>, holder: u32, notify: Notify) {
     super::manager::for_each_matching_effect(game, holder, &EffectFilter::default(), Callback::Apply, notify);
-    crate::game::creature_update::mark_effects_dirty(game.world, holder); // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
+    // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
+    crate::game::creature_update::mark_effects_dirty(game.world, holder);
 }
 
 /// The resume's callback (`EffectsManager::ApplyEffect` 0x007A0E30 on an effect the list holds): an effect already
-/// invalid (+0x48, 0x007A0E58) is left as it is; any other is applied as it was ([`Applying::Again`]), and what the apply
-/// made of it written back where it is listed.
+/// invalid (+0x48, 0x007A0E58) is left as it is; any other is applied as it was ([`Applying::Again`]), and what the
+/// apply made of it written back where it is listed.
 ///
-/// The answer is the apply's own, which the walk (`ForEachMatchingEffect` 0x0079F5D0) drops the effect on where it is 1.
-/// The one handler that answers 1 for a listed effect on a holder that is there is the visual effect's
-/// (`ApplyVisualEffect` 0x007A00A0, the `return 1` at 0x007A00E4, which the marker's `ApplyInteractiveMarker` 0x007A01A0
-/// answers in turn): an instant effect whose visual is not made, on a holder now drawn past the last level that shows
-/// one (`ShouldStartEffectVisual` 0x007C4A60). Every other refusal of an
-/// effect applied again is a 3 (an invalid effect at 0x007A0E58, a type 0) or cannot come with the events off, as every
-/// caller has them (the death's and the scripted types' refusals are their APPLY_EFFECT's, an area of effect's in no
-/// area answers 3 quiet), so only that one drops.
+/// The answer is the apply's own, which the walk (`ForEachMatchingEffect` 0x0079F5D0) drops the effect on where it is
+/// 1. The one handler that answers 1 for a listed effect on a holder that is there is the visual effect's
+/// (`ApplyVisualEffect` 0x007A00A0, the `return 1` at 0x007A00E4, which the marker's `ApplyInteractiveMarker`
+/// 0x007A01A0 answers in turn): an instant effect whose visual is not made, on a holder now drawn past the last level
+/// that shows one (`ShouldStartEffectVisual` 0x007C4A60). Every other refusal of an effect applied again is a 3 (an
+/// invalid effect at 0x007A0E58, a type 0) or cannot come with the events off, as every caller has them (the death's
+/// and the scripted types' refusals are their APPLY_EFFECT's, an area of effect's in no area answers 3 quiet), so only
+/// that one drops.
 pub(super) fn apply_listed_effect(
     game: &mut Game<'_>,
     holder: u32,
@@ -137,8 +140,8 @@ pub(super) fn apply_listed_effect(
     if visual_refused { Walked::Drop } else { Walked::Keep }
 }
 
-/// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, its top effect's animation (or its
-/// transition to a looping one), told to the host ([`crate::world::World::tell`]).
+/// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, its top effect's animation (or
+/// its transition to a looping one), told to the host ([`crate::world::World::tell`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct EffectAnimationReplay {
     /// The object whose effects were resumed.
@@ -161,13 +164,14 @@ pub(crate) fn resume_effects(game: &mut Game<'_>, object: u32) {
     super::animation::queue_top_execute_effect(game.world, object);
 }
 
-/// The slots `CCCreature::SetEffectsActive` (0x006A0F10) walks, 0 to 0x13 (its loop's bound, `CMP 0x14` at the loop's end).
+/// The slots `CCCreature::SetEffectsActive` (0x006A0F10) walks, 0 to 0x13 (its loop's bound, `CMP 0x14` at the loop's
+/// end).
 const EFFECTS_ACTIVE_SLOTS: i32 = 0x14;
 
-/// A cutscene actor's effects resumed when `run` ([`apply_all_effects`]), else suspended
-/// ([`remove_all_effects_keep`]), the creature's own first, then those of the items in its equipment slots 0 to 0x13 in
-/// slot order (`CCCreature::SetEffectsActive` 0x006A0F10; its one caller is `EC::Cutscene::Actor::SetVisible` 0x007D4220,
-/// CALLs at 0x007D43BA and 0x007D43D6: the actor's model put into the scene or taken out of it), inside the call.
+/// A cutscene actor's effects resumed when `run` ([`apply_all_effects`]), else suspended ([`remove_all_effects_keep`]),
+/// the creature's own first, then those of the items in its equipment slots 0 to 0x13 in slot order
+/// (`CCCreature::SetEffectsActive` 0x006A0F10; its one caller is `EC::Cutscene::Actor::SetVisible` 0x007D4220, CALLs at
+/// 0x007D43BA and 0x007D43D6: the actor's model put into the scene or taken out of it), inside the call.
 pub fn set_effects_active(game: &mut Game<'_>, creature: u32, run: bool) {
     let items: Vec<u32> = game.world.holdings(creature).map_or_else(Vec::new, |o| {
         (0..EFFECTS_ACTIVE_SLOTS)
@@ -189,11 +193,11 @@ fn set_holder_effects_active(game: &mut Game<'_>, holder: u32, active: bool) {
 }
 
 /// A creature's equipped items' effects resumed when `active` ([`apply_all_effects`]), else suspended
-/// ([`remove_all_effects_keep`]), in slot order, inside the call (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0:
-/// each item of the creature's equipment location, `ItemLocation::GetItemCount` and the item at each index, slot 0x24,
-/// which is the active set's slots). Its callers: `CCCreature::SetVisible` (CALL at 0x006AA8D6, `crate::world::objects::scene::set_visible`), the
-/// script's SetLocation (`CCCreature::SetLocation` 0x006B6BC0 at 0x006B6DEC) and `CCCreature::RemoveFromArea` (0x006B6E60
-/// at 0x006B6F44).
+/// ([`remove_all_effects_keep`]), in slot order, inside the call (`CCCreature::SetEquippedItemsEffectsActive`
+/// 0x006A00D0: each item of the creature's equipment location, `ItemLocation::GetItemCount` and the item at each index,
+/// slot 0x24, which is the active set's slots). Its callers: `CCCreature::SetVisible` (CALL at 0x006AA8D6,
+/// `crate::world::objects::scene::set_visible`), the script's SetLocation (`CCCreature::SetLocation` 0x006B6BC0 at
+/// 0x006B6DEC) and `CCCreature::RemoveFromArea` (0x006B6E60 at 0x006B6F44).
 pub(crate) fn set_equipped_items_effects_active(game: &mut Game<'_>, creature: u32, active: bool) {
     let items: Vec<u32> = game
         .world

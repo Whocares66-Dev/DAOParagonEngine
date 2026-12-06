@@ -171,8 +171,9 @@ pub const HELD: Int = Int::at(5);
 /// `IsHeldOrNonVisualEffect` (0x0079F380).
 pub const HELD_MARK: Flag = Flag::at(5);
 
-/// The model level of detail above which an instant effect's visual is refused (`EffectsHolder::ShouldStartEffectVisual`
-/// 0x007C4A60: `CMP EAX, 0x2` at 0x007C4A75, `JLE` at 0x007C4A78 keeps the visual for a level of 2 or less).
+/// The model level of detail above which an instant effect's visual is refused
+/// (`EffectsHolder::ShouldStartEffectVisual` 0x007C4A60: `CMP EAX, 0x2` at 0x007C4A75, `JLE` at 0x007C4A78 keeps the
+/// visual for a level of 2 or less).
 pub const INSTANT_VISUAL_LAST_LEVEL: i32 = 2;
 
 /// Whether a visual may be made for an effect of a duration type on a holder whose model is drawn at a level of detail
@@ -263,8 +264,8 @@ impl EffectData {
     }
 
     /// Whether its duration is not one to fit to its visual (`EffectsManager::IsHeldOrNonVisualEffect` 0x0079F380):
-    /// false only for a visual effect (the type test at 0x0079F398) whose engine flag [`HELD_MARK`] is not 1 (`GetFlag(5)`,
-    /// CALL at 0x0079F38D; a flag never set reads 0).
+    /// false only for a visual effect (the type test at 0x0079F398) whose engine flag [`HELD_MARK`] is not 1
+    /// (`GetFlag(5)`, CALL at 0x0079F38D; a flag never set reads 0).
     pub fn keeps_its_duration(&self) -> bool {
         self.kind != TYPE_VISUAL_EFFECT || self.engine.get(HELD_MARK) == 1
     }
@@ -398,16 +399,16 @@ pub(super) fn start(data: Option<&dyn crate::world::game::Data>, e: &mut EffectD
     true
 }
 
-/// Fits a visual effect's duration to the clips of its visual, as it is started
-/// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`fitted_duration`](crate::rendering::visual_effect::phases::ClipLengths::fitted_duration)): for an effect whose visual is made (the
-/// visual's object found by the handle, 0x0079FA88) and whose duration is one to fit (a visual effect that is not
-/// marked held, [`EffectData::keeps_its_duration`]). An instant one whose visual has more than an impact becomes
-/// temporary for the impact and duration clips; a lasting one whose visual is an impact alone becomes temporary for
-/// it; a temporary one ends the cessation's length early. The lengths are the files' of the row the effect's engine
-/// arguments name; without them (no files, no such row) nothing is fitted.
+/// Fits a visual effect's duration to the clips of its visual, as it is started (`EffectsManager::FitDurationToVisual`
+/// 0x0079FA70, [`fitted_duration`](crate::rendering::visual_effect::phases::ClipLengths::fitted_duration)): for an
+/// effect whose visual is made (the visual's object found by the handle, 0x0079FA88) and whose duration is one to fit
+/// (a visual effect that is not marked held, [`EffectData::keeps_its_duration`]). An instant one whose visual has more
+/// than an impact becomes temporary for the impact and duration clips; a lasting one whose visual is an impact alone
+/// becomes temporary for it; a temporary one ends the cessation's length early. The lengths are the files' of the row
+/// the effect's engine arguments name; without them (no files, no such row) nothing is fitted.
 ///
-/// Not ported: the other branch, for an effect that keeps its duration (from 0x0079FBDC): the exe takes the visual of an
-/// instant one away again unless the visual is an impact alone. Here an instant effect of such a type is told to the
+/// Not ported: the other branch, for an effect that keeps its duration (from 0x0079FBDC): the exe takes the visual of
+/// an instant one away again unless the visual is an impact alone. Here an instant effect of such a type is told to the
 /// host with no visual at all ([`make_named`]), and a held visual effect is the conjure's, which is not instant.
 fn fit_duration(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData) {
     if !e.visual.is_made() || e.keeps_its_duration() {
@@ -480,8 +481,8 @@ pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
 }
 
 /// The effect of a holder's list whose visual lays its material over the holder, none where none does: step 5 of the
-/// module's head (`EffectsManager::SelectTopEffectVisual` 0x0079F7A0; the laying itself, `VfxManager::ApplyRemoteMaterial`
-/// 0x0079ECA0, is the host's).
+/// module's head (`EffectsManager::SelectTopEffectVisual` 0x0079F7A0; the laying itself,
+/// `VfxManager::ApplyRemoteMaterial` 0x0079ECA0, is the host's).
 ///
 /// Of the holder's valid effects that name a visual (`EffectMatcher::VfxIs` row 0 excluded, 0x0079F7E8; `InvalidWordIs`
 /// 0 required, 0x0079F80B), the one whose row's Priority (`CCVisualEffect::GetRowPriority` 0x007E9CA0, 0x0079F8A8) is

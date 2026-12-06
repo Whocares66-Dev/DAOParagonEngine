@@ -1,20 +1,23 @@
-//! The stealth and ghost treatments of a creature's hand items (#353): a visual effect put on each item in the main hand, the
-//! off hand and the ranged slot, which the host draws on the wielded model (vfx start.rs).
+//! The stealth and ghost treatments of a creature's hand items (#353): a visual effect put on each item in the main
+//! hand, the off hand and the ranged slot, which the host draws on the wielded model (vfx start.rs).
 //!
-//! - **Stealth** (`CCCreature::ApplyHandItemStealth` 0x006BC360): the item's stealth effects and property visual are taken off,
-//!   then a type-4 visual effect of duration type 4 is added to the item: row `s_stealthCrustVfxId` (0x00C021BC, 90284, `fxa_stealth_c`,
-//!   the crust `skill_stealth.nss` puts on the creature), ability 0x186EB (100075, the stealth skill), the item its own creator.
-//!   `RemoveItemStealthEffect` (0x006BC290) removes the effects of duration type 4 and that ability, the protected ones too.
-//!   Only a creature of the party gets it (the byte at +0x4F8, `IsInParty`): `RefreshHandItemStealth` (0x006BC420, run by the
-//!   creature's update while its dirty flag +0x7F8 is set, which `SetStealthEnabled` 0x006A2400 sets on a change) applies it to each hand item
-//!   when stealth is on, clears it when off (`ClearHandItemStealth` 0x006BC340), and for a creature outside the party only
-//!   clears the flag after `ApplyShownInRoomFlag`; a weapon equipped later gets it at `OnItemEquipped` (0x006C16E0, at 0x006C1881).
-//! - **Ghost** (`CCCreature::SetGhost` 0x006BBFC0): on a change of the flag (+0xC90) `ForEachHandSlotItem` (0x006A0ED0) applies
-//!   `ApplyGhostVfxToItem` (0x006A6690: row 3007, ability 150004, duration type 4) or `RemoveItemGhostEffect` (0x006BBF10: duration type
-//!   4 and that ability); an item equipped later gets it too (0x006C1889).
+//! - **Stealth** (`CCCreature::ApplyHandItemStealth` 0x006BC360): the item's stealth effects and property visual are
+//!   taken off, then a type-4 visual effect of duration type 4 is added to the item: row `s_stealthCrustVfxId`
+//!   (0x00C021BC, 90284, `fxa_stealth_c`, the crust `skill_stealth.nss` puts on the creature), ability 0x186EB (100075,
+//!   the stealth skill), the item its own creator. `RemoveItemStealthEffect` (0x006BC290) removes the effects of
+//!   duration type 4 and that ability, the protected ones too. Only a creature of the party gets it (the byte at
+//!   +0x4F8, `IsInParty`): `RefreshHandItemStealth` (0x006BC420, run by the creature's update while its dirty flag
+//!   +0x7F8 is set, which `SetStealthEnabled` 0x006A2400 sets on a change) applies it to each hand item when stealth is
+//!   on, clears it when off (`ClearHandItemStealth` 0x006BC340), and for a creature outside the party only clears the
+//!   flag after `ApplyShownInRoomFlag`; a weapon equipped later gets it at `OnItemEquipped` (0x006C16E0, at
+//!   0x006C1881).
+//! - **Ghost** (`CCCreature::SetGhost` 0x006BBFC0): on a change of the flag (+0xC90) `ForEachHandSlotItem` (0x006A0ED0)
+//!   applies `ApplyGhostVfxToItem` (0x006A6690: row 3007, ability 150004, duration type 4) or `RemoveItemGhostEffect`
+//!   (0x006BBF10: duration type 4 and that ability); an item equipped later gets it too (0x006C1889).
 //!
-//! The item's property visual is taken off by the stealth (`CCItem::RemovePropertyVfx` 0x007579F0, `ApplyHandItemStealth`) and put back
-//! when it is cleared (`ApplyLastOnHitPropertyVfx` 0x00759880, `ClearHandItemStealth`): effects/property_vfx.rs.
+//! The item's property visual is taken off by the stealth (`CCItem::RemovePropertyVfx` 0x007579F0,
+//! `ApplyHandItemStealth`) and put back when it is cleared (`ApplyLastOnHitPropertyVfx` 0x00759880,
+//! `ClearHandItemStealth`): effects/property_vfx.rs.
 //!
 
 use super::manager::{EffectFilter, Test};
@@ -98,11 +101,12 @@ pub(crate) fn ghost_changed(game: &mut Game<'_>, creature: u32, ghost: bool) {
     }
 }
 
-/// What `CCCreature::ReapplyGoreThreshold` (0x006B19B0) does to the hand items' effects around the weapon models' rebuild: before
-/// it, each hand item's holder slot 0x18 (`ForEachHandSlotItem` 0x006A0ED0, CALL at 0x006B1A07, with `CCItem::CallVisualSlot6`,
-/// `SEffectsHolder::RemoveAllEffects` 0x007A1710: the remove handlers run, the effects kept; the visuals stop); after it, and
-/// only for an active creature (its byte +0x2C5, tested at 0x006B1B92), slot 0x14 with 0 (`CallVisualSlot5Null`, the
-/// events off: [`apply_all_effects`](crate::game::effects::suspend::apply_all_effects)). The model's own part (its flag 2, the weapons' meshes) is the host's.
+/// What `CCCreature::ReapplyGoreThreshold` (0x006B19B0) does to the hand items' effects around the weapon models'
+/// rebuild: before it, each hand item's holder slot 0x18 (`ForEachHandSlotItem` 0x006A0ED0, CALL at 0x006B1A07, with
+/// `CCItem::CallVisualSlot6`, `SEffectsHolder::RemoveAllEffects` 0x007A1710: the remove handlers run, the effects kept;
+/// the visuals stop); after it, and only for an active creature (its byte +0x2C5, tested at 0x006B1B92), slot 0x14 with
+/// 0 (`CallVisualSlot5Null`, the events off: [`apply_all_effects`](crate::game::effects::suspend::apply_all_effects)).
+/// The model's own part (its flag 2, the weapons' meshes) is the host's.
 pub(crate) fn reapply_hand_item_effects(game: &mut Game<'_>, creature: u32) {
     let items = hand_items(game.world, creature);
     for &item in &items {
@@ -115,11 +119,12 @@ pub(crate) fn reapply_hand_item_effects(game: &mut Game<'_>, creature: u32) {
     }
 }
 
-/// What `CCCreature::BuildModel` (0x006BDC70) does for effects once the model is built, in any game mode but loading (the
-/// mode's number 9 is the loading mode, `GM_LOADING`; 0x006BE09F compares it): the creature's own effects applied again
-/// (holder slot 0x14 with 0, the CALL at 0x006BE0AF) and those of each item in its equipment (the CALL at 0x006BE0F0), the events off. The equipment
-/// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
-/// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::world::objects::scene::set_visible`]).
+/// What `CCCreature::BuildModel` (0x006BDC70) does for effects once the model is built, in any game mode but loading
+/// (the mode's number 9 is the loading mode, `GM_LOADING`; 0x006BE09F compares it): the creature's own effects applied
+/// again (holder slot 0x14 with 0, the CALL at 0x006BE0AF) and those of each item in its equipment (the CALL at
+/// 0x006BE0F0), the events off. The equipment location's count (`Equipment::GetItemCount`,
+/// `ItemLocation::GetItemCount`) is that of the active set's slots, which `equipped` holds. A load reaches the effects
+/// when the object is shown ([`crate::world::objects::scene::set_visible`]).
 pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
     if game.world.game_mode_controller().mode() == crate::gui::GameMode::Loading {
         return;
@@ -128,41 +133,45 @@ pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
     super::suspend::set_equipped_items_effects_active(game, creature, true);
 }
 
-/// `CCCreature::SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte (+0x7F8);
-/// the hand items follow at the creature's next client update ([`refresh_hand_item_stealth`]).
+/// `CCCreature::SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte
+/// (+0x7F8); the hand items follow at the creature's next client update ([`refresh_hand_item_stealth`]).
 pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32) {
     if let Some(o) = world.creature_mut(creature) {
         o.timers.stealth_dirty = true;
     }
 }
 
-/// `CCCreature::RefreshHandItemStealth` (0x006BC420), run by the client update each frame (the CALL at 0x006BD6E3): nothing
-/// unless the dirty byte (+0x7F8, 0x006BC42A) is set. Then the in-party byte read now (+0x4F8, 0x006BC439) picks: in the
-/// party, the hand items get the stealth effect while the stealth int (+0x7F0) is nonzero (`ApplyHandItemStealth`, 0x006BC446)
-/// and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte is cleared. Outside the party the exe applies
-/// the shown-in-room flag to the creature's effect visuals (`ApplyShownInRoomFlag`, 0x006BC495), which Paragon's visuals read
-/// from the creature itself ([`crate::world::creature::room_visibility::set_shown_in_room`]), and clears the byte only when the chain
-/// 0x006BC46C to 0x006BC491 reaches a model with a physics object: the animation base (slot 0x60 of the sub-object at +0x70
-/// returns the field +0x154, which `CreateAnimBase` 0x00694DB0 fills), its model holder (+0x18, `AnimModelLods`), the holder's
-/// current model (+4), minus 8 for the graphics `Object` (0x006BC485), whose +0x1BC is its physics object (written by
-/// `Object::SetPhysicsObject` 0x00542720 when a model takes over another's). No such model: the byte stays set and the next
-/// update tries again. The model and its physics object are the host's, which core does not hold, so core clears the byte for
-/// every creature outside the party.
-// INFERRED: core clears the byte at once for a creature outside the party; the exe requires the creature's model, with its
-// physics object (the test at 0x006BC48A), and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.
+/// `CCCreature::RefreshHandItemStealth` (0x006BC420), run by the client update each frame (the CALL at 0x006BD6E3):
+/// nothing unless the dirty byte (+0x7F8, 0x006BC42A) is set. Then the in-party byte read now (+0x4F8, 0x006BC439)
+/// picks: in the party, the hand items get the stealth effect while the stealth int (+0x7F0) is nonzero
+/// (`ApplyHandItemStealth`, 0x006BC446) and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte
+/// is cleared. Outside the party the exe applies the shown-in-room flag to the creature's effect visuals
+/// (`ApplyShownInRoomFlag`, 0x006BC495), which Paragon's visuals read from the creature itself
+/// ([`crate::world::creature::room_visibility::set_shown_in_room`]), and clears the byte only when the chain 0x006BC46C
+/// to 0x006BC491 reaches a model with a physics object: the animation base (slot 0x60 of the sub-object at +0x70
+/// returns the field +0x154, which `CreateAnimBase` 0x00694DB0 fills), its model holder (+0x18, `AnimModelLods`), the
+/// holder's current model (+4), minus 8 for the graphics `Object` (0x006BC485), whose +0x1BC is its physics object
+/// (written by `Object::SetPhysicsObject` 0x00542720 when a model takes over another's). No such model: the byte stays
+/// set and the next update tries again. The model and its physics object are the host's, which core does not hold, so
+/// core clears the byte for every creature outside the party.
+// INFERRED: core clears the byte at once for a creature outside the party; the exe requires the creature's model, with
+// its physics object (the test at 0x006BC48A), and till then keeps the byte set and runs ApplyShownInRoomFlag again
+// each update.
 pub(crate) fn refresh_hand_item_stealth(game: &mut Game<'_>, creature: u32) {
     let Some(o) = game.world.creature(creature) else { return };
     if !o.timers.stealth_dirty {
         return;
     }
     let stealth = o.concealment.stealth_mode != 0;
-    let in_party = crate::game::party::membership::in_party(game.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
+    // the byte: CALL 0x006BC432 (0x00838210)
+    let in_party = crate::game::party::membership::in_party(game.world, creature);
     if in_party {
         for item in hand_items(game.world, creature) {
             if stealth {
                 apply_hand_item_stealth(game, item); // the callback pushed at 0x006BC446 (0x006BC360)
             } else {
-                // `ClearHandItemStealth` (0x006BC340): the stealth effect off (CALL 0x006BC346), the property visual back.
+                // `ClearHandItemStealth` (0x006BC340): the stealth effect off (CALL 0x006BC346), the property visual
+                // back.
                 remove_hand_item_effect(game, item, STEALTH_ABILITY);
                 super::property_vfx::apply_last_on_hit_property_vfx(game, item, item); // CALL 0x006BC351 (0x00759880)
             }

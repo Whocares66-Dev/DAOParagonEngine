@@ -1,6 +1,6 @@
-//! What a modify-property effect does to its creature: the changes it names made to (or, at its removal, taken from) the
-//! creature's property modifiers. The rule is the creature's properties' and the items' (`ApplyOrRemoveEffectModifyProperty`
-//! 0x0066B3C0); the area hands it the effect.
+//! What a modify-property effect does to its creature: the changes it names made to (or, at its removal, taken from)
+//! the creature's property modifiers. The rule is the creature's properties' and the items'
+//! (`ApplyOrRemoveEffectModifyProperty` 0x0066B3C0); the area hands it the effect.
 
 use super::EffectData;
 use crate::game::Game;

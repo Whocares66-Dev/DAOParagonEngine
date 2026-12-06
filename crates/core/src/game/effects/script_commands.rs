@@ -1,5 +1,6 @@
 //! What the effect script commands' handlers (scripting/commands/effects) share: the null effect, an effect popped and
-//! kept, a value put at an index of an effect's list. `CGameEffect::Prepare` is the record's ([`super::record::prepare`]).
+//! kept, a value put at an index of an effect's list. `CGameEffect::Prepare` is the record's
+//! ([`super::record::prepare`]).
 
 use super::{EFFECT, EffectData, creator_of};
 use crate::scripting::machine::Machine;
@@ -7,7 +8,8 @@ use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::state::engine_structures::EngineData;
 
-/// The creator argument of `RemoveEffectsByParameters` that adds no `CreatorIs` matcher: -1 (`CMP EAX,-1` at 0x00673A5C).
+/// The creator argument of `RemoveEffectsByParameters` that adds no `CreatorIs` matcher: -1 (`CMP EAX,-1` at
+/// 0x00673A5C).
 pub(crate) const CREATOR_ANY: u32 = u32::MAX;
 
 /// The null effect, as RSADD reserves it for an `effect` variable (effect_access.md "The factory returns null").

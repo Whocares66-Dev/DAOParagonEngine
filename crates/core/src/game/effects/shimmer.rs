@@ -8,22 +8,23 @@
 //! LootShimmer option and with conversations and cutscenes, during which nothing glitters.
 //!
 //! What happens, in order:
-//! 1. An object is made interactive or stops being so ([`set_object_interactive`](crate::game::effects::shimmer::set_object_interactive)), or something else
-//!    changes whether it should glitter (a corpse gets loot, a body bag appears): where the object's class says it shows
-//!    a marker ([`shows_marker`](crate::game::effects::shimmer::shows_marker)) it is given one unless it has one already ([`add_marker`](crate::game::effects::shimmer::add_marker));
-//!    where it does not, its markers are removed ([`remove_markers`](crate::game::effects::shimmer::remove_markers)).
+//! 1. An object is made interactive or stops being so ([`set_object_interactive`]), or something else changes whether
+//!    it should glitter (a corpse gets loot, a body bag appears): where the object's class says it shows a marker
+//!    ([`shows_marker`]) it is given one unless it has one already ([`add_marker`]); where it does not, its markers are
+//!    removed ([`remove_markers`]).
 //! 2. The marker is applied like any effect, and its apply ([`apply_marker`]) gives it the shimmer's row
 //!    ([`SHIMMER_ROW`]) and, with the LootShimmer option on, makes its visual.
 //! 3. At each update of its holder ([`show_or_hide`]) the visual is hidden if the option is off or a conversation or a
-//!    cutscene runs, and made again otherwise. So the option takes effect at the next update, and the glitter comes back
-//!    at the first update after a conversation.
+//!    cutscene runs, and made again otherwise. So the option takes effect at the next update, and the glitter comes
+//!    back at the first update after a conversation.
 //! 4. A conversation's start does not wait for that update: it hides the markers' visuals of the whole area at once
 //!    ([`hide`], asked object by object by the game modes' `clear_type2_effect_visuals_in_area`).
 //!
 //! In the exe these are `CCObject::SetObjectInteractive` 0x0069BA70, `AddInteractiveEffect` 0x0069B900 and
-//! `RemoveInnateType2Effects` 0x0069B830; the manager's handler for type 2, `ApplyInteractiveMarker` 0x007A01A0; the type 2 step
-//! of `EffectsManager::AgeEffect` 0x007A0B10 (from 0x007A0BB1); and `SEffectsHolder::StopEffectVisualsMatching` 0x007A07F0
-//! as `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0 calls it.
+//! `RemoveInnateType2Effects` 0x0069B830; the manager's handler for type 2, `ApplyInteractiveMarker` 0x007A01A0; the
+//! type 2 step of `EffectsManager::AgeEffect` 0x007A0B10 (from 0x007A0BB1); and
+//! `SEffectsHolder::StopEffectVisualsMatching` 0x007A07F0 as `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0
+//! calls it.
 
 use super::visuals::{self, VisualApplied};
 use super::{DURATION_INNATE, EffectData};
@@ -41,7 +42,7 @@ pub(crate) const SHIMMER_ROW: i32 = 0x47B;
 
 /// Sets whether an object is interactive, and gives it or takes from it the marker that goes with that
 /// (`CCObject::SetObjectInteractive` 0x0069BA70). Being interactive does not by itself mean a marker: the object's
-/// class decides ([`Self::shows_marker`](crate::game::effects::shimmer::shows_marker)), asked after the new state is stored.
+/// class decides ([`shows_marker`]), asked after the new state is stored.
 pub fn set_object_interactive(game: &mut Game<'_>, object: u32, on: bool) {
     let Some(o) = game.world.standing_mut(object) else {
         return;
@@ -124,9 +125,9 @@ pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectDa
     MarkerApplied::Stands
 }
 
-/// A marker's turn in its holder's update (`EffectsManager::AgeEffect` 0x007A0B10, the step from 0x007A0BB1): its visual
-/// hidden while nothing may glitter ([`glitter_is_off`]), made again otherwise. Only for a valid marker of that id: an
-/// ended one is left as it is.
+/// A marker's turn in its holder's update (`EffectsManager::AgeEffect` 0x007A0B10, the step from 0x007A0BB1): its
+/// visual hidden while nothing may glitter ([`glitter_is_off`]), made again otherwise. Only for a valid marker of that
+/// id: an ended one is left as it is.
 pub(super) fn show_or_hide(world: &mut World, holder: u32, id: i32) {
     let holds_the_marker = world
         .effects(holder)

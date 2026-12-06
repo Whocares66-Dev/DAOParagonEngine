@@ -1,21 +1,22 @@
 //! A projectile (`CProjectile`, constructed at 0x007E8410): an arrow, a bolt, a spell's missile, a trap's or a script's
-//! shot, its own object in the world from its making to its arrival, whatever becomes of what made it. It carries the blow
-//! it lands: an attack record for a shot (the shooter's main hand moved into it), an ability's cast record for a spell,
-//! and a script's prepared event.
+//! shot, its own object in the world from its making to its arrival, whatever becomes of what made it. It carries the
+//! blow it lands: an attack record for a shot (the shooter's main hand moved into it), an ability's cast record for a
+//! spell, and a script's prepared event.
 //!
 //! What happens to one, in order:
-//! 1. It is made. A script's flies at once ([`fire_projectile`](crate::game::effects::projectiles::fire_projectile)). A shooter's is made at its clip's "Projectile
-//!    Load" and held at its hand ([`load_attack_projectile`](crate::game::effects::projectiles::load_attack_projectile)), as a shooting placeable's is
-//!    ([`Functions::placeable_on_anim_event_projectile_load`](crate::scripting::commands::Functions::placeable_on_anim_event_projectile_load)); either is queued on its maker until the launch. An ability's
-//!    is made flying at its launch ([`launch_ability_projectile`](crate::game::effects::projectiles::launch_ability_projectile)).
-//! 2. A held one is launched at the clip's "Projectile Fire" ([`launch_projectile`](crate::game::effects::projectiles::launch_projectile)): it leaves the hand, the
+//! 1. It is made. A script's flies at once ([`fire_projectile`]). A shooter's is made at its clip's "Projectile Load"
+//!    and held at its hand ([`load_attack_projectile`]), as a shooting placeable's is
+//!    ([`Functions::placeable_on_anim_event_projectile_load`](crate::scripting::commands::Functions::placeable_on_anim_event_projectile_load));
+//!    either is queued on its maker until the launch. An ability's is made flying at its launch
+//!    ([`launch_ability_projectile`]).
+//! 2. A held one is launched at the clip's "Projectile Fire" ([`launch_projectile`]): it leaves the hand, the
 //!    ammunition is spent, and a miss is turned to a point past its target.
 //! 3. The projectile manager's update flies every flying projectile each frame of game time
 //!    ([`crate::game::combat::projectile_manager::update_projectiles`], [`update_projectile`]): its destination is read
-//!    again, it steps toward it, and the step is swept; a wall or an object in its way stops it and blocks its blow, and the
-//!    objects its sweep passes through are struck on its way. One flown past 1000 m ends with no impact.
-//! 4. At the end of its flight it arrives ([`arrive`]): its impact is raised to its event target, it sticks in what it ended
-//!    on where its row stays, and the object goes. The stay and the fade that follow are its drawing's.
+//!    again, it steps toward it, and the step is swept; a wall or an object in its way stops it and blocks its blow,
+//!    and the objects its sweep passes through are struck on its way. One flown past 1000 m ends with no impact.
+//! 4. At the end of its flight it arrives ([`arrive`]): its impact is raised to its event target, it sticks in what it
+//!    ended on where its row stays, and the object goes. The stay and the fade that follow are its drawing's.
 //!
 //! The host answers the level's rays and is told what to sound and draw ([`ProjectileHost`]).
 
@@ -32,34 +33,37 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
-/// The source position (+0x4D0..+0x4D8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84A6..0x007E84B9.
+/// The source position (+0x4D0..+0x4D8) the constructor (0x007E8410) leaves: 0.0 each, the stores at
+/// 0x007E84A6..0x007E84B9.
 pub(crate) const CONSTRUCTED_SOURCE: Vec3 = Vec3::ZERO;
 
 /// The owner's crust hook a projectile is held at (+0x4B4) as the constructor (0x007E8410) leaves it: 2 (the store at
-/// 0x007E8540). An attack's load writes 0 over it (its `Prop01`) and an ability's its `Crust_ID` (0x006B6F60); a shooting
-/// placeable's load (`CCPlaceable::OnAnimEventProjectileLoad` 0x00751410) writes none, so a placeable holds and launches its
-/// projectile at its model's crust hook 2 (a ballista's `CrustHook2`).
+/// 0x007E8540). An attack's load writes 0 over it (its `Prop01`) and an ability's its `Crust_ID` (0x006B6F60); a
+/// shooting placeable's load (`CCPlaceable::OnAnimEventProjectileLoad` 0x00751410) writes none, so a placeable holds
+/// and launches its projectile at its model's crust hook 2 (a ballista's `CrustHook2`).
 pub(crate) const CONSTRUCTED_CASTER_HOOK: i32 = 2;
 
 /// The caster hook an attack's load writes (`casterHook` = the ability's `Crust_ID` local, 0 for command type 1,
 /// 0x006B6F60): its owner's `Prop01`.
 const ATTACK_CASTER_HOOK: i32 = 0;
 
-/// The target point (+0x4E0..+0x4E8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84C4..0x007E84D0.
+/// The target point (+0x4E0..+0x4E8) the constructor (0x007E8410) leaves: 0.0 each, the stores at
+/// 0x007E84C4..0x007E84D0.
 const CONSTRUCTED_POINT: Vec3 = Vec3::ZERO;
 
-/// Where a projectile is in its life (`CProjectile`'s state +0x448 and its removal mark +0x444). Its arrival ends it: the
-/// stay (+0x448 3) and the cessation (4) are its drawing's.
+/// Where a projectile is in its life (`CProjectile`'s state +0x448 and its removal mark +0x444). Its arrival ends it:
+/// the stay (+0x448 3) and the cessation (4) are its drawing's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// Made at its maker's "Projectile Load" and held at the maker's hold node until it is launched: the constructor's 0
-    /// (0x007E8568), 1 once `AttachToHoldNode` (0x007E6F70) hangs it on the node.
+    /// Made at its maker's "Projectile Load" and held at the maker's hold node until it is launched: the constructor's
+    /// 0 (0x007E8568), 1 once `AttachToHoldNode` (0x007E6F70) hangs it on the node.
     Held,
-    /// Flying (+0x448 2), the one state `CProjectile::Update` (0x007E9630) moves: a script's from its making (0x00661E22),
-    /// a held one from its launch (`CCObject::RaiseProjectileLaunched` 0x006985A0, the store at 0x006985C6).
+    /// Flying (+0x448 2), the one state `CProjectile::Update` (0x007E9630) moves: a script's from its making
+    /// (0x00661E22), a held one from its launch (`CCObject::RaiseProjectileLaunched` 0x006985A0, the store at
+    /// 0x006985C6).
     Flying,
-    /// Marked for removal (+0x444 2, `CProjectile::MarkForRemoval` 0x007E6850): its model did not load, so the manager takes it
-    /// away at its next update, with no flight and no impact.
+    /// Marked for removal (+0x444 2, `CProjectile::MarkForRemoval` 0x007E6850): its model did not load, so the manager
+    /// takes it away at its next update, with no flight and no impact.
     Removed,
 }
 
@@ -73,7 +77,7 @@ pub enum Phase {
 /// cannot reach it (DAOLib dev/EFFECTS.md, "Flight integration"). With no tables at hand it arrives at once. The
 /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) is given none (objects.md, "A
 /// projectile is put in no area", read 2026-10-29 by lib-agent-2), so its start takes the controlled creature's
-/// ([`add_projectile`](crate::game::effects::projectiles::add_projectile)); its flight's wall sweep (0x007E8C10) meets the current area's scene, the host's.
+/// ([`add_projectile`]); its flight's wall sweep (0x007E8C10) meets the current area's scene, the host's.
 pub(crate) fn fire_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
@@ -100,22 +104,22 @@ pub(crate) fn fire_projectile(
     })
 }
 
-/// A projectile of prj_base row `kind` made (`CProjectile::New` 0x00679670, the constructor 0x007E8410: owner, target and
-/// event target -1 at 0x007E8574..0x007E8580; hook, crust and base item 0 at 0x007E8522..0x007E853A; not launched, +0x448
-/// 0 at 0x007E8568), `set` writing what its maker writes, and added (`CProjectileManager::AddProjectile` 0x00679EA0) at
-/// `source`. Its area is the one `CProjectile::Start` (0x007E8700, from `StartProjectile` 0x00679B10 at its load's end) writes
-/// at +0x254 (0x007E8728): `area` where it is one, else the controlled creature's (`GetControlledCreatureArea` 0x005D6B30 at
-/// 0x007E8717), else none, the constructor's. The start writes the id alone: the projectile joins no area's object list
-/// ([`crate::world::World::objects_by_x`]).
+/// A projectile of prj_base row `kind` made (`CProjectile::New` 0x00679670, the constructor 0x007E8410: owner, target
+/// and event target -1 at 0x007E8574..0x007E8580; hook, crust and base item 0 at 0x007E8522..0x007E853A; not launched,
+/// +0x448 0 at 0x007E8568), `set` writing what its maker writes, and added (`CProjectileManager::AddProjectile`
+/// 0x00679EA0) at `source`. Its area is the one `CProjectile::Start` (0x007E8700, from `StartProjectile` 0x00679B10 at
+/// its load's end) writes at +0x254 (0x007E8728): `area` where it is one, else the controlled creature's
+/// (`GetControlledCreatureArea` 0x005D6B30 at 0x007E8717), else none, the constructor's. The start writes the id alone:
+/// the projectile joins no area's object list ([`crate::world::World::objects_by_x`]).
 ///
-/// Left of the start, with the reason. Its model's part is the host's: into the area's scene (`AddModelToArea` 0x007E69B0
-/// at 0x007E8731, [`drawn_projectile`]), HideLaunch's fade to 0 (0x007E875E..0x007E8799), the weapon trails off
-/// (0x007E879F) and the hold node (`AttachToHoldNode` 0x007E6F70 at 0x007E87A6). The slot +0x64 call (0x007E87B2) does
-/// nothing kept. The phase +0x444 = 1 (0x007E8747) has no state here, a projectile being made and started at once; it
-/// also writes over the 2 a failed model load left (`MarkForRemoval` 0x007E6850 from `LoadModel`, which runs before the
-/// start on both of `AddProjectile`'s paths), unless `CProjectileManager::Update` (0x00679D20) saw the 2 first and took
-/// the id off the active list, when `StartProjectile` deletes it unstarted. On the threaded path that is a race of the
-/// load's two tasks against the frame, which the code does not order: [`Phase::Removed`] keeps the removal.
+/// Left of the start, with the reason. Its model's part is the host's: into the area's scene (`AddModelToArea`
+/// 0x007E69B0 at 0x007E8731, [`drawn_projectile`]), HideLaunch's fade to 0 (0x007E875E..0x007E8799), the weapon trails
+/// off (0x007E879F) and the hold node (`AttachToHoldNode` 0x007E6F70 at 0x007E87A6). The slot +0x64 call (0x007E87B2)
+/// does nothing kept. The phase +0x444 = 1 (0x007E8747) has no state here, a projectile being made and started at once;
+/// it also writes over the 2 a failed model load left (`MarkForRemoval` 0x007E6850 from `LoadModel`, which runs before
+/// the start on both of `AddProjectile`'s paths), unless `CProjectileManager::Update` (0x00679D20) saw the 2 first and
+/// took the id off the active list, when `StartProjectile` deletes it unstarted. On the threaded path that is a race of
+/// the load's two tasks against the frame, which the code does not order: [`Phase::Removed`] keeps the removal.
 pub(crate) fn add_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
@@ -125,8 +129,8 @@ pub(crate) fn add_projectile(
     set: impl FnOnce(&mut Projectile),
 ) -> u32 {
     let flight = tables.and_then(|d| Flight::read(d, kind));
-    // `CProjectile::LoadModel` (0x007E7390, CALL from AddProjectile at 0x00679F7E): a row whose model does not load marks
-    // the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
+    // `CProjectile::LoadModel` (0x007E7390, CALL from AddProjectile at 0x00679F7E): a row whose model does not load
+    // marks the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
     let removed = tables.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
     let last = world.clock().now;
     let is_area = |id: u32| world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
@@ -156,11 +160,11 @@ pub(crate) fn add_projectile(
     id
 }
 
-/// The target and point a projectile is made with at its maker's load (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60):
-/// the command's object 0 and vector 0 (`point`), unless that object is there and not active (the slot +0x6C of its +0x70
-/// called at 0x006B7161, `CCObject::IsActive` 0x00699FA0: switched off, or its deactivation pending), when the target is
-/// none (-1) and the point is where the object stands. An id that names no object is kept as the target (the test asks
-/// `GetObjectById`'s answer, the id is the command's).
+/// The target and point a projectile is made with at its maker's load (`CCCreature::OnAnimEventProjectileLoad`
+/// 0x006B6F60): the command's object 0 and vector 0 (`point`), unless that object is there and not active (the slot
+/// +0x6C of its +0x70 called at 0x006B7161, `CCObject::IsActive` 0x00699FA0: switched off, or its deactivation
+/// pending), when the target is none (-1) and the point is where the object stands. An id that names no object is kept
+/// as the target (the test asks `GetObjectById`'s answer, the id is the command's).
 pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3) {
     match (world.place(target), world.activity(target)) {
         (Some(at), Some(activity)) if !activity.is_active() => (OBJECT_INVALID, at.position),
@@ -169,20 +173,21 @@ pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3
 }
 
 /// The attack's half of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60), at the "Projectile Load" event of a
-/// shooter's attack (command type 1): the arrow of prj_base row `row` (the ammunition's, [`weapon_projectile`](crate::game::items::equipment::weapon_projectile))
-/// made and held at the shooter's hand. The shooter is its owner (+0x4BC); the main hand's `ProjectileOffset` is how far
-/// along the hold node it sits (+0x4F0, 0x006B70DD), the ammunition's `ITEM_CRUST` its crust effect (+0x4AC, 0x006B7101)
-/// and the ammunition's base item its own (+0x4B0); it was made from ammunition (+0x4BA, so its launch spends one). The
-/// main hand's record moves into it and the shooter's is reset to {0, -1, -1} (0x006B7212..0x006B724E), so a later impact
-/// event of the shooter's finds no attack and the arrow lands the blow the scripts answered; then the ammunition's on-hit
-/// events are built into it (`CCItem::BuildOnHitEvents` 0x00757FC0 on the slot 2 item, the shooter their creator, the
-/// record's target theirs), so the blow carries the ammunition the shot was loaded with. Its target and point are the
-/// attack's ([`load_target`]): the player's attack order (`Orders::Attack` 0x007F6410) writes the command's object 0 alone,
-/// so its vector 0 is the empty one, the constructor's (0, 0, 0). It is queued on the shooter (0x006B72A9) with the
+/// shooter's attack (command type 1): the arrow of prj_base row `row` (the ammunition's,
+/// [`weapon_projectile`](crate::game::items::equipment::weapon_projectile)) made and held at the shooter's hand. The
+/// shooter is its owner (+0x4BC); the main hand's `ProjectileOffset` is how far along the hold node it sits (+0x4F0,
+/// 0x006B70DD), the ammunition's `ITEM_CRUST` its crust effect (+0x4AC, 0x006B7101) and the ammunition's base item its
+/// own (+0x4B0); it was made from ammunition (+0x4BA, so its launch spends one). The main hand's record moves into it
+/// and the shooter's is reset to {0, -1, -1} (0x006B7212..0x006B724E), so a later impact event of the shooter's finds
+/// no attack and the arrow lands the blow the scripts answered; then the ammunition's on-hit events are built into it
+/// (`CCItem::BuildOnHitEvents` 0x00757FC0 on the slot 2 item, the shooter their creator, the record's target theirs),
+/// so the blow carries the ammunition the shot was loaded with. Its target and point are the attack's
+/// ([`load_target`]): the player's attack order (`Orders::Attack` 0x007F6410) writes the command's object 0 alone, so
+/// its vector 0 is the empty one, the constructor's (0, 0, 0). It is queued on the shooter (0x006B72A9) with the
 /// look-at's loaded set, and added in the shooter's area (0x006B7311); its load's end picks the target's hook it sticks
-/// to by the record's result (`StartProjectile` 0x00679B10, [`crate::game::combat::projectile_manager::start_hook`]). Its
-/// place until the launch is its hold node's, the host's: the object stands at the shooter's hand height meanwhile. None
-/// where the shooter is gone.
+/// to by the record's result (`StartProjectile` 0x00679B10, [`crate::game::combat::projectile_manager::start_hook`]).
+/// Its place until the launch is its hold node's, the host's: the object stands at the shooter's hand height meanwhile.
+/// None where the shooter is gone.
 pub fn load_attack_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
@@ -235,10 +240,11 @@ pub fn load_attack_projectile(
 /// (`CCObject::RaiseProjectileLaunched` 0x006985A0, after the look-at's byte and an ability's event, which
 /// [`crate::game::combat::ability::projectile_launched`] does and which pops the id given here): it flies from now
 /// (+0x448 = 2, 0x006985C6), and one made from ammunition spends one (the owner's slot 0xF4, a creature's
-/// `ConsumeAmmunition`, [`crate::game::items::equipment::shot_fired`]). Then its first flying update's `Launch` (0x007E80E0), done here
-/// at once: it leaves from the place it was held at (its hold node, [`caster_hold_node`], with the hold's offset, and that
-/// node's turn, [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack record of a miss (3) its
-/// aim is turned to a point past the target and its target cleared (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
+/// `ConsumeAmmunition`, [`crate::game::items::equipment::shot_fired`]). Then its first flying update's `Launch`
+/// (0x007E80E0), done here at once: it leaves from the place it was held at (its hold node, [`caster_hold_node`], with the hold's offset,
+/// and that node's turn, [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack
+/// record of a miss (3) its aim is turned to a point past the target and its target cleared (`ScatterMissAim`
+/// 0x007E76D0, called at 0x007E822A).
 pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     let Some(p) = game.world.projectile(id).cloned() else {
         return;
@@ -284,12 +290,12 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     }
 }
 
-/// An ability's projectile, made flying at its use's launch with the cast record the load handed on (+0x488, `fromAbility`
-/// +0x4B8: the caster's record moved in at 0x006B724E's other branch): its caster the owner, the ability's `Crust_ID` the
-/// caster's hook it leaves from (+0x4B4), its target and the point it was aimed at. It leaves from its hold node with that
-/// node's turn ([`caster_hold_node`], as `Launch` 0x007E80E0 takes the held model's place and turn), else from the use's
-/// start. The exe makes it at the load and holds it until the launch, as an arrow; the use's steps start it at the launch
-/// (`crate::game::cast::use_ability`).
+/// An ability's projectile, made flying at its use's launch with the cast record the load handed on (+0x488,
+/// `fromAbility` +0x4B8: the caster's record moved in at 0x006B724E's other branch): its caster the owner, the
+/// ability's `Crust_ID` the caster's hook it leaves from (+0x4B4), its target and the point it was aimed at. It leaves
+/// from its hold node with that node's turn ([`caster_hold_node`], as `Launch` 0x007E80E0 takes the held model's place
+/// and turn), else from the use's start. The exe makes it at the load and holds it until the launch, as an arrow; the
+/// use's steps start it at the launch (`crate::game::cast::use_ability`).
 pub fn launch_ability_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
@@ -313,8 +319,8 @@ pub fn launch_ability_projectile(
     })
 }
 
-/// `CProjectile::GetCasterHoldNode` (0x007E6DA0): the node of its owner's model a projectile is held at and leaves from, as
-/// the host last posed it (its world place and turn): the owner's crust hook `caster_hook` where that is not 0
+/// `CProjectile::GetCasterHoldNode` (0x007E6DA0): the node of its owner's model a projectile is held at and leaves
+/// from, as the host last posed it (its world place and turn): the owner's crust hook `caster_hook` where that is not 0
 /// (`FindCrustHookNode`), else the owner's `Prop01`. None where the owner is gone, has no model, or has no such node.
 pub fn caster_hold_node(world: &World, owner: u32, caster_hook: i32) -> Option<(Vec3, crate::math::Quat)> {
     world.get(owner)?;
@@ -331,68 +337,73 @@ pub fn caster_hold_node(world: &World, owner: u32, caster_hook: i32) -> Option<(
     Some((posed.crust_nodes[index].1, turn))
 }
 
-/// Whether a projectile's weapon trails are on, as `CProjectile::SetWeaponTrailsActive` (0x007E7FC0) is called on it: off
-/// from its start (`Start` 0x007E8700 pushes 0, 0x007E879B), on from its launch (`Launch` 0x007E80E0 pushes 1) and off at
-/// its arrival (`Arrive` 0x007E90B0); and the call does nothing at all for a projectile whose crust effect was placed (its
-/// handle +0x484 not -1, the test at 0x007E7FE2; `AttachToHoldNode` 0x007E6F70 places it at the start where +0x4AC is not
-/// 0), so such a one never trails.
+/// Whether a projectile's weapon trails are on, as `CProjectile::SetWeaponTrailsActive` (0x007E7FC0) is called on it:
+/// off from its start (`Start` 0x007E8700 pushes 0, 0x007E879B), on from its launch (`Launch` 0x007E80E0 pushes 1) and
+/// off at its arrival (`Arrive` 0x007E90B0); and the call does nothing at all for a projectile whose crust effect was
+/// placed (its handle +0x484 not -1, the test at 0x007E7FE2; `AttachToHoldNode` 0x007E6F70 places it at the start where
+/// +0x4AC is not 0), so such a one never trails.
 pub fn weapon_trails_on(launched: bool, arrived: bool, crust: i32) -> bool {
     launched && !arrived && crust == 0
 }
 
 /// `CProjectile::AttachToHoldNode` (0x007E6F70), where a held projectile's model is put. With its owner (+0x4BC), the
 /// owner's model and its hold node (`GetCasterHoldNode` 0x007E6DA0: the owner's crust hook +0x4B4 where that is not 0,
-/// else its `Prop01`) it is made that node's child at this place in the node's frame: the unit z (`Math::Vector4f::UnitZW`
-/// 0x0053DD30) scaled by the projectile's offset +0x4F0 (`ScaledXYZ` 0x00462010 at 0x007E701B), so (0, 0, `offset`). The
-/// offset is an attack's main hand's `ProjectileOffset` (`Functions::weapon_projectile_offset`) and 0 for every other
-/// projectile (the constructor's, which an ability's load and a placeable's leave).
+/// else its `Prop01`) it is made that node's child at this place in the node's frame: the unit z
+/// (`Math::Vector4f::UnitZW` 0x0053DD30) scaled by the projectile's offset +0x4F0 (`ScaledXYZ` 0x00462010 at
+/// 0x007E701B), so (0, 0, `offset`). The offset is an attack's main hand's `ProjectileOffset`
+/// (`Functions::weapon_projectile_offset`) and 0 for every other projectile (the constructor's, which an ability's load
+/// and a placeable's leave).
 ///
-/// The rest of the function is where its state is kept. With no owner, model or node the projectile is put at its source
-/// instead (+0x4D0, `SetPosition` at 0x007E705D): a script's, which has no owner and is made at its source
-/// (`Functions::add_projectile`). Its crust effect +0x4AC, where not 0, is then placed on it at scale 1 and kept at +0x480
-/// (0x007E7062..0x007E70A7): the host's, from [`Projectile::crust`]. Last, the state +0x448 goes from 0 to 1, held
-/// (0x007E70BA..0x007E70C2): [`Phase::Held`], and a script's projectile, made at 2, keeps its 2.
+/// The rest of the function is where its state is kept. With no owner, model or node the projectile is put at its
+/// source instead (+0x4D0, `SetPosition` at 0x007E705D): a script's, which has no owner and is made at its source
+/// (`Functions::add_projectile`). Its crust effect +0x4AC, where not 0, is then placed on it at scale 1 and kept at
+/// +0x480 (0x007E7062..0x007E70A7): the host's, from [`Projectile::crust`]. Last, the state +0x448 goes from 0 to 1,
+/// held (0x007E70BA..0x007E70C2): [`Phase::Held`], and a script's projectile, made at 2, keeps its 2.
 pub fn attach_to_hold_node(offset: f32) -> Vec3 {
     Vec3::Z * offset
 }
 
 /// A projectile, as the `CProjectile` (0x007E8410) keeps it: its prj_base row (+0x4A4), the target point (+0x4E0) and
-/// object (+0x4C0), the crust effect (+0x4AC, the effect the start 0x007E7062 makes and keeps at +0x480), the wide angle
-/// (+0x4B9), the event target (+0x4C4), the blow it carries (the attack record and the cast record), the custom impact event
-/// (+0x4F4, SetProjectileImpactEvent's), its flight and where it is in its life.
+/// object (+0x4C0), the crust effect (+0x4AC, the effect the start 0x007E7062 makes and keeps at +0x480), the wide
+/// angle (+0x4B9), the event target (+0x4C4), the blow it carries (the attack record and the cast record), the custom
+/// impact event (+0x4F4, SetProjectileImpactEvent's), its flight and where it is in its life.
 #[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct Projectile {
     pub kind: i32,
     pub point: Vec3,
     pub target: u32,
     pub crust: i32,
-    /// The crust hook it sticks to (+0x4A8): 0 as the constructor leaves it (0x007E8522, EBX zeroed at 0x007E847C), written when its
-    /// load ends with a target (`projectile_manager::start_hook`, 0x00679B10), and made 1 by a read of its destination that
-    /// finds the target's model without it (`cast::get_destination`, 0x007E6F4A); the look-at tries it first (0x006CAD18).
+    /// The crust hook it sticks to (+0x4A8): 0 as the constructor leaves it (0x007E8522, EBX zeroed at 0x007E847C),
+    /// written when its load ends with a target (`projectile_manager::start_hook`, 0x00679B10), and made 1 by a read of
+    /// its destination that finds the target's model without it (`cast::get_destination`, 0x007E6F4A); the look-at
+    /// tries it first (0x006CAD18).
     pub hook: u32,
     /// The owner's crust hook it is held at and leaves from (+0x4B4, read only by the hold-node function 0x007E6DA0,
-    /// [`caster_hold_node`]): 2 as constructed ([`CONSTRUCTED_CASTER_HOOK`], a placeable's), an ability's `Crust_ID`, 0 for an
-    /// attack's (its owner's `Prop01`).
+    /// [`caster_hold_node`]): 2 as constructed ([`CONSTRUCTED_CASTER_HOOK`], a placeable's), an ability's `Crust_ID`, 0
+    /// for an attack's (its owner's `Prop01`).
     pub caster_hook: i32,
-    /// How far along its hold node's z it is held (+0x4F0, [`attach_to_hold_node`]): an attack's main hand's `ProjectileOffset`.
+    /// How far along its hold node's z it is held (+0x4F0, [`attach_to_hold_node`]): an attack's main hand's
+    /// `ProjectileOffset`.
     pub offset: f32,
     pub wide_angle: bool,
     pub event_target: u32,
-    /// The object that made it (+0x4BC): -1 as constructed and for a script's (`FireProjectile` writes none); a shooter, a
-    /// caster, or a shooting placeable (`CCPlaceable::OnAnimEventProjectileLoad` 0x00751410, the store at 0x00751536).
+    /// The object that made it (+0x4BC): -1 as constructed and for a script's (`FireProjectile` writes none); a
+    /// shooter, a caster, or a shooting placeable (`CCPlaceable::OnAnimEventProjectileLoad` 0x00751410, the store at
+    /// 0x00751536).
     pub owner: u32,
-    /// The base item of the item it was made from (+0x4B0): 0 as constructed; the ammunition's or a shooting placeable's item's
-    /// (0x00751540); ATTACK_IMPACT's int 2.
+    /// The base item of the item it was made from (+0x4B0): 0 as constructed; the ammunition's or a shooting
+    /// placeable's item's (0x00751540); ATTACK_IMPACT's int 2.
     pub base_item: i32,
     /// Made from its owner's ammunition (+0x4BA, set at 0x006B7064): its launch spends one.
     pub from_ammunition: bool,
     /// The on-hit events its blow sends (+0x4F8): a shot's ammunition's, built at its load (`CCItem::BuildOnHitEvents`
-    /// 0x00757FC0 from 0x006B6F60), none for any other; its first attack impact with a result other than 0, 3 and 5 queues
-    /// them and empties the list (`RaiseAttackImpact` 0x007E87C0).
+    /// 0x00757FC0 from 0x006B6F60), none for any other; its first attack impact with a result other than 0, 3 and 5
+    /// queues them and empties the list (`RaiseAttackImpact` 0x007E87C0).
     pub on_hit: Vec<EventData>,
     pub phase: Phase,
-    /// Its attack record (`CProjectile::GetAttackRecord` 0x007E68A0): a shot's main hand moved in at the load, {0, -1, -1}
-    /// for every other as made (0x00697254). A stop on its way makes its result BLOCKED unless it is a miss (0x007E94A6).
+    /// Its attack record (`CProjectile::GetAttackRecord` 0x007E68A0): a shot's main hand moved in at the load, {0, -1,
+    /// -1} for every other as made (0x00697254). A stop on its way makes its result BLOCKED unless it is a miss
+    /// (0x007E94A6).
     pub record: Hand,
     /// An ability's cast record (+0x488, `fromAbility` +0x4B8): its arrival raises ABILITY_CAST_IMPACT from it.
     pub ability: Option<CastRecord>,
@@ -442,20 +453,20 @@ impl Projectile {
         self.phase == Phase::Flying
     }
 
-    /// Its blow was stopped or missed (an attack record's result 5 or 3): it stays where it stopped rather than at the hook
-    /// of what it ended on (`StickInTarget` 0x007E79D0, the tests at 0x007E7BF8..0x007E7C00).
+    /// Its blow was stopped or missed (an attack record's result 5 or 3): it stays where it stopped rather than at the
+    /// hook of what it ended on (`StickInTarget` 0x007E79D0, the tests at 0x007E7BF8..0x007E7C00).
     pub fn blocked_or_missed(&self) -> bool {
         matches!(self.record.result, RESULT_BLOCKED | RESULT_MISS)
     }
 }
 
-/// The projectile of `o` whose model is drawn on its own while the area `shown` is: one in flight ([`Projectile::in_flight`]:
-/// its model is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in the area shown, with no creature
-/// owning it (a creature's are drawn from its hand, the host's arrows): its start puts the model in the scene (+0x62C) of the
-/// area it takes (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731: a placeable's own, else the controlled
-/// creature's, which is a script's). One in no area is drawn too, for a host with no areas: the exe puts that model in no
-/// scene (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature is controlled in an
-/// area. None for any other object.
+/// The projectile of `o` whose model is drawn on its own while the area `shown` is: one in flight
+/// ([`Projectile::in_flight`]: its model is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in
+/// the area shown, with no creature owning it (a creature's are drawn from its hand, the host's arrows): its start puts
+/// the model in the scene (+0x62C) of the area it takes (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731:
+/// a placeable's own, else the controlled creature's, which is a script's). One in no area is drawn too, for a host
+/// with no areas: the exe puts that model in no scene (the `JZ` at 0x007E69D9), a case play does not reach, a script
+/// firing only while a creature is controlled in an area. None for any other object.
 pub fn drawn_projectile(world: &World, o: u32, shown: Option<u32>) -> Option<&Projectile> {
     let shown = shown.unwrap_or(OBJECT_INVALID);
     let area = world.place(o).map_or(OBJECT_INVALID, |at| at.area);
@@ -475,16 +486,17 @@ pub struct ProjectileArrival {
     pub impact_sound: Option<String>,
 }
 
-/// What the projectile of prj_base row `row` does with the object it ends on, `ended_on`, its +0x4C0 as `Arrive` (0x007E90B0)
-/// reads it: its target, which a miss has cleared (`ScatterMissAim` 0x007E79C1), or the object whose shape stopped it
-/// (0x007E949B; a wall leaves no object's id there). None where no such object is (`GetObjectById` at 0x007E90D9, the `JZ`
-/// 0x007E90E2, [`World::object`]: a miss's flight, a wall, a target gone; an object with no model is found all the same,
-/// the stick then finding no hook node to hang from). With the object, it sticks in it only where the row's
-/// `ImpactTimeout` (the cache entry's +0x34) is above 0 (`FLDZ / FCOMP / TEST AH,0x5 / JP` at 0x007E90F5..0x007E90FF: 0, a
-/// negative and a NaN do not stick), so a bolt that does not stay is not attached; then the row's `SoundMatType` (column
-/// 0x35DB27AA of table 4, prj_base, read as an int at 0x007E912A) is handed to the object's slot +0xD8 with the projectile's
-/// new place (0x007E9147), which plays its impact ([`crate::audio::materials::play_impact_sound`]) whatever the blow's
-/// result was; a row without the cell plays nothing (`JZ` 0x007E9131).
+/// What the projectile of prj_base row `row` does with the object it ends on, `ended_on`, its +0x4C0 as `Arrive`
+/// (0x007E90B0) reads it: its target, which a miss has cleared (`ScatterMissAim` 0x007E79C1), or the object whose shape
+/// stopped it (0x007E949B; a wall leaves no object's id there). None where no such object is (`GetObjectById` at
+/// 0x007E90D9, the `JZ` 0x007E90E2, [`World::object`]: a miss's flight, a wall, a target gone; an object with no model
+/// is found all the same, the stick then finding no hook node to hang from). With the object, it sticks in it only
+/// where the row's `ImpactTimeout` (the cache entry's +0x34) is above 0 (`FLDZ / FCOMP / TEST AH,0x5 / JP` at
+/// 0x007E90F5..0x007E90FF: 0, a negative and a NaN do not stick), so a bolt that does not stay is not attached; then
+/// the row's `SoundMatType` (column 0x35DB27AA of table 4, prj_base, read as an int at 0x007E912A) is handed to the
+/// object's slot +0xD8 with the projectile's new place (0x007E9147), which plays its impact
+/// ([`crate::audio::materials::play_impact_sound`]) whatever the blow's result was; a row without the cell plays
+/// nothing (`JZ` 0x007E9131).
 pub fn arrival_on(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Option<ProjectileArrival> {
     world.object(ended_on)?;
     let stick = data
@@ -496,26 +508,27 @@ pub fn arrival_on(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Op
     Some(ProjectileArrival { stick, impact_sound })
 }
 
-/// The two nodes of a projectile's model that `StickInTarget` measures, as world places (each node's transform of the origin,
-/// the slot +8 calls at 0x007E7B61 and 0x007E7B71): `spawnhook` and `impacthook` (the names at 0x00C11830 and 0x00C11834).
+/// The two nodes of a projectile's model that `StickInTarget` measures, as world places (each node's transform of the
+/// origin, the slot +8 calls at 0x007E7B61 and 0x007E7B71): `spawnhook` and `impacthook` (the names at 0x00C11830 and
+/// 0x00C11834).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StickHooks {
     pub spawn: Vec3,
     pub impact: Vec3,
 }
 
-/// `CProjectile::StickInTarget` (0x007E79D0, from `CProjectile::Arrive` 0x007E90B0): the place and turn a projectile is given
-/// in its target's hook node (`GetTargetHookNode` 0x007E6F00) as it is made that node's child (the model's slot +0xF0 at
-/// 0x007E7CC4, whose answer is the stuck byte +0x441). `hook_turn` is the hook node's world turn (its slot +0x14, 0x007E7B97)
-/// and `turn` the projectile's own (`AnimBase::GetOrientation` 0x00A5CD00).
+/// `CProjectile::StickInTarget` (0x007E79D0, from `CProjectile::Arrive` 0x007E90B0): the place and turn a projectile is
+/// given in its target's hook node (`GetTargetHookNode` 0x007E6F00) as it is made that node's child (the model's slot
+/// +0xF0 at 0x007E7CC4, whose answer is the stuck byte +0x441). `hook_turn` is the hook node's world turn (its slot
+/// +0x14, 0x007E7B97) and `turn` the projectile's own (`AnimBase::GetOrientation` 0x00A5CD00).
 ///
 /// A model lacking either node is put at the hook's origin unturned, the (0, 0, 0) and identity the code starts from
-/// (0x007E7A54..0x007E7A82, the branch at 0x007E7B1D). With both, the offset is the spawnhook's place less the impacthook's
-/// (`SubHomogeneous` 0x004D4750), or, for an attack result of 5 (blocked) or 3 (miss) (`GetAttackRecord` 0x007E68A0, the
-/// tests at 0x007E7BF8..0x007E7C00: [`Projectile::blocked_or_missed`]), the projectile's position (+0x120) less its
-/// destination (`GetDestination` 0x007E7120, `destination`); the offset is turned by the hook's inverse turn (the conjugate,
-/// 0x007E7BAA..0x007E7BD6, `RotateVector` 0x004CB6D0) and the turn is that inverse times its own (`Quaternion::Multiply`
-/// 0x004CB640).
+/// (0x007E7A54..0x007E7A82, the branch at 0x007E7B1D). With both, the offset is the spawnhook's place less the
+/// impacthook's (`SubHomogeneous` 0x004D4750), or, for an attack result of 5 (blocked) or 3 (miss) (`GetAttackRecord`
+/// 0x007E68A0, the tests at 0x007E7BF8..0x007E7C00: [`Projectile::blocked_or_missed`]), the projectile's position
+/// (+0x120) less its destination (`GetDestination` 0x007E7120, `destination`); the offset is turned by the hook's
+/// inverse turn (the conjugate, 0x007E7BAA..0x007E7BD6, `RotateVector` 0x004CB6D0) and the turn is that inverse times
+/// its own (`Quaternion::Multiply` 0x004CB640).
 pub fn stick_in_target(
     hook_turn: crate::math::Quat,
     turn: crate::math::Quat,
@@ -541,13 +554,14 @@ pub trait ProjectileHost {
     /// The level's ray from `from` to `to` under `mask` (the world's ray, 0x00648C60): where it met a shape and what it
     /// struck.
     fn ray(&mut self, from: Vec3, to: Vec3, mask: u32) -> Option<(Vec3, Struck)>;
-    /// `World::RaycastObjectIds` (0x00648FC0): the ids of the objects whose shapes the mask meets along the segment, in the
-    /// order the scene reports them, given the world as it stands.
+    /// `World::RaycastObjectIds` (0x00648FC0): the ids of the objects whose shapes the mask meets along the segment, in
+    /// the order the scene reports them, given the world as it stands.
     fn objects(&mut self, world: &World, from: Vec3, to: Vec3, mask: u32) -> Vec<u32>;
     /// It met a wall at `at` whose surface has a sound row, which plays there (0x007E67F0).
     fn met_wall(&mut self, projectile: &Projectile, at: Vec3, surface: i32);
-    /// Its flight is over and its object goes (`Arrive` 0x007E90B0, the flight sound stopped at 0x007E9155), as it ends on
-    /// `arrival`'s object, or with none: past 1000 m (0x007E9630) or with no arc to fly (0x007E6850), where it raised nothing.
+    /// Its flight is over and its object goes (`Arrive` 0x007E90B0, the flight sound stopped at 0x007E9155), as it ends
+    /// on `arrival`'s object, or with none: past 1000 m (0x007E9630) or with no arc to fly (0x007E6850), where it
+    /// raised nothing.
     fn ended(&mut self, world: &World, id: u32, projectile: &Projectile, arrival: Option<Arrived>);
 }
 
@@ -568,8 +582,8 @@ impl ProjectileHost for NoLevel {
     fn ended(&mut self, _: &World, _: u32, _: &Projectile, _: Option<Arrived>) {}
 }
 
-/// The manager's update over a level of `ray` and `objects` that sounds and draws nothing: what the tests run. Answers the
-/// flights it ended, with how each ended.
+/// The manager's update over a level of `ray` and `objects` that sounds and draws nothing: what the tests run. Answers
+/// the flights it ended, with how each ended.
 #[cfg(test)]
 pub(crate) fn fly_projectiles(
     world: &mut World,
@@ -608,16 +622,16 @@ pub(crate) fn fly_projectiles(
 /// How a projectile's flight ended, for its sound and its drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arrived {
-    /// What it ended on (its +0x4C0: its target, or what stopped it; none for a wall or a miss's flight), with what it does
-    /// there ([`arrival_on`]).
+    /// What it ended on (its +0x4C0: its target, or what stopped it; none for a wall or a miss's flight), with what it
+    /// does there ([`arrival_on`]).
     pub on: Option<(u32, ProjectileArrival)>,
     /// Where it is.
     pub at: Vec3,
 }
 
-/// One projectile's update (`CProjectile::Update` 0x007E9630), run by the manager's ([`crate::game::combat::projectile_manager::update_projectiles`]):
-/// one marked for removal goes; a held one waits for its launch; one flown past 1000 m begins its cessation, with no
-/// impact; a flying one is flown ([`fly`]).
+/// One projectile's update (`CProjectile::Update` 0x007E9630), run by the manager's
+/// ([`crate::game::combat::projectile_manager::update_projectiles`]): one marked for removal goes; a held one waits for
+/// its launch; one flown past 1000 m begins its cessation, with no impact; a flying one is flown ([`fly`]).
 pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
     let Some(p) = game.world.projectile(id).cloned() else {
         return;
@@ -635,16 +649,16 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
     }
 }
 
-/// One update of a flying projectile (`CProjectile::UpdateFlying` 0x007E9170), in its order: the destination read again (the
-/// target's hook node, else where the target stands, else the point: `GetDestination` 0x007E7120), the step toward it, and the
-/// step swept (`SweepCollision` 0x007E8C10). The sweep's first part is the level's static ray, which a wall, or an object that
-/// is neither its target (+0x4C0) nor its caster (+0x4BC), stops (0x007E8CF9..0x007E8D07): it is left where it stopped, what
-/// stopped it becomes its target (0x007E949B), and its attack record's result becomes BLOCKED unless it is a miss
-/// (0x007E94A6..0x007E94AB). The second part, for a row with DynamicCollisions and where nothing stopped it, strikes the objects
-/// its step passed through, each once over its flight, with one impact naming them, raised from where the step began
-/// (0x007E900D, before `SetPosition` 0x007E94BA); only an update that flew a step sweeps (the launch's returns first,
-/// 0x007E918A). A flight that ends, on a stop or at its destination, arrives ([`arrive`]); a launch that finds no arc ends
-/// with no impact (0x007E6850). A frame of no time moves nothing.
+/// One update of a flying projectile (`CProjectile::UpdateFlying` 0x007E9170), in its order: the destination read again
+/// (the target's hook node, else where the target stands, else the point: `GetDestination` 0x007E7120), the step toward
+/// it, and the step swept (`SweepCollision` 0x007E8C10). The sweep's first part is the level's static ray, which a
+/// wall, or an object that is neither its target (+0x4C0) nor its caster (+0x4BC), stops (0x007E8CF9..0x007E8D07): it
+/// is left where it stopped, what stopped it becomes its target (0x007E949B), and its attack record's result becomes
+/// BLOCKED unless it is a miss (0x007E94A6..0x007E94AB). The second part, for a row with DynamicCollisions and where
+/// nothing stopped it, strikes the objects its step passed through, each once over its flight, with one impact naming
+/// them, raised from where the step began (0x007E900D, before `SetPosition` 0x007E94BA); only an update that flew a
+/// step sweeps (the launch's returns first, 0x007E918A). A flight that ends, on a stop or at its destination, arrives
+/// ([`arrive`]); a launch that finds no arc ends with no impact (0x007E6850). A frame of no time moves nothing.
 fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
     let now = game.world.clock().now;
     let aim = crate::game::cast::get_destination(game.world, p.target, &mut p.hook, p.point);
@@ -705,10 +719,11 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Proje
     }
 }
 
-/// `CProjectile::Arrive` (0x007E90B0), as a flight ends, in its order: the impact raised with no hit list (`RaiseImpact`
-/// 0x007E89F0 at 0x007E90B7, [`raise_impact`]); its weapon trails off and its crust effect stopped, the host's drawing; with
-/// the object it ended on (+0x4C0), the stick and the impact's sound ([`arrival_on`]); its flight sound stopped and the stay
-/// begun (+0x448 3), which with the cessation after it is its drawing's: the object goes now.
+/// `CProjectile::Arrive` (0x007E90B0), as a flight ends, in its order: the impact raised with no hit list
+/// (`RaiseImpact` 0x007E89F0 at 0x007E90B7, [`raise_impact`]); its weapon trails off and its crust effect stopped, the
+/// host's drawing; with the object it ended on (+0x4C0), the stick and the impact's sound ([`arrival_on`]); its flight
+/// sound stopped and the stay begun (+0x448 3), which with the cessation after it is its drawing's: the object goes
+/// now.
 pub fn arrive(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
     raise_impact(game, id, &mut p, None);
     let on = game
@@ -720,11 +735,12 @@ pub fn arrive(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p
 }
 
 /// `CProjectile::RaiseImpact` (0x007E89F0): to its event target, which is its owner where none was given (the store at
-/// 0x007E8A02), and only where that object is (`GetObjectById`): a script's prepared event (SetProjectileImpactEvent's, of a
-/// type not 0) is sent in place of the rest, its creator the projectile, and used up (0x007E8A72); else an ability's
-/// projectile raises ABILITY_CAST_IMPACT from its cast record ([`crate::game::combat::ability::queue_ability_cast_impact`],
-/// 0x007E71C0); else ATTACK_IMPACT from its attack record ([`raise_attack_impact`]). `hits` is a sweep's list (none at the
-/// arrival). Each is queued due now (`AIMaster::AddEventDeltaTime(0, 0, ...)`).
+/// 0x007E8A02), and only where that object is (`GetObjectById`): a script's prepared event (SetProjectileImpactEvent's,
+/// of a type not 0) is sent in place of the rest, its creator the projectile, and used up (0x007E8A72); else an
+/// ability's projectile raises ABILITY_CAST_IMPACT from its cast record
+/// ([`crate::game::combat::ability::queue_ability_cast_impact`], 0x007E71C0); else ATTACK_IMPACT from its attack record
+/// ([`raise_attack_impact`]). `hits` is a sweep's list (none at the arrival). Each is queued due now
+/// (`AIMaster::AddEventDeltaTime(0, 0, ...)`).
 fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&[u32]>) {
     if p.event_target == OBJECT_INVALID {
         p.event_target = p.owner;
@@ -755,14 +771,15 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
     raise_attack_impact(game, id, p, receiver, hits);
 }
 
-/// `CProjectile::RaiseAttackImpact` (0x007E87C0): `EVENT_TYPE_ATTACK_IMPACT` (29) to `receiver`, creator the projectile;
-/// object 0 the event target, objects 1 and up the ids struck, or with no hit list (an arrival) the attack record's target
-/// (0x007E88AA); ints 0 and 1 the record's result and damage effect (born 0 and -1, 0x00697254) and int 2 the projectile's
-/// base item (+0x4B0, 0x007E8861); vector 0 where it is (+0x120) and vector 1 its model's Y axis, the flight's direction
-/// (`GetModelRotation` 0x007E6D80, `GetYAxis` 0x004CBD30, `SetVector(1, ..)`), each a location's position here, the one part
-/// of an event's location `GetEventLocation` (0x00658470) reads. Then, for a result other than 0, 3 and 5, the on-hit
-/// events its load built ([`Projectile::on_hit`]), each queued to the same receiver, due now, and the list emptied
-/// (0x007E8942..0x007E895B): a later impact of the same projectile (a sweep's, then the arrival's) sends none.
+/// `CProjectile::RaiseAttackImpact` (0x007E87C0): `EVENT_TYPE_ATTACK_IMPACT` (29) to `receiver`, creator the
+/// projectile; object 0 the event target, objects 1 and up the ids struck, or with no hit list (an arrival) the attack
+/// record's target (0x007E88AA); ints 0 and 1 the record's result and damage effect (born 0 and -1, 0x00697254) and int
+/// 2 the projectile's base item (+0x4B0, 0x007E8861); vector 0 where it is (+0x120) and vector 1 its model's Y axis,
+/// the flight's direction (`GetModelRotation` 0x007E6D80, `GetYAxis` 0x004CBD30, `SetVector(1, ..)`), each a location's
+/// position here, the one part of an event's location `GetEventLocation` (0x00658470) reads. Then, for a result other
+/// than 0, 3 and 5, the on-hit events its load built ([`Projectile::on_hit`]), each queued to the same receiver, due
+/// now, and the list emptied (0x007E8942..0x007E895B): a later impact of the same projectile (a sweep's, then the
+/// arrival's) sends none.
 fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, receiver: u32, hits: Option<&[u32]>) {
     let at = game.world.place(id).map_or(p.flying.at, |o| o.position);
     let struck = hits.map_or_else(|| vec![p.record.target], <[u32]>::to_vec);
@@ -798,13 +815,13 @@ fn queue_now(world: &mut World, to: u32, event: EventData) {
     );
 }
 
-/// The objects a step from `from` to `to` passes through that the hit list does not hold yet (`CProjectile::SweepCollision`
-/// 0x007E8C10, part 2): `World::RaycastObjectIds` (0x00648FC0, called with the mask pushed at 0x007E8D5A and the
-/// segment at 0x007E8D5F) under [`DYNAMIC_MASK`] along the step (0x007E8D71), and, for a
+/// The objects a step from `from` to `to` passes through that the hit list does not hold yet
+/// (`CProjectile::SweepCollision` 0x007E8C10, part 2): `World::RaycastObjectIds` (0x00648FC0, called with the mask
+/// pushed at 0x007E8D5A and the segment at 0x007E8D5F) under [`DYNAMIC_MASK`] along the step (0x007E8D71), and, for a
 /// model wider than [`SIDE_RAYS_OVER`] (0x007E8D87), along two more, each shifted `width` to either side of the step
-/// across its direction (`normalize(normalize(direction).cross(UnitZ))`, 0x007E8DA5 and 0x007E8DFB), the ids merged without
-/// repeats (0x00648FC0 appends one only where `VectorIndexOf` does not find it). Then the ids in `p`'s hit list (+0x498), its
-/// target (+0x4C0) and its caster (+0x4BC) are taken out (`VectorRemoveValue`, 0x007E8FB6..0x007E8FF4).
+/// across its direction (`normalize(normalize(direction).cross(UnitZ))`, 0x007E8DA5 and 0x007E8DFB), the ids merged
+/// without repeats (0x00648FC0 appends one only where `VectorIndexOf` does not find it). Then the ids in `p`'s hit list
+/// (+0x498), its target (+0x4C0) and its caster (+0x4BC) are taken out (`VectorRemoveValue`, 0x007E8FB6..0x007E8FF4).
 fn raycast_object_ids(
     host: &mut dyn ProjectileHost,
     world: &World,
@@ -822,11 +839,12 @@ fn raycast_object_ids(
         }
     };
     cast(from, to, &mut found);
-    // The f32 width against the double (`FLD float` / `FCOMP double` at 0x007E8D76..0x007E8D7C; not above it, or a NaN, casts
-    // no side rays: `TEST AH,0x41` / `JNZ` at 0x007E8D84).
+    // The f32 width against the double (`FLD float` / `FCOMP double` at 0x007E8D76..0x007E8D7C; not above it, or a NaN,
+    // casts no side rays: `TEST AH,0x41` / `JNZ` at 0x007E8D84).
     if f64::from(width) > SIDE_RAYS_OVER {
-        // `Vector3::Normalized` (0x00451A30) of the step (0x007E8DA5), crossed with `UnitZ` (0x007E8DAA..0x007E8DF7) and
-        // normalized again (0x007E8DFB): across the step, level; (1, 0, 0) where either is too short to have a direction.
+        // `Vector3::Normalized` (0x00451A30) of the step (0x007E8DA5), crossed with `UnitZ` (0x007E8DAA..0x007E8DF7)
+        // and normalized again (0x007E8DFB): across the step, level; (1, 0, 0) where either is too short to have a
+        // direction.
         let side = (to - from).normalized().cross(Vec3::Z).normalized() * width;
         for shift in [side, -side] {
             cast(from + shift, to + shift, &mut found);

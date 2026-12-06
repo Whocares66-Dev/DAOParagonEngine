@@ -1,25 +1,28 @@
-//! An item's property visuals (#353): the visual effect an `itemprps` row's `VFX` puts on the item that has the property (the
-//! glow of a weapon or armour), as `CCItem` keeps and drives them. Read in the GOG exe (CCItem::ApplyProperty 0x00759190,
-//! `ApplyPropertyVfx` 0x00758FD0, `ApplyLastOnHitPropertyVfx` 0x00759880, `RemovePropertyVfx` 0x007579F0, `RemovePropertyEffects`
-//! 0x00757CF0, `RemoveCreatedEffects` 0x00757B90, `SetPropertyVfxId` 0x007536C0, `IsCurrentVfxProperty` 0x00752D60,
-//! `ForScript_RemoveItemProperty` 0x006B3540); the table's columns in DAOLib dev/gda_schema.csv (itemprps `IPType`, `VFX`;
-//! bitm_base `SuppressPropertyVFX`).
+//! An item's property visuals (#353): the visual effect an `itemprps` row's `VFX` puts on the item that has the
+//! property (the glow of a weapon or armour), as `CCItem` keeps and drives them. Read in the GOG exe
+//! (CCItem::ApplyProperty 0x00759190, `ApplyPropertyVfx` 0x00758FD0, `ApplyLastOnHitPropertyVfx` 0x00759880,
+//! `RemovePropertyVfx` 0x007579F0, `RemovePropertyEffects` 0x00757CF0, `RemoveCreatedEffects` 0x00757B90,
+//! `SetPropertyVfxId` 0x007536C0, `IsCurrentVfxProperty` 0x00752D60, `ForScript_RemoveItemProperty` 0x006B3540); the
+//! table's columns in DAOLib dev/gda_schema.csv (itemprps `IPType`, `VFX`; bitm_base `SuppressPropertyVFX`).
 //!
-//! - **A passive property (IPType 1)** puts its `VFX` row, when it has one, on the item as a visual effect (type 4, duration type
-//!   4, ability the property's id, creator the outer item) in the holder of the item whose list it is (a rune's own, for a rune
-//!   of the outer item), and the effect's id is kept in that item's list at the property's index (0x00759190, at 0x007594EB).
-//! - **An on-hit property (IPType 2)** has one shown at a time, by `ApplyPropertyVfx`: none where the outer item's wearer is
-//!   missing, or a party member in stealth (the stealth visual takes the place: `ApplyHandItemStealth` takes this one off, and
-//!   `ClearHandItemStealth` puts it back by `ApplyLastOnHitPropertyVfx`); none where the property is the one already shown;
-//!   and where the base item suppresses them (`SuppressPropertyVFX`) or the power is below the shown one's, the property is
-//!   given no visual (id -1). Otherwise, for a row with a `VFX`, the shown one is taken off and this one put on the outer item.
-//!   `ApplyLastOnHitPropertyVfx` shows the LAST on-hit property of the list, then, if none, the first rune's that has one.
-//! - The exe sets the holder's keep byte (+0x75) while it removes an item's own effects here, which leaves an ended effect on the
-//!   list; Paragon's one model of an ended effect takes it off at once (effects/manager.rs). What the byte still decides is the
-//!   picture's stop, at once with no cessation played (`RemoveVisualEffect` 0x007A0150): `RemovePropertyEffects` sets it.
+//! - **A passive property (IPType 1)** puts its `VFX` row, when it has one, on the item as a visual effect (type 4,
+//!   duration type 4, ability the property's id, creator the outer item) in the holder of the item whose list it is (a
+//!   rune's own, for a rune of the outer item), and the effect's id is kept in that item's list at the property's index
+//!   (0x00759190, at 0x007594EB).
+//! - **An on-hit property (IPType 2)** has one shown at a time, by `ApplyPropertyVfx`: none where the outer item's
+//!   wearer is missing, or a party member in stealth (the stealth visual takes the place: `ApplyHandItemStealth` takes
+//!   this one off, and `ClearHandItemStealth` puts it back by `ApplyLastOnHitPropertyVfx`); none where the property is
+//!   the one already shown; and where the base item suppresses them (`SuppressPropertyVFX`) or the power is below the
+//!   shown one's, the property is given no visual (id -1). Otherwise, for a row with a `VFX`, the shown one is taken
+//!   off and this one put on the outer item. `ApplyLastOnHitPropertyVfx` shows the LAST on-hit property of the list,
+//!   then, if none, the first rune's that has one.
+//! - The exe sets the holder's keep byte (+0x75) while it removes an item's own effects here, which leaves an ended
+//!   effect on the list; Paragon's one model of an ended effect takes it off at once (effects/manager.rs). What the
+//!   byte still decides is the picture's stop, at once with no cessation played (`RemoveVisualEffect` 0x007A0150):
+//!   `RemovePropertyEffects` sets it.
 //!
-//! The item's virtual slot +0x64 that `ApplyProperty`, `ApplyProperties` and the removals end with is a bare `RET` for a `CCItem`
-//! (its vftable 0x00B1C61C holds `Stub::NoOp`, 0x005BDCF0, at +0x64): nothing is left to do here.
+//! The item's virtual slot +0x64 that `ApplyProperty`, `ApplyProperties` and the removals end with is a bare `RET` for
+//! a `CCItem` (its vftable 0x00B1C61C holds `Stub::NoOp`, 0x005BDCF0, at +0x64): nothing is left to do here.
 
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, DURATION_PERMANENT, TYPE_VISUAL_EFFECT};
@@ -62,11 +65,12 @@ pub(crate) fn is_current_vfx_property(world: &World, item: u32, property: i32) -
     world.item(item).is_some_and(|i| i.property_vfx.current == property)
 }
 
-/// A visual effect (type 4, duration type 4) of a row, by a property, put in a holder: `CGameEffect(4)`, its integer 0 the
-/// row, its ability the property, its creator the outer item (0x00759135 `SetCreatorFromObjectId`), `AddEffect`. The
-/// effect's id.
+/// A visual effect (type 4, duration type 4) of a row, by a property, put in a holder: `CGameEffect(4)`, its integer 0
+/// the row, its ability the property, its creator the outer item (0x00759135 `SetCreatorFromObjectId`), `AddEffect`.
+/// The effect's id.
 fn add_property_vfx_effect(game: &mut Game<'_>, holder: u32, outer: u32, row: i32, property: i32) -> i32 {
-    // 0x007594F0 `SetCreatorFromObjectId` (0x0079F410; the call at 0x0075954F): an area of effect stands for its own creator (never an item).
+    // 0x007594F0 `SetCreatorFromObjectId` (0x0079F410; the call at 0x0075954F): an area of effect stands for its own
+    // creator (never an item).
     let mut e = super::record::new_effect(
         game.world,
         game.tables,
@@ -81,8 +85,8 @@ fn add_property_vfx_effect(game: &mut Game<'_>, holder: u32, outer: u32, row: i3
     id
 }
 
-/// The passive property's visual (`ApplyProperty` 0x00759190 at 0x007594EB): its row's `VFX`, when it has one, put on the
-/// item whose list it is, and its id kept at the index (-1 where there is none: the exe stores it either way).
+/// The passive property's visual (`ApplyProperty` 0x00759190 at 0x007594EB): its row's `VFX`, when it has one, put on
+/// the item whose list it is, and its id kept at the index (-1 where there is none: the exe stores it either way).
 pub(crate) fn apply_passive_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, index: usize, property: i32) {
     let row = crate::tables::itemprps::vfx(game.tables(), property);
     let id = if row != 0 {
@@ -155,9 +159,9 @@ pub(crate) fn apply_last_on_hit_property_vfx(game: &mut Game<'_>, item: u32, out
     false
 }
 
-/// `CCItem::RemovePropertyVfx` (0x007579F0): the shown property's effect off the outer item (the effects of its creator, of
-/// duration type 4 and the property's ability, the protected ones too), its id forgotten where `item`'s list has the
-/// property, and nothing shown.
+/// `CCItem::RemovePropertyVfx` (0x007579F0): the shown property's effect off the outer item (the effects of its
+/// creator, of duration type 4 and the property's ability, the protected ones too), its id forgotten where `item`'s
+/// list has the property, and nothing shown.
 pub(crate) fn remove_property_vfx(game: &mut Game<'_>, item: u32, outer: u32) {
     let Some(shown) = game.world.item(outer).map(|i| i.property_vfx.current) else {
         return;
@@ -224,9 +228,9 @@ pub(crate) fn remove_property_effects(game: &mut Game<'_>, item: u32, creature: 
     }
 }
 
-/// `CCItem::RemoveCreatedEffects` (0x00757B90)'s part for the item's own holder, run when it is taken off: the effects its
-/// creator made there (duration type 4: its own visuals, the stealth and ghost ones too) come off, the shown property is
-/// let go, and the ids of its properties' visuals are forgotten (`ClearPropertyEffectIds` 0x00753BE0).
+/// `CCItem::RemoveCreatedEffects` (0x00757B90)'s part for the item's own holder, run when it is taken off: the effects
+/// its creator made there (duration type 4: its own visuals, the stealth and ghost ones too) come off, the shown
+/// property is let go, and the ids of its properties' visuals are forgotten (`ClearPropertyEffectIds` 0x00753BE0).
 pub(crate) fn remove_created_item_vfx(game: &mut Game<'_>, item: u32, creator: u32) {
     let made = move |e: &super::EffectData| e.creator == creator;
     let filter = EffectFilter::default()
@@ -239,12 +243,13 @@ pub(crate) fn remove_created_item_vfx(game: &mut Game<'_>, item: u32, creator: u
     }
 }
 
-/// The item visual effects a script adds and removes by its own commands.
-/// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md, read 2026-10-29 by lib-agent-2): a
-/// permanent visual effect of the row, the item its own creator; on an equipped item applied at once through its
-/// holder (0x007A1A20; the exe's test is the item's owner +0x4A8, set when equipped), else only stored in the item's
-/// effect record (+0x158, 0x00A64900 at 0x0065D59B), not run: the record is the object's ordinary one (`effects`),
-/// which the on-equip resumes ([`Self::replay_item_effects`](crate::game::effects::suspend::replay_item_effects)). Not an item: nothing. The row is not checked.
+/// The item visual effects a script adds and removes by its own commands. AddItemVisualEffect (0x0065D4A0, DAOLib
+/// dev/script_commands/effect_access.md, read 2026-10-29 by lib-agent-2): a permanent visual effect of the row, the
+/// item its own creator; on an equipped item applied at once through its holder (0x007A1A20; the exe's test is the
+/// item's owner +0x4A8, set when equipped), else only stored in the item's effect record (+0x158, 0x00A64900 at
+/// 0x0065D59B), not run: the record is the object's ordinary one (`effects`), which the on-equip resumes
+/// ([`Self::replay_item_effects`](crate::game::effects::suspend::replay_item_effects)). Not an item: nothing. The row
+/// is not checked.
 pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
     let Some(owner) = game.world.item(item).map(|i| i.owner) else {
         return;
@@ -267,11 +272,11 @@ pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
     }
 }
 
-/// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids
-/// GetItemVisualEffectsIDs gives), or RemoveAllItemVisualEffects (0x006748E0) with none: the
-/// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; both call `EffectsHolder::RemoveMatchingEffects` on the item's holder
-/// (+0x70, 0x0067490D and 0x00674949) with `TypeIs` 4 (and `IdIs` for one id), the keep byte +0x75 set round it, over the
-/// item's one list (+0x158, made in `CCObject::CCObject`), so an effect stored while unequipped goes too. Not an item: nothing.
+/// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids GetItemVisualEffectsIDs gives), or
+/// RemoveAllItemVisualEffects (0x006748E0) with none: the item's visual effects of duration 1 to 3, each with its
+/// REMOVE_EFFECT; both call `EffectsHolder::RemoveMatchingEffects` on the item's holder (+0x70, 0x0067490D and
+/// 0x00674949) with `TypeIs` 4 (and `IdIs` for one id), the keep byte +0x75 set round it, over the item's one list
+/// (+0x158, made in `CCObject::CCObject`), so an effect stored while unequipped goes too. Not an item: nothing.
 pub(crate) fn remove_item_visual_effects(game: &mut Game<'_>, item: u32, id: Option<i32>) {
     if game.world.item(item).is_some() {
         super::suspend::keeping(game, item, |f| {

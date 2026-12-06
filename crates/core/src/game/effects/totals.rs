@@ -5,10 +5,10 @@
 //! - how solid an object is drawn: the product of the multipliers of its alpha effects (a fade);
 //! - what a creature's sustained abilities cost it: the sum of the costs of its upkeep effects.
 //!
-//! No effect writes its number alone. Whenever an effect of one of these kinds is applied or removed, the total is worked
-//! out again over every effect of the kind the holder lists and stored on the holder, where movement, the draw and the
-//! character's numbers read it. This module holds nothing itself: the effects are the holder's list, the totals fields of
-//! the holder.
+//! No effect writes its number alone. Whenever an effect of one of these kinds is applied or removed, the total is
+//! worked out again over every effect of the kind the holder lists and stored on the holder, where movement, the draw
+//! and the character's numbers read it. This module holds nothing itself: the effects are the holder's list, the totals
+//! fields of the holder.
 //!
 //! What happens, in order ([`recompute`], called by an effect's apply and by its removal):
 //! 1. the effect's type says which total it belongs to ([`Total::of`]); an effect of any other type changes none;
@@ -22,8 +22,8 @@
 //! The exe has no such function: it has a handler a type and a direction, and the upkeep sum written out twice inside
 //! the manager's apply and remove. [`recompute`] stands for `EffectsManager::ApplyMovementRate` 0x007A0610,
 //! `RemoveMovementRate` 0x007A0690, `ApplyAlpha` 0x007A06F0, `RemoveAlpha` 0x0079FA30, their shared
-//! `GetEffectFloatProduct` 0x0079F910, and the upkeep sums of `ApplyEffect` (0x007A1114 to 0x007A11C9) and `RemoveEffect`
-//! (0x007A09B2 to 0x007A0A63).
+//! `GetEffectFloatProduct` 0x0079F910, and the upkeep sums of `ApplyEffect` (0x007A1114 to 0x007A11C9) and
+//! `RemoveEffect` (0x007A09B2 to 0x007A0A63).
 
 use super::{EffectData, TYPE_UPKEEP};
 use crate::world::World;
@@ -32,8 +32,8 @@ use crate::world::World;
 pub(super) const TYPE_MOVEMENT_RATE: i32 = 9;
 /// script.ldf's `EFFECT_TYPE_ALPHA`: a multiplier on how solid its holder is drawn.
 pub(super) const TYPE_ALPHA: i32 = 10;
-/// script.ldf's `EFFECT_TYPE_MOVEMENT_RATE_DEBUFF`: a second type of movement rate effect, with the same handlers; the two
-/// types' multipliers make one product.
+/// script.ldf's `EFFECT_TYPE_MOVEMENT_RATE_DEBUFF`: a second type of movement rate effect, with the same handlers; the
+/// two types' multipliers make one product.
 pub(super) const TYPE_MOVEMENT_RATE_DEBUFF: i32 = 11;
 
 /// A number a holder has as the total of its effects.
@@ -42,7 +42,8 @@ pub(super) enum Total {
     /// A creature's movement speed multiplier, the product over its valid effects of types 9 and 11. Stored as
     /// `speed_multiplier` on a creature (the holder's slot 0x58, `CCCreature::SetMovementSpeedMultiplier` 0x006A3700),
     /// which the movement controller multiplies into the speed it wants (`MovementController::GetSpeed` 0x00A63120). An
-    /// object that is no creature has nowhere to keep it (the base class's empty slot, 0x00455850), and nothing is stored.
+    /// object that is no creature has nowhere to keep it (the base class's empty slot, 0x00455850), and nothing is
+    /// stored.
     MovementRate,
     /// An object's fade, the product over its valid effects of type 10. Stored as `fade_scale` on any object (the
     /// holder's slot 0x5C, `CCObject::SetFadeScale` 0x00699F60), which the draw multiplies the object's alpha by.
@@ -73,8 +74,8 @@ pub(super) enum Change {
     Removed,
 }
 
-/// Works out again, and stores on `holder`, the total that `changed` has a share in; nothing for an effect with none, or
-/// a holder that is gone. See the module's head for the order.
+/// Works out again, and stores on `holder`, the total that `changed` has a share in; nothing for an effect with none,
+/// or a holder that is gone. See the module's head for the order.
 pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, change: Change) {
     let Some(total) = Total::of(changed.kind) else { return };
     let Some(listed) = world.effects(holder) else { return };
@@ -83,7 +84,8 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
     match total {
         Total::MovementRate => {
             let own = if applied { multiplier(changed) } else { 1.0 };
-            // The rate effects' multipliers first, then the debuffs', as the exe's two calls go (the type 9 pushed for the call at 0x007A0648, the type 11 for the one at 0x007A0662).
+            // The rate effects' multipliers first, then the debuffs', as the exe's two calls go (the type 9 pushed for
+            // the call at 0x007A0648, the type 11 for the one at 0x007A0662).
             let rates = product(others(), TYPE_MOVEMENT_RATE, own);
             let rate = product(others(), TYPE_MOVEMENT_RATE_DEBUFF, rates);
             if let Some(c) = world.creature_mut(holder) {

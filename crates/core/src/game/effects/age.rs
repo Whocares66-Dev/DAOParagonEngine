@@ -51,9 +51,9 @@ use crate::world::state::object::ObjectType;
 /// One object's update of its effects, at its turn in the world's pass, and for a creature its death's next step.
 ///
 /// Nothing happens for an object whose update does not run this frame (sliced out, inactive, frozen by a conversation):
-/// its effects keep their place, invalid and instant ones too, and its timer stands as it was, so its next update is given
-/// the whole of the time since its last. A creature's death is advanced by this same update, so a creature that is not
-/// updated gets its DEATH at its first update after.
+/// its effects keep their place, invalid and instant ones too, and its timer stands as it was, so its next update is
+/// given the whole of the time since its last. A creature's death is advanced by this same update, so a creature that
+/// is not updated gets its DEATH at its first update after.
 ///
 /// Stands for the object's `ObjectTimer::Update` 0x006FA1D0 and `SEffectsHolder::UpdateEffects` 0x007A1800 as
 /// `CCCreature::Update` 0x006BE4B0 (the timer at 0x006BE58D), `CCPlaceable::Update` 0x0074DA40, `CCItem::Update`
@@ -113,10 +113,10 @@ impl Aged {
 /// walk whether the effect leaves the list now.
 ///
 /// Stands for `EffectsManager::AgeEffect` 0x007A0B10: an invalid effect answered 1 at 0x007A0B28; the start from
-/// 0x007A0B2E ([`start`]); a started temporary one given the step of the holder's timer (the holder's slot 0x2C at 0x007A0B87, the timer's +8 to `AddElapsed` at 0x007A0B9A)
-/// and, its time used up, ended by `EndEffect` 0x007A0A90 (the test at 0x007A0BA5, the call at 0x007A0BAC); the marker's
-/// step from 0x007A0BB1; the answer 1 for an effect invalid by now (0x007A0BF6) and for a started instant one
-/// (0x007A0C02), else 3.
+/// 0x007A0B2E ([`start`]); a started temporary one given the step of the holder's timer (the holder's slot 0x2C at
+/// 0x007A0B87, the timer's +8 to `AddElapsed` at 0x007A0B9A) and, its time used up, ended by `EndEffect` 0x007A0A90
+/// (the test at 0x007A0BA5, the call at 0x007A0BAC); the marker's step from 0x007A0BB1; the answer 1 for an effect
+/// invalid by now (0x007A0BF6) and for a started instant one (0x007A0C02), else 3.
 ///
 /// Not ported: the marker's step is not run for a marker this update has just ended (the exe tests no validity at
 /// 0x007A0BB1, so a temporary marker would have its visual made again as it ends); the markers the engine makes are
@@ -187,14 +187,15 @@ fn add_holders_step(world: &mut World, holder: u32, id: i32, at: usize) -> Time 
 
 /// An effect's time.
 impl EffectData {
-    /// `CGameEffect::AddElapsed` (0x0079F2A0): a step of time added to the elapsed time, which never passes the duration.
+    /// `CGameEffect::AddElapsed` (0x0079F2A0): a step of time added to the elapsed time, which never passes the
+    /// duration.
     fn add_elapsed(&mut self, step_ms: u32) {
         let sum = i64::from(self.elapsed_ms) + i64::from(step_ms);
         self.elapsed_ms = sum.min(i64::from(self.duration_ms)) as i32;
     }
 
-    /// The milliseconds a temporary effect has left, never below 0; none for an effect of any other duration type, which
-    /// time does not end.
+    /// The milliseconds a temporary effect has left, never below 0; none for an effect of any other duration type,
+    /// which time does not end.
     pub fn remaining_ms(&self) -> Option<i32> {
         (self.duration_type == DURATION_TEMPORARY).then(|| (self.duration_ms - self.elapsed_ms).max(0))
     }

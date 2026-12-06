@@ -45,12 +45,13 @@ pub fn apply_visual_effect(
 }
 
 /// A use's conjure effect as its builder adds it (`Commands::UseAbilityStart` 0x00743F50, 0x007446DA..0x0074479A): for
-/// a `ConjureVFX` above 0, a new visual effect (`CGameEffect(4)` 0x00A652A0, taking the next effect id) of duration type 2
-/// and `duration_ms` (the conjure's ms over its speed, truncated: [`crate::game::combat::ability::conjure_effect_ms`]; the
-/// effect's +0x2C is milliseconds, `CGameEffect::AddElapsed` 0x0079F2A0), its creator the caster (0x0079F410), its ability,
-/// its int 0 the row, and its visual held (flag [`HELD_MARK`] and int [`HELD`] of its engine arguments 1); added to the caster's effects
-/// at once (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before
-/// the approach and COMMAND_PENDING. Answers its id, which the use's sub-action 50 keeps as its int 3, 0 for none.
+/// a `ConjureVFX` above 0, a new visual effect (`CGameEffect(4)` 0x00A652A0, taking the next effect id) of duration
+/// type 2 and `duration_ms` (the conjure's ms over its speed, truncated:
+/// [`crate::game::combat::ability::conjure_effect_ms`]; the effect's +0x2C is milliseconds, `CGameEffect::AddElapsed`
+/// 0x0079F2A0), its creator the caster (0x0079F410), its ability, its int 0 the row, and its visual held (flag
+/// [`HELD_MARK`] and int [`HELD`] of its engine arguments 1); added to the caster's effects at once
+/// (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before the
+/// approach and COMMAND_PENDING. Answers its id, which the use's sub-action 50 keeps as its int 3, 0 for none.
 pub fn add_conjure_effect(game: &mut Game<'_>, caster: u32, row: i32, ability: i32, duration_ms: i32) -> i32 {
     if row <= 0 {
         return 0;
@@ -67,15 +68,17 @@ pub fn add_conjure_effect(game: &mut Game<'_>, caster: u32, row: i32, ability: i
     id
 }
 
-/// The visual effects row of a deathblow's blood when the event names none (`OnAnimEventDeathblowDamage` 0x006A62F0, 0x3F7).
+/// The visual effects row of a deathblow's blood when the event names none (`OnAnimEventDeathblowDamage` 0x006A62F0,
+/// 0x3F7).
 pub(crate) const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
 
 /// `CCCreature::OnAnimEventDeathblowDamage` (0x006A62F0), the animation event 30 of a deathblow's clip: a creature that
-/// can bleed (`CanBleed` 0x006A3A30, asked at 0x006A632E) is given a visual effect, as the event 38's: a type-4 effect of
-/// duration type 1 and duration 0 (0x006A63B5, 0x006A63BC), its int 0 the row (`SetInteger(0, row)`) and the creature its
-/// creator, added to its effects holder (`SEffectsHolder::AddEffect`). The row is [`DEATHBLOW_BLOOD_EFFECT`] unless the
-/// event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`, `wcstol` base 0) to a non-zero one
-/// (0x006A635D). The effect is instant, so it goes to the host to play once ([`visuals::Order::PlayOnce`](crate::game::effects::visuals::Order::PlayOnce)).
+/// can bleed (`CanBleed` 0x006A3A30, asked at 0x006A632E) is given a visual effect, as the event 38's: a type-4 effect
+/// of duration type 1 and duration 0 (0x006A63B5, 0x006A63BC), its int 0 the row (`SetInteger(0, row)`) and the
+/// creature its creator, added to its effects holder (`SEffectsHolder::AddEffect`). The row is
+/// [`DEATHBLOW_BLOOD_EFFECT`] unless the event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`,
+/// `wcstol` base 0) to a non-zero one (0x006A635D). The effect is instant, so it goes to the host to play once
+/// ([`visuals::Order::PlayOnce`](crate::game::effects::visuals::Order::PlayOnce)).
 pub fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, text: &str) {
     // 0x006A6390: CanBleed false returns; 0x006A63C9: the effect is made and added to the creature's holder.
     if !bleeds(game.world, game.tables, object) {
@@ -105,14 +108,14 @@ fn bleeds(world: &World, tables: Option<&dyn Data>, object: u32) -> bool {
     tables.is_none_or(|d| crate::world::creature::effect_queries::can_bleed(d, appearance))
 }
 
-/// The visual effects row of a decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10: `MOV dword ptr [ESP + 0xc], 0x402` at
-/// 0x006A5C59, the request's row).
+/// The visual effects row of a decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10: `MOV dword ptr [ESP + 0xc],
+/// 0x402` at 0x006A5C59, the request's row).
 pub const DECAPITATE_BLOOD_VFX: i32 = 0x402;
 
-/// `CCCreature::OnAnimEventDecapitateVFX` (0x006A5C10; the animation event 29, `OnAnimationEvent` 0x006C0BF0's case 0x1D, the call
-/// at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the blood
-/// [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no effect behind
-/// it; one that cannot bleed, nothing. Not for a thing that is not a creature.
+/// `CCCreature::OnAnimEventDecapitateVFX` (0x006A5C10; the animation event 29, `OnAnimationEvent` 0x006C0BF0's case
+/// 0x1D, the call at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the
+/// blood [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no
+/// effect behind it; one that cannot bleed, nothing. Not for a thing that is not a creature.
 pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>, object: u32) {
     if !bleeds(world, tables, object) {
         return;
@@ -123,17 +126,17 @@ pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>
     }));
 }
 
-/// The visual effects row of a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: `MOV dword ptr [ESP + 8], 8`
-/// at 0x006A5BBC, the request's row).
+/// The visual effects row of a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: `MOV dword ptr [ESP + 8],
+/// 8` at 0x006A5BBC, the request's row).
 pub const WEAPON_BLOCKED_VFX: i32 = 8;
 
-/// The farthest model level of detail a blocked weapon still sparks at (`Lod::IsModelLevelAtMost2` 0x007C4990: `CMP EAX,
-/// 2; SETLE AL` at 0x007C499F, signed, so a creature with no model, level -1, passes).
+/// The farthest model level of detail a blocked weapon still sparks at (`Lod::IsModelLevelAtMost2` 0x007C4990: `CMP
+/// EAX, 2; SETLE AL` at 0x007C499F, signed, so a creature with no model, level -1, passes).
 pub const WEAPON_BLOCKED_FARTHEST_LEVEL: i32 = 2;
 
-/// `CCCreature::OnAnimEventWeaponBlocked` (0x006A5B70; the animation event 21): a creature whose model is drawn at level
-/// of detail [`WEAPON_BLOCKED_FARTHEST_LEVEL`] or nearer (`GetModelLodLevel`, slot 0x64 of its effects holder, CALL
-/// 0x006A5B97, `JE` at 0x006A5BA1) has the spark [`WEAPON_BLOCKED_VFX`] placed on it (`VfxManager::Place` with no
+/// `CCCreature::OnAnimEventWeaponBlocked` (0x006A5B70; the animation event 21): a creature whose model is drawn at
+/// level of detail [`WEAPON_BLOCKED_FARTHEST_LEVEL`] or nearer (`GetModelLodLevel`, slot 0x64 of its effects holder,
+/// CALL 0x006A5B97, `JE` at 0x006A5BA1) has the spark [`WEAPON_BLOCKED_VFX`] placed on it (`VfxManager::Place` with no
 /// position and no effect behind it); a farther one, nothing. The event is taken either way. Not for a thing that is
 /// not a creature. The level is the one the host last gave ([`crate::rendering::model_lod_level::ModelLevel`]).
 pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
@@ -148,10 +151,11 @@ pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
     }
 }
 
-/// Takes off an object's visual effects of a row and ability: a use's end takes its conjure
-/// effect with it, interrupted or not (0x00746BA0, whose matchers are the effect type, the ability and `EffectMatcher::VfxIs`
-/// 0x00742D10: `CDataArrays::GetInteger(2)` on the effect's engine arguments (+0x54, `00742d16 ADD ECX,0x54`), compared with the row at `00742d20 CMP EAX,[ESP+8]`: the engine int 2 the native visual's start wrote its row in
-/// (`start_visual`, 0x007A00A0), 0 for an array without one)).
+/// Takes off an object's visual effects of a row and ability: a use's end takes its conjure effect with it, interrupted
+/// or not (0x00746BA0, whose matchers are the effect type, the ability and `EffectMatcher::VfxIs` 0x00742D10:
+/// `CDataArrays::GetInteger(2)` on the effect's engine arguments (+0x54, `00742d16 ADD ECX,0x54`), compared with the
+/// row at `00742d20 CMP EAX,[ESP+8]`: the engine int 2 the native visual's start wrote its row in (`start_visual`,
+/// 0x007A00A0), 0 for an array without one)).
 pub fn remove_visual_effects(game: &mut Game<'_>, target: u32, row: i32, ability: i32) {
     super::life::remove_effects_where(game, target, |e| {
         e.kind == TYPE_VISUAL_EFFECT && e.ability == ability && e.engine.get(super::visuals::VISUAL_ROW) == row

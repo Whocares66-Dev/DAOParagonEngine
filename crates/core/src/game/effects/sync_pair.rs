@@ -34,7 +34,7 @@
 //! 5. **Released** ([`release`]), at the half's removal: what is still taken is given back. The lent tree is taken
 //!    off, the holder is put back among the other creatures, and the pause is played in place of the effect's clip,
 //!    which lets go of the pair.
-//! 6. **Broken off** ([`remove_sync_effects`](crate::game::effects::sync_pair::remove_sync_effects)): a holder that is deactivated, set down elsewhere or made
+//! 6. **Broken off** ([`remove_sync_effects`]): a holder that is deactivated, set down elsewhere or made
 //!    to jump has every sync effect it holds ended, so no grab outlasts the place it was made at.
 //!
 //! In the exe: `CGameEffect::IsSync` 0x00A653D0 with the matcher `EffectMatcher::IsSync` 0x0079F2C0,

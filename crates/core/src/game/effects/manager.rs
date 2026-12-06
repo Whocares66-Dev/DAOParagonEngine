@@ -2,7 +2,7 @@
 //!
 //! Ending the effects a script names, emptying a holder, applying or removing every effect of a holder made active or
 //! suspended, and a holder's update are all the same walk with a different thing done at each effect. This module holds
-//! the walk ([`for_each_matching_effect`](crate::game::effects::manager::for_each_matching_effect)), what can be done at each effect ([`Callback`]), what that answers
+//! the walk ([`for_each_matching_effect`]), what can be done at each effect ([`Callback`]), what that answers
 //! ([`Walked`]: the effect leaves the list now, or stays), and the filter that picks the effects ([`EffectFilter`], a
 //! list of [`Test`]s that must all pass).
 //!
@@ -49,9 +49,11 @@ impl Test<'_> {
     }
 }
 
-/// A list of matchers ANDed (`EffectMatcherVector`: its constructor 0x00670B20, `PushBack` 0x00670A80, `Insert` 0x006709D0 and `PushBackMatcher` 0x00672E70 are `default`, `require` and `exclude`, and `ScriptBackend::MakeEffectFilter` 0x006741E0 a filter of one; `CGameEffect::MatchesAll` 0x00A64770): each entry is a test and the answer
-/// that rejects the effect (its expected byte), and an effect matches when no entry's test answers what rejects it. The empty
-/// filter matches every effect, which is how the walk removes all of them.
+/// A list of matchers ANDed (`EffectMatcherVector`: its constructor 0x00670B20, `PushBack` 0x00670A80, `Insert`
+/// 0x006709D0 and `PushBackMatcher` 0x00672E70 are `default`, `require` and `exclude`, and
+/// `ScriptBackend::MakeEffectFilter` 0x006741E0 a filter of one; `CGameEffect::MatchesAll` 0x00A64770): each entry is a
+/// test and the answer that rejects the effect (its expected byte), and an effect matches when no entry's test answers
+/// what rejects it. The empty filter matches every effect, which is how the walk removes all of them.
 #[derive(Clone, Default)]
 pub(crate) struct EffectFilter<'a>(Vec<(Test<'a>, bool)>);
 
@@ -86,7 +88,8 @@ pub(crate) enum Walked {
 /// The callbacks the manager hands its walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Callback {
-    /// `EndEffect` (0x007A0A90): an effect not yet invalid ends, its REMOVE_EFFECT run unless the holder's events are off.
+    /// `EndEffect` (0x007A0A90): an effect not yet invalid ends, its REMOVE_EFFECT run unless the holder's events are
+    /// off.
     End,
     /// `RemoveEffectAndDrop` (0x007A0C20): it ends, and goes from the list whether it had already ended or not: the
     /// emptying of a destroyed holder (`Functions::remove_all_effects_and_drop_quiet`), which `World::destroy` does
@@ -95,23 +98,23 @@ pub(crate) enum Callback {
     RemoveAndDrop,
     /// `RemoveEffectKeep` (0x007A0C50): its remove handler runs and the effect stays listed and valid.
     RemoveKeep,
-    /// `ApplyEffect` (0x007A0E30) on an effect the list holds: applied again, and kept (its answers are 0 and 3 for a listed
-    /// effect; 1, a drop, is for a null one). [`super::suspend::apply_all_effects`].
+    /// `ApplyEffect` (0x007A0E30) on an effect the list holds: applied again, and kept (its answers are 0 and 3 for a
+    /// listed effect; 1, a drop, is for a null one). [`super::suspend::apply_all_effects`].
     Apply,
     /// `AgeEffect` (0x007A0B10): the effect's update at its holder's update ([`super::age::age_one`]).
     Age,
 }
 
-/// `EffectsManager::ForEachMatchingEffect` (0x0079F5D0): the callback for each effect of the holder that matches, over the
-/// list as it stood when the walk began (the copy at 0x0079F623; an effect an earlier callback took away is not given).
-/// Each effect is tested when the walk reaches it (`MatchesAll`, CALL 0x0079F659), so it is judged as earlier callbacks
-/// left it. A callback answering [`Walked::Drop`] has the effect taken off the list; then the holder's slot 0x34 runs
-/// once, after the walk, if any was (0x0079F688..0x0079F694, `CCCreature::MarkEffectsDirty` 0x0069EB30: the host's,
-/// which reads the list afresh).
+/// `EffectsManager::ForEachMatchingEffect` (0x0079F5D0): the callback for each effect of the holder that matches, over
+/// the list as it stood when the walk began (the copy at 0x0079F623; an effect an earlier callback took away is not
+/// given). Each effect is tested when the walk reaches it (`MatchesAll`, CALL 0x0079F659), so it is judged as earlier
+/// callbacks left it. A callback answering [`Walked::Drop`] has the effect taken off the list; then the holder's slot
+/// 0x34 runs once, after the walk, if any was (0x0079F688..0x0079F694, `CCCreature::MarkEffectsDirty` 0x0069EB30: the
+/// host's, which reads the list afresh).
 ///
 /// Not ported, having nothing here to stand for: a holder with no `EffectList` (JZ 0x0079F60F; every object's effects
-/// are its `Vec`, and a missing object walks nothing) and a null pointer in the list (JZ 0x0079F652; the list holds only
-/// effects that were added).
+/// are its `Vec`, and a missing object walks nothing) and a null pointer in the list (JZ 0x0079F652; the list holds
+/// only effects that were added).
 ///
 /// [`Notify`] is the holder's events byte (+4): quiet, no REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840
 /// tests it).
@@ -169,12 +172,14 @@ pub(crate) fn for_each_matching_effect(
             let pictured = listed.list[p].visual.is_made() && !aged_instant;
             super::animation::remove_effect(listed, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
             if pictured {
-                super::visuals::stop_picture(game.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
+                // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
+                super::visuals::stop_picture(game.world, holder, id);
             }
         }
     }
     if dropped {
-        crate::game::creature_update::mark_effects_dirty(game.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x0079F694
+        // the holder's slot 0x34 (0x0069EB30), CALL 0x0079F694
+        crate::game::creature_update::mark_effects_dirty(game.world, holder);
     }
 }
 
@@ -220,9 +225,9 @@ fn run_callback(game: &mut Game<'_>, holder: u32, id: i32, at: usize, callback: 
     }
 }
 
-/// Where the holder lists the effect `id` a walk or an end is at: `at` while that entry still has the id (nothing before it
-/// left the list meanwhile), else the first entry of the id. An id can be listed twice: an effect ended and waiting for the
-/// holder's update, and a copy of it applied since.
+/// Where the holder lists the effect `id` a walk or an end is at: `at` while that entry still has the id (nothing
+/// before it left the list meanwhile), else the first entry of the id. An id can be listed twice: an effect ended and
+/// waiting for the holder's update, and a copy of it applied since.
 pub(super) fn place_of(world: &World, holder: u32, id: i32, at: usize) -> Option<usize> {
     let listed = world.effects(holder)?;
     if listed.list.get(at).is_some_and(|e| e.id == id) {

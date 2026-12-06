@@ -3,8 +3,8 @@
 //! An effect is a record that says "this is on you now": a burning, a paralysis, a death, a glow. A script (or the
 //! engine) makes one and hands it to a holder, a creature, a placeable, an item, or an area for an effect at a place.
 //! From then on this module decides what becomes of it. The engine itself knows what to do for only a dozen types (a
-//! visual, a camera shake, the death, a paralysis, a change of movement rate or fade...); what every other type means is
-//! the scripts', which are told when it is applied and when it is removed and may refuse it.
+//! visual, a camera shake, the death, a paralysis, a change of movement rate or fade...); what every other type means
+//! is the scripts', which are told when it is applied and when it is removed and may refuse it.
 //!
 //! What this holds: nothing of its own. The effects are the holder's list ([`super::EffectList`]); an effect's state
 //! in its life is its `invalid` mark: clear while it is on the holder, set from the moment it is refused or its removal
@@ -12,26 +12,26 @@
 //! passes over it meanwhile.
 //!
 //! What happens, in order:
-//! 1. **Handed over** ([`hold_effect`](crate::game::effects::life::hold_effect)). A second death on a holder that has one is refused unapplied.
+//! 1. **Handed over** ([`hold_effect`]). A second death on a holder that has one is refused unapplied.
 //!    Anything else is applied (2), and then listed whatever the apply said: a refused effect is listed too, invalid.
-//! 2. **Applied** ([`apply_effect`](crate::game::effects::life::apply_effect)): an effect of no type is refused; a type the table says the camera
+//! 2. **Applied** ([`apply_effect`]): an effect of no type is refused; a type the table says the camera
 //!    follows puts its holder on the camera's list; then
 //!    - an engine type ([`EngineType`]) has its own step run, and that step's answer is the apply's; on an inactive
 //!      holder nothing is run, and the effect waits, valid, for the holder's effects to be applied again;
-//!    - any other type is the scripts' ([`apply_scripted_type`](crate::game::effects::life::apply_scripted_type)): a sync effect that cannot play is
+//!    - any other type is the scripts' ([`apply_scripted_type`]): a sync effect that cannot play is
 //!      refused ([`sync_pair::refused`]); the holder's script runs APPLY_EFFECT, and may refuse it; its visual is
 //!      started; its clip's length becomes or lengthens its duration; it is queued as the holder's animation; and
 //!      a sync effect's part of its pair's animation is started ([`sync_pair::start`]).
-//! 3. **Ended** ([`end_effect`](crate::game::effects::life::end_effect), by a removal a script asks for or by its time running out): the effect is
+//! 3. **Ended** ([`end_effect`], by a removal a script asks for or by its time running out): the effect is
 //!    marked invalid first, then removed (4). It stays listed, to be dropped by its holder's next update; only on a
 //!    holder that is being emptied at once is it dropped now.
-//! 4. **Removed** ([`remove`](crate::game::effects::life::remove), the undoing of an apply, which an end runs once and a suspended holder runs
+//! 4. **Removed** ([`remove`], the undoing of an apply, which an end runs once and a suspended holder runs
 //!    for every effect it keeps): the camera lets go of the holder; an engine type's own removal runs; any other type
 //!    has the holder's script run REMOVE_EFFECT, its visual stopped, what a sync effect took of the holder given back
 //!    ([`sync_pair::release`]), and a simulated death's holder revived.
 //!
-//! The removals a script or a rule asks for ([`remove_effect`](crate::game::effects::life::remove_effect), [`remove_effects_where`](crate::game::effects::life::remove_effects_where),
-//! [`remove_matching_effects`](crate::game::effects::life::remove_matching_effects), [`remove_effect_by_id`]) are all step 3 on the effects they pick, and none
+//! The removals a script or a rule asks for ([`remove_effect`], [`remove_effects_where`],
+//! [`remove_matching_effects`], [`remove_effect_by_id`]) are all step 3 on the effects they pick, and none
 //! of them takes an equipped, innate or death effect unless told to.
 //!
 //! In the exe: `SEffectsHolder::AddEffect` 0x007A1A20 and `EffectsManager::AddEffect` 0x007A1920 (1);
@@ -130,7 +130,7 @@ pub(crate) enum Notify {
     Quiet,
 }
 
-/// Which apply of an effect this is ([`apply_effect`](crate::game::effects::life::apply_effect)).
+/// Which apply of an effect this is ([`apply_effect`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Applying {
     /// The effect is handed to its holder and not yet on its list (`EffectsManager::AddEffect` 0x007A1920).
@@ -171,8 +171,9 @@ pub(crate) struct Running {
     /// again raises nothing more.
     pub(super) removing: Vec<(u32, i32)>,
     /// The holders whose keep byte (+5) is set: `SEffectsHolder::RemoveAllEffects` (0x007A1710) sets it round its walk
-    /// (0x007A171F, cleared at 0x007A1730), and RemoveItemVisualEffect and RemoveAllItemVisualEffects (0x006748B1, 0x00674953:
-    /// the item's +0x75) round theirs. `RemoveVisualEffect` (0x007A0150) hands it to the visual's removal as `immediate`.
+    /// (0x007A171F, cleared at 0x007A1730), and RemoveItemVisualEffect and RemoveAllItemVisualEffects (0x006748B1,
+    /// 0x00674953: the item's +0x75) round theirs. `RemoveVisualEffect` (0x007A0150) hands it to the visual's removal
+    /// as `immediate`.
     pub(super) keeping: Vec<u32>,
     pub(super) depth: u32,
     /// The last effect id given ([`EffectData::id`], [`super::record::effect_counter`]).
@@ -319,7 +320,8 @@ fn apply_visual(world: &mut World, holder: u32, e: &mut EffectData, applying: Ap
 /// type, the priority that outranks every animation, the death's animation; an unsynchronised death marked for the
 /// execute-effect command, engine int 3), the holder's script is told and may refuse it; if it stands the holder's
 /// innate visuals are stopped and the death is queued as its animation. The creature's dying itself
-/// ([`apply_death_natively`](crate::game::effects::death::apply_death_natively)) is begun once, not when the holder's effects are applied again.
+/// ([`apply_death_natively`](crate::game::effects::death::apply_death_natively)) is begun once, not when the holder's
+/// effects are applied again.
 fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify, applying: Applying) -> Applied {
     e.duration_type = DURATION_DEATH;
     e.priority = DEATH_PRIORITY;
@@ -648,8 +650,8 @@ pub struct CameraShakeApplied {
 }
 
 /// A screen shake's step (`EffectsManager::ApplyCameraShake` 0x0079F300): only a temporary shake is carried out, handed
-/// to the camera with the effect (the holder's slot 0x48; the host plays the [`CameraShakeApplied`] told). A shake of any other
-/// duration type is refused. A shake has no removal: it runs for its own time.
+/// to the camera with the effect (the holder's slot 0x48; the host plays the [`CameraShakeApplied`] told). A shake of
+/// any other duration type is refused. A shake has no removal: it runs for its own time.
 fn apply_camera_shake(world: &mut World, holder: u32, e: &EffectData) -> Applied {
     if e.duration_type != DURATION_TEMPORARY {
         return Applied::Refused;

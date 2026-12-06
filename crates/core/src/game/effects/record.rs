@@ -4,15 +4,16 @@
 //! (its id, its type, who made it and for which ability), how long it lasts (its duration type, and for a temporary one
 //! its duration and the time elapsed of it, both in milliseconds), what it shows (its animation and that animation's
 //! priority, and the flags it lays on its holder), and two sets of arguments: the script's, which the scripts read and
-//! write by index, and the engine's, which the engine's own rules keep on it. Every other mechanism of the area reads and
-//! writes this record; none keeps anything of an effect elsewhere.
+//! write by index, and the engine's, which the engine's own rules keep on it. Every other mechanism of the area reads
+//! and writes this record; none keeps anything of an effect elsewhere.
 //!
 //! How one is made, in order:
-//! 1. its id is the next of the game's one counter, which a save keeps ([`effect_counter`], [`restore_effect_counter`]);
+//! 1. its id is the next of the game's one counter, which a save keeps ([`effect_counter`],
+//!    [`restore_effect_counter`]);
 //! 2. a type above the engine's own reads its row of effects.gda: its animation, priority and flags
-//!    ([`new_effect`](crate::game::effects::record::new_effect));
-//! 3. a script's apply prepares it: its duration type made one the scripts may give, a temporary one's seconds made whole
-//!    milliseconds, its creator and ability set ([`prepare`]).
+//!    ([`new_effect`]);
+//! 3. a script's apply prepares it: its duration type made one the scripts may give, a temporary one's seconds made
+//!    whole milliseconds, its creator and ability set ([`prepare`]).
 //!
 //! In the exe: `CGameEffect` (0x7C bytes, its constructor 0x00A652A0 with `ReadEffectRow` 0x00A650C0, `Prepare`
 //! 0x0065C760, `SetCreatorFromObjectId` 0x0079F410), its two `CDataArrays` (the base class and +0x54), `EffectList`
@@ -39,7 +40,8 @@ pub(crate) const DURATION_EQUIPPED: i32 = 4;
 pub const DURATION_INNATE: i32 = 5;
 
 /// The last of the engine's native effect types (1 to 11: VISUAL_EFFECT 4, AOE 5, CAMERA_SHAKE 6, DEATH 7, PARALYZE 8,
-/// MOVEMENT_RATE 9, ALPHA 10, MOVEMENT_RATE_DEBUFF 11), which read no row of effects.gda and raise no APPLY_EFFECT event.
+/// MOVEMENT_RATE 9, ALPHA 10, MOVEMENT_RATE_DEBUFF 11), which read no row of effects.gda and raise no APPLY_EFFECT
+/// event.
 pub(crate) const LAST_NATIVE: i32 = 11;
 
 /// effects.gda's number among the m2da tables.
@@ -88,8 +90,8 @@ impl EffectList {
         self.list.iter_mut().filter(|e| !e.invalid)
     }
 
-    /// The holder's valid effect of an id (`EffectMatcher::IdIs` 0x006517B0 with `InvalidWordIs` 0): an ended twin of the
-    /// id still listed is passed over.
+    /// The holder's valid effect of an id (`EffectMatcher::IdIs` 0x006517B0 with `InvalidWordIs` 0): an ended twin of
+    /// the id still listed is passed over.
     pub fn valid_of(&self, id: i32) -> Option<&EffectData> {
         self.valid().find(|e| e.id == id)
     }
@@ -155,9 +157,9 @@ impl PartialEq<Vec<EffectData>> for EffectList {
 /// One effect (`CGameEffect`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectData {
-    /// Which effect this is (`GetEffectID`, `RemoveEffect`, +0x20): given when it is made, from one counter for the game
-    /// ([`effect_counter`]), 0 for a type-0 effect; a copy keeps it, so every copy of one effect, applied or not, has the
-    /// same id (effect_access.md).
+    /// Which effect this is (`GetEffectID`, `RemoveEffect`, +0x20): given when it is made, from one counter for the
+    /// game ([`effect_counter`]), 0 for a type-0 effect; a copy keeps it, so every copy of one effect, applied or not,
+    /// has the same id (effect_access.md).
     pub id: i32,
     /// Its `EFFECT_TYPE_*` (+0x24).
     pub kind: i32,
@@ -166,9 +168,9 @@ pub struct EffectData {
     pub ability: i32,
     /// Its `EFFECT_DURATION_TYPE_*` (+0x28).
     pub duration_type: i32,
-    /// How long a temporary effect lasts, in milliseconds (+0x2C): `Prepare` makes a script's seconds whole milliseconds
-    /// (0x0065C78F), the apply adds a clip's length (0x007A1203) and the visual's fit sets it (0x0079FA70); written to a
-    /// save and read back as it is.
+    /// How long a temporary effect lasts, in milliseconds (+0x2C): `Prepare` makes a script's seconds whole
+    /// milliseconds (0x0065C78F), the apply adds a clip's length (0x007A1203) and the visual's fit sets it
+    /// (0x0079FA70); written to a save and read back as it is.
     pub duration_ms: i32,
     /// The milliseconds of its duration that have elapsed (+0x30): 0 when it is made, added to by its holder's updates
     /// while it is temporary ([`super::age`]), written to a save and read back as it is, kept by a copy.
@@ -179,26 +181,27 @@ pub struct EffectData {
     pub animation: i32,
     /// Its animation priority (+0x38): read from effects.gda's `Priority` column for a type of 12 and up
     /// (`CGameEffect::ReadEffectRow` 0x00A650C0, `JL` at 0x00A650E2 skipping the native types), set by the paralysis
-    /// handler (998, 0x007A05D0) and the death handler (999, 0x007A1326), read back as a save has it (0x40EC into +0x38,
-    /// 0x00A656F0); [`super::animation::animation_priority`] answers from it.
+    /// handler (998, 0x007A05D0) and the death handler (999, 0x007A1326), read back as a save has it (0x40EC into
+    /// +0x38, 0x00A656F0); [`super::animation::animation_priority`] answers from it.
     pub priority: i32,
-    /// The script's arguments (the class's base `CDataArrays`): what the scripts' `GetEffect*`/`SetEffect*` read and write.
+    /// The script's arguments (the class's base `CDataArrays`): what the scripts' `GetEffect*`/`SetEffect*` read and
+    /// write.
     pub script: DataArrays,
     /// The engine's arguments (`SetEffectEngine*`; the `CDataArrays` at +0x54).
     pub engine: DataArrays,
     /// Its invalid word (+0x48): set by `SetIsCurrentEffectValid(FALSE)`, by a refusal and by its removal, as its
     /// REMOVE_EFFECT begins; every query passes over an invalid one.
     pub invalid: bool,
-    /// The effect was invalid (+0x48 not 0) when `EffectList::AddEffect` (0x00A64900) listed it, so it did not become the
-    /// list's top (`JNZ` at 0x00A6492B): [`super::animation::top_animation_effect`] passes over it until the top is found
-    /// again ([`super::animation::remove_effect`], `EffectList::RemoveEffect` 0x00A64840 of the top).
+    /// The effect was invalid (+0x48 not 0) when `EffectList::AddEffect` (0x00A64900) listed it, so it did not become
+    /// the list's top (`JNZ` at 0x00A6492B): [`super::animation::top_animation_effect`] passes over it until the top is
+    /// found again ([`super::animation::remove_effect`], `EffectList::RemoveEffect` 0x00A64840 of the top).
     pub top_skipped: bool,
     /// The visual it shows now ([`Visual`]): made, or none.
     pub visual: Visual,
     /// Whether its holder's update has started it (+0x50): clear on a new effect and after a load (the byte is not
     /// saved), cleared again where its visual is made (0x007A00A0), set by the holder's first update of it unless its
-    /// visual is made and has not begun ([`super::visuals::start`]). An effect not started counts no time and, instant, is
-    /// not dropped.
+    /// visual is made and has not begun ([`super::visuals::start`]). An effect not started counts no time and, instant,
+    /// is not dropped.
     pub started: bool,
 }
 
@@ -261,12 +264,12 @@ pub(crate) fn new_effect(world: &mut World, tables: Option<&dyn Data>, kind: i32
     }
 }
 
-/// `CGameEffect::Prepare` (0x0065C760, effect_access.md), as each `Engine_Apply*` runs it: a duration type of 1 to 4 or 6
-/// kept, any other made PERMANENT (3); the duration set for a TEMPORARY one alone, in whole milliseconds (seconds times
-/// the double 1000.0 at 0x00AEBC00, `ftol` at 0x0065C79A: truncated toward zero, a negative one kept,
-/// [`crate::ai::ai_slice::ms_of`]); the creator through `SetCreatorFromObjectId` (0x0079F410, called at 0x0065C7B4: an area
-/// of effect's own creator in place of the area, [`creator_of`]); the ability as given. So a script cannot make an innate
-/// effect by applying one.
+/// `CGameEffect::Prepare` (0x0065C760, effect_access.md), as each `Engine_Apply*` runs it: a duration type of 1 to 4 or
+/// 6 kept, any other made PERMANENT (3); the duration set for a TEMPORARY one alone, in whole milliseconds (seconds
+/// times the double 1000.0 at 0x00AEBC00, `ftol` at 0x0065C79A: truncated toward zero, a negative one kept,
+/// [`crate::ai::ai_slice::ms_of`]); the creator through `SetCreatorFromObjectId` (0x0079F410, called at 0x0065C7B4: an
+/// area of effect's own creator in place of the area, [`creator_of`]); the ability as given. So a script cannot make an
+/// innate effect by applying one.
 pub(crate) fn prepare(world: &World, e: &mut EffectData, duration_type: i32, seconds: f32, creator: u32, ability: i32) {
     e.duration_type = if matches!(duration_type, 1..=4 | 6) {
         duration_type
