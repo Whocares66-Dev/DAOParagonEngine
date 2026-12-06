@@ -24,13 +24,11 @@ impl FrameEffects {
     pub(super) fn load_requirements(&mut self, program: &Program, files: &mut dyn EffectFiles) -> Vec<EffectId> {
         let mut linked = Vec::new();
         for name in program.requires.iter().rev() {
-            let found = self.loaded.find(name, |id| &self.effects[&id]);
-            let required = match found {
-                Some(id) => Some(id),
-                None => self.make(name, files).inspect(|&id| {
-                    self.loaded.add(id, true, |e| self.effects[&e].program().layer);
-                }),
-            };
+            let required = self.loaded.find(name, &self.effects).or_else(|| {
+                let id = self.make(name, files)?;
+                self.loaded.add(id, &self.effects);
+                Some(id)
+            });
             linked.extend(required);
         }
         linked
@@ -42,21 +40,19 @@ impl FrameEffects {
     /// what it requires. The renderer's start does this for `DistortionMaskDiffuse.mat`'s da_distortion
     /// (`LoadStandardMaterials` 0x004F8500). A name no file gives switches nothing.
     pub fn load_named_by_material(&mut self, name: &str, files: &mut dyn EffectFiles) {
-        if self.loaded.find(name, |id| &self.effects[&id]).is_none()
+        if self.loaded.find(name, &self.effects).is_none()
             && let Some(id) = self.make(name, files)
         {
-            self.loaded.add(id, true, |e| self.effects[&e].program().layer);
+            self.loaded.add(id, &self.effects);
         }
-        if let Some(id) = self.loaded.find(name, |id| &self.effects[&id]) {
+        if let Some(id) = self.loaded.find(name, &self.effects) {
             self.set_enabled(id, true);
         }
     }
 
     /// The first effect of that name (without regard to case) in the loaded list (`FindFrameBufferEffect` 0x00456E60).
     pub fn loaded_effect(&self, name: &str) -> Option<&super::effect::Effect> {
-        self.loaded
-            .find(name, |id| &self.effects[&id])
-            .map(|id| self.effect(id))
+        self.loaded.find(name, &self.effects).map(|id| self.effect(id))
     }
 
     /// `FrameBufferEffect::SetEnabled` 0x0045FA10: the byte stored, and nothing more where it did not change. On a rising

@@ -80,7 +80,7 @@ impl FrameEffects {
             return;
         }
         if listed {
-            self.screen.add(dof, true, |e| self.effects[&e].program().layer);
+            self.screen.add(dof, &self.effects);
         } else {
             self.screen.remove(dof);
         }

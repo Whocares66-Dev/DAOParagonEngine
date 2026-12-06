@@ -6,7 +6,7 @@
 //! A list's order is ascending layer by the game's sort ([`sort_by_layer`]), which reverses a run of equal layers every
 //! time it runs: an area's list is sorted once after its file's effects are all added, the screen list at each add.
 
-use super::effect::Effect;
+use super::Effects;
 
 /// An effect the system keeps: what a list, an owner and a requirement hold of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,17 +47,20 @@ impl EffectList {
         self.effects.contains(&id)
     }
 
-    /// `Add` 0x00457400: pushed at the back, then the whole list sorted where `sort` is asked.
-    pub(super) fn add(&mut self, id: EffectId, sort: bool, layer: impl Fn(EffectId) -> u32) {
-        self.effects.push(id);
-        if sort {
-            self.sort(layer);
-        }
+    /// `Add` 0x00457400 with the sort: pushed at the back, then the whole list sorted.
+    pub(super) fn add(&mut self, id: EffectId, effects: &Effects) {
+        self.push(id);
+        self.sort(effects);
     }
 
-    /// `Sort` 0x00457250.
-    pub(super) fn sort(&mut self, layer: impl Fn(EffectId) -> u32) {
-        sort_by_layer(&mut self.effects, |id| layer(*id));
+    /// `Add` 0x00457400 without the sort: pushed at the back.
+    pub(super) fn push(&mut self, id: EffectId) {
+        self.effects.push(id);
+    }
+
+    /// `Sort` 0x00457250, by each effect's layer.
+    pub(super) fn sort(&mut self, effects: &Effects) {
+        sort_by_layer(&mut self.effects, |id| effects[id].program().layer);
     }
 
     /// `Core::VectorRemoveValue` (0x004E9640), as every owner takes its effect out: the first entry of it.
@@ -68,11 +71,11 @@ impl EffectList {
     }
 
     /// `Find` 0x00456CA0: the first effect whose name equals the given one without regard to case.
-    pub(super) fn find<'a>(&self, name: &str, effect: impl Fn(EffectId) -> &'a Effect) -> Option<EffectId> {
+    pub(super) fn find(&self, name: &str, effects: &Effects) -> Option<EffectId> {
         self.effects
             .iter()
             .copied()
-            .find(|id| effect(*id).name().eq_ignore_ascii_case(name))
+            .find(|id| effects[id].name().eq_ignore_ascii_case(name))
     }
 
     /// The list emptied, its effects given back for the system to let go (`DeleteAll` 0x00457860).

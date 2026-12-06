@@ -40,6 +40,9 @@ use list::EffectList;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+/// Every effect alive, by its id: what a list's ids name.
+type Effects = BTreeMap<EffectId, Effect>;
+
 /// `scene_focalplane` as the exe's data holds it before any frame has cached a camera's far plane (the float at
 /// 0x00BF2200).
 pub const FOCAL_PLANE_AT_START: f32 = 1000.0;
@@ -69,7 +72,7 @@ pub struct FrameEffects {
     library: HashMap<String, Option<Arc<Program>>>,
     /// The shared targets registered by name (0x00C1EA80) and the count of textures made (0x00C1EDAC).
     shared_targets: frame_target::SharedTargets,
-    effects: BTreeMap<EffectId, Effect>,
+    effects: Effects,
     next_id: u32,
     loaded: EffectList,
     areas: HashMap<String, areas::AreaEffects>,
@@ -109,7 +112,7 @@ impl Default for FrameEffects {
         Self {
             library: HashMap::new(),
             shared_targets: frame_target::SharedTargets::default(),
-            effects: BTreeMap::new(),
+            effects: Effects::new(),
             next_id: 0,
             loaded: EffectList::default(),
             areas: HashMap::new(),
@@ -162,6 +165,15 @@ pub struct FramePlan {
     pub steps: Vec<PlannedStep>,
 }
 
+impl FramePlan {
+    /// The target named, where no target of its name is yet.
+    fn name_target(&mut self, target: &TargetSize) {
+        if !self.targets.iter().any(|t| t.name == target.name) {
+            self.targets.push(target.clone());
+        }
+    }
+}
+
 impl FrameEffects {
     /// An effect by its id.
     pub fn effect(&self, id: EffectId) -> &Effect {
@@ -170,9 +182,7 @@ impl FrameEffects {
 
     /// The first effect of that name (without regard to case) in the screen list.
     pub fn screen_effect(&self, name: &str) -> Option<&Effect> {
-        self.screen
-            .find(name, |id| &self.effects[&id])
-            .map(|id| &self.effects[&id])
+        self.screen.find(name, &self.effects).map(|id| self.effect(id))
     }
 
     fn effect_mut(&mut self, id: EffectId) -> &mut Effect {
@@ -243,12 +253,16 @@ impl FrameEffects {
     }
 
     /// The effects that run this frame, in the order they run.
-    fn running(&self) -> impl Iterator<Item = &Effect> {
+    fn running_ids(&self) -> impl Iterator<Item = EffectId> {
         let (on, detail) = (self.on, self.detail);
         self.sending_lists()
-            .flat_map(|list| list.ids())
-            .map(|id| &self.effects[id])
-            .filter(move |e| e.runs(on, detail))
+            .flat_map(|list| list.ids().iter().copied())
+            .filter(move |id| self.effects[id].runs(on, detail))
+    }
+
+    /// [`Self::running_ids`]' effects.
+    fn running(&self) -> impl Iterator<Item = &Effect> {
+        self.running_ids().map(move |id| &self.effects[&id])
     }
 
     /// The names of the effects that run this frame, in the order they draw.
@@ -264,13 +278,7 @@ impl FrameEffects {
         if !paused {
             self.engine.application_time += f64::from(real);
         }
-        let running: Vec<EffectId> = {
-            let (on, detail) = (self.on, self.detail);
-            self.sending_lists()
-                .flat_map(|list| list.ids().iter().copied())
-                .filter(|id| self.effects[id].runs(on, detail))
-                .collect()
-        };
+        let running: Vec<EffectId> = self.running_ids().collect();
         for id in running {
             self.effect_mut(id).begin_frame(real);
         }
@@ -336,9 +344,7 @@ impl FrameEffects {
             let program = effect.program();
             // An effect with no end-of-frame steps (da_distortion here) makes no target of this plan.
             for target in program.targets.iter().filter(|_| !program.steps.is_empty()) {
-                if !plan.targets.iter().any(|t| t.name == target.name) {
-                    plan.targets.push(target.clone());
-                }
+                plan.name_target(target);
             }
             for step in &program.steps {
                 plan.steps.push(match step {
@@ -361,14 +367,9 @@ impl FrameEffects {
                 });
             }
         }
-        for target in self
-            .effects
-            .values()
-            .flat_map(|e| &e.program().targets)
-            .filter(|t| !t.shared)
-        {
-            if !plan.targets.iter().any(|t| t.name == target.name) {
-                plan.targets.push(target.clone());
+        for target in self.effects.values().flat_map(|e| &e.program().targets) {
+            if !target.shared {
+                plan.name_target(target);
             }
         }
         plan

@@ -97,11 +97,11 @@ impl FrameEffects {
                 self.effect_mut(id).set_value(parameter, *value);
             }
             self.set_enabled(id, true);
-            list.add(id, false, |_| 0);
+            list.push(id);
         }
-        list.sort(|id| self.effects[&id].program().layer);
+        list.sort(&self.effects);
         if let Some(row) = row
-            && let Some(matrix) = list.find(GRADE_EFFECT, |id| &self.effects[&id])
+            && let Some(matrix) = list.find(GRADE_EFFECT, &self.effects)
         {
             let grade = row.grade;
             let matrix = self.effect_mut(matrix);
@@ -143,7 +143,7 @@ impl FrameEffects {
                 .ids()
                 .iter()
                 .filter_map(|&id| {
-                    let from = old.find(self.effects[&id].name(), |o| &self.effects[&o])?;
+                    let from = old.find(self.effects[&id].name(), &self.effects)?;
                     Some((id, from))
                 })
                 .collect();
@@ -195,12 +195,12 @@ impl FrameEffects {
     /// The first effect of that name (without regard to case) in an area's list.
     pub fn area_effect(&self, area: &str, name: &str) -> Option<&Effect> {
         let list = &self.areas.get(area)?.list;
-        list.find(name, |id| &self.effects[&id]).map(|id| &self.effects[&id])
+        list.find(name, &self.effects).map(|id| self.effect(id))
     }
 
     /// The current list's effect of that name, as a script finds it.
     fn current_effect(&self, name: &str) -> Option<EffectId> {
-        self.current_list()?.find(name, |id| &self.effects[&id])
+        self.current_list()?.find(name, &self.effects)
     }
 
     /// `FB_SetEffectResource` (0x00651880), before the command returns: on the current list, the first effect of that name

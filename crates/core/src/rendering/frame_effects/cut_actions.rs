@@ -88,7 +88,7 @@ impl FrameEffects {
                     };
                     self.effect_mut(id).hold_time();
                     self.set_enabled(id, true);
-                    self.screen.add(id, true, |e| self.effects[&e].program().layer);
+                    self.screen.add(id, &self.effects);
                     self.cut_actions.push((key, id));
                     id
                 }

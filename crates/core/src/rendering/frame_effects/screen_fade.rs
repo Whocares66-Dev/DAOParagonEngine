@@ -66,7 +66,7 @@ impl FrameEffects {
         self.set_enabled(fade, true);
         self.screen_fade.colour_fade = Some(fade);
         if let Some(blur) = self.make(BLUR_EFFECT, files) {
-            self.screen.add(blur, true, |e| self.effects[&e].program().layer);
+            self.screen.add(blur, &self.effects);
             self.screen_fade.blur = Some(blur);
         }
     }
@@ -128,7 +128,7 @@ impl FrameEffects {
             if value == 0.0 && !was_zero {
                 self.screen.remove(fade);
             } else if value != 0.0 && was_zero {
-                self.screen.add(fade, true, |e| self.effects[&e].program().layer);
+                self.screen.add(fade, &self.effects);
             }
             self.effect_mut(fade).set_value("Time", value);
         }
