@@ -1359,8 +1359,9 @@ fn autosave_0x00660b20_is_refused_around_a_load() {
 fn popups_pickers_and_death_are_asked_of_the_host() {
     let mut world = World::default();
     let owner = world.add(ObjectType::Placeable, "exit", "exit", world.module(), Vec3::ZERO);
-    let (log, _) = run(
+    let (log, _) = run_over(
         &mut world,
+        &popup_labels(),
         vec![
             // ShowPopup(321167, 1, exit, FALSE, 0); a type 0 one shows nothing.
             int(0),
@@ -1402,8 +1403,8 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
     );
     let ui = world.interface();
     assert_eq!(
-        ui.popups,
-        [Popup {
+        ui.popup_pending,
+        Some(Popup {
             message: 321167,
             kind: 1,
             owner,
@@ -1411,7 +1412,7 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
             default_input: 0,
             notice: None,
             argument: None,
-        }]
+        })
     );
     assert_eq!(
         world
@@ -8162,12 +8163,29 @@ fn insert_request_0x00641220_keeps_the_request_whole() {
     );
 }
 
-/// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed last):
-/// the run's stack, or the error the command failed with.
-fn show_popup(world: &mut World, cells: [Op; 5]) -> Result<Vec<Value>, String> {
+/// The string every row of the popups table has as its Button1 in the tables [`popup_labels`] gives (vanilla's "Yes").
+const BUTTON1: i32 = 321168;
+
+/// Tables whose popups rows all have [`BUTTON1`] for their first button, and a talk table that has that string: the
+/// label ShowPopup tests (`PopupData` +0x28, 0x00606BEB) resolves for every row.
+fn popup_labels() -> crate::test_support::Fixture {
+    use crate::test_support::{ANY, Fixture, Strings, TableRows};
+    let button1 = crate::gui::panels::popup::BUTTON_COLUMNS[0];
+    Fixture::default()
+        .tables(TableRows::default().int(crate::gui::panels::popup::POPUPS_TABLE, button1, ANY, BUTTON1))
+        .strings(Strings::default().string(BUTTON1, "Yes"))
+}
+
+/// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed last),
+/// over `tables`: the run's stack, or the error the command failed with.
+fn show_popup_over(
+    world: &mut World,
+    tables: &dyn crate::world::game::Data,
+    cells: [Op; 5],
+) -> Result<Vec<Value>, String> {
     let [message, kind, owner, input, default_input] = cells;
-    run_status(
-        world,
+    let script = Arc::new(Script::assemble(
+        "test",
         vec![
             default_input,
             input,
@@ -8180,7 +8198,17 @@ fn show_popup(world: &mut World, cells: [Op; 5]) -> Result<Vec<Value>, String> {
             },
             Op::Retn,
         ],
-    )
+    ));
+    let mut machine = Machine::default();
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(tables);
+    let result = machine.run(&script, &mut functions);
+    result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
+}
+
+/// [`show_popup_over`] the tables [`popup_labels`] gives.
+fn show_popup(world: &mut World, cells: [Op; 5]) -> Result<Vec<Value>, String> {
+    show_popup_over(world, &popup_labels(), cells)
 }
 
 /// 0x00663A78: the command returns 0 with no push, so a box shown leaves the script's stack as it was.
@@ -8189,7 +8217,37 @@ fn showpopup_0x00663810_pushes_nothing_when_it_shows_a_box() {
     let mut world = World::default();
     let stack = show_popup(&mut world, [int(7), int(1), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
     assert!(stack.is_empty(), "{stack:?}");
-    assert_eq!(world.interface().popups.len(), 1);
+    assert!(world.interface().popup_pending.is_some());
+}
+
+/// 0x00663946 and 0x00606BEB: the label ShowPopup tests is the row's Button1 (its hash 0x335F4422), not the message: a row
+/// whose Button1 the talk table lacks gives no box though its message is there, and a row the table lacks reads the out
+/// value's zero (0x0066394E), which resolves only where the talk table has string 0.
+#[test]
+fn showpopup_0x00663810_tests_the_rows_first_button_label() {
+    use crate::test_support::{Fixture, Strings, TableRows};
+    let button1 = crate::gui::panels::popup::BUTTON_COLUMNS[0];
+    let popups = crate::gui::panels::popup::POPUPS_TABLE;
+    let tables = |strings: Strings| {
+        Fixture::default()
+            .tables(
+                TableRows::default()
+                    .int(popups, button1, 1, 50)
+                    .int(popups, button1, 2, 60),
+            )
+            .strings(strings)
+    };
+    let cells = |kind| [int(7), int(kind), object(OBJECT_INVALID), int(0), int(0)];
+    for (strings, kind, shown) in [
+        (Strings::default().string(7, "Leave?").string(60, "Yes"), 1, false),
+        (Strings::default().string(50, "Yes"), 1, true),
+        (Strings::default().string(7, "Leave?"), 3, false),
+        (Strings::default().string(0, ""), 3, true),
+    ] {
+        let mut world = World::default();
+        show_popup_over(&mut world, &tables(strings), cells(kind)).unwrap();
+        assert_eq!(world.interface().popup_pending.is_some(), shown, "row {kind}");
+    }
 }
 
 /// An object cell.
@@ -8205,8 +8263,8 @@ fn showpopup_0x00663810_pops_message_type_owner_flag_and_default_in_order() {
     let owner = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
     show_popup(&mut world, [int(7), int(2), object(owner), int(1), int(9)]).unwrap();
     assert_eq!(
-        world.interface().popups,
-        [Popup {
+        world.interface().popup_pending,
+        Some(Popup {
             message: 7,
             kind: 2,
             owner,
@@ -8214,7 +8272,7 @@ fn showpopup_0x00663810_pops_message_type_owner_flag_and_default_in_order() {
             default_input: 9,
             notice: None,
             argument: None,
-        }]
+        })
     );
 }
 
@@ -8224,17 +8282,20 @@ fn showpopup_0x00663810_type_0_shows_nothing() {
     let mut world = World::default();
     let stack = show_popup(&mut world, [int(7), int(0), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
     assert!(stack.is_empty(), "{stack:?}");
-    assert!(world.interface().popups.is_empty());
+    assert_eq!(world.interface().popup_pending, None);
 }
 
-/// 0x00663A5F: any type but 0, a negative one too, gives the popup layer one box per call.
+/// 0x00663A5F: any type but 0, a negative one too, asks the GUI system for its box.
 #[test]
-fn showpopup_0x00663810_a_nonzero_type_queues_one_box() {
+fn showpopup_0x00663810_a_nonzero_type_asks_for_its_box() {
     for kind in [1, 3, -1] {
         let mut world = World::default();
         show_popup(&mut world, [int(7), int(kind), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
-        assert_eq!(world.interface().popups.len(), 1, "type {kind}");
-        assert_eq!(world.interface().popups[0].kind, kind);
+        assert_eq!(
+            world.interface().popup_pending.as_ref().map(|p| p.kind),
+            Some(kind),
+            "type {kind}"
+        );
     }
 }
 
@@ -8244,7 +8305,11 @@ fn showpopup_0x00663810_the_input_flag_is_any_nonzero() {
     for (flag, on) in [(1, true), (5, true), (-1, true), (0, false)] {
         let mut world = World::default();
         show_popup(&mut world, [int(7), int(1), object(OBJECT_INVALID), int(flag), int(0)]).unwrap();
-        assert_eq!(world.interface().popups[0].input, on, "flag {flag}");
+        assert_eq!(
+            world.interface().popup_pending.as_ref().map(|p| p.input),
+            Some(on),
+            "flag {flag}"
+        );
     }
 }
 
@@ -8258,7 +8323,7 @@ fn showpopup_0x00663810_a_cell_of_the_wrong_kind_fails_and_shows_nothing() {
         cells[wrong] = s("x");
         let result = show_popup(&mut world, cells);
         assert!(result.is_err(), "argument {wrong}");
-        assert!(world.interface().popups.is_empty(), "argument {wrong}");
+        assert_eq!(world.interface().popup_pending, None, "argument {wrong}");
     }
 }
 

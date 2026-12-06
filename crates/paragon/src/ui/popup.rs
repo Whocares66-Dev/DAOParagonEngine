@@ -19,44 +19,41 @@
 //!   run here with `event_now`.
 //! - A script's box holds nothing (the world goes on under it); the game holds one asked for in a conversation until the
 //!   conversation ends, and shows no second over one that is up (Gui.cpp, seen in play).
-//! - A box whose text does not resolve is not shown (`ShowPopup` 0x00606BD0). It fills the layer at once (`SetPopupData` 0x00709280:
-//!   `ResetPopup` 0x00708C70 first, so nothing of an earlier box stays), and sets `Filter` (+0x130) to 1 whatever the box
-//!   (0x00606C2B).
+//! - A box whose first button's label does not resolve is not shown (`ShowPopup` 0x00606BD0, decided as it is asked for,
+//!   core's `Interface::show_popup`). It fills the layer (`SetPopupData` 0x00709280: `ResetPopup` 0x00708C70 first, so
+//!   nothing of an earlier box stays), and sets `Filter` (+0x130) to 1 whatever the box (0x00606C2B); here as it is shown.
 //! - The other kinds, the movies': `Popups.as` itself writes the checkbox's text and controlled attribute, the picker's lists and
 //!   default and the item split's amount, maximum and stack with `SetValue`, and `PopupLayer.as` reads them back; the tree keeps
 //!   what is written, and [`unset`] answers what is not as the reset leaves it.
 //!
 //! - One box at a time (`ShowPopup` 0x00606BD0): a request is refused while a box waits to be shown (+0x1F9) or is up (+0x1FA),
-//!   and the callers drop the answer, so a script that asks twice gets one box.
+//!   and the callers drop the answer, so a script that asks twice gets one box. A movie's own box (`GUI.ShowDialogBox`,
+//!   0x0060BB60) is not +0x1FA: a script's box asked over it waits, and is shown over it.
 //! - The box waits for a mode that shows it (`ShowPendingDialogBox` 0x0060BA80, called by the pregame, GUI, creation and dead
 //!   modes' updates and GameModeExplore::Update at 0x0071327F, which combat inherits): so one asked for in a conversation
 //!   or a load waits for its end. Unless the mode is already GUI, pregame, creation or dead, the showing switches to the GUI
 //!   mode with PopupLayer as its screen (`SetGameMode(3)`, `GameModeGUI::SetScreen(0x1E)`), which pauses the game; the
 //!   box's close ends the mode (`HandleMessage_DialogBoxClosedMessage` 0x0060FB50).
 //!
-//! The text's test (`ShowPopup` 0x00606BD0 at 0x00606BEB, `LocString::EnsureResolved`) answers the byte +0x25, which
-//! `LocString::Resolve` sets when the talk table has the id: an id with no entry fails it, an entry whose text is
-//! empty does not ([`resolves`]). `GameModeCombat::Update` (0x0076E6C0) is the explore update, so combat runs the same call.
-//! The engine sets `Filter` to 1 for every box (0x00606C2B); what the movie makes of it is the movie's. `world.interface.popups` is the script side's queue: the gate is applied here, as it's taken, which
-//! keeps the first asked and drops the rest as 0x00606BD0 would have.
+//! The label's test (`ShowPopup` 0x00606BD0 at 0x00606BEB, `LocString::EnsureResolved` on `PopupData` +0x28) answers the
+//! byte +0x25, which `LocString::Resolve` sets when the talk table has the id: an id with no entry fails it, an entry
+//! whose text is empty does not ([`resolves`]). `GameModeCombat::Update` (0x0076E6C0) is the explore update, so combat
+//! runs the same call. The engine sets `Filter` to 1 for every box (0x00606C2B); what the movie makes of it is the
+//! movie's.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::panels::popup::{
-    OWNER_ARG, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message, script_dialog_result,
-    show_popup, show_popup_buttons, show_popup_layer,
+    OWNER_ARG, POPUPS_TABLE, PendingShown, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message,
+    script_dialog_result, show_popup_buttons, show_popup_layer, shows_pending,
 };
 use paragon_data::tables::Tables;
 
-/// The `popups` table (m2da_base's ID).
-const POPUPS: i32 = 207;
-
-use paragon_core::gui::panels::popup::{PendingShown, gate, show_pending_dialog_box, shows_pending};
-
-/// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
-/// by the popup movie, which takes the pointer and the keys until a button is pressed.
+/// The box waiting, shown in a mode that runs the pending box (`ShowPendingDialogBox` 0x0060BA80, which reads only the
+/// waiting byte: a box waits only where none was up when it was asked for): written under `GUIPopupLayer` and shown by the
+/// popup movie, which takes the pointer and the keys until a button is pressed.
 pub(crate) fn show(
     tree: Res<SharedTree>,
     mut interface: ResMut<paragon_core::gui::Interface>,
@@ -65,27 +62,19 @@ pub(crate) fn show(
     talks: Res<Talks>,
 ) {
     let mut t = tree.0.lock().unwrap();
-    // ShowPopup (0x00606BD0) over the boxes asked for: a box with no text, or asked for over one waiting or up, is refused.
-    // The gate works on the boxes asked for alone: with none, the interface is not borrowed to write.
-    let dropped = if interface.popups.is_empty() {
-        0
-    } else {
-        show_popup(&mut interface.popups, t.popup, |id| talks.string(id))
-    };
-    if dropped > 0 {
-        debug!("gui: {dropped} popups refused: no text, or one is up or waiting");
-    }
     let mode = controller.mode();
-    if interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
+    // With none waiting, the interface is not borrowed to write.
+    if interface.popup_pending.is_none() || t.front_end != 2 || !shows_pending(mode) {
         return;
     }
     let Some(PendingShown {
         shown: p,
         switch_to_gui,
-    }) = show_pending_dialog_box(&mut interface.popups, &mut t.popup, mode)
+    }) = interface.show_pending_dialog_box(mode)
     else {
         return;
     };
+    t.popup = true;
     let text = |id: i32| {
         u32::try_from(id)
             .ok()
@@ -119,7 +108,7 @@ pub(crate) fn show(
             (data.labels, data.callbacks) = show_popup_buttons(p.kind, p.owner, |column| {
                 install
                     .0
-                    .worksheet_cell(POPUPS, p.kind, column)
+                    .worksheet_cell(POPUPS_TABLE, p.kind, column)
                     .ok()
                     .and_then(|c| c.number())
                     .filter(|n| *n > 0.0)
@@ -183,8 +172,8 @@ pub(crate) fn message(
 /// 0x0064AD80 at 0x00709996), then the box closed (`DialogBoxClosedMessage` to the GUI system, 0x007099CA). Without a module
 /// (0x007098F8) nothing: no event, the box left up. `deliver_now` runs the event on the module inside the call (the host's
 /// `event_now` with the install's scripts and data). The box is still up (+0x1FA) while the event runs, so a box asked
-/// for by it, or by anything since the last frame's gate, is refused (`ShowPopup` 0x00606BD0). The handler's answer: true
-/// with a module (0x007099E3), false without (0x007099E7).
+/// for by it is refused as it is asked (`ShowPopup` 0x00606BD0). The handler's answer: true with a module (0x007099E3),
+/// false without (0x007099E7).
 pub(crate) fn handle_message_script_dialog_result_message(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
@@ -211,15 +200,9 @@ pub(crate) fn handle_message_script_dialog_result_message(
         return false;
     };
     let module = world.module();
-    deliver_now(world, module, e);
     // The event runs before the close clears the box up (+0x1FA): with it up, a box the event's scripts ask for is
-    // refused (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4), as is any asked while this one was up. The byte is read, as
-    // the exe reads it: with no box up the first asked waits.
-    let up = tree.0.lock().unwrap().popup;
-    let refused = gate(&mut world.interface_mut().popups, up);
-    if refused > 0 {
-        debug!("gui: {refused} popups asked over the box up: refused");
-    }
+    // refused (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4).
+    deliver_now(world, module, e);
     tree.0.lock().unwrap().handle_message_dialog_box_closed_message(world);
     true
 }
@@ -249,6 +232,7 @@ mod tests {
             t.written.insert("GUIPopupLayer.InputText".into(), input.into());
         }
         let mut w = paragon_core::world::World::default();
+        w.interface_mut().popup_up = true;
         let hero = w.hero();
         let here = w.place(hero).unwrap().area;
         let a = w.add(
@@ -341,18 +325,21 @@ mod tests {
         assert!(!t.popup && !t.any_screen());
     }
 
+    /// A talk table that has every string.
+    fn any_string(_: u32) -> Option<String> {
+        Some(String::new())
+    }
+
     /// `ShowPopup` 0x00606BD0 refuses a box while one is up (+0x1FA, JNZ at 0x00606BE4), and the result event runs before the
     /// close clears it (0x00709996, then 0x007099CA): a box the event's scripts ask for is refused, not shown after the close.
     #[test]
     fn a_box_asked_for_by_the_popup_result_is_refused() {
         let (tree, mut world, _) = boxed("");
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
-            world
-                .interface_mut()
-                .popups
-                .push(paragon_core::gui::load_slot::failed_popup());
+            world.interface_mut().load_game_from_slot_unreadable(any_string);
         });
-        assert!(world.interface().popups.is_empty());
+        assert_eq!(world.interface().popup_pending, None);
+        assert!(!world.interface().popup_up, "the box closes");
         assert!(!tree.0.lock().unwrap().popup, "the box closes");
     }
 
@@ -362,17 +349,13 @@ mod tests {
     fn a_box_asked_for_by_a_result_with_no_box_up_waits() {
         let (tree, mut world, _) = boxed("");
         tree.0.lock().unwrap().popup = false;
+        world.interface_mut().popup_up = false;
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
-            world
-                .interface_mut()
-                .popups
-                .push(paragon_core::gui::load_slot::failed_popup());
-            world
-                .interface_mut()
-                .popups
-                .push(paragon_core::gui::load_slot::failed_popup());
+            world.interface_mut().load_game_from_slot_unreadable(any_string);
+            world.interface_mut().module_missing("m", None, any_string);
         });
-        assert_eq!(world.interface().popups.len(), 1);
+        let waiting = world.interface().popup_pending.as_ref().map(|p| p.message);
+        assert_eq!(waiting, Some(paragon_core::gui::load_slot::LOAD_FAILED_TEXT));
     }
 
     /// 0x00709977: the input text is the layer's at the press, read before the delivery.

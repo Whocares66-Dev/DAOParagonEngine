@@ -41,9 +41,10 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
             save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
             &daolib_sys::language(),
         );
+        let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
         rules::rules_mut(world)
             .interface_mut()
-            .module_missing(module, Some(&add_ins));
+            .module_missing(module, Some(&add_ins), |id| talks.string(id));
         return Err(format!("save {name}: its module {module} cannot be opened"));
     }
     let area = save.campaign.entry_area.clone();

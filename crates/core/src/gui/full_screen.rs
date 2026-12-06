@@ -437,10 +437,9 @@ impl Tree {
     }
 
     /// What `OnGameModeChanged` (0x0060BC60) asks of the screens, told to the interface before a switch: one of the twelve
-    /// panels up and a box up (+0x1FA).
+    /// panels up. The box byte it asks too (+0x1FA) is the interface's own ([`crate::gui::Interface::popup_up`]).
     pub fn report_screens(&self, ui: &mut crate::gui::Interface) {
         ui.full_screen_panel = self.is_full_screen_panel_shown();
-        ui.popup_up = self.popup;
     }
 
     /// `HandleMessage_SetFullScreenGUIMessage` (0x0060B260): a name that is no scene pops every screen (0x0060B27F); the world
@@ -552,12 +551,14 @@ impl Tree {
     }
 
     /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50), which every dialog result sends: the popup layer taken off the
-    /// stack with no close, the GUI mode finished when the stack is then empty, and the box no longer up (+0x1FA).
+    /// stack with no close, the GUI mode finished when the stack is then empty, and the box no longer up (+0x1FA); the
+    /// popup movie lets the pointer and the keys go.
     pub fn handle_message_dialog_box_closed_message(&mut self, world: &mut World) {
         self.full_screens.remove(Screen::PopupLayer);
         if self.full_screens.is_empty() {
             world.finish_gui_mode();
         }
+        world.interface_mut().popup_up = false;
         self.popup = false;
     }
 

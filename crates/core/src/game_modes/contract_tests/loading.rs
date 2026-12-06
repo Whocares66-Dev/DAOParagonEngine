@@ -93,7 +93,7 @@ fn a_failure_ends_the_load_and_files_the_front_end() {
         Some(-1),
         "the request carries the data"
     );
-    assert!(w.interface().popups.is_empty(), "the box is the front end's to show");
+    assert_eq!(w.interface().popup_pending, None, "the box is the front end's to show");
 }
 
 /// When a load fails, the game mode controller shall at the next update enter the requests filed during the load, oldest
@@ -117,6 +117,15 @@ struct Shown {
     boxed: bool,
 }
 
+/// A host whose talk table has the failure box's button label, and nothing else of its own.
+struct Talking(crate::test_support::Strings);
+
+impl FrameHost for Talking {
+    fn data(&self) -> Option<&dyn crate::world::game::Data> {
+        Some(&self.0)
+    }
+}
+
 /// When the front end is entered after a failure, it shall immediately show the failure's box once; a failure with no
 /// string shall show none. [GameModePregame::Enter 0x0064CB50: ShowPopup at 0x0064CCC4; FailLoad 0x006C5A60 at 0x006C5B4F]
 #[test]
@@ -126,13 +135,17 @@ fn the_front_end_shows_the_failures_box_once() {
         Shown { kind: 2, code: FAIL_BAD_SAVE, boxed: true },
         Shown { kind: 3, code: FAIL_NO_IFO, boxed: false },
     ];
+    // The talk table has the box's button label, which ShowPopup tests (0x00606BEB).
+    let mut host = Talking(crate::test_support::Strings::default().string(FAIL_POPUP_BUTTON as i32, "OK"));
     for Shown { kind, code, boxed } in cases {
         let mut w = loading(kind);
         w.fail_load(code);
-        update(&mut w, 1.0);
-        assert_eq!(mode(&w), GameMode::Pregame);
-        update(&mut w, 2.0);
-        assert_eq!(w.interface().popups.len(), usize::from(boxed), "kind {kind}: once");
+        for now in [1.0, 2.0] {
+            w.advance_clock(now);
+            w.update_game_mode(&mut host);
+            assert_eq!(mode(&w), GameMode::Pregame);
+        }
+        assert_eq!(w.interface().popup_pending.is_some(), boxed, "kind {kind}: once");
         assert_eq!(w.interface().pregame.popup, None, "handed to the GUI system");
     }
 }

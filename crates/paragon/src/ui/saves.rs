@@ -794,7 +794,10 @@ pub fn run_jobs(world: &mut World) {
         let loaded = match crate::save::savegame::open(&name) {
             Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
             Err(e) => {
-                rules::rules_mut(world).interface_mut().load_game_from_slot_unreadable();
+                let talks = world.resource::<Talks>().clone();
+                rules::rules_mut(world)
+                    .interface_mut()
+                    .load_game_from_slot_unreadable(|id| talks.string(id));
                 Err(e)
             }
         };

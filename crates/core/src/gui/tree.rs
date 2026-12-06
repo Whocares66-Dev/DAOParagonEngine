@@ -78,7 +78,9 @@ pub struct Tree {
     pub map_notified: bool,
     /// The journal screen's data.
     pub journal: JournalView,
-    /// A message box is up (`GUI.ShowDialogBox`): the popup movie has the pointer and the keys.
+    /// The popup movie's box is up and has the pointer and the keys: an engine box shown (`ShowPendingDialogBox`
+    /// 0x0060BA80), a movie's own (`GUI.ShowDialogBox`, 0x0060BB60) or the item split (0x0060B960), until its close. Not
+    /// the GUI system's box byte (+0x1FA), which only the engine's box sets ([`crate::gui::Interface::popup_up`]).
     pub popup: bool,
     /// Exit Game was chosen: the application quits.
     pub quit: bool,

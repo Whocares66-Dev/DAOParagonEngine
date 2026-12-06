@@ -146,7 +146,10 @@ pub(super) fn screen_message(
         "PopGUIScreenMessage" => tree.0.lock().unwrap().handle_message_pop_gui_screen_message(world),
         // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
         // show it, and takes the pointer and the keys until a button is pressed (`HandleMessage_ShowDialogBoxMessage` 0x0060BB60:
-        // the popup layer made sure of, then `PopupLayer.ShowDialogBoxFromGame` if its movie is found).
+        // the popup layer made sure of, then `PopupLayer.ShowDialogBoxFromGame` if its movie is found). The handler does not
+        // set the box byte (+0x1FA, which only `ShowPendingDialogBox` 0x0060BA80 sets): a script's box asked meanwhile
+        // waits and is shown, as the exe's. Inventory, store, the main menu, the save screen, options and others send it
+        // (`Popups.ShowDialogBox` in their movies).
         "ShowDialogBox" => {
             let mut tree = tree.0.lock().unwrap();
             tree.popup = true;

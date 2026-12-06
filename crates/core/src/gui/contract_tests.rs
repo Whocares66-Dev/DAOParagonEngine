@@ -3,7 +3,6 @@
 //! 10; the token mailbox's 1 to 3 and the pointer's half of 10 are paragon-gui's, where the movies are).
 
 use crate::gui::full_screen::{GuiModeFollow, Screen, Toggled};
-use crate::gui::panels::popup::{show_pending_dialog_box, show_popup};
 use crate::gui::scenes;
 use crate::gui::tree::{Hud, HudCall, IN_GAME, Invoke, Tree};
 use crate::gui::{GameMode, Interface, Popup};
@@ -317,16 +316,19 @@ fn a_box_over_a_box_is_refused() {
         notice: None,
         argument: None,
     };
-    let mut asked = vec![boxed(1), boxed(2)];
-    assert_eq!(
-        show_popup(&mut asked, false, text),
-        1,
+    let mut ui = Interface::default();
+    assert!(ui.show_popup(boxed(1), 1, text));
+    assert!(
+        !ui.show_popup(boxed(2), 1, text),
         "the second behind the first: refused"
     );
-    assert_eq!(asked, [boxed(1)]);
-    let mut asked = vec![boxed(3)];
-    assert_eq!(show_popup(&mut asked, true, text), 1, "one is up");
-    assert!(asked.is_empty());
+    assert_eq!(ui.popup_pending, Some(boxed(1)));
+    let mut ui = Interface {
+        popup_up: true,
+        ..Interface::default()
+    };
+    assert!(!ui.show_popup(boxed(3), 1, text), "one is up");
+    assert_eq!(ui.popup_pending, None);
 }
 
 /// Property 8 (0x0060BA80, 0x0060FB50): a box shown in explore puts the popup layer alone on the stack in the GUI mode;
@@ -335,9 +337,18 @@ fn a_box_over_a_box_is_refused() {
 fn a_box_in_explore_runs_the_gui_mode_until_it_closes() {
     let mut w = world_in(GameMode::Explore);
     let mut t = in_game(&[]);
-    let mut waiting = vec![7];
-    let shown = show_pending_dialog_box(&mut waiting, &mut t.popup, GameMode::Explore).unwrap();
-    assert!(shown.switch_to_gui && t.popup);
+    w.interface_mut().popup_pending = Some(Popup {
+        message: 7,
+        kind: 0,
+        owner: 0,
+        input: false,
+        default_input: 0,
+        notice: None,
+        argument: None,
+    });
+    let shown = w.interface_mut().show_pending_dialog_box(GameMode::Explore).unwrap();
+    assert!(shown.switch_to_gui && w.interface().popup_up);
+    t.popup = true;
     t.show_popup_layer_alone();
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(&mut w, &mut follow);
@@ -345,7 +356,7 @@ fn a_box_in_explore_runs_the_gui_mode_until_it_closes() {
     assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
     assert_eq!(t.full_screens.ids(), [Screen::PopupLayer]);
     t.handle_message_dialog_box_closed_message(&mut w);
-    assert!(!t.popup && !t.any_screen());
+    assert!(!t.popup && !w.interface().popup_up && !t.any_screen());
     assert!(
         t.full_screens.take_closed().is_empty(),
         "the layer is taken off, not closed"

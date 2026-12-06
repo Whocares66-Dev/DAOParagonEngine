@@ -1,34 +1,40 @@
-//! A script's message box (#146): what the gate leaves of the boxes asked for, the modes that show one, and the popup layer's
+//! A script's message box (#146): the decision on a box asked for, the modes that show one, and the popup layer's
 //! attributes (`ResetPopup` 0x00708C70). Moved from the app's ui/popup.rs (#392); its head says what was taken from where.
 
 use crate::gui::GameMode;
+use crate::gui::Interface;
 use crate::gui::Popup;
 use crate::gui::load_slot::GUI_DIALOG_RESULT;
 use crate::gui::tree::Tree;
 
-/// What the gate leaves of the boxes asked for: while one is up nothing, else the first, the one waiting (0x00606BD0). How many
-/// it dropped.
-pub fn gate<T>(asked: &mut Vec<T>, up: bool) -> usize {
-    let keep = usize::from(!up);
-    let dropped = asked.len().saturating_sub(keep);
-    asked.truncate(keep);
-    dropped
-}
+impl Interface {
+    /// `GUI::DragonAgeGUISystem::ShowPopup` (0x00606BD0), decided as the box is asked for: with no box waiting (+0x1F9)
+    /// and none up (+0x1FA), a box whose first button's label (`PopupData` +0x28, `locs28[0]`: `LocString::EnsureResolved`
+    /// on `[EDI + 0x28]` at 0x00606BEB) resolves ([`resolves`]) is the one waiting; any other is refused and dropped.
+    /// `first_label` is that label's string id (a script's box its popups.gda row's Button1, ShowPopup 0x00663810; an
+    /// engine box its one button's), `string` the talk table's lookup. Whether it was taken.
+    ///
+    /// Left: the layer's fill (`SetPopupData` and `Filter` 1, 0x00606C16 to 0x00606C2B) is the host's when it shows the
+    /// box (nothing reads the layer before), and the popup scene's null test (0x00606C11): `Scene(0x1E)` is the GUI
+    /// system's own popup layer, there whenever a box is asked for. The callers read no answer.
+    pub fn show_popup(&mut self, popup: Popup, first_label: i32, string: impl Fn(u32) -> Option<String>) -> bool {
+        if self.popup_pending.is_some() || self.popup_up || !resolves(first_label, string) {
+            return false;
+        }
+        self.popup_pending = Some(popup);
+        true
+    }
 
-/// `GUI::DragonAgeGUISystem::ShowPopup` (0x00606BD0) over the boxes asked for since the last pass, in the order asked:
-/// a box whose text does not resolve ([`resolves`], 0x00606BEE) is refused and never waits, then of the rest the first
-/// waits (+0x1F9) unless one is up (+0x1FA) and every other is refused ([`gate`]). `string` is the talk table's lookup.
-/// How many it refused.
-///
-/// Left: the popup scene's null test (0x00606C11): `Scene(0x1E)` is the GUI system's own popup layer, there whenever a
-/// box is asked for, as the tree's `GUIPopupLayer` is. And the bool answer (0x00606C2F): `ScriptCommand::SHOWPOPUP`
-/// (0x00663810) and the engine's own boxes (`LoadGameFromSlot`, `LoadModule`, `GameModePregame::Enter`) queue theirs and
-/// read no answer.
-pub fn show_popup(asked: &mut Vec<Popup>, up: bool, string: impl Fn(u32) -> Option<String>) -> usize {
-    let before = asked.len();
-    asked.retain(|p| resolves(p.message, &string));
-    gate(asked, up);
-    before - asked.len()
+    /// `GUI::DragonAgeGUISystem::ShowPendingDialogBox` (0x0060BA80): with a box waiting (+0x1F9) it is no longer waiting
+    /// but up (+0x1FA), and shown, switching to the GUI mode first from a mode that needs it; with none, nothing (false).
+    pub fn show_pending_dialog_box(&mut self, mode: GameMode) -> Option<PendingShown<Popup>> {
+        let shown = self.popup_pending.take()?;
+        self.popup_up = true;
+        Some(PendingShown {
+            shown,
+            switch_to_gui: needs_gui_mode(mode),
+        })
+    }
 }
 
 /// What an accepted box writes to the layer's `Filter` (+0x130): 1, whatever the box (`PUSH EBX` with BL 1, 0x00606C2A).
@@ -53,7 +59,7 @@ pub fn needs_gui_mode(mode: GameMode) -> bool {
     !matches!(mode, Gui | Pregame | CharGen | Dead)
 }
 
-/// A waiting box taken to be shown by [`show_pending_dialog_box`].
+/// A waiting box taken to be shown by [`Interface::show_pending_dialog_box`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct PendingShown<T> {
     /// The box, for the show (`ShowDialogBoxMessage`, sent at 0x0060BB2A).
@@ -61,20 +67,6 @@ pub struct PendingShown<T> {
     /// The mode was none of those [`needs_gui_mode`] spares: the show switches to the GUI mode with PopupLayer its screen
     /// (`SetGameMode(3)` 0x0060BAEA, `GameModeGUI::SetScreen(0x1E)` 0x0060BB06).
     pub switch_to_gui: bool,
-}
-
-/// `GUI::DragonAgeGUISystem::ShowPendingDialogBox` (0x0060BA80): with a box waiting (+0x1F9) it is no longer waiting but up
-/// (+0x1FA), and shown, switching to the GUI mode first from a mode that needs it; with none, nothing (false).
-pub fn show_pending_dialog_box<T>(waiting: &mut Vec<T>, up: &mut bool, mode: GameMode) -> Option<PendingShown<T>> {
-    if waiting.is_empty() {
-        return None;
-    }
-    let shown = waiting.remove(0);
-    *up = true;
-    Some(PendingShown {
-        shown,
-        switch_to_gui: needs_gui_mode(mode),
-    })
 }
 
 /// The attributes `ResetPopup` (0x00708C70) sets, each with the value it gives.
@@ -157,8 +149,8 @@ pub fn unset(name: &str) -> Option<String> {
         .map(|(_, value)| (*value).to_owned())
 }
 
-/// Whether the box's text resolves: the talk table has its string id (`LocString::Resolve` sets +0x25 only then), an
-/// empty text included. `LocString::EnsureResolved` (0x004D1E90) answers that byte, resolving the string first unless
+/// Whether a string resolves (the box's first button label, `ShowPopup` 0x00606BEB): the talk table has its string id
+/// (`LocString::Resolve` sets +0x25 only then), an empty text included. `LocString::EnsureResolved` (0x004D1E90) answers that byte, resolving the string first unless
 /// it already resolved (its byte +0, set with +0x25 and cleared with it, so a string that failed is looked up again:
 /// the answer is a fresh lookup's). `string` is the talk table's lookup (`Talks::string`): `CTlkTable::GetString`
 /// (0x004E4990) is handed the id as it is, unsigned, -1 like any other (0x004D1DB2), and no table means no string
@@ -173,6 +165,9 @@ pub fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
 /// The message text the layer registers (`RegisterText<ScriptDialogResultMessage>` at 0x0070A988, under the layer's
 /// GUIPopupLayer token), as the movie's buttons send it.
 pub const SCRIPT_DIALOG_RESULT: &str = "GUIPopupLayer.ScriptDialogResult";
+
+/// The `popups` table (`FindTable(0xCF)` at 0x006638EC), whose rows are the script boxes' kinds.
+pub const POPUPS_TABLE: i32 = 0xCF;
 
 /// A script box's button columns in its popups.gda row, in order: Button1 to Button4 (their hashes 0x335F4422,
 /// 0x187217E1, 0x016926A0 and 0x4E28B067 pushed at 0x00663946, 0x00663972, 0x0066399D and 0x006639C8).
@@ -483,49 +478,44 @@ mod tests {
         assert_eq!(unset("NoSuch"), None);
     }
 
-    #[test]
-    fn a_second_box_is_dropped_and_none_comes_over_one_up() {
-        let mut asked = vec![1, 2, 3];
-        gate(&mut asked, false);
-        assert_eq!(asked, [1]);
-        gate(&mut asked, false);
-        assert_eq!(asked, [1]);
-        gate(&mut asked, true);
-        assert!(asked.is_empty());
+    /// An interface with `popup` waiting, as `ShowPopup` (0x00606BD0) leaves it.
+    fn waiting(popup: Popup) -> Interface {
+        Interface {
+            popup_pending: Some(popup),
+            ..Interface::default()
+        }
     }
 
     /// 0x0060BAA7: with no box waiting nothing changes and the answer is false.
     #[test]
     fn with_no_box_waiting_nothing_is_shown() {
-        let mut waiting: Vec<u32> = Vec::new();
-        let mut up = false;
-        assert_eq!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Explore), None);
-        assert!(!up);
-        assert!(waiting.is_empty());
+        let mut ui = Interface::default();
+        assert_eq!(ui.show_pending_dialog_box(GameMode::Explore), None);
+        assert!(!ui.popup_up);
+        assert_eq!(ui.popup_pending, None);
     }
 
     /// 0x0060BAB5-0x0060BABB, 0x0060BB2A: the waiting box is no longer waiting, is up, and is the one shown.
     #[test]
     fn the_waiting_box_goes_up_and_is_shown() {
-        let mut waiting = vec![7];
-        let mut up = false;
-        let shown = show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).expect("shown");
-        assert_eq!(shown.shown, 7);
-        assert!(up);
-        assert!(waiting.is_empty());
+        let mut ui = waiting(asked(9, 7));
+        let shown = ui.show_pending_dialog_box(GameMode::Gui).expect("shown");
+        assert_eq!(shown.shown.kind, 7);
+        assert!(ui.popup_up);
+        assert_eq!(ui.popup_pending, None);
         // Shown once: a second call has nothing waiting.
-        assert_eq!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui), None);
-        assert!(up);
+        assert_eq!(ui.show_pending_dialog_box(GameMode::Gui), None);
+        assert!(ui.popup_up);
     }
 
     /// 0x0060BAD0-0x0060BB06: from explore and combat (and any mode but 3, 8, 11, 2) the show switches to the GUI mode.
     #[test]
     fn a_box_shown_from_the_world_switches_to_the_gui_mode() {
         for mode in [GameMode::Explore, GameMode::Combat, GameMode::Dialog, GameMode::Loading] {
-            let mut up = false;
-            let shown = show_pending_dialog_box(&mut vec![1], &mut up, mode).expect("shown");
+            let mut ui = waiting(asked(9, 1));
+            let shown = ui.show_pending_dialog_box(mode).expect("shown");
             assert!(shown.switch_to_gui, "{mode:?}");
-            assert!(up, "{mode:?}");
+            assert!(ui.popup_up, "{mode:?}");
         }
     }
 
@@ -533,27 +523,12 @@ mod tests {
     #[test]
     fn a_box_shown_in_the_gui_pregame_creation_or_dead_mode_switches_nothing() {
         for mode in [GameMode::Gui, GameMode::Pregame, GameMode::CharGen, GameMode::Dead] {
-            let mut up = false;
-            let shown = show_pending_dialog_box(&mut vec![1], &mut up, mode).expect("shown");
+            let mut ui = waiting(asked(9, 1));
+            let shown = ui.show_pending_dialog_box(mode).expect("shown");
             assert!(!shown.switch_to_gui, "{mode:?}");
-            assert_eq!(shown.shown, 1);
-            assert!(up, "{mode:?}");
+            assert_eq!(shown.shown.kind, 1);
+            assert!(ui.popup_up, "{mode:?}");
         }
-    }
-
-    /// With the gate (0x00606BD0) before it: of several asked for, one waits and is shown; nothing comes over one up.
-    #[test]
-    fn of_several_asked_for_only_the_first_is_shown() {
-        let mut waiting = vec![1, 2, 3];
-        let mut up = false;
-        gate(&mut waiting, up);
-        assert_eq!(
-            show_pending_dialog_box(&mut waiting, &mut up, GameMode::Explore).map(|s| s.shown),
-            Some(1)
-        );
-        waiting.push(4);
-        gate(&mut waiting, up);
-        assert_eq!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Explore), None);
     }
 
     #[test]
@@ -574,10 +549,10 @@ mod tests {
         }
     }
 
-    /// A talk table with string 9 "Find the bandits.", string 8 an empty text and string 0x80000005 "High.", and no other.
+    /// A talk table with string 9 "Yes", string 8 an empty text and string 0x80000005 "High.", and no other.
     fn table(id: u32) -> Option<String> {
         match id {
-            9 => Some("Find the bandits.".into()),
+            9 => Some("Yes".into()),
             8 => Some(String::new()),
             0x8000_0005 => Some("High.".into()),
             _ => None,
@@ -597,79 +572,86 @@ mod tests {
         }
     }
 
-    fn kinds(asked: &[Popup]) -> Vec<i32> {
-        asked.iter().map(|p| p.kind).collect()
+    /// The row of the box waiting, none with none.
+    fn kind(ui: &Interface) -> Option<i32> {
+        ui.popup_pending.as_ref().map(|p| p.kind)
     }
 
-    /// 0x00606BD6/0x00606BDC: with a box waiting (+0x1F9) a second is refused; the first stays the one waiting.
+    /// 0x00606BD6/0x00606BDC: with a box waiting (+0x1F9) a second is refused and dropped; the first stays the one waiting.
     #[test]
     fn show_popup_0x00606bd0_refuses_a_box_while_one_waits() {
-        let mut waiting = vec![asked(9, 1)];
-        assert_eq!(show_popup(&mut waiting, false, table), 0);
-        waiting.push(asked(9, 2));
-        waiting.push(asked(9, 3));
-        assert_eq!(show_popup(&mut waiting, false, table), 2);
-        assert_eq!(kinds(&waiting), [1]);
+        let mut ui = Interface::default();
+        assert!(ui.show_popup(asked(1, 1), 9, table));
+        assert!(!ui.show_popup(asked(1, 2), 9, table));
+        assert!(!ui.show_popup(asked(1, 3), 9, table));
+        assert_eq!(kind(&ui), Some(1));
     }
 
-    /// 0x00606BDE/0x00606BE4: with a box up (+0x1FA) every box asked for is refused, its text resolving or not.
+    /// 0x00606BDE/0x00606BE4: with a box up (+0x1FA) every box asked for is refused, its label resolving or not.
     #[test]
     fn show_popup_0x00606bd0_refuses_every_box_while_one_is_up() {
-        let mut waiting = vec![asked(9, 1), asked(8, 2), asked(7, 3)];
-        assert_eq!(show_popup(&mut waiting, true, table), 3);
-        assert!(waiting.is_empty());
+        let mut ui = Interface {
+            popup_up: true,
+            ..Interface::default()
+        };
+        for (label, row) in [(9, 1), (8, 2), (7, 3)] {
+            assert!(!ui.show_popup(asked(1, row), label, table), "label {label}");
+        }
+        assert_eq!(kind(&ui), None);
     }
 
-    /// 0x00606BEE/0x00606BF5: a box whose text the talk table lacks is refused before it can wait, so the next asked,
-    /// whose text resolves, waits; an entry with empty text resolves and is taken.
+    /// 0x00606BEB/0x00606BEE/0x00606BF5: the string tested is the first button's label (`PopupData` +0x28, `locs28[0]`), not
+    /// the message (+0x0): a box whose label the talk table lacks is refused, whatever its message, so the next asked,
+    /// whose label resolves, waits though its message does not; a label with empty text resolves.
     #[test]
-    fn show_popup_0x00606bd0_refuses_a_box_whose_text_does_not_resolve() {
-        let mut waiting = vec![asked(7, 1), asked(9, 2)];
-        assert_eq!(show_popup(&mut waiting, false, table), 1);
-        assert_eq!(kinds(&waiting), [2]);
-        let mut waiting = vec![asked(7, 1)];
-        assert_eq!(show_popup(&mut waiting, false, table), 1);
-        assert!(waiting.is_empty());
-        let mut waiting = vec![asked(8, 3)];
-        assert_eq!(show_popup(&mut waiting, false, table), 0);
-        assert_eq!(kinds(&waiting), [3]);
+    fn show_popup_0x00606bd0_tests_the_first_buttons_label_not_the_message() {
+        let mut ui = Interface::default();
+        assert!(
+            !ui.show_popup(asked(9, 1), 7, table),
+            "the message resolves, the label does not"
+        );
+        assert_eq!(kind(&ui), None);
+        assert!(
+            ui.show_popup(asked(7, 2), 9, table),
+            "the label resolves, the message does not"
+        );
+        assert_eq!(kind(&ui), Some(2));
+        let mut ui = Interface::default();
+        assert!(ui.show_popup(asked(7, 3), 8, table), "an empty text resolves");
+        assert_eq!(kind(&ui), Some(3));
     }
 
-    /// 0x00606C05: the box taken waits (+0x1F9), and the pending show (0x0060BA80) puts it up; until it closes, nothing
-    /// more is taken.
+    /// 0x00606C05: the box taken waits (+0x1F9), and the pending show (0x0060BA80) puts it up; until it closes
+    /// (0x0060FB50 clears +0x1FA), nothing more is taken, and after, the next asked waits.
     #[test]
     fn show_popup_0x00606bd0_takes_a_box_that_then_waits_to_be_shown() {
-        let mut waiting = vec![asked(9, 1)];
-        let mut up = false;
-        assert_eq!(show_popup(&mut waiting, up, table), 0);
-        assert_eq!(kinds(&waiting), [1]);
-        let shown = show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).expect("shown");
+        let mut ui = Interface::default();
+        assert!(ui.show_popup(asked(1, 1), 9, table));
+        let shown = ui.show_pending_dialog_box(GameMode::Gui).expect("shown");
         assert_eq!(shown.shown.kind, 1);
-        waiting.push(asked(9, 2));
-        assert_eq!(show_popup(&mut waiting, up, table), 1);
-        assert!(waiting.is_empty());
-        up = false;
-        waiting.push(asked(9, 4));
-        assert_eq!(show_popup(&mut waiting, up, table), 0);
-        assert_eq!(kinds(&waiting), [4]);
+        assert!(!ui.show_popup(asked(1, 2), 9, table), "one is up");
+        assert_eq!(
+            ui.show_pending_dialog_box(GameMode::Gui),
+            None,
+            "the refused box does not wait"
+        );
+        ui.popup_up = false;
+        assert!(ui.show_popup(asked(1, 4), 9, table));
+        assert_eq!(kind(&ui), Some(4));
     }
 
     /// 0x00606BDE reads +0x1FA as the box is asked for, and the result's event (0x00709996) runs before the close clears it
-    /// (0x0060FB96): a box asked for then is refused and none is shown after the close; with no box up, the first waits.
+    /// (0x0060FB96): a box asked for while one is up is refused then, and none is shown after the close.
     #[test]
     fn show_popup_0x00606bd0_refuses_a_box_asked_before_the_close() {
-        let mut waiting = vec![asked(9, 1)];
-        let mut up = false;
-        show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).expect("shown");
-        waiting.push(asked(9, 2));
-        assert_eq!(gate(&mut waiting, up), 1);
-        up = false;
-        assert!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).is_none());
-        assert!(!up);
-        waiting.push(asked(9, 3));
-        waiting.push(asked(9, 4));
-        assert_eq!(gate(&mut waiting, up), 1);
-        assert_eq!(kinds(&waiting), [3]);
+        let mut t = Tree::default();
+        let mut w = crate::world::World::default();
+        assert!(w.interface_mut().show_popup(asked(1, 1), 9, table));
+        w.interface_mut().show_pending_dialog_box(GameMode::Gui).expect("shown");
+        assert!(!w.interface_mut().show_popup(asked(1, 2), 9, table));
+        t.handle_message_dialog_box_closed_message(&mut w);
+        assert!(!w.interface().popup_up, "the close clears +0x1FA");
+        assert_eq!(w.interface_mut().show_pending_dialog_box(GameMode::Gui), None);
     }
 
     /// 0x00606C16: the box taken fills the layer through SetPopupData, reset first, so nothing of an earlier box stays.

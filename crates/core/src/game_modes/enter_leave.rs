@@ -84,7 +84,7 @@ impl World {
             GameMode::Gui => self.gui_mode_enter(),
             GameMode::Dialog => self.dialogue_mode_enter(host),
             GameMode::Cutscene => self.cutscene_mode_enter(host),
-            GameMode::Pregame => self.pregame_mode_enter(),
+            GameMode::Pregame => self.pregame_mode_enter(host.data()),
             GameMode::Loading => self.loading_mode_enter(),
             GameMode::CharGen => self.char_gen_mode_enter(),
             // The picker's finished byte (+0x98) is the constructor's; the one standing object is entered again, so
@@ -217,10 +217,13 @@ impl World {
     }
 
     /// `GameModePregame::Enter` (0x0064CB50): the box of the data its `AcceptData` took shown (+0x88 not null, `ShowPopup`
-    /// 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]).
-    fn pregame_mode_enter(&mut self) {
+    /// 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), its one button's label tested in the host's talk
+    /// table (none without one, as `LocString::Resolve` finds nothing with no table, 0x004D1D9A).
+    fn pregame_mode_enter(&mut self, data: Option<&dyn crate::world::game::Data>) {
         if let Some(popup) = self.interface_mut().pregame.popup.take() {
-            self.interface_mut().popups.push(popup);
+            let label = popup.notice.as_ref().map_or(0, |n| n.label);
+            let string = |id: u32| data.and_then(|d| d.string(id as i32));
+            self.interface_mut().show_popup(popup, label, string);
         }
     }
 

@@ -122,19 +122,25 @@ pub fn failed_popup() -> Popup {
 
 impl Interface {
     /// `LoadGameFromSlot` (0x005DA500) with a save that could not be read, or that names no campaign (0x005DA5D6 taken):
-    /// the box asked for (the GUI system, when there is one, shows it: the host's popup gate refuses it while another is
-    /// up, as `ShowPopup` does), and nothing is loaded.
-    pub fn load_game_from_slot_unreadable(&mut self) {
-        self.popups.push(failed_popup());
+    /// the box asked for (`ShowPopup` 0x00606BD0, which refuses it while another waits or is up, or where its button's
+    /// label does not resolve in `string`, the talk table's lookup), and nothing is loaded.
+    pub fn load_game_from_slot_unreadable(&mut self, string: impl Fn(u32) -> Option<String>) {
+        self.show_popup(failed_popup(), FAIL_POPUP_BUTTON as i32, string);
     }
 
     /// `LoadModule` (0x005D95C0) failing to open its module's file (neither the module's own `.cif` nor its
     /// `campaign.cif`: no file, or its handle -1, the jumps at 0x005D9A5F and 0x005D9A69): the box asked for, naming the
-    /// module as [`missing_module_name`] does, and nothing is loaded; `LoadModule` then answers 0 (0x005DA4D2). The host's
-    /// load ends in an error there, and its save screen asks no second box.
-    pub fn module_missing(&mut self, module: &str, add_ins: Option<&[(String, String)]>) {
-        self.popups
-            .push(module_missing_popup(missing_module_name(module, add_ins)));
+    /// module as [`missing_module_name`] does (`ShowPopup` 0x00606BD0 as for the unreadable save's), and nothing is loaded;
+    /// `LoadModule` then answers 0 (0x005DA4D2). The host's load ends in an error there, and its save screen asks no
+    /// second box.
+    pub fn module_missing(
+        &mut self,
+        module: &str,
+        add_ins: Option<&[(String, String)]>,
+        string: impl Fn(u32) -> Option<String>,
+    ) {
+        let popup = module_missing_popup(missing_module_name(module, add_ins));
+        self.show_popup(popup, MODULE_MISSING_BUTTON, string);
     }
 }
 
@@ -144,13 +150,18 @@ mod load_game_from_slot_tests {
     use crate::gui::load_slot::LOAD_FAILED_TEXT;
     use crate::world::World;
 
+    /// A talk table that has every string.
+    pub(super) fn any_string(_: u32) -> Option<String> {
+        Some(String::new())
+    }
+
     /// 0x005DA5D6 taken: an unreadable save asks for the box with TLK 0x5B697, its one button 0x4F76B sending
     /// `GUI.DialogBoxClosed` (0x005DA6A1 to 0x005DA6F5).
     #[test]
     fn load_game_from_slot_unreadable_shows_the_box() {
         let mut w = World::default();
-        w.interface_mut().load_game_from_slot_unreadable();
-        let [popup] = w.interface().popups.as_slice() else {
+        w.interface_mut().load_game_from_slot_unreadable(any_string);
+        let Some(popup) = &w.interface().popup_pending else {
             panic!("one box asked for");
         };
         assert_eq!(popup.message, LOAD_FAILED_TEXT);
@@ -160,11 +171,30 @@ mod load_game_from_slot_tests {
         assert_eq!(button.callback, "GUI.DialogBoxClosed");
         assert_eq!(popup.argument, None, "a plain string, nothing formatted into it");
     }
+
+    /// `ShowPopup` (0x00606BD0, the test at 0x00606BEB): the box is asked for like any other, so with its button's label
+    /// 0x4F76B not in the talk table, or another box waiting, it is not taken.
+    #[test]
+    fn load_game_from_slot_unreadable_asks_show_popup() {
+        let mut w = World::default();
+        w.interface_mut().load_game_from_slot_unreadable(|_| None);
+        assert_eq!(w.interface().popup_pending, None, "the label does not resolve");
+        let only_the_label = |id: u32| (id == 0x4F76B).then(String::new);
+        w.interface_mut().load_game_from_slot_unreadable(only_the_label);
+        assert!(w.interface().popup_pending.is_some());
+        w.interface_mut().module_missing("m", None, any_string);
+        assert_eq!(
+            w.interface().popup_pending.as_ref().map(|p| p.message),
+            Some(LOAD_FAILED_TEXT),
+            "the second box is refused"
+        );
+    }
 }
 
 #[cfg(test)]
 // `SaveGame::LoadAddInNames` (0x00647280) and `CClientExoApp::LoadModule`'s missing module box (0x005D95C0).
 mod missing_module_tests {
+    use super::load_game_from_slot_tests::any_string;
     use super::*;
     use crate::world::World;
 
@@ -320,8 +350,9 @@ mod missing_module_tests {
     fn the_missing_modules_box_names_it_with_one_button() {
         let mut w = World::default();
         let add_ins = vec![("DAO_PRC_LEL".to_owned(), "Leliana's Song".to_owned())];
-        w.interface_mut().module_missing("DAO_PRC_LEL", Some(&add_ins));
-        let [popup] = w.interface().popups.as_slice() else {
+        w.interface_mut()
+            .module_missing("DAO_PRC_LEL", Some(&add_ins), any_string);
+        let Some(popup) = &w.interface().popup_pending else {
             panic!("one box asked for");
         };
         assert_eq!((popup.message, MODULE_MISSING_TEXT), (0x590B9, 0x590B9));

@@ -126,10 +126,13 @@ impl Functions<'_> {
 
     pub(crate) fn show_popup(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
-        // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is queued for the host's popup
-        // layer, which answers it with EVENT_TYPE_POPUP_RESULT on the module (`Popup`). The box's buttons are
-        // `panels::popup::show_popup_buttons`, built as the host shows it. A cell of another kind fails the
-        // command (-639, the jumps to 0x0066385F); the flag is any non-zero (`SETNZ` at 0x00663921).
+        // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is asked of the GUI system
+        // (`ShowPopup` 0x00606BD0 at 0x00663A5F, `Interface::show_popup`), which takes it only where nothing waits or
+        // is up and its first button's label, the row's Button1 (0x00663946; a row the table lacks leaves the out value
+        // its zero, 0x0066394E), resolves; the host's popup layer shows it and answers with EVENT_TYPE_POPUP_RESULT on
+        // the module (`Popup`). The box's buttons are `panels::popup::show_popup_buttons`, built as the host shows it.
+        // A cell of another kind fails the command (-639, the jumps to 0x0066385F); the flag is any non-zero (`SETNZ`
+        // at 0x00663921).
         // Left: the flag and the default popped only for 4 and 5 arguments (0x0066389A, 0x006638B7: the
         // compiler pushes all five); the popups table (207, `FindTable` at 0x006638EC) null at 0x006638F5,
         // which no install lacks; and the GUI system's null test (0x00663A56): it is there while a script runs.
@@ -144,9 +147,11 @@ impl Functions<'_> {
             .string(message)
             .unwrap_or_else(|| message.to_string());
         self.game.print(format!("popup: {text}"));
-        let ui = self.game.world.interface_mut();
         if kind != 0 {
-            ui.popups.push(Popup {
+            let tables = self.game.tables();
+            let button1 = crate::gui::panels::popup::BUTTON_COLUMNS[0];
+            let label = tables.m2da_int(crate::gui::panels::popup::POPUPS_TABLE, button1, kind, "");
+            let popup = Popup {
                 message,
                 kind,
                 owner,
@@ -154,7 +159,12 @@ impl Functions<'_> {
                 default_input,
                 notice: None,
                 argument: None,
-            });
+            };
+            let string = |id: u32| tables.string(id as i32);
+            self.game
+                .world
+                .interface_mut()
+                .show_popup(popup, label.unwrap_or(0), string);
         }
         Ok(())
     }

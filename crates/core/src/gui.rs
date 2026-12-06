@@ -451,9 +451,10 @@ pub struct Interface {
     /// StartCharGen's bImportEnabled, set in creation mode only (0x0066B0E0 stores it through the screen's vtable +0x54 when
     /// nMode is 0). False until a script asks.
     pub chargen_import_enabled: bool,
-    /// The message boxes scripts asked for (ShowPopup), in order, until the host shows them: one at a time, a box asked for
-    /// in a conversation held until it ends (DAOLib src/dao/Gui.cpp, seen in play).
-    pub popups: Vec<Popup>,
+    /// The box waiting to be shown (the GUI system's +0x1F9 and the popup layer's data `ShowPopup` 0x00606BD0 set together):
+    /// taken by [`Interface::show_popup`] at the request, put up by [`Interface::show_pending_dialog_box`] from a mode that
+    /// shows it, so a box asked for in a conversation waits until it ends.
+    pub popup_pending: Option<Popup>,
     /// SetDeathHint's hint (205 `deathhints` unless given; player_core gives 272, `deathhintsrandom`): the row's StrRef,
     /// found at the call and stored in `GUIDeath.DeathHint` only when it is found (0x00660E6A, 0x00660E86: else the
     /// earlier hint stays; DAOLib dev/script_commands/spells_combat.md). The death screen shows its text.
@@ -529,9 +530,13 @@ pub struct Interface {
     /// them by slot 0x38): their movies are gone until the HUD is shown again. A hide (`HideHud` 0x00606D50) leaves it clear,
     /// the movies kept.
     pub hud_closed: bool,
-    /// `IsFullScreenPanelShown` (0x00606DB0) and the GUI system's box byte (+0x1FA), as the host's screens last stood: what
-    /// `OnGameModeChanged` asks of them. The host reports them; the switch reads them.
+    /// `IsFullScreenPanelShown` (0x00606DB0), as the host's screens last stood: what `OnGameModeChanged` asks of them. The
+    /// host reports it; the switch reads it.
     pub full_screen_panel: bool,
+    /// The GUI system's box byte (+0x1FA, `dialogBoxUp`): set only by `ShowPendingDialogBox` (0x0060BA80) and cleared by
+    /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50). `ShowPopup` refuses a box while it is set, and
+    /// `OnGameModeChanged` (0x0060BC60) keeps the HUD over it. A movie's own box (`GUI.ShowDialogBox`, 0x0060BB60) does
+    /// not set it.
     pub popup_up: bool,
     /// The player's area-map settings: `CCPlayer` +0x64 MapZoom (a float) and +0x74 LegendVisible (a bool), which the
     /// map's movie reads and sets (`Player.MapZoom`, `Player.LegendVisible`, Map.as) and a save keeps with the player
@@ -743,7 +748,7 @@ impl Default for Interface {
             ),
             start_chargen: None,
             chargen_import_enabled: false,
-            popups: Vec::new(),
+            popup_pending: None,
             death_hint: None,
             captured_on_death: false,
             tutorials: Default::default(),
