@@ -24,7 +24,7 @@ const HEALED: f32 = 25.0;
 use super::*;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::{OBJECT_INVALID, OBJECTS, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 

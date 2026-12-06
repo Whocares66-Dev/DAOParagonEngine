@@ -45,10 +45,6 @@ use crate::world::properties::{BASE, TOTAL};
 pub const HEALTH: i32 = 7;
 pub const MANA_STAMINA: i32 = 8;
 
-/// The int[] and object[] type bytes.
-pub(crate) const INTS: u8 = 0x40;
-pub(crate) const OBJECTS: u8 = 0x43;
-
 /// A creature's cast record as `SetAbilityResult` fills it (the exe's 0x50-byte record behind
 /// creature+0xB54: DAOLib dev/script_commands/spells_combat.md).
 #[derive(Clone, Copy, Debug, PartialEq)]

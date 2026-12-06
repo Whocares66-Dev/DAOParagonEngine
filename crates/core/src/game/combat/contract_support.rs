@@ -580,7 +580,7 @@ pub(crate) const EFFECT_ID: i32 = 41;
 /// The visual row the effect's engine int 2 names in [`aoe_effect`].
 pub(crate) const VISUAL_ROW: i32 = 5;
 /// The array of objects (`object[]`), the type GetCreaturesInAOE answers.
-pub(crate) use crate::game::combat::OBJECTS;
+pub(crate) use crate::scripting::value::OBJECTS;
 
 /// The area effect's script, "plate": prints its event's type, creator, target, int 0 and object 0, and whether the
 /// target is listed in OBJECT_SELF (IsInAOE).

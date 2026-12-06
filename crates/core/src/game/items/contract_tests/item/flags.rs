@@ -13,7 +13,7 @@ use crate::scripting::commands::names::{
 
 /// The type of the arrays GetItemSubItems (object[]) and GetItemVisualEffectsIDs (int[]) answer (`ScriptArray` 0x00A2E490,
 /// 0x00A2E3E0).
-const OBJECT_ARRAY: u8 = 0x43;
+use crate::scripting::value::OBJECTS;
 const INT_ARRAY: u8 = 0x40;
 /// The effect type of a visual effect (`CGameEffect(4)`), and one that is not.
 const VISUAL_EFFECT: i32 = crate::game::effects::TYPE_VISUAL_EFFECT;
@@ -129,9 +129,7 @@ fn a_getter_given_what_is_no_item_answers_nothing() {
         Getter::new("base item type", GET_BASE_ITEM_TYPE, None, || NO_INT),
         Getter::new("heraldry", GET_ITEM_HERALDRY, None, || NO_INT),
         Getter::new("stat", GET_ITEM_STAT, Some(1), || NO_FLOAT),
-        Getter::new("sub items", GET_ITEM_SUB_ITEMS, None, || {
-            Value::array(OBJECT_ARRAY, vec![])
-        }),
+        Getter::new("sub items", GET_ITEM_SUB_ITEMS, None, || Value::array(OBJECTS, vec![])),
         Getter::new("visual effects", GET_ITEM_VISUAL_EFFECTS_IDS, None, || {
             Value::array(INT_ARRAY, vec![])
         }),
@@ -192,7 +190,7 @@ fn a_getter_pops_the_object_and_pushes_the_answer_over_what_lies_under_it() {
         Reads::new("stack size", GET_ITEM_STACK_SIZE, true, |_| I(ARROWS_HELD)),
         Reads::new("maximum stack size", GET_MAX_ITEM_STACK_SIZE, true, |_| I(STACK_SIZE)),
         Reads::new("sub items", GET_ITEM_SUB_ITEMS, false, |arrows| {
-            Value::array(OBJECT_ARRAY, vec![O(arrows)])
+            Value::array(OBJECTS, vec![O(arrows)])
         }),
         Reads::new("visual effects", GET_ITEM_VISUAL_EFFECTS_IDS, false, |_| {
             Value::array(INT_ARRAY, vec![I(EFFECT_ID)])
@@ -841,7 +839,7 @@ fn get_item_sub_items_lists_the_rune_slots_in_order_with_empty_slots_as_invalid(
         let listed = want.iter().copied().map(O).collect();
         assert_eq!(
             b.call(c, GET_ITEM_SUB_ITEMS, &[O(sword)]),
-            [Value::array(OBJECT_ARRAY, listed)],
+            [Value::array(OBJECTS, listed)],
             "{case}"
         );
     }

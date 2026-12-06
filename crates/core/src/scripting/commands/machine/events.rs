@@ -309,7 +309,7 @@ mod tests {
     use crate::scripting::contract_tests::{Given, call_counted, calling, res, run_given, st};
     use crate::scripting::machine::Op;
     use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
-    use crate::scripting::value::{Kind, OBJECT_INVALID};
+    use crate::scripting::value::{INTS, Kind, OBJECT_INVALID, OBJECTS};
     use crate::test_support::{call, creature, structure, world};
     use crate::world::World;
     use crate::world::game::Data;
@@ -410,14 +410,14 @@ mod tests {
             ("an object is no array", O(hero), 0),
             (
                 "an int array (0x40, 0x00660964)",
-                Value::array(0x40, vec![I(5), I(6), I(7)]),
+                Value::array(INTS, vec![I(5), I(6), I(7)]),
                 3,
             ),
             ("a float array (0x41)", Value::array(0x41, vec![F(1.0), F(2.0)]), 2),
             ("a string array (0x42)", Value::array(0x42, vec![st("a"), st("b")]), 2),
             (
                 "an object array (0x43)",
-                Value::array(0x43, vec![O(hero), O(OBJECT_INVALID)]),
+                Value::array(OBJECTS, vec![O(hero), O(OBJECT_INVALID)]),
                 2,
             ),
             (
@@ -436,8 +436,8 @@ mod tests {
                 2,
             ),
             // The null vector at 0x006609B3, `Size`'s null begin at 0x00A2DBD1.
-            ("an empty int array", Value::array(0x40, Vec::new()), 0),
-            ("an empty object array", Value::array(0x43, Vec::new()), 0),
+            ("an empty int array", Value::array(INTS, Vec::new()), 0),
+            ("an empty object array", Value::array(OBJECTS, Vec::new()), 0),
             ("an empty structure array", Value::array(0x50, Vec::new()), 0),
             // Tagged between the groups: not let through. Such an array is reserved by `RSADD` (`Kind::of` takes 0x40
             // to 0x59) and empty.

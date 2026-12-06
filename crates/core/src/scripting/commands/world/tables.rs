@@ -73,12 +73,13 @@ mod tests {
         GET_PLOT_SUMMARY, GET_TEAM, GET_VISUAL_EFFECT_LOCATION, IS_IN_AOE, IS_IN_TRIGGER, IS_PERCEIVING, SET_NAME,
         SET_PLOT_GIVER, SET_TEAM_ID,
     };
+    use crate::scripting::value::OBJECTS;
     use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
     use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
     use crate::test_support::{call, creature, world};
     use crate::world::World;
     use crate::world::game::Data;
-    use crate::world::objects::script_commands::{DOG_TAG, HASHED_M2DA_NO_TABLE, OBJECTS};
+    use crate::world::objects::script_commands::{DOG_TAG, HASHED_M2DA_NO_TABLE};
     use crate::world::state::engine_structures::EngineData;
     use crate::world::state::object::ObjectType;
     use std::cell::RefCell;

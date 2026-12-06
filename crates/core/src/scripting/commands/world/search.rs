@@ -6,9 +6,9 @@ use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::FILTER_OBJECTS_IN_SHAPE;
 use crate::scripting::machine::Machine;
+use crate::scripting::value::OBJECTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::creature;
-use crate::world::objects::script_commands::OBJECTS;
 use crate::world::objects::shapes;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
@@ -227,10 +227,10 @@ mod tests {
         use crate::math::Vec3;
         use crate::scripting::commands::names::{GET_CREATURES_IN_AOE, GET_OBJECTS_IN_AREA};
         use crate::scripting::value::OBJECT_INVALID;
+        use crate::scripting::value::OBJECTS;
         use crate::scripting::value::Value;
         use crate::test_support::call;
         use crate::world::World;
-        use crate::world::objects::script_commands::OBJECTS;
         use crate::world::state::object::ObjectType;
         use std::sync::Arc;
 

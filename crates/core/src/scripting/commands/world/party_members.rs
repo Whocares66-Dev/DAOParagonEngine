@@ -4,8 +4,8 @@
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::value::OBJECTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::objects::script_commands::OBJECTS;
 
 impl Functions<'_> {
     // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)

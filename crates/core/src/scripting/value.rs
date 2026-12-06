@@ -197,6 +197,13 @@ const TYPE_OBJECT: u8 = 6;
 /// A resource's type byte: `ElementType` 0x00A2D010 for a resource array (`MOV EAX, 0x60` at 0x00A2D03C).
 const TYPE_RESOURCE: u8 = 0x60;
 
+/// The tags of an array of ints, floats, strings, objects and resources ([`element_kind`]).
+pub(crate) const INTS: u8 = 0x40;
+pub(crate) const FLOATS: u8 = 0x41;
+pub(crate) const STRINGS: u8 = 0x42;
+pub(crate) const OBJECTS: u8 = 0x43;
+pub(crate) const RESOURCES: u8 = 0x44;
+
 /// A type as `RSADD` and the unary instructions name it, by their type byte: 3 int, 4 float,
 /// 5 string, 6 object, 0x10 and up the engine's structures (NWN's numbering). Dragon Age's
 /// script.ldf declares six: 0 event, 1 location, 2 command, 3 effect, 4 itemproperty, 5 player;
@@ -223,11 +230,11 @@ pub enum Kind {
 /// is stored or read, as with the None here.
 pub(crate) fn element_kind(tag: u8) -> Option<Kind> {
     Some(match tag {
-        0x40 => Kind::Int,
-        0x41 => Kind::Float,
-        0x42 => Kind::String,
-        0x43 => Kind::Object,
-        0x44 => Kind::Resource,
+        INTS => Kind::Int,
+        FLOATS => Kind::Float,
+        STRINGS => Kind::String,
+        OBJECTS => Kind::Object,
+        RESOURCES => Kind::Resource,
         0x50..=0x59 => Kind::Engine(tag - 0x40),
         _ => return None,
     })

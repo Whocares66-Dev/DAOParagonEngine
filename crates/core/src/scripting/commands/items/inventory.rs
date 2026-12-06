@@ -10,7 +10,7 @@ use crate::game::party::selection;
 use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::{OBJECT_INVALID, OBJECTS, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -116,7 +116,7 @@ impl Functions<'_> {
             }
             _ => Vec::new(),
         };
-        m.push(Value::array(0x43, found.into_iter().map(Value::Object).collect()));
+        m.push(Value::array(OBJECTS, found.into_iter().map(Value::Object).collect()));
         Ok(())
     }
 

@@ -310,11 +310,11 @@ mod tests {
     };
     use crate::scripting::commands::party::tests_support::tests::{adjust_approval_on, approving_follower, record_ids};
     use crate::scripting::contract_tests::{Ran, call_counted};
+    use crate::scripting::value::OBJECTS;
     use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
     use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::test_support::call;
     use crate::world::World;
-    use crate::world::objects::script_commands::OBJECTS;
     use crate::world::state::object::ObjectType;
 
     /// `command` run by the hero over `cells` (the first on top) with `args` arguments.

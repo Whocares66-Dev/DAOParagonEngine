@@ -810,7 +810,7 @@ pub(super) fn holding(w: &mut World, rows: &TableRows, o: u32, abilities: &[i32]
 /// The ints of a script's int array, as a script reads them.
 pub(super) fn ints(stack: &[Value]) -> Vec<i32> {
     match stack {
-        [Value::Array(crate::game::combat::INTS, v)] => v
+        [Value::Array(crate::scripting::value::INTS, v)] => v
             .to_vec()
             .into_iter()
             .map(|x| if let I(i) = x { i } else { panic!("{x:?}") })

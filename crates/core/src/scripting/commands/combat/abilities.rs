@@ -2,12 +2,12 @@
 //! the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat;
-use crate::game::combat::INTS;
 use crate::game::combat::script_commands::{SKILLS, TALENTS};
 use crate::gui::quickbar;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::value::INTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;

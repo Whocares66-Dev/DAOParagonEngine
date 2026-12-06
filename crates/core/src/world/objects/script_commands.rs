@@ -48,9 +48,6 @@ pub fn set_location_orientation(l: Location, v: Vec3) -> Location {
     l.with_vector(v.normalized())
 }
 
-/// The type byte of an object array.
-pub(crate) const OBJECTS: u8 = 0x43;
-
 /// The type bytes of an item property's handle and a player's (ENGINE_STRUCTURE_4 and 5).
 #[cfg(test)]
 pub(crate) const ITEM_PROPERTY: u8 = 0x14;

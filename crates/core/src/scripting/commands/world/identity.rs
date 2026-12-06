@@ -5,9 +5,10 @@ use crate::game::combat;
 use crate::game::party::selection;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::value::OBJECTS;
 use crate::scripting::value::Value;
 use crate::world::creature::life;
-use crate::world::objects::script_commands::{DOG_TAG, OBJECTS};
+use crate::world::objects::script_commands::DOG_TAG;
 use crate::world::state::object;
 use crate::world::state::object::ObjectType;
 

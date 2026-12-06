@@ -3,16 +3,11 @@
 //! `WriteArrayElement` 0x00A2EC20, `ReadArrayElement` 0x00A2F840).
 
 use super::*;
-use crate::scripting::value::Kind;
+use crate::scripting::value::{FLOATS, INTS, Kind, OBJECTS, RESOURCES, STRINGS};
 use crate::test_support::structure;
 
-/// The int array's tag, and the other element types' (`ScriptArray::ElementType` 0x00A2D010: 0x40 to 0x44, 0x50 and up
-/// a structure's, the tag less 0x40).
-const INTS: u8 = 0x40;
-const FLOATS: u8 = 0x41;
-const STRINGS: u8 = 0x42;
-const OBJECTS: u8 = 0x43;
-const RESOURCES: u8 = 0x44;
+/// The tag of an array of effects, a structure's: the structure type 0x13 plus 0x40 (`ScriptArray::ElementType`
+/// 0x00A2D010).
 const EFFECTS: u8 = 0x53;
 /// A tag with no case in the element types' jump table (0x00A2ECB5).
 const NO_CASE: u8 = 0x45;

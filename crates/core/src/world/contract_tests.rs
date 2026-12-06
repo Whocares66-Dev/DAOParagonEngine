@@ -3677,7 +3677,7 @@ pub(super) fn in_shape_asked(w: &mut World, among: Option<&[u32]>, shape: &Shape
     let mut cells: Vec<Value> = Vec::new();
     if let Some(ids) = among {
         cells.push(Value::array(
-            crate::world::objects::script_commands::OBJECTS,
+            crate::scripting::value::OBJECTS,
             ids.iter().map(|&i| O(i)).collect(),
         ));
     }
@@ -3700,7 +3700,7 @@ pub(super) fn in_shape_asked(w: &mut World, among: Option<&[u32]>, shape: &Shape
         crate::test_support::call_with_data(w, Some(&SPACES), module, command, &cells, cells.len() as u8);
     ran.expect("the shape's command runs");
     match stack.as_slice() {
-        [Value::Array(kind, ids)] if *kind == crate::world::objects::script_commands::OBJECTS => {
+        [Value::Array(kind, ids)] if *kind == crate::scripting::value::OBJECTS => {
             ids.to_vec().iter().filter_map(Value::object).collect()
         }
         other => panic!("not an object array: {other:?}"),

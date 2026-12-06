@@ -6,8 +6,8 @@
 use super::*;
 use crate::game::abilities::giving::Acquisition;
 use crate::game::abilities::lists::{give_template_abilities, template_ability_order};
-use crate::game::combat::INTS;
 use crate::scripting::commands::names::{GET_ABILITIES_DUE_TO_AOES, GET_ABILITY_COUNT, GET_ABILITY_LIST};
+use crate::scripting::value::INTS;
 
 /// A second spell (21), a second skill (31), an ability of AbilityType 9 (45), with [`rows`]' types.
 const SPELL_B: i32 = 21;

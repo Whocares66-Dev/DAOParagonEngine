@@ -4,7 +4,7 @@
 use crate::game::items::item_props;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::Value;
+use crate::scripting::value::{INTS, Value};
 
 impl Functions<'_> {
     /// AddItemProperty (`ScriptCommand::ADDITEMPROPERTY` 0x00665290): the item, the property and its power popped;
@@ -49,7 +49,7 @@ impl Functions<'_> {
             .into_iter()
             .map(Value::Int)
             .collect();
-        m.push(Value::array(0x40, ids));
+        m.push(Value::array(INTS, ids));
         Ok(())
     }
 }

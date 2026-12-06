@@ -213,7 +213,7 @@ pub(crate) fn structure(kind: u8, n: u64) -> Value {
 
 /// An empty object array cell.
 pub(crate) fn objects_cell() -> Value {
-    Value::array(crate::game::combat::OBJECTS, Vec::new())
+    Value::array(crate::scripting::value::OBJECTS, Vec::new())
 }
 
 /// The events due, in the order queued: (to whom, kind, object 0, ints).

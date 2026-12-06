@@ -2,13 +2,14 @@
 //! GetCreaturesInMeleeRing), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat;
+use crate::game::combat::hostile_to;
 use crate::game::combat::melee_ring;
 use crate::game::combat::perception;
 use crate::game::combat::script_commands::{HOSTILE_ONLY_FLAG, VISUAL_RADIUS};
-use crate::game::combat::{OBJECTS, hostile_to};
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::value::OBJECTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 

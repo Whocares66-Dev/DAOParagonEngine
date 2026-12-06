@@ -3,8 +3,8 @@
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::value::OBJECTS;
 use crate::scripting::value::Value;
-use crate::world::objects::script_commands::OBJECTS;
 
 impl Functions<'_> {
     pub(crate) fn get_aoe_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {

@@ -18,7 +18,7 @@ use crate::scripting::commands::names::{
     SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
 };
 use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::{INTS, OBJECT_INVALID, OBJECTS, Value};
 use crate::tables::bitm_base;
 
 impl Functions<'_> {
@@ -55,7 +55,7 @@ impl Functions<'_> {
             .world
             .item(item)
             .map_or_else(Vec::new, |i| i.runes.iter().map(|&r| Value::Object(r)).collect());
-        m.push(Value::array(0x43, runes));
+        m.push(Value::array(OBJECTS, runes));
         Ok(())
     }
 
@@ -294,7 +294,7 @@ impl Functions<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        m.push(Value::array(0x40, ids));
+        m.push(Value::array(INTS, ids));
         Ok(())
     }
 

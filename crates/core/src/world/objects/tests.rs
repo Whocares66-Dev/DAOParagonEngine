@@ -1,7 +1,6 @@
 //! Tests of objects: their script functions, place and shapes, creating them, placeables and plot actions.
 
 use super::plot_actions::PlotActions;
-use super::script_commands::OBJECTS;
 use super::shapes::STEALTH_RADIUS;
 use super::*;
 use crate::game::commands::Location;
@@ -19,6 +18,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
+use crate::scripting::value::OBJECTS;
 use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::test_support::call;

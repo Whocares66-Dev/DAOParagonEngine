@@ -98,7 +98,7 @@ impl Functions<'_> {
                     &what,
                 ) // 0x00671800
             });
-            m.push(Value::array(crate::game::combat::OBJECTS, found));
+            m.push(Value::array(crate::scripting::value::OBJECTS, found));
             return Ok(());
         };
         let count = count as usize;
@@ -125,19 +125,19 @@ impl Functions<'_> {
             |id| world.place(id).map(|o| o.position.x),
         );
         let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
-        m.push(Value::array(crate::game::combat::OBJECTS, found)); // StackPushArray called at 0x006718C4
+        m.push(Value::array(crate::scripting::value::OBJECTS, found)); // StackPushArray called at 0x006718C4
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::game::combat::OBJECTS;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{
         GET_NEAREST_OBJECT, GET_NEAREST_OBJECT_BY_GROUP, GET_NEAREST_OBJECT_BY_HOSTILITY, GET_NEAREST_OBJECT_BY_TAG,
     };
     use crate::scripting::commands::world::creature_tests_support::tests::place;
+    use crate::scripting::value::OBJECTS;
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, objects_cell};

@@ -468,8 +468,8 @@ mod tests {
     use crate::scripting::machine::Host;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::{Op, Script};
-    use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value;
+    use crate::scripting::value::{OBJECT_INVALID, OBJECTS};
     use crate::test_support::{call, creature, set_health, world};
     use crate::world::World;
     use crate::world::properties::set::PARTY_FIRST;
@@ -567,7 +567,9 @@ mod tests {
         let stack = party_pool_list(&mut w, &[Value::Int(7)]);
         assert_eq!(stack.len(), 2);
         assert_eq!(stack[0], Value::Int(7));
-        assert!(matches!(&stack[1], Value::Array(0x43, list) if list.to_vec().first() == Some(&Value::Object(hero))));
+        assert!(
+            matches!(&stack[1], Value::Array(OBJECTS, list) if list.to_vec().first() == Some(&Value::Object(hero)))
+        );
     }
 
     /// 0x00672AC0: with a party, the party's pool vector (+0x244, copied at 0x00672B1C), the hero first, each follower
@@ -576,7 +578,7 @@ mod tests {
     fn get_party_pool_list_0x00672ac0_answers_the_pool_with_every_pooled_state() {
         let (mut w, pool) = world_with_pool();
         let objects = pool.iter().map(|&o| Value::Object(o)).collect();
-        assert_eq!(party_pool_list(&mut w, &[]), [Value::array(0x43, objects)]);
+        assert_eq!(party_pool_list(&mut w, &[]), [Value::array(OBJECTS, objects)]);
     }
 
     /// 0x00672AC0: with no party (the `JZ`s at 0x00672B03 and 0x00672B0A), the empty vector made at 0x00672AE9 is
@@ -587,7 +589,7 @@ mod tests {
         let party = w.party();
         w.destroy(party);
         assert_eq!(crate::game::party::membership::get_party(&w), None);
-        assert_eq!(party_pool_list(&mut w, &[]), [Value::array(0x43, Vec::new())]);
+        assert_eq!(party_pool_list(&mut w, &[]), [Value::array(OBJECTS, Vec::new())]);
     }
 
     fn party_list(w: &mut World, cells: &[Value]) -> Vec<Value> {
@@ -604,7 +606,7 @@ mod tests {
         let (mut w, [hero, a, ..]) = world_with_pool();
         let stack = party_list(&mut w, &[Value::Object(hero), Value::Int(7)]);
         let members = vec![Value::Object(hero), Value::Object(a)];
-        assert_eq!(stack, [Value::Int(7), Value::array(0x43, members)]);
+        assert_eq!(stack, [Value::Int(7), Value::array(OBJECTS, members)]);
     }
 
     /// 0x00672BA0: the popped object is never read; the hero, a follower out of the party and no object answer the
@@ -616,7 +618,7 @@ mod tests {
         for o in [hero, b, OBJECT_INVALID] {
             assert_eq!(
                 party_list(&mut w, &[Value::Object(o)]),
-                [Value::array(0x43, members.clone())],
+                [Value::array(OBJECTS, members.clone())],
                 "{o}"
             );
         }
@@ -632,7 +634,7 @@ mod tests {
         assert_eq!(crate::game::party::membership::get_party(&w), None);
         assert_eq!(
             party_list(&mut w, &[Value::Object(hero)]),
-            [Value::array(0x43, Vec::new())]
+            [Value::array(OBJECTS, Vec::new())]
         );
     }
 
