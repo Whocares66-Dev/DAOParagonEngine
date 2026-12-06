@@ -170,12 +170,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.projectile_model_loads(projectile)
     }
 
-    // Names are the interface's text: a build without it has none (the trait's default).
-    #[cfg(feature = "gui")]
-    fn creature_name(&self, resref: &str) -> Option<String> {
-        self.files.creature_name(resref)
-    }
-
     fn string(&self, id: i32) -> Option<String> {
         self.files.string(id)
     }

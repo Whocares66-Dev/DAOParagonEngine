@@ -5,7 +5,6 @@
 
 use crate::tables::Tables;
 use daolib_sys::Index;
-use paragon_formats::gff3::NO_STRREF;
 use paragon_formats::template::{
     AbilityList, Creature, Placeable, Template, Trigger as TriggerTemplate, VarEntry, Variable,
 };
@@ -142,20 +141,16 @@ fn ability_list(file: &Creature<'_>, kind: i32) -> Vec<i32> {
 fn creature_script(install: &Index, file: &Creature<'_>) -> TemplateScript {
     let look = file.appearance_data();
     let byte = |v: Option<u8>| v.map(i32::from);
-    let state: [(&'static str, Option<i32>); 14] = [
-        ("allegiance.group", file.group_id().map(|v| v as i32)),
-        ("allegiance.team", file.team_id()),
-        // ReadFields writes the TeamId into the original team too (0x0069B15A).
-        ("allegiance.original_team", file.team_id()),
+    // GroupId, TeamId, Plot, Immortal and the name (LocName) are `CCObject::ReadFields`'s (0x0069AAD0), which every class's
+    // template read calls first: core's `object::saved::read_fields` over the template's fields by name.
+    let state: [(&'static str, Option<i32>); 9] = [
         ("creature.profile.rank", file.rank()),
         // The treasure scripts roll its loot by it (GetCreatureProperty 315).
         ("creature.profile.treasure_category", file.treasure_category()),
-        ("protection.plot", byte(file.plot())),
         // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
         ("map_marker.plot_giver", byte(file.is_plot_giver())),
         // Health and MaxHealth are not a creature's state: `CCCreature::ReadFields` (0x006C06F0) gives them to its Health
         // property, whose template read is the properties' to port; as keys here they were written and read by nothing.
-        ("protection.immortal", byte(file.immortal())),
         ("creature.profile.combatant", file.combatant()),
         ("creature.identity.gender", byte(look.as_ref().and_then(|l| l.gender()))),
         ("creature.identity.race", file.race()),
@@ -165,11 +160,9 @@ fn creature_script(install: &Index, file: &Creature<'_>) -> TemplateScript {
         // 0x006C0A41), so a template without it leaves it unset (DAOLib dev/script_commands/players.md, IsHero).
         ("creature.profile.char_type", byte(file.char_type())),
     ];
-    let name = file.loc_name().map(|l| l.strref).filter(|s| *s != NO_STRREF);
     let state = state
         .into_iter()
         .filter_map(|(key, value)| Some((key, value?)))
-        .chain(name.map(|s| ("name.strref", s as i32)))
         // NoPermDeath and IsSelectable (0x006C0A0E, 0x006C0A63): core's rule over them.
         .chain(paragon_core::world::area::creature_template_state(
             &paragon_core::world::area::CreatureTemplateBytes {
@@ -222,17 +215,11 @@ fn placeable_script(file: &Placeable<'_>) -> TemplateScript {
     }
 }
 
-/// A trigger template's script, VarTable and group, through paragon-formats' typed view (the other fields the generic
-/// access asked of it, as a creature's, are in no trigger template: DAOLib's `dev/gff3_schema_utt.csv`).
+/// A trigger template's script and VarTable, through paragon-formats' typed view; its GroupId is `CCObject::ReadFields`'s
+/// (0x0069AAD0), core's `object::saved::read_fields` over the template's fields by name (the other fields the generic access
+/// asked of it, as a creature's, are in no trigger template: DAOLib's `dev/gff3_schema_utt.csv`).
 fn trigger_script(file: &TriggerTemplate<'_>) -> TemplateScript {
-    TemplateScript {
-        state: file
-            .group_id()
-            .map(|v| ("allegiance.group", v as i32))
-            .into_iter()
-            .collect(),
-        ..TemplateScript::of_script(file.event_script().unwrap_or_default(), locals_of(&file.var_table()))
-    }
+    TemplateScript::of_script(file.event_script().unwrap_or_default(), locals_of(&file.var_table()))
 }
 
 /// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), through

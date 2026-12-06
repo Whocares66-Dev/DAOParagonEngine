@@ -910,6 +910,12 @@ fn make_area_contents(
                 reactions: &t.placed.instance_reactions(),
             },
             |locals| t.placed.set_vars(locals),
+            // `CCTrigger::ReadFields` (0x007993C0) over its template, which a scripted trigger has.
+            |read| {
+                if t.kind < 0 {
+                    paragon_data::fields::with_template_fields(install, &format!("{}.utt", t.placed.template), read);
+                }
+            },
         );
         // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
         if let Some(o) = world.place_mut(id) {
@@ -1031,6 +1037,12 @@ fn make_area_contents(
                 c.combat.set_keeps_weapons_drawn(true);
             }
         }
+        // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, the first call of `CCCreature::ReadFields`
+        // 0x006C06F0 at 0x006C0745): GroupId, TeamId into both teams, Plot, Immortal, IsDestroyable, the name (LocName) and
+        // InteractRadius, before the instance's.
+        paragon_data::fields::with_template_fields(install, &format!("{}.utc", placed.template), &mut |s| {
+            paragon_core::world::state::object::saved::read_fields(world, object, s)
+        });
         // The template's state, then the instance's over it, each by its record's path (its standing's or its own):
         // neither names the dialog, the perception range, the importance or the drawn weapons set above.
         for (key, v) in template_state.into_iter().chain(instance_state) {
@@ -1182,6 +1194,9 @@ fn make_area_contents(
                 }
             }),
             |locals| st.set_vars(locals),
+            |read| {
+                paragon_data::fields::with_template_fields(install, &format!("{}.utm", st.template), read);
+            },
         ) else {
             continue;
         };

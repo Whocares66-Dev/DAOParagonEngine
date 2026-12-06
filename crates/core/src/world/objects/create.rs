@@ -155,12 +155,19 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 &template_abilities,
                 crate::game::abilities::giving::Acquisition::Live,
             );
-            // A placeable's template read by its class (`CCPlaceable::ReadFields` 0x00750370, from the template's load
-            // 0x0074BB30): its records' fields by name and its setters, in the function's order.
+            // The template read by its class: a placeable's (`CCPlaceable::ReadFields` 0x00750370, from the template's load
+            // 0x0074BB30: its records' fields by name and its setters, in the function's order), a creature's
+            // (`CCCreature::ReadFields` 0x006C06F0, from `LoadTemplate` 0x006A27B0), whose first step is CCObject's
+            // (`CCObject::ReadFields` 0x0069AAD0 at 0x006C0745: GroupId, TeamId, Plot, Immortal, IsDestroyable, the name).
+            let d = game.tables();
+            let file = format!("{name}.{extension}");
             if k == ObjectType::Placeable {
-                let d = game.tables();
-                d.with_template_fields(&format!("{name}.{extension}"), &mut |s| {
+                d.with_template_fields(&file, &mut |s| {
                     crate::world::objects::placeable::saved::read_fields(game, id, s)
+                });
+            } else {
+                d.with_template_fields(&file, &mut |s| {
+                    crate::world::state::object::saved::read_fields(game.world, id, s)
                 });
             }
             // The template's GroupId goes through `SetGroupId` (`CCCreature::ReadFields` 0x006C0833), which caches the

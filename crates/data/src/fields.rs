@@ -47,6 +47,20 @@ impl Source for TemplateFields<'_> {
     }
 }
 
+/// A template's fields by name (`<resref>` with its extension), handed to `read` over the file as paragon-formats' GFF3
+/// reader reads it ([`TemplateFields`]): what a class's template read walks (`CCObject::ReadFields` 0x0069AAD0 and the
+/// classes' own over it). False, nothing read, where the install has no such file or it is no GFF3 file.
+pub fn with_template_fields(install: &daolib_sys::Index, resref: &str, read: &mut dyn FnMut(&dyn Source)) -> bool {
+    let Ok(bytes) = install.read(resref) else {
+        return false;
+    };
+    let Ok(file) = gff3::File::parse(&bytes) else {
+        return false;
+    };
+    read(&TemplateFields(file.root()));
+    true
+}
+
 /// An area's instance of an object (`.are`'s placeable or creature struct) by name, for the fields DAOLib's typed view of
 /// it carries ([`daolib_sys::InstanceFields`]): the instance's read (`CCPlaceable::ReadFields` 0x00750370 with flag 2) asks
 /// it as it asks a template. A field the view does not carry is none, as one the instance lacks.

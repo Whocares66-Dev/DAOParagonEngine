@@ -443,12 +443,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.cell(table, column, row, file)?.text().map(str::to_owned)
     }
 
-    fn creature_name(&self, resref: &str) -> Option<String> {
-        let bytes = self.install.read(&format!("{resref}.utc")).ok()?;
-        let file = Template::parse(&bytes).ok()?;
-        self.talks?.text_of(file.creature().loc_name())
-    }
-
     fn string(&self, id: i32) -> Option<String> {
         self.talks?.string(u32::try_from(id).ok()?)
     }
@@ -511,21 +505,13 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         paragon_core::conversation::file::open(name, |file| self.install.read(file).ok()).is_some()
     }
 
-    /// A template's fields by name, over the file as paragon-formats' GFF3 reader reads it
-    /// ([`crate::fields::TemplateFields`]).
+    /// A template's fields by name ([`crate::fields::with_template_fields`]).
     fn with_template_fields(
         &self,
         resref: &str,
         read: &mut dyn FnMut(&dyn paragon_core::world::state::record::Source),
     ) -> bool {
-        let Ok(bytes) = self.install.read(resref) else {
-            return false;
-        };
-        let Ok(file) = paragon_formats::gff3::File::parse(&bytes) else {
-            return false;
-        };
-        read(&crate::fields::TemplateFields(file.root()));
-        true
+        crate::fields::with_template_fields(self.install, resref, read)
     }
 
     /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's

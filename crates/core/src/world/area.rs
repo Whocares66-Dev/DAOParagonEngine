@@ -8,6 +8,7 @@ use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
+use crate::world::state::record::Source;
 use crate::world::state::script_variables::Locals;
 
 /// A VarTable text's type for a resource (`GetLocalResource`'s); any other is a string's (3).
@@ -695,7 +696,16 @@ pub struct TriggerObject<'a> {
 /// Makes the trigger an object under the area object; returns its id. Its fields are read before it joins the area, as its
 /// load reads them (`CCTrigger::ReadFields` 0x007993C0 over the template's, then the add to the area, slot 62 at 0x00687C82):
 /// an EventScript over the template's or region's script, and an EnabledEvents that switches SPAWN off sends it none.
-pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: impl FnOnce(&mut Locals)) -> u32 {
+/// `template_fields` hands the template's fields by name to the read it is given, where the trigger has a template: the
+/// class's read begins with CCObject's (`CCObject::ReadFields` 0x0069AAD0 from 0x007993C0: GroupId, TeamId, Plot,
+/// Immortal, IsDestroyable, the name, InteractRadius), before the instance's.
+pub fn add_trigger(
+    world: &mut World,
+    area_object: u32,
+    t: TriggerObject,
+    vars: impl FnOnce(&mut Locals),
+    template_fields: impl FnOnce(&mut dyn FnMut(&dyn Source)),
+) -> u32 {
     let id = world.add_as(None, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
     if let Some(a) = world.activity_mut(id) {
         a.active = t.active;
@@ -703,6 +713,7 @@ pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: 
     if world.get(id).is_some() {
         world.insert_part(id, crate::world::objects::trigger::Trigger::made(t.class));
     }
+    template_fields(&mut |s| crate::world::state::object::saved::read_fields(world, id, s));
     if let Some(s) = world.script_state_mut(id) {
         match t.template_locals {
             Some(tt) => {
@@ -785,6 +796,9 @@ pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
 /// (+0x88 at 0x007EB8D5, +0x5C at 0x007EB94E) only when that worked, returning the template's answer (0x007EB997). A store whose
 /// template does not load (`template_locals` `None`: no TemplateResRef, or no .utm by it) is deleted again (vtable slot 0 with 1,
 /// 0x0067AD17 and 0x0067ADFA) and never joins the area, its id spent. Answers the store's id, `None` for one deleted so.
+/// `template_fields` hands the template's fields by name to the read it is given: `Store::ReadFields` (0x007EBDD0) begins
+/// with CCObject's (`CCObject::ReadFields` 0x0069AAD0: GroupId, TeamId, Plot, Immortal, IsDestroyable, the name,
+/// InteractRadius).
 pub fn add_store(
     world: &mut World,
     area_object: u32,
@@ -794,6 +808,7 @@ pub fn add_store(
     active: bool,
     template_locals: Option<TemplateLocals>,
     vars: impl FnOnce(&mut Locals),
+    template_fields: impl FnOnce(&mut dyn FnMut(&dyn Source)),
 ) -> Option<u32> {
     let id = world.add_as(None, ObjectType::Store, tag, template, area_object, at);
     let Some(tt) = template_locals else {
@@ -801,6 +816,7 @@ pub fn add_store(
         world.despawn_object(id);
         return None;
     };
+    template_fields(&mut |s| crate::world::state::object::saved::read_fields(world, id, s));
     world.activity_mut(id)?.active = active;
     let s = world.script_state_mut(id)?;
     s.script = tt.script;
@@ -866,6 +882,7 @@ mod tests {
                 region_script: "",
                 reactions,
             },
+            |_| {},
             |_| {},
         )
     }
@@ -1444,6 +1461,7 @@ mod store_tests {
             false,
             Some(tt),
             area_vars,
+            |_| {},
         );
         let id = placed.expect("a store whose template loads is placed");
         let o = world.get(id).expect("the store is in the world");
@@ -1464,7 +1482,17 @@ mod store_tests {
         let before = world.add(ObjectType::Waypoint, "w0", "w0", 0, Vec3::ZERO);
         let mut read = false;
         let area_vars = |_: &mut Locals| read = true;
-        let store = add_store(&mut world, 0, "store_x", "store_x", Vec3::ZERO, true, None, area_vars);
+        let store = add_store(
+            &mut world,
+            0,
+            "store_x",
+            "store_x",
+            Vec3::ZERO,
+            true,
+            None,
+            area_vars,
+            |_| {},
+        );
         assert_eq!(store, None);
         assert!(
             !read,
@@ -1489,8 +1517,18 @@ mod store_tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "area", "area", 0, Vec3::ZERO);
         let at = Vec3::new(3.0, 4.0, 1.0);
-        let id = add_store(&mut world, area, "store_x", "store_tpl", at, true, loads(), |_| {})
-            .expect("a store whose template loads is placed");
+        let id = add_store(
+            &mut world,
+            area,
+            "store_x",
+            "store_tpl",
+            at,
+            true,
+            loads(),
+            |_| {},
+            |_| {},
+        )
+        .expect("a store whose template loads is placed");
         let o = world.get(id).expect("the store is in the world");
         let place = world.place(id).expect("thestoreisintheworld");
         assert_eq!((place.area, place.position), (area, at));
@@ -1503,9 +1541,9 @@ mod store_tests {
     #[test]
     fn read_store_list_0x0067ac00_stores_take_ids_in_list_order_past_a_failed_one() {
         let mut world = World::default();
-        let first = add_store(&mut world, 0, "s1", "s1", Vec3::ZERO, true, loads(), |_| {}).unwrap();
-        let failed = add_store(&mut world, 0, "s2", "s2", Vec3::ZERO, true, None, |_| {});
-        let third = add_store(&mut world, 0, "s3", "s3", Vec3::ZERO, true, loads(), |_| {}).unwrap();
+        let first = add_store(&mut world, 0, "s1", "s1", Vec3::ZERO, true, loads(), |_| {}, |_| {}).unwrap();
+        let failed = add_store(&mut world, 0, "s2", "s2", Vec3::ZERO, true, None, |_| {}, |_| {});
+        let third = add_store(&mut world, 0, "s3", "s3", Vec3::ZERO, true, loads(), |_| {}, |_| {}).unwrap();
         assert_eq!(failed, None);
         assert_eq!(third, first + 2);
         assert!(world.get(first + 1).is_none());

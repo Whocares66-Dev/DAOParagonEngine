@@ -47,15 +47,11 @@ impl Functions<'_> {
         // none of them (the party, an id naming nothing) leaves the empty string the handler began with
         // (0x0066BBDA).
         let name = match self.game.world.get(o) {
-            // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text
-            // of the strref SetLocName gave (`name.strref`); the tag stands in for a name with neither: the
-            // object's template name is kept apart from the object (#169).
-            Some(x) if x.kind.is_object() => x
-                .name
-                .text
-                .as_ref()
-                .cloned()
-                .unwrap_or_else(|| text(x).unwrap_or_else(|| x.tag.clone())),
+            // `LocString::GetText` of the name attribute (+0xD4, at 0x0066BC33): its text (SetName's, or a text the
+            // template's LocName held), else the talk table's text of its strref (the template's LocName as
+            // `CCObject::ReadFields` 0x0069AAD0 reads it, or SetLocName's), else "" (`LocString::Resolve` 0x004D1D50
+            // finding no string).
+            Some(x) if x.kind.is_object() => x.name.text.clone().unwrap_or_else(|| text(x).unwrap_or_default()),
             // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
             Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
             // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).

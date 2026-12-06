@@ -31,12 +31,11 @@ struct BaseTexts {
 }
 
 /// What the views read from the archives and the tables, kept by template and by base item (each read once, not once a
-/// frame for every item shown), and the names of containers and stores read from their templates.
+/// frame for every item shown).
 #[derive(Default)]
 pub struct ItemCache {
     templates: std::collections::HashMap<String, TemplateTexts>,
     bases: std::collections::HashMap<i32, BaseTexts>,
-    placed: std::collections::HashMap<String, String>,
     restriction: std::collections::HashMap<i32, bool>,
     /// The icon a base item's variation names, by (base item, variation); empty where it names none.
     variation_icons: std::collections::HashMap<(i32, i32), String>,
@@ -128,27 +127,6 @@ impl ItemCache {
                 ),
             }
         })
-    }
-
-    /// The name a container or store's template gives it (`.utp` LocName, `.utm` name), read once; `read` makes it from
-    /// the template's bytes.
-    pub fn placed_name(
-        &mut self,
-        resref: &str,
-        extension: &str,
-        read: impl FnOnce(&[u8]) -> Option<String>,
-        install: &daolib_sys::Index,
-    ) -> String {
-        self.placed
-            .entry(format!("{resref}.{extension}"))
-            .or_insert_with(|| {
-                install
-                    .read(&format!("{resref}.{extension}"))
-                    .ok()
-                    .and_then(|b| read(&b))
-                    .unwrap_or_default()
-            })
-            .clone()
     }
 }
 

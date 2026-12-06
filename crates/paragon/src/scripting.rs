@@ -74,6 +74,12 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     let Some(_) = world.get(hero) else {
         return false;
     };
+    // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, the first call of `CCCreature::ReadFields`
+    // 0x006C06F0): GroupId, TeamId, Plot, Immortal, IsDestroyable and the name (default_player's LocName), which character
+    // creation's SetName and a save's name replace.
+    paragon_data::fields::with_template_fields(install, &format!("{template}.utc"), &mut |s| {
+        paragon_core::world::state::object::saved::read_fields(world, hero, s)
+    });
     // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), and its
     // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520): default_player's class 12.
     if let Some(c) = world.creature_mut(hero) {

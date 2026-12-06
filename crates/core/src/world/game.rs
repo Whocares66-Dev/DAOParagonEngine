@@ -52,11 +52,6 @@ pub trait Data {
     fn projectile_model_loads(&self, _projectile: i32) -> Option<bool> {
         None
     }
-    /// A creature template's name as the game shows it (its .utc LocName's text); none where the host has no templates or
-    /// the template has no name.
-    fn creature_name(&self, _resref: &str) -> Option<String> {
-        None
-    }
     /// The add-ins' list scripts table, as the engine builds it from every `PRCSCR_*.gda` (`M2DA::M2DA(L"PRCSCR_")`,
     /// 0x006FBA00): each row the game takes, (ID, AreaListName, Script), in the order of the merged table's one row
     /// vector, by ID (DAOLib dev/FILES.md, "One merged object per table"). Empty where the host has none.
@@ -357,8 +352,10 @@ pub trait Data {
     fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
         None
     }
-    /// A template's fields by name (`<resref>` with its extension: a `.utp`), handed to `read` as the source its class's
-    /// template read walks (`CCPlaceable::ReadFields` 0x00750370); false, nothing read, where there is no such template.
+    /// A template's fields by name (`<resref>` with its extension: a `.utc`, `.utp`, `.uti`, `.utt` or `.utm`), handed to
+    /// `read` as the source its class's template read walks (`CCObject::ReadFields` 0x0069AAD0 and the class's own over it,
+    /// `CCPlaceable::ReadFields` 0x00750370, `CCItem::ReadFields` 0x007572D0); false, nothing read, where there is no such
+    /// template.
     fn with_template_fields(
         &self,
         _resref: &str,
@@ -380,8 +377,9 @@ pub trait Data {
 }
 
 /// What an object takes of its template when it is made (`CreateObject`; an area's spawn reads
-/// the same fields of a placed one): its tag, its EventScript, its VarTable, its state (GroupId,
-/// TeamId, Rank, Plot, Immortal, ... as creature.rs keys them), its abilities (TalentList,
+/// the same fields of a placed one): its tag, its EventScript, its VarTable, its state (Rank,
+/// Combatant, race, ... as creature.rs keys them; GroupId, TeamId, Plot, Immortal and the name are
+/// `CCObject::ReadFields`'s, read over [`Data::with_template_fields`]), its abilities (TalentList,
 /// SpellList, SkillList), its perception range (ranges.gda's PrimaryRange at its PerceptionClass),
 /// its appearance (apr_base's row, a creature's) and its conversation.
 #[derive(Clone, Debug, Default)]

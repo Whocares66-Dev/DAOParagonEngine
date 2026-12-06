@@ -128,6 +128,15 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         OBJECT_INVALID,
         Vec3::ZERO,
     );
+    // The item list's load (`ItemLocation::LoadItemList` 0x007626C0) reads the template (`CCItem::LoadTemplate` 0x00755820,
+    // its `ReadFields` 0x007572D0) before the save's struct: the name and CCObject's fields are the template's
+    // ([`inventory::read_fields`]), as a made item's.
+    if !no_template {
+        let d = game.tables();
+        d.with_template_fields(&format!("{resref}.uti"), &mut |s| {
+            inventory::read_fields(game.world, id, s)
+        });
+    }
     let mut data = ItemData::of(&t);
     data.no_template = no_template;
     // The stack size is set as read, neither raised to 1 nor clamped (`SetStackSize` with the raw dword of ItemStackSize).

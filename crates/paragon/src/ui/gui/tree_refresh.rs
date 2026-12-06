@@ -12,30 +12,17 @@ use paragon_core::gui::system::handle_message_show_container_gui_message;
 use paragon_core::gui::tree::{Member, Slot, effect_icons};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 use paragon_data::tables::Tables;
-use paragon_formats::template::Template;
 
-/// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
-/// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
-fn creature_name(
-    o: &paragon_core::world::state::object::Object,
-    install: &daolib_sys::Index,
-    talks: &Talks,
-    names: &mut std::collections::HashMap<String, Option<String>>,
-) -> String {
+/// An object's name as `LocString::GetText` (0x004D1EB0) gives its name attribute (+0xD4), as GetName (0x0066BBA0) does:
+/// its text, else the talk table's text of its strref, else "". The attribute holds the template's LocName from the
+/// template's read (`CCObject::ReadFields` 0x0069AAD0), which SetName and SetLocName replace, and a body bag's is its
+/// creature's (`for_script_set_loc_name` 0x0074CFC0).
+fn object_name(o: &paragon_core::world::state::object::Object, talks: &Talks) -> String {
     o.name
         .text
-        .as_ref()
-        .cloned()
-        .or_else(|| {
-            names
-                .entry(o.resref.to_ascii_lowercase())
-                .or_insert_with(|| {
-                    let bytes = install.read(&format!("{}.utc", o.resref)).ok()?;
-                    talks.text_of(Template::parse(&bytes).ok()?.creature().loc_name())
-                })
-                .clone()
-        })
-        .unwrap_or_else(|| o.tag.clone())
+        .clone()
+        .or_else(|| talks.string(u32::try_from(o.name.strref?).ok()?))
+        .unwrap_or_default()
 }
 
 /// The party as the script world holds it, as the interface's tree.
@@ -123,13 +110,12 @@ pub(super) fn refresh_tree(
     time: Res<Time>,
     load_screen: Res<crate::ui::loadscreen::LoadScreen>,
     mut names: Local<(
-        std::collections::HashMap<String, Option<String>>,
         std::collections::HashMap<i32, String>,
         std::collections::HashMap<String, i32>,
         std::collections::HashMap<i32, String>,
     )>,
 ) -> Refreshed {
-    let (creature_names, class_names, tints, race_names) = &mut *names;
+    let (class_names, tints, race_names) = &mut *names;
     let w = rules::rules(world);
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
@@ -214,25 +200,7 @@ pub(super) fn refresh_tree(
         paragon_core::gui::tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
-            // Its name: the scripts' text (SetName), else the talk table's text of its strref (SetLocName's, and the one
-            // a body bag takes from its creature, `for_script_set_loc_name` 0x0074CFC0), else its template's (.utp
-            // LocName, as the game shows it).
-            name: o
-                .and_then(|o| {
-                    let named = o.name.text.clone().or_else(|| {
-                        let strref = o.name.strref.filter(|&id| id >= 0)?;
-                        talks.string(strref as u32)
-                    });
-                    named.or_else(|| {
-                        Some(item_names.placed_name(
-                            &o.resref,
-                            "utp",
-                            |b| talks.text_of(Template::parse(b).ok()?.placeable().loc_name()),
-                            &install.0,
-                        ))
-                    })
-                })
-                .unwrap_or_default(),
+            name: o.map(|o| object_name(o, &talks)).unwrap_or_default(),
             items,
             can_add,
             has_plot_items,
@@ -317,18 +285,7 @@ pub(super) fn refresh_tree(
         .map(|s| {
             let (markup, markdown) = paragon_core::game::store::marks(w, s);
             let o = w.get(s);
-            let name = o
-                .and_then(|o| {
-                    o.name.text.clone().or_else(|| {
-                        Some(item_names.placed_name(
-                            &o.resref,
-                            "utm",
-                            |b| talks.text_of(Template::parse(b).ok()?.store().loc_name()),
-                            &install.0,
-                        ))
-                    })
-                })
-                .unwrap_or_default();
+            let name = o.map(|o| object_name(o, &talks)).unwrap_or_default();
             paragon_core::gui::tree::StoreView {
                 id: s,
                 name,
@@ -495,7 +452,7 @@ pub(super) fn refresh_tree(
             }),
             quickbar_locked: w.interface().quickbars.get(&id).is_some_and(|b| b.locked),
             id,
-            name: creature_name(o, &install.0, &talks, creature_names),
+            name: object_name(o, &talks),
             tag: o.tag.clone(),
             portrait: portraits.0.get(&id).cloned(),
             portrait_tint: paragon_core::gui::portrait::member_tint(c.portrait_background, || {
@@ -560,7 +517,7 @@ pub(super) fn refresh_tree(
     // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
     tree.pool = paragon_core::game::party::membership::pool(w)
         .into_iter()
-        .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
+        .filter_map(|id| Some((id, object_name(w.get(id)?, &talks))))
         .collect();
     // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute): the movie asks
     // for the objects a row's TargetID and ConditionID name, which a follower that left the pool may still be.
@@ -575,8 +532,7 @@ pub(super) fn refresh_tree(
                 if !tree.object_names.iter().any(|(n, _)| *n == id)
                     && let Some(o) = w.get(id)
                 {
-                    tree.object_names
-                        .push((id, creature_name(o, &install.0, &talks, creature_names)));
+                    tree.object_names.push((id, object_name(o, &talks)));
                 }
             }
         }

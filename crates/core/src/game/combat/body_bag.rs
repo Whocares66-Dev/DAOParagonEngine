@@ -5,7 +5,6 @@ use crate::game::combat::decay;
 use crate::game::effects::shimmer;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::game::Data;
 use crate::world::objects::placeables;
 use crate::world::state::object::ObjectType;
 
@@ -55,18 +54,12 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::state::object::Object) -
             .any(|&i| world.item(i).is_some_and(|i| i.droppable))
 }
 
-/// The name LocString slot 0x130 (0x0074CFC0) copies to the bag, the creature's (+0xD4): its text (SetName's) and its strref
-/// (SetLocName's); with neither, its template's name, which the creature's LocString holds from its template.
-fn bag_name(world: &World, tables: &dyn Data, creature: u32) -> (Option<String>, Option<i32>) {
-    let Some(c) = world.get(creature) else {
-        return (None, None);
-    };
-    let text = c.name.text.clone();
-    let strref = c.name.strref;
-    if text.is_none() && strref.is_none() {
-        return (tables.creature_name(&c.resref), None);
-    }
-    (text, strref)
+/// The name LocString slot 0x130 (0x0074CFC0) copies to the bag, the creature's (+0xD4) whole: its text and its strref, as
+/// its template's read gave them (`CCObject::ReadFields` 0x0069AAD0) or SetName and SetLocName changed them.
+fn bag_name(world: &World, creature: u32) -> (Option<String>, Option<i32>) {
+    world
+        .get(creature)
+        .map_or((None, None), |c| (c.name.text.clone(), c.name.strref))
 }
 
 /// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): first, whatever follows, a
@@ -90,7 +83,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if decay::behaviour(game.world, game.tables(), creature) == 3 {
         super::decay::set_decay_delay(game.world, creature, 1000.0);
     }
-    let name = bag_name(game.world, game.tables(), creature);
+    let name = bag_name(game.world, creature);
     let world = &mut *game.world;
     let (Some(o), Some(place)) = (world.get(creature), world.place(creature)) else {
         return;

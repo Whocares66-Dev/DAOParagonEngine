@@ -62,8 +62,30 @@ pub(crate) fn possessor(world: &World, o: u32) -> bool {
     })
 }
 
+/// The text `CCItem::ReadFields` (0x007572D0) gives the item's name (`LocString::SetText` on the name attribute +0xD4, the
+/// literal `<CCItem>`) before it reads anything of the template, which the template's LocName and LocalizedName replace.
+pub const UNREAD_ITEM_NAME: &str = "<CCItem>";
+
+/// An item template's name, `LocalizedName`, read by `CCItem::ReadFields` (0x007572D0) after CCObject's part with the name
+/// as it stands as the default and set through `ForScript_SetLocName`.
+pub const LOCALIZED_NAME: crate::world::state::record::Handle<crate::world::state::object::TlkString> =
+    crate::world::state::record::Handle::template("LocalizedName", crate::world::state::record::Width::Tlk);
+
+/// `CCItem::ReadFields` (0x007572D0), its part over the object and the name: the name's text set to [`UNREAD_ITEM_NAME`]
+/// (`SetText`, which leaves the strref), CCObject's part (`CCObject::ReadFields` 0x0069AAD0: GroupId, TeamId, Plot, Immortal,
+/// IsDestroyable, LocName, InteractRadius), then LocalizedName over the name (`ForScript_SetLocName`). The template's other
+/// fields are the host's [`ItemTemplate`](crate::game::items::ItemTemplate), which [`make_item`] lays on.
+pub fn read_fields(world: &mut World, id: u32, s: &dyn crate::world::state::record::Source) {
+    let Some(o) = world.get_mut(id) else { return };
+    o.name.text = Some(UNREAD_ITEM_NAME.to_owned());
+    crate::world::state::object::saved::read_fields(world, id, s); // CALL 0x0069AAD0
+    if let Some(name) = LOCALIZED_NAME.read_template(s) {
+        crate::world::objects::placeables::for_script_set_loc_name(world, id, name.text, name.strref);
+    }
+}
+
 /// Makes an item from its template, held by no one; none where there is no such template. The template's fields are
-/// the item's as `CCItem::ReadFields` (0x007572D0) reads them (`ItemData::of`). Left of that load:
+/// the item's as `CCItem::ReadFields` (0x007572D0) reads them ([`read_fields`], `ItemData::of`). Left of that load:
 /// - where bitm_base is not there or has no row for the base item it stops after Description and InvSubgroup and
 ///   answers 0 (0x0075744B, 0x00757468); what `CCItem::LoadTemplate` (0x00755820) hands on to its callers, whose code
 ///   says what becomes of such an item, not the load's. Here the item is made with all its fields;
@@ -90,6 +112,8 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
         .world
         .add(ObjectType::Item, &t.tag, resref, OBJECT_INVALID, Vec3::ZERO);
     game.world.insert_part(id, ItemData::of(&t))?;
+    let d = game.tables();
+    d.with_template_fields(&format!("{resref}.uti"), &mut |s| read_fields(game.world, id, s));
     let s = game.world.script_state_mut(id)?;
     s.script = t.script;
     s.locals = t.locals;

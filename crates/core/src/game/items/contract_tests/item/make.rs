@@ -719,3 +719,84 @@ fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
     };
     assert_eq!(got, Held { infinite: true, ..OWN });
 }
+
+/// The item template whose LocalizedName names [`SWORD_STRREF`].
+const SWORD: &str = "sword";
+/// The LocalizedName's string reference in [`SWORD`]'s template.
+const SWORD_STRREF: i32 = 1357;
+/// The talk table's text of [`SWORD_STRREF`].
+const SWORD_TEXT: &str = "Longsword";
+
+/// A host with the item templates [`SWORD`], whose fields by name hold its LocalizedName, and `plain`, whose hold no name,
+/// and a talk table of the sword's one string.
+struct NamedItems;
+
+impl crate::world::game::Data for NamedItems {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+        matches!(resref, "sword" | "plain").then(|| ItemTemplate {
+            tag: resref.to_owned(),
+            ..Default::default()
+        })
+    }
+    fn with_template_fields(
+        &self,
+        resref: &str,
+        read: &mut dyn FnMut(&dyn crate::world::state::record::Source),
+    ) -> bool {
+        use crate::world::state::record::{Label, Value as Field};
+        let name = crate::world::state::object::TlkString {
+            strref: Some(SWORD_STRREF),
+            text: None,
+        };
+        let fields = match resref {
+            "sword.uti" => crate::test_support::Fields::of([(Label::Name("LocalizedName"), Field::Tlk(name))]),
+            "plain.uti" => crate::test_support::Fields::default(),
+            _ => return false,
+        };
+        read(&fields);
+        true
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        (id == SWORD_STRREF).then(|| SWORD_TEXT.to_owned())
+    }
+}
+
+/// When an item is made from its template, GetName shall immediately answer the talk table's text of its template's
+/// LocalizedName and GetNameStrRef that strref; a template with no name leaves the text the read began with, `<CCItem>`,
+/// and -1. [`CCItem::ReadFields` 0x007572D0: `SetText(L"<CCItem>")`, then `CCObject::ReadFields` 0x0069AAD0 (LocName), then
+/// `ForScript_SetLocName` with LocalizedName read over the name as it stands; `GETNAME` 0x0066BBA0, `GETNAMESTRREF`
+/// 0x00669370]
+#[test]
+fn an_item_made_from_its_template_is_named_by_its_localized_name() {
+    use crate::game::items::inventory::UNREAD_ITEM_NAME;
+    use crate::scripting::commands::names::{GET_NAME, GET_NAME_STRREF};
+    let rows = [(SWORD, SWORD_TEXT, SWORD_STRREF), ("plain", UNREAD_ITEM_NAME, -1)];
+    for (template, name, strref) in rows {
+        let mut w = crate::world::World::default();
+        let item = {
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&NamedItems);
+            crate::game::items::inventory::make_item(&mut f.game, template).expect("the template loads")
+        };
+        let ask = |w: &mut crate::world::World, command| {
+            crate::world::objects::placeable::contract_support::call_with(
+                w,
+                Some(&NamedItems),
+                item,
+                command,
+                &[Value::Object(item)],
+            )
+        };
+        assert_eq!(ask(&mut w, GET_NAME), [Value::String(Arc::from(name))], "{template}");
+        assert_eq!(ask(&mut w, GET_NAME_STRREF), [Value::Int(strref)], "{template}");
+    }
+}
