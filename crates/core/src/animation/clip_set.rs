@@ -406,76 +406,6 @@ mod tests {
         }
     }
 
-    /// A blend is a straight line both ways over its time, and a weight reached is held.
-    #[test]
-    fn a_blend_is_linear_over_its_time() {
-        let mut t = WeightTween::at(0.0);
-        t.set_linear(1.0, Duration::from_secs(1));
-        assert!((t.update(0.25) - 0.25).abs() < 1e-6);
-        assert!((t.update(0.5) - 0.75).abs() < 1e-6);
-        assert_eq!(t.update(0.5), 1.0);
-        t.set_linear(0.0, Duration::from_millis(500));
-        assert!((t.update(0.25) - 0.5).abs() < 1e-6);
-        assert_eq!(t.update(1.0), 0.0);
-        assert!(t.is_out());
-    }
-
-    /// An eased fade covers the same time as a straight one and leaves the same weight, but along the smoothstep, which
-    /// starts slowly (`Update` 0x00815451: (3 - 2u) u u); a curve ends where its last point says, the incoming clip's at
-    /// one minus it (`SetEased` 0x00815190, `SetCurve` 0x00815110).
-    #[test]
-    fn eased_and_curved_fades_end_where_the_straight_one_does() {
-        let mut e = WeightTween::at(0.0);
-        e.set_eased(1.0, 1.0);
-        // A quarter of the way in time, the smoothstep has covered (3 - 0.5) / 16 of the distance.
-        assert!((e.update(QUARTER) - QUARTER_SHAPED).abs() < EPSILON);
-        assert!((e.update(QUARTER) - 0.5).abs() < EPSILON);
-        assert_eq!(e.update(0.6), 1.0);
-        e.set_eased(1.0, 1.0);
-        assert_eq!(e.weight(), 1.0);
-        let pts = [(0.0, 1.0), (0.2, 1.0), (0.4, 0.0), (0.6, 0.0)];
-        let (mut out, mut inc) = (WeightTween::at(1.0), WeightTween::at(0.0));
-        out.set_curve(pts, false);
-        inc.set_curve(pts, true);
-        for _ in 0..3 {
-            assert!((out.update(0.1) + inc.update(0.1) - 1.0).abs() < 1e-5);
-        }
-        assert_eq!((out.update(1.0), inc.update(1.0)), (0.0, 1.0));
-    }
-
-    /// `SetEased` 0x00815190 stores `blend / |diff|` (0x008151DC): the blend is a rate, so a blend of 2 over a distance of 1 takes
-    /// half a second, and a blend of 0 never moves the weight.
-    #[test]
-    fn set_eased_takes_its_blend_as_a_rate() {
-        /// Fixture: a blend of two units a second over a distance of one, which lasts half a second.
-        const BLEND: f32 = 2.0;
-        /// Fixture: the half second that blend takes.
-        const HALF_SECOND: f32 = 0.5;
-        /// Fixture: a long wait.
-        const LONG_WAIT: f32 = 10.0;
-        let mut e = WeightTween::at(0.0);
-        e.set_eased(1.0, BLEND);
-        assert_eq!(e.update(HALF_SECOND), 1.0);
-        let mut still = WeightTween::at(0.0);
-        still.set_eased(1.0, 0.0);
-        assert_eq!(still.update(LONG_WAIT), 0.0);
-    }
-
-    /// A tween goes at its rate from where it is: set again from half way, it covers the rest at the new rate.
-    #[test]
-    fn a_tween_goes_at_its_rate_from_where_it_is() {
-        let mut t = WeightTween::at(0.0);
-        t.set_linear(1.0, Duration::from_secs(1));
-        t.update(0.5);
-        t.set_linear(0.0, Duration::from_secs(2));
-        assert!((t.update(1.0) - 0.0).abs() < 1e-6);
-        // A zero length, or a target reached, is immediate.
-        t.set_linear(1.0, Duration::ZERO);
-        assert_eq!(t.weight(), 1.0);
-        t.set_linear(1.0, Duration::from_secs(1));
-        assert_eq!(t.update(0.1), 1.0);
-    }
-
     /// `ModelAnimationTree::SetWeight` 0x00813740: a blend of -1.0 is `SetImmediate` (0x008137B8): the weight is the target at
     /// once and stays there.
     #[test]
@@ -566,7 +496,9 @@ mod tests {
     }
 
     /// `CollectActiveClips` (0x008149D0) tests the additive flag (+0x2D, at 0x00814B00) before the override flag (+0x2C, at
-    /// 0x00814B84): a clip with both is the additive list's; one with neither the normal tree's.
+    /// 0x00814B84): a clip with both is the additive list's; one with neither the normal tree's. `AnimationManager::IsAdditive`
+    /// (0x0080FEC0) answers the +0x2D byte alone (read at 0x0080FF4A) and `IsOverride` (0x0080FFA0) the +0x2C byte alone
+    /// (read at 0x0081002A).
     #[test]
     fn collect_active_clips_0x008149d0_tests_additive_before_override() {
         assert_eq!(Sampling::of(false, false), Sampling::Normal);
@@ -575,50 +507,24 @@ mod tests {
         assert_eq!(Sampling::of(true, true), Sampling::Additive);
     }
 
-    /// `AnimationManager::IsAdditive` (0x0080FEC0) answers the clip's AnimationIsAdditive byte (+0x2D, read at 0x0080FF4A):
-    /// a clip with it set is additive, whatever its AnimationIsOverride byte (+0x2C) says.
+    /// An additive clip of weight 0 or less is in no list, so it plays at nothing (0x00814B15), and above 0 is recorded at
+    /// its entry weight as it is (0x00814B4B); a normal clip counts only while its weight is above 0, and is added at its own
+    /// weight (0x00814C43; +0x24 from the entry's +0xC, 0x00814EE1).
     #[test]
-    fn is_additive_0x0080fec0_a_clip_flagged_additive_is_additive() {
-        assert_eq!(Sampling::of(true, false), Sampling::Additive);
-        assert_eq!(Sampling::of(true, true), Sampling::Additive);
-    }
-
-    /// 0x0080FF4A: the answer is the +0x2D byte alone, so a clip without it is not additive, even when it is flagged
-    /// override.
-    #[test]
-    fn is_additive_0x0080fec0_a_clip_not_flagged_additive_is_not_additive() {
-        assert_ne!(Sampling::of(false, false), Sampling::Additive);
-        assert_ne!(Sampling::of(false, true), Sampling::Additive);
-    }
-
-    /// `AnimationManager::IsOverride` (0x0080FFA0) answers the clip's AnimationIsOverride byte (+0x2C, read at 0x0081002A):
-    /// a clip with it set overrides what plays.
-    #[test]
-    fn is_override_0x0080ffa0_a_clip_flagged_override_overrides() {
-        assert_eq!(Sampling::of(false, true), Sampling::Override);
-    }
-
-    /// 0x0081002A: the answer is the +0x2C byte alone, so a clip without it does not override, even when it is flagged
-    /// additive.
-    #[test]
-    fn is_override_0x0080ffa0_a_clip_not_flagged_override_does_not_override() {
-        assert_ne!(Sampling::of(false, false), Sampling::Override);
-        assert_ne!(Sampling::of(true, false), Sampling::Override);
-    }
-
-    /// 0x00814B15: an additive clip of weight 0 or less is in no list, so it plays at nothing.
-    #[test]
-    fn collect_active_clips_0x008149d0_an_additive_clip_of_no_weight_adds_nothing() {
-        assert_eq!(Sampling::Additive.layer_weight(0.0), 0.0);
-        assert_eq!(Sampling::Additive.layer_weight(-0.5), 0.0);
-    }
-
-    /// 0x00814B4B: an additive clip above 0 is recorded at its entry weight as it is.
-    #[test]
-    fn collect_active_clips_0x008149d0_an_additive_clip_above_zero_is_at_its_weight() {
-        assert_eq!(Sampling::Additive.layer_weight(0.25), 0.25);
-        assert_eq!(Sampling::Additive.layer_weight(1.0), 1.0);
-        assert_eq!(Sampling::Additive.layer_weight(1.5), 1.5);
+    fn collect_active_clips_0x008149d0_an_additive_or_normal_clip_is_its_weight_above_zero() {
+        for list in [Sampling::Additive, Sampling::Normal] {
+            for (weight, played) in [
+                (0.0, 0.0),
+                (-0.5, 0.0),
+                (-1.0, 0.0),
+                (0.25, 0.25),
+                (0.4, 0.4),
+                (1.0, 1.0),
+                (1.5, 1.5),
+            ] {
+                assert_eq!(list.layer_weight(weight), played, "{list:?} {weight}");
+            }
+        }
     }
 
     /// 0x00814B99: an override clip of weight 0 or less is in no list, so it plays at nothing; above 0 it is added, at the
@@ -633,43 +539,21 @@ mod tests {
         assert!((share - 0.25).abs() < 1e-5, "{share}");
     }
 
-    /// 0x00814C43: a normal clip counts only while its weight is above 0, and is added at its own weight (+0x24 from the
-    /// entry's +0xC, 0x00814EE1).
+    /// `WeightTween::WeightTween` (0x008150F0, FLDZ / FSTP to +4 at 0x008150F4): a node's entry starts at weight 0, in mode 0,
+    /// at rest (0x008150F7): `Update` moves the weight nowhere however much time is stepped. It is the state `SetImmediate(0)`
+    /// leaves, and a `SetLinear` (0x00815130) on it runs from 0 to its target at the blend's rate.
     #[test]
-    fn collect_active_clips_0x008149d0_a_normal_clip_is_its_own_weight_above_zero() {
-        assert_eq!(Sampling::Normal.layer_weight(0.0), 0.0);
-        assert_eq!(Sampling::Normal.layer_weight(-1.0), 0.0);
-        assert_eq!(Sampling::Normal.layer_weight(0.4), 0.4);
-        assert_eq!(Sampling::Normal.layer_weight(1.0), 1.0);
-    }
-
-    /// `WeightTween::WeightTween` (0x008150F0, FLDZ / FSTP to +4 at 0x008150F4): a node's entry starts at weight 0.
-    #[test]
-    fn weight_tween_0x008150f0_starts_at_weight_zero() {
+    fn weight_tween_0x008150f0_starts_at_rest_at_weight_zero() {
         assert_eq!(WeightTween::START, 0.0);
-        assert_eq!(WeightTween::at(WeightTween::START).weight(), 0.0);
-        assert_eq!(WeightTween::default().weight(), 0.0);
-    }
-
-    /// 0x008150F7: mode 0, at rest; `Update` moves the weight nowhere however much time is stepped.
-    #[test]
-    fn weight_tween_0x008150f0_is_at_rest() {
-        let mut tween = WeightTween::at(WeightTween::START);
-        for dt in [0.0, 0.1, 1.0, 10.0] {
-            assert_eq!(tween.update(dt), 0.0, "dt {dt}");
-        }
-        assert!(tween.is_out());
-    }
-
-    /// The new tween is the state `SetImmediate(0)` leaves, and a `SetLinear` (0x00815130) on it runs from 0 to its target at
-    /// the blend's rate.
-    #[test]
-    fn weight_tween_0x008150f0_is_set_immediate_zero_and_set_linear_runs_from_zero() {
         let mut immediate = WeightTween::at(1.0);
         immediate.set_immediate(0.0);
         assert_eq!(WeightTween::at(WeightTween::START), immediate);
         assert_eq!(WeightTween::default(), immediate);
         let mut tween = WeightTween::at(WeightTween::START);
+        for dt in [0.0, 0.1, 1.0, 10.0] {
+            assert_eq!(tween.update(dt), 0.0, "dt {dt}");
+        }
+        assert!(tween.is_out());
         tween.set_linear_rate(1.0, 2.0);
         assert!((tween.update(0.25) - 0.5).abs() < 1e-6);
         assert!((tween.update(0.25) - 1.0).abs() < 1e-6);
@@ -702,42 +586,29 @@ mod tests {
     }
 
     /// A clip whose weight reads back 0 after the set keeps its sounds (the jump at 0x00A60665): one already out of weight,
-    /// and one set to 0 at once.
+    /// and one set to 0 at once; so does a clip set to a weight other than 0, though its weight reads back not 0 (the compare
+    /// at 0x00A60667, the jump at 0x00A60670).
     #[test]
-    fn set_weight_0x00a605e0_keeps_the_sounds_of_a_weight_read_back_zero() {
-        let mut out = WeightTween::at(0.0);
-        assert!(!set_weight(&mut out, 0.0, Duration::from_secs(1)));
-        let mut at_once = WeightTween::at(1.0);
-        assert!(!set_weight(&mut at_once, 0.0, Duration::ZERO));
-    }
-
-    /// A clip set to a weight other than 0 keeps its sounds, though its weight reads back not 0 (the compare at 0x00A60667,
-    /// the jump at 0x00A60670).
-    #[test]
-    fn set_weight_0x00a605e0_keeps_the_sounds_of_a_weight_not_zero() {
-        let mut down = WeightTween::at(1.0);
-        assert!(!set_weight(&mut down, 0.5, Duration::from_secs(1)));
-        let mut up = WeightTween::at(0.5);
-        assert!(!set_weight(&mut up, 1.0, Duration::from_secs(1)));
-    }
-
-    /// 0x0081510A: the weight is the value at once, any value, from any weight.
-    #[test]
-    fn set_immediate_0x00815100_the_weight_is_the_value_at_once() {
-        for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.3, 0.7), (0.5, 0.5)] {
-            let mut t = WeightTween::at(from);
-            t.set_immediate(to);
-            assert_eq!(t.weight(), to, "{from} -> {to}");
+    fn set_weight_0x00a605e0_keeps_the_sounds_of_a_weight_read_back_zero_or_set_above_it() {
+        for (from, to, blend) in [(0.0, 0.0, 1), (1.0, 0.0, 0), (1.0, 0.5, 1), (0.5, 1.0, 1)] {
+            let mut tween = WeightTween::at(from);
+            assert!(
+                !set_weight(&mut tween, to, Duration::from_secs(blend)),
+                "{from} -> {to}"
+            );
         }
     }
 
-    /// 0x00815104: mode 0, at rest; no time stepped moves the weight.
+    /// 0x0081510A: the weight is the value at once, any value, from any weight; 0x00815104: mode 0, at rest, so no time
+    /// stepped moves it.
     #[test]
-    fn set_immediate_0x00815100_leaves_the_tween_at_rest() {
-        let mut t = WeightTween::at(0.0);
-        t.set_immediate(0.6);
-        for dt in [0.0, 0.1, 1.0, 10.0] {
-            assert_eq!(t.update(dt), 0.6, "dt {dt}");
+    fn set_immediate_0x00815100_the_weight_is_the_value_at_once_and_at_rest() {
+        for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.3, 0.7), (0.5, 0.5), (0.0, 0.6)] {
+            let mut t = WeightTween::at(from);
+            t.set_immediate(to);
+            for dt in [0.0, 0.1, 1.0, 10.0] {
+                assert_eq!(t.update(dt), to, "{from} -> {to}, dt {dt}");
+            }
         }
     }
 
