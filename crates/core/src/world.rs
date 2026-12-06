@@ -110,21 +110,6 @@ pub struct WorldState {
     /// The dialogue and GUI modes' own bytes their enter and leave read and the controller's take asks
     /// ([`crate::game_modes::enter_leave::ModeStates`]).
     pub(crate) modes: crate::game_modes::enter_leave::ModeStates,
-    /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
-    /// ([`crate::game::combat::deathblow::deathblow_safe_places`]). The exe looks for it inside the end
-    /// (`CCArea::GetSafeLocation` within 5 m and `SetPosition`, 0x00747403-0x00747459, after `EndManualPlacement`'s snap);
-    /// here the end is `World::command_completed`, reached from every clear of a command under way (the step's own end,
-    /// `clear_current_command`, the `clear_all_commands` family, a destruction, a death), which holds the world alone, so
-    /// the search, which needs the tables' walk grid, is an order the rules carry out in the world's pass: the app's
-    /// exclusive `deathblow_safe_places` after the world's frame, with the snaps of [`Self::placement_snaps`] first.
-    pub deathblow_ends: Vec<u32>,
-    /// Creatures whose manual placement a command's end let go (`CCCreature::EndManualPlacement` 0x006BA870, slot +0x178, from
-    /// `DeathblowEnd` 0x00747360 and `ExecuteEffectEnd` 0x00747250): each is snapped to the ground, a blow's attacker before its
-    /// safe place is looked for (`Functions::deathblow_safe_places`). Paragon's deferral, not the exe's: 0x006BA870 calls
-    /// `SnapToGround(0)` inside itself. It stays until a command's end is handed a `Game` (#350 family 1): the snap asks
-    /// the level through the tables, and the command's end (`World::command_completed`, reached from `complete`, the
-    /// clears and every other way a command ends) holds no tables, the same wait as its immediate COMMAND_COMPLETE's.
-    pub placement_snaps: Vec<u32>,
     /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
     /// ([`crate::animation::sync_align::SyncRequest`]).
     pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
@@ -219,8 +204,6 @@ impl Default for WorldState {
             party_properties: crate::world::properties::definitions::party_list_without_tables(),
             released_walkers: Vec::new(),
             modes: Default::default(),
-            deathblow_ends: Vec::new(),
-            placement_snaps: Vec::new(),
             sync_requests: Vec::new(),
             combat_body: Vec::new(),
             owed_updates: Vec::new(),

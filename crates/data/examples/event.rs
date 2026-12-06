@@ -172,7 +172,7 @@ fn main() {
         }
         if let Some(c) = world.start_next(creature, &paragon_core::game::NoTables).cloned() {
             println!("command: {} {:?} {:?}", c.kind, c.ints, c.floats);
-            world.complete(creature, 1);
+            world.complete(&paragon_core::game::NoTables, creature, 1);
         }
     }
 }

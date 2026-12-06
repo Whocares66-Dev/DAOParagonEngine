@@ -678,7 +678,8 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
         obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
     } else {
         // The follow's `ForScript_RemoveCommand(0x14)` first (0x007610A4-0x007610A8).
-        game.world.for_script_remove_command(o, FOLLOW_REMOVED_COMMAND);
+        let tables = game.tables();
+        game.world.for_script_remove_command(tables, o, FOLLOW_REMOVED_COMMAND);
     }
     // The click's (`006ae063`-`006ae08b`: its distance, flag 6 its own argument, the delay, front 0, static 0, player issued 1,
     // override -1, flags 9 and 12 clear) and the follow's (`007610ad`-`007610d0`: distance 1e-6, flag 6 clear, delay 0, front
@@ -913,7 +914,8 @@ pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
         // The turn is kept on the object, not `place`d: the host would put the follower back where
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
         // `ForScript_ClearAllCommands(1, 0)` (0x007610F7-0x00761102): hard, a static command kept.
-        game.world.clear_all_commands_hard(follower);
+        let tables = game.tables();
+        game.world.clear_all_commands_hard(tables, follower);
         if let Some(o) = game.world.place_mut(follower) {
             o.orientation = leader_orientation.normalized();
         }

@@ -498,7 +498,8 @@ impl Casting {
                 // A refusal queues no sub-action (`Commands::UseAbilityStart` 0x00743F50), and a command with none ends in
                 // success at the next step (`CCObject::StepCommands` 0x0073D320). Eluvian: Deadly Strike ordered at a neutral
                 // creature ended `success` one frame after it began.
-                game.world.complete(object, SUCCESSFUL);
+                let tables = game.tables();
+                game.world.complete(tables, object, SUCCESSFUL);
                 // Why: the checks' own reason, else the target's validity for the ability's TargetType.
                 host.say(format!(
                     "{now:.2} s: object {object} may not use ability {ability}: {status} ({why})"
@@ -584,10 +585,17 @@ impl Casting {
     /// ends in success at the creature's next step unless something clears it first (`World::complete`;
     /// [`CastPhase::Done`]); its body handed back now (its melee place is let go at the command's end), with `keep` the cast-end clip still to
     /// hand to the pause ([`UseHost::hand_back`]).
-    fn finish(&mut self, world: &mut World, host: &mut dyn UseHost, object: u32, keep: Option<(f32, i32)>) {
+    fn finish(
+        &mut self,
+        world: &mut World,
+        tables: &dyn Data,
+        host: &mut dyn UseHost,
+        object: u32,
+        keep: Option<(f32, i32)>,
+    ) {
         let current = world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current == Some(self.command) {
-            world.complete(object, SUCCESSFUL);
+            world.complete(tables, object, SUCCESSFUL);
         }
         self.phase = CastPhase::Done { keep };
         host.hand_back(true, keep);
@@ -985,7 +993,8 @@ impl Casting {
                     until,
                 };
                 if now >= until {
-                    self.finish(game.world, host, object, None);
+                    let tables = game.tables();
+                    self.finish(game.world, tables, host, object, None);
                     return (Answer::Done, launched);
                 }
                 (Answer::GoingOn, launched)
@@ -1022,7 +1031,8 @@ impl Casting {
                         Some((at, row, length, true)) => host.clip(row).map(|_| (at + length, row)),
                         _ => None,
                     };
-                    self.finish(game.world, host, object, keep);
+                    let tables = game.tables();
+                    self.finish(game.world, tables, host, object, keep);
                     return (Answer::Done, launched);
                 }
                 (Answer::GoingOn, launched)
@@ -1097,7 +1107,8 @@ impl Casting {
                 "{now:.2} s: object {object} has no cast clip (row {cast_anim}) for ability {ability}: no impact"
             ));
             // Sub-action 8 has returned 1: the use ends at the next step (`CastPhase::Done`).
-            self.finish(game.world, host, object, None);
+            let tables = game.tables();
+            self.finish(game.world, tables, host, object, None);
             return (Answer::Done, None);
         }
         // A cast row the creature has no clip loaded for (a monster's own: the bear's Rage and Slam, 2023 and 2017) is

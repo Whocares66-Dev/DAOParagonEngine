@@ -160,7 +160,8 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
         .world
         .place(creature)
         .is_some_and(|c| game.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
-    let cleared = in_area && game.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
+    let tables = game.tables();
+    let cleared = in_area && game.world.clear_all_commands_hard(tables, creature); // CALL 0x006B6EB6
     aoe::leave_areas_of_effect(game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip held.
     game.world

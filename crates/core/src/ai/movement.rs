@@ -1208,29 +1208,20 @@ pub fn controller_included(world: &World, creature: u32) -> bool {
 
 impl World {
     /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and the creature
-    /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid (`World::placement_snaps`,
-    /// [`snap_ended_placements`]).
-    pub fn end_manual_placement(&mut self, creature: u32) {
+    /// snapped to the ground inside the call (`SnapToGround(this, 0)`, 0x006B1790): put on the ground under it where that is
+    /// elsewhere ([`placement::snap_placement`], over `tables`' walk grid). Nothing where +0x420 is clear.
+    pub fn end_manual_placement(&mut self, tables: &dyn Data, creature: u32) {
         let Some(o) = self.place_mut(creature) else { return };
-        if std::mem::take(&mut o.placement.manual) && !self.placement_snaps.contains(&creature) {
-            self.placement_snaps.push(creature);
+        if !std::mem::take(&mut o.placement.manual) {
+            return;
         }
-    }
-}
-
-/// The snaps the ended manual placements asked for (`SnapToGround(0)` in `EndManualPlacement` 0x006BA870): each creature put on
-/// the ground under it where that is elsewhere.
-pub fn snap_ended_placements(world: &mut World, tables: &dyn Data) {
-    for creature in std::mem::take(&mut world.placement_snaps) {
-        let Some(at) = world.place(creature).map(|o| o.position) else {
-            continue;
-        };
-        let snapped = placement::snap_placement(world, tables, creature, at);
+        let at = o.position;
+        let snapped = placement::snap_placement(self, tables, creature, at);
         if snapped != at {
-            if let Some(o) = world.place_mut(creature) {
+            if let Some(o) = self.place_mut(creature) {
                 o.position = snapped;
             }
-            world.after_set_location(creature);
+            self.after_set_location(creature);
         }
     }
 }
@@ -1264,7 +1255,7 @@ pub const CONTROLLER_ON_EVENT: u32 = 0x24;
 /// `Commands::FlyEnd` (0x00747330): `SetControllerInteractionCount(this, 1)` (0x0069EBB0 at 0x006A0E15: the count to 1, whatever
 /// it was) and the creature's slot +0x178 (`EndManualPlacement` 0x006BA870, the JMP at 0x006A0E25), which gives back what
 /// [`disable_controller_collision`] took. The function is a CCCreature's: nothing for an object that is no creature.
-pub fn enable_controller_collision(world: &mut World, creature: u32) {
+pub fn enable_controller_collision(world: &mut World, tables: &dyn Data, creature: u32) {
     if world
         .get(creature)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
@@ -1272,7 +1263,7 @@ pub fn enable_controller_collision(world: &mut World, creature: u32) {
         return;
     }
     set_controller_interaction_count(world, creature, 1);
-    world.end_manual_placement(creature);
+    world.end_manual_placement(tables, creature);
 }
 
 /// Whether a dead creature's root motion places it plainly, by `CCObject::SetPosition` ([`plain_placement`]), instead of stepping
@@ -2428,7 +2419,7 @@ mod controller_tests {
     };
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::test_support::{creature, world};
+    use crate::test_support::{GROUNDED, creature, snapped, world};
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
@@ -2565,54 +2556,55 @@ mod controller_tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             set_controller_interaction_count(&mut w, c, before);
-            enable_controller_collision(&mut w, c);
+            enable_controller_collision(&mut w, &crate::game::NoTables, c);
             assert_eq!(w.creature_data(c).controller.interaction_count, 1, "{before}");
             assert!(controller_included(&w, c), "{before}");
         }
     }
 
     /// Case 0x24 after case 0x23: the JMP to slot +0x178 (0x006A0E25, `EndManualPlacement` 0x006BA870) clears the manual
-    /// placement `DisableControllerCollision` set and asks one snap to the ground.
+    /// placement `DisableControllerCollision` set and snaps the creature to the ground inside the call (`SnapToGround(0)`
+    /// 0x006B1790, called by 0x006BA870 itself).
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_ends_the_manual_placement_of_case_0x23() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         disable_controller_collision(&mut w, c);
         assert_eq!(i32::from(w.place(c).unwrap().placement.manual), 1);
-        enable_controller_collision(&mut w, c);
-        let place = w.place(c).unwrap();
-        assert!(!place.placement.manual);
+        enable_controller_collision(&mut w, &GROUNDED, c);
+        assert!(!w.place(c).unwrap().placement.manual);
         assert_eq!(w.creature_data(c).controller.interaction_count, 1);
-        assert_eq!(w.placement_snaps, [c]);
+        assert!(snapped(&w, c), "on the ground when the call returns");
         // A second event finds +0x420 clear: no second snap.
-        enable_controller_collision(&mut w, c);
-        assert_eq!(w.placement_snaps, [c]);
+        w.place_mut(c).unwrap().position = Vec3::ZERO;
+        enable_controller_collision(&mut w, &GROUNDED, c);
+        assert!(!snapped(&w, c), "no second snap");
     }
 
     /// Case 0x24 on a creature with no manual placement: the count goes to 1 and `EndManualPlacement` (0x006BA870), which
-    /// acts only where +0x420 is set, asks no snap.
+    /// acts only where +0x420 is set, snaps nothing.
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_snaps_nothing_without_a_manual_placement() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_controller_interaction_count(&mut w, c, 0);
-        enable_controller_collision(&mut w, c);
+        enable_controller_collision(&mut w, &GROUNDED, c);
         assert_eq!(w.creature_data(c).controller.interaction_count, 1);
-        assert!(w.placement_snaps.is_empty());
+        assert!(!snapped(&w, c));
     }
 
     /// The handler is a CCCreature's (`MOV ESI, ECX` at 0x006C0C16, the CALL at 0x006C0CCF on it): an object that is no creature
-    /// keeps its state, with no count and no manual placement written and no snap asked.
+    /// keeps its state, with no count and no manual placement written and no snap.
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, area) = world();
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         w.place_mut(door).unwrap().placement.manual = true;
-        enable_controller_collision(&mut w, door);
+        enable_controller_collision(&mut w, &GROUNDED, door);
         let place = w.place(door).unwrap();
         assert!(w.creature(door).is_none());
         assert!(place.placement.manual);
-        assert!(w.placement_snaps.is_empty());
+        assert!(!snapped(&w, door));
     }
 
     /// The switch is on the id less one (`ADD EAX, -0x1` at 0x006C0C29, bound by `CMP EAX, 0x27`): id 0x24 (36) is the one

@@ -1,4 +1,4 @@
-//! The performer's combat moves: overlays, additive animations, the evade, the ended deathblows' safe places.
+//! The performer's combat moves: overlays, additive animations, the evade.
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
@@ -282,23 +282,6 @@ pub(in crate::scripting) fn evade(
         if let Some(row) = evaded {
             info!("{now:.2} s: object {target} evades {attacker} (row {row})");
         }
-    }
-}
-
-/// The ended manual placements' snaps (`EndManualPlacement` 0x006BA870, from DeathblowEnd, ExecuteEffectEnd and InteractEnd) and
-/// the ended deathblows' safe places (`Commands::DeathblowEnd` 0x00747360, the search at 0x00747447), whatever ended them:
-/// core's `Functions::deathblow_safe_places`, run here because it asks the level's search with the install's tables. The
-/// deathblow's start and its cast are the command step's (core's `carry_out/step/deathblow.rs`).
-/// Exclusive: the search runs over the whole world.
-pub(in crate::scripting) fn deathblow_safe_places(world: &mut World) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let w = rules::rules(world);
-    if !w.deathblow_ends.is_empty() || !w.placement_snaps.is_empty() {
-        rules::with_game(world, |f| {
-            paragon_core::game::combat::deathblow::deathblow_safe_places(&mut f.game)
-        });
     }
 }
 

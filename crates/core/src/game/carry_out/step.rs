@@ -242,7 +242,8 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     };
     if let Answer::Failed(result) = run_current_command(&mut runs, object, step_ms) {
         // `ClearCurrentCommand(answer, 1, 1, 0)` at 0x0073D436: the end is immediate.
-        cx.game.world.complete(object, result);
+        let tables = cx.game.tables();
+        cx.game.world.complete(tables, object, result);
     }
 }
 
@@ -264,7 +265,7 @@ pub fn step_object_commands(world: &mut World, tables: &dyn Data, object: u32, u
         object,
     };
     if let Answer::Failed(result) = run_current_command(&mut runs, object, whole_ms(update_ms)) {
-        world.complete(object, result);
+        world.complete(tables, object, result);
     }
 }
 

@@ -458,7 +458,7 @@ fn an_owner_that_is_no_creature_switches_and_talks_to_nobody() {
         let heard: Vec<i32> = events(&mut w).into_iter().map(|e| e.1).collect();
         assert!(!heard.contains(&EVENT_TYPE_DIALOGUE), "{case}: nothing said");
         assert!(!heard.contains(&COMMAND_COMPLETE), "{case}: not ended in its own step");
-        w.advance_step();
+        w.advance_step(&crate::game::NoTables);
         assert_eq!(ends(&mut w, p), [(kind, SUCCESSFUL)], "{case}");
     }
 }
@@ -1281,14 +1281,18 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
     w.start_next(attacker, &crate::game::NoTables);
     w.orders_mut(attacker).unwrap().sub_actions = SubActionList::of(vec![Entry::giving_way(SubAction::Drive)]);
     match ended {
-        Ended::Cleared => w.clear_all_commands(attacker),
-        Ended::Failed => w.complete(attacker, crate::game::combat::attack::TARGET_DESTROYED),
+        Ended::Cleared => w.clear_all_commands(&crate::game::NoTables, attacker),
+        Ended::Failed => w.complete(
+            &crate::game::NoTables,
+            attacker,
+            crate::game::combat::attack::TARGET_DESTROYED,
+        ),
         Ended::Succeeded => {
-            w.complete(attacker, SUCCESSFUL);
-            crate::scripting::events::end_finished_command(&mut w, attacker);
+            w.complete(&crate::game::NoTables, attacker, SUCCESSFUL);
+            crate::scripting::events::end_finished_command(&mut w, &crate::game::NoTables, attacker);
         }
         Ended::UseTookOver => {
-            w.clear_all_commands(attacker);
+            w.clear_all_commands(&crate::game::NoTables, attacker);
             w.add_command(
                 attacker,
                 CommandData {

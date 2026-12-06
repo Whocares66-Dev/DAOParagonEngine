@@ -132,10 +132,10 @@ impl World {
     /// 0x0073CA00 and 0x0073CA36) is `id`. The command under way with it is ended as cleared by
     /// `ClearCurrentCommand(-2, 0, 1, 0)` (0x0073CA0D, [`World::clear_current_command`]: not a static one) and the queue
     /// is not looked at; else the first queued with it (+0x2CC) is taken out silently (0x0073CA65).
-    pub fn for_script_remove_command(&mut self, object: u32, id: u64) {
+    pub fn for_script_remove_command(&mut self, tables: &dyn Data, object: u32, id: u64) {
         let Some(o) = self.orders_mut(object) else { return };
         if o.current.as_ref().is_some_and(|c| c.id == id) {
-            self.clear_current_command(object, true, false);
+            self.clear_current_command(tables, object, true, false);
             return;
         }
         if let Some(i) = o.commands.iter().position(|q| q.id == id) {
@@ -238,10 +238,10 @@ impl World {
     }
 
     /// The next step outside the frame's pass (a test, a host with no pass of its own): the finished commands ended
-    /// (`events::end_finished_command`), each COMMAND_COMPLETE run inside its end.
-    pub fn advance_step(&mut self) {
+    /// (`events::end_finished_command`), each COMMAND_COMPLETE run inside its end, each end's work over `tables`.
+    pub fn advance_step(&mut self, tables: &dyn Data) {
         for id in self.update_order() {
-            events::end_finished_command(self, id);
+            events::end_finished_command(self, tables, id);
         }
     }
 
@@ -385,8 +385,9 @@ impl World {
     ///   `ClearCurrentCommand(result, 1, 1, 0)`), and its COMMAND_COMPLETE is sent.
     ///
     /// The success is a carrier's word that the command's steps are all done: the list is let go
-    /// ([`crate::game::carry_out::SubActionList::release`]), as the exe's runner lets each go that answers 1.
-    pub fn complete(&mut self, object: u32, status: i32) {
+    /// ([`crate::game::carry_out::SubActionList::release`]), as the exe's runner lets each go that answers 1. A failure's
+    /// end does its work over `tables` (`World::command_completed`).
+    pub fn complete(&mut self, tables: &dyn Data, object: u32, status: i32) {
         if status == SUCCESSFUL {
             if let Some(o) = self.orders_mut(object)
                 && o.current.is_some()
@@ -397,7 +398,7 @@ impl World {
         }
         let Some(o) = self.orders_mut(object) else { return };
         let Some(done) = o.current.take() else { return };
-        self.command_ended(object, &done, status, true);
+        self.command_ended(tables, object, &done, status, true);
     }
 
     /// The status a move that found no path ends with: `PATH_ACTION_REQUIRED` where the search answered 6 and noted
@@ -418,38 +419,38 @@ impl World {
     }
 
     /// Ends the command under way for want of a path: [`World::no_path_status`].
-    pub fn complete_no_path(&mut self, object: u32) {
+    pub fn complete_no_path(&mut self, tables: &dyn Data, object: u32) {
         let status = self.no_path_status(object);
-        self.complete(object, status);
+        self.complete(tables, object, status);
     }
 
     /// Clears an object's queue and the command under way, which completes as cleared, as the
     /// scripts' ClearAllCommands does (for the host's own orders, a player's click or the remote
     /// control).
-    pub fn clear_all_commands(&mut self, object: u32) {
+    pub fn clear_all_commands(&mut self, tables: &dyn Data, object: u32) {
         let Some(o) = self.orders_mut(object) else { return };
         o.commands.clear();
         if let Some(c) = o.current.take() {
-            self.command_ended(object, &c, CLEARED, false);
+            self.command_ended(tables, object, &c, CLEARED, false);
         }
     }
 
     /// `ClearAllCommands(1, 0)`, the hard clear, as the engine runs it on a creature taken out of its area
     /// (`CCCreature::RemoveFromArea` 0x006B6E60, slot 0xFC): the queued commands not static freed, the command under way
     /// ended as cleared (COMMAND_COMPLETE with -2) unless static. Whether there was anything to clear.
-    pub fn clear_all_commands_hard(&mut self, object: u32) -> bool {
-        self.clear_all_commands_with(object, true, false)
+    pub fn clear_all_commands_hard(&mut self, tables: &dyn Data, object: u32) -> bool {
+        self.clear_all_commands_with(tables, object, true, false)
     }
 
     /// `CCObject::ForScript_ClearAllCommands(hard, and_static)` (0x0073C930): every queued command not static (+0xC == 0,
     /// 0x0073C985) freed with no COMMAND_COMPLETE, a static one kept, then `ClearCurrentCommand(-2, 0, hard, and_static)`
     /// ([`World::clear_current_command`]). Whether anything was freed or cleared.
-    pub fn clear_all_commands_with(&mut self, object: u32, hard: bool, and_static: bool) -> bool {
+    pub fn clear_all_commands_with(&mut self, tables: &dyn Data, object: u32, hard: bool, and_static: bool) -> bool {
         let Some(o) = self.orders_mut(object) else { return false };
         let queued = o.commands.len();
         o.commands.retain(|c| c.is_static);
         let freed = o.commands.len() < queued;
-        self.clear_current_command(object, hard, and_static) || freed
+        self.clear_current_command(tables, object, hard, and_static) || freed
     }
 
     /// `CCObject::ClearCurrentCommand(-2, 0, a4, a5)` (0x0073C730), the clear's half that ends the command under way as
@@ -461,7 +462,7 @@ impl World {
     /// [`crate::game::carry_out::SubActionList::front_gives_way`]). The callers:
     /// `ClearAllCommands(x, y)` passes (x, y) (0x0073C9C6), `ClearCurrentCommand`'s script handler (1, 0) (0x0065BF8A), and
     /// `RemoveCommand` (1, 0) (0x0073CA0D). Whether it was cleared.
-    pub fn clear_current_command(&mut self, object: u32, a4: bool, a5: bool) -> bool {
+    pub fn clear_current_command(&mut self, tables: &dyn Data, object: u32, a4: bool, a5: bool) -> bool {
         let Some(o) = self.orders_mut(object) else { return false };
         let Some(c) = o.current.as_ref() else { return false };
         let candidate = !c.is_static || a5;
@@ -470,7 +471,7 @@ impl World {
             return false;
         }
         let Some(c) = o.current.take() else { return false };
-        self.command_ended(object, &c, CLEARED, false);
+        self.command_ended(tables, object, &c, CLEARED, false);
         true
     }
 
@@ -490,7 +491,14 @@ impl World {
     /// deactivation, so its handler sees the creature active with the mark, and the deactivation's clear then drops
     /// whatever the handler queued. On a clear the event is queued and the deactivation comes first.
     /// `CSCommandHandler::End` (0x00742190) keeps the result and the extra and runs the type's end handler.
-    pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
+    pub(crate) fn command_ended(
+        &mut self,
+        tables: &dyn Data,
+        object: u32,
+        done: &CommandData,
+        status: i32,
+        immediate: bool,
+    ) {
         // Its steps let go (`CurrentActionQueue::ReleaseSubActions` 0x00745B10, before `Commands::End` in the clear,
         // 0x0073C78E, and in `EndShared` 0x00746900 for the step's own ends).
         if let Some(o) = self.orders_mut(object) {
@@ -501,7 +509,7 @@ impl World {
         // before `EndShared` and calls slot 0x140(0) after it.
         let pending = matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | PLAY_ANIMATION)
             && self.activity(object).is_some_and(|o| o.deactivating);
-        self.command_completed(object, done, status, immediate);
+        self.command_completed(tables, object, done, status, immediate);
         // `EndShared` (0x00746900): `SendCommandComplete` (0x00746A07; an immediate end's event run inside it, a clear's
         // queued, a silent command's not sent, 0x007469EE), then the creature's records reset (0x00746A0C onward).
         self.end_shared_creature(object, done, status);
@@ -597,15 +605,27 @@ impl World {
     /// (`events::end_finished_command`). Any other end (a clear's) goes through
     /// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x00743F2C): due now, and waiting while the world is held
     /// ([`World::queue_delayed`]).
-    pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
+    ///
+    /// The type's end handler runs its work inside the end, as the exe's does: the ends that let a manual placement go snap
+    /// the creature to the ground there (`EndManualPlacement` 0x006BA870), and a deathblow's end puts its attacker on its
+    /// safe place there (`DeathblowEnd` 0x00747403-0x00747459), both over `tables`' walk grid.
+    pub(crate) fn command_completed(
+        &mut self,
+        tables: &dyn Data,
+        object: u32,
+        done: &CommandData,
+        status: i32,
+        immediate: bool,
+    ) {
         // The end handlers of the commands' table (0x00747480), run by every end, a clear's too (`Commands::End` from
         // ClearCurrentCommand 0x0073C730): UseAbility's (0x00746BA0, store 0x00746D32) clears a party member's target out
         // of combat; ExecuteEffect's (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900)
         // resets the cast record (`CastRecord::Reset` 0x00695420, at 0x00746AB8). EndShared resets it at every command's
         // end for a creature, whatever the command ([`World::end_shared_creature`]).
-        // DeathblowEnd's (0x00747360): the time scale, the camera's follow and the controller given back, the safe place asked.
+        // DeathblowEnd's (0x00747360): the time scale, the camera's follow and the controller given back, the placement's snap,
+        // the safe place.
         if done.kind == crate::game::commands::DEATHBLOW {
-            self.deathblow_end(object, done);
+            self.deathblow_end(tables, object, done);
         }
         // PlayAnimationEnd's (0x00746E80): a creature's sync rate still running is turned to a reverse (`SyncAlign::ReverseIfPositive`
         // 0x007C1A30 at 0x00746EC7). Left: its `SetControllerInteractionCount(1)` (0x00746EBC) for a command whose flag 5 is
@@ -630,7 +650,7 @@ impl World {
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             movement::set_controller_interaction_count(self, object, 1);
-            self.end_manual_placement(object);
+            self.end_manual_placement(tables, object);
             sync_align::reverse_if_positive(self, object);
             sync_align::stop_partner_rate(self, object);
         }
@@ -656,12 +676,12 @@ impl World {
         // (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x006A0E15) and its manual placement ended (slot +0x178,
         // `EndManualPlacement` 0x006BA870, at 0x006A0E25): what the flight's `DisableControllerCollision` took is given back.
         if done.kind == crate::game::commands::FLY {
-            movement::enable_controller_collision(self, object);
+            movement::enable_controller_collision(self, tables, object);
         }
         // InteractEnd's (0x007472E0), whatever the status: a creature's controller counted in again and its manual placement
         // ended ([`crate::game::commands::interact::interact_end`]).
         if done.kind == crate::game::commands::INTERACT {
-            interact::interact_end(self, object);
+            interact::interact_end(self, tables, object);
         }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::game::effects::death::death_command_ended`).
@@ -752,7 +772,8 @@ pub(crate) const OVERRIDE_FROM_TABLE: i32 = -1;
 /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
 /// Whether there was anything to clear ([`World::clear_all_commands_with`]).
 pub(crate) fn clear(game: &mut Game<'_>, object: u32, hard: bool) -> bool {
-    game.world.clear_all_commands_with(object, hard, false)
+    let tables = game.tables();
+    game.world.clear_all_commands_with(tables, object, hard, false)
 }
 
 /// The add behaviour of a command of `kind` given to an object (QueueCommand, 0x0073CD10):

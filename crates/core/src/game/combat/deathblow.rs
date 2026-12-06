@@ -41,7 +41,6 @@ use crate::game::commands::{CommandData, DEATHBLOW};
 use crate::game::effects::death;
 use crate::game::effects::sync_pair;
 use crate::game::sync;
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -88,9 +87,11 @@ impl World {
     }
 
     /// `Commands::DeathblowEnd` (0x00747360) for whatever ended the command: the follow and the time scale let go, the controller
-    /// counted in again, and the safe place asked of the host's search ([`deathblow_safe_places`](crate::game::combat::deathblow::deathblow_safe_places)). Nothing of it for
-    /// an object that is no creature (its slot 0x10, `CALL EDX` at 0x00747398, null: the JZ at 0x0074739E straight to EndShared).
-    pub(crate) fn deathblow_end(&mut self, attacker: u32, done: &CommandData) {
+    /// counted in again, the manual placement ended (its snap to the ground), the rate reversed, and the attacker put on the
+    /// nearest safe place within [`END_SAFE_REACH`], all inside the end as the exe's (0x00747403-0x00747459): the search is
+    /// `tables`' walk grid. Nothing of it for an object that is no creature (its slot 0x10, `CALL EDX` at 0x00747398, null: the
+    /// JZ at 0x0074739E straight to EndShared).
+    pub(crate) fn deathblow_end(&mut self, tables: &dyn Data, attacker: u32, done: &CommandData) {
         if !self
             .get(attacker)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -102,12 +103,19 @@ impl World {
         }
         self.interface_mut().time_scale.release(attacker);
         movement::set_controller_interaction_count(self, attacker, 1); // SetControllerInteractionCount 0x0069EBB0
-        // The creature's vtable call after it in 0x00747360.
-        self.end_manual_placement(attacker);
+        // The creature's vtable call after it in 0x00747360: `EndManualPlacement`'s snap (0x006BA870) before the safe place.
+        self.end_manual_placement(tables, attacker);
         // Then `SyncAlign::ReverseIfPositive` (0x007C1A30) on +0x744: a rate still running is turned to a reverse.
         sync_align::reverse_if_positive(self, attacker);
-        if !self.deathblow_ends.contains(&attacker) {
-            self.deathblow_ends.push(attacker);
+        // Then the safe place (0x00747403-0x00747459): GetSafeLocation within 5 m of the attacker, reachable 0, no creature
+        // check; a place found is where it is put (`SetPosition(found, 0)`, a place equal to its own changing nothing,
+        // 0x0069555E). With no walk grid (the outer None) or nothing found it stays.
+        let Some(at) = self.place(attacker).map(|o| o.position) else {
+            return;
+        };
+        let probe = crate::world::placement::safe_probe(self, tables, attacker, false);
+        if let Some(Some(found)) = tables.snap_location(at, END_SAFE_REACH, None, &probe) {
+            crate::world::placement::set_position(self, tables, attacker, found, false);
         }
     }
 }
@@ -285,28 +293,4 @@ pub fn deathblow_bind(
         o.placement.manual = true;
     }
     placed
-}
-
-/// The ended deathblows' safe places (0x00747403-0x00747459): GetSafeLocation within 5 m of each attacker, reachable 0, no
-/// creature check; a place found other than its own is where it is put. With no walk grid (the outer None) or nothing found
-/// it stays.
-pub fn deathblow_safe_places(game: &mut Game<'_>) {
-    // `EndManualPlacement`'s `SnapToGround(0)` (0x006BA870) comes before the safe place is looked for.
-    let tables = game.tables();
-    crate::ai::movement::snap_ended_placements(game.world, tables);
-    for attacker in std::mem::take(&mut game.world.deathblow_ends) {
-        let Some(at) = game.world.place(attacker).map(|o| o.position) else {
-            continue;
-        };
-        let probe = through_functions(game, |f| {
-            crate::world::placement::safe_probe(f.game.world, f.game.tables(), attacker, false)
-        });
-        let Some(Some(found)) = game.tables().snap_location(at, END_SAFE_REACH, None, &probe) else {
-            continue;
-        };
-        // SetPosition(found, 0): a place equal to its own changes nothing (0x0069555E).
-        through_functions(game, |f| {
-            crate::world::placement::set_position(f.game.world, f.game.tables(), attacker, found, false)
-        });
-    }
 }

@@ -77,12 +77,13 @@ pub fn on_model_loaded(game: &mut Game<'_>, creature: u32, mode: i32) {
     }
     match mode {
         MODEL_LOADED => {
-            melee_ring::create_melee_rings(game.world, game.tables(), creature); // CALL 0x006AC2A0 at 0x006C058E
+            let tables = game.tables();
+            melee_ring::create_melee_rings(game.world, tables, creature); // CALL 0x006AC2A0 at 0x006C058E
             let world = &mut *game.world;
             let Some(c) = world.creature_mut(creature) else { return };
             recheck_instant(c, false); // CALL 0x006A8580 at 0x006C061C
             let statue = world.creature(creature).is_some_and(|c| c.statue.is_statue); // MOVZX EAX, byte [ESI + 0xC94]
-            set_is_statue(world, creature, statue); // CALL 0x0069F4A0 at 0x006C062B
+            set_is_statue(world, tables, creature, statue); // CALL 0x0069F4A0 at 0x006C062B
         }
         MODEL_LEVEL_SWAPPED => {
             sync_align::refresh_with_partner(game.world, creature); // CALL 0x007C1A60 at 0x006C06B9

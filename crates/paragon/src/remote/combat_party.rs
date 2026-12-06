@@ -64,8 +64,12 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         && let Some(to) = float3(param(&params, "to"))
     {
         if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
-            script.clear_all_commands(object);
+            rules::with_tables(world, |game| {
+                let tables = game.tables();
+                game.world.clear_all_commands(tables, object);
+            });
         }
+        let script = rules::rules_mut(world);
         let run = param(&params, "run")
             .and_then(Value::as_bool)
             .unwrap_or(script.party_state().run);
@@ -255,7 +259,10 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         }
     };
     if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
-        script.clear_all_commands(object);
+        rules::with_tables(world, |game| {
+            let tables = game.tables();
+            game.world.clear_all_commands(tables, object);
+        });
     }
     if c.kind == paragon_core::game::commands::USE_ABILITY && c.player_issued {
         // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
@@ -270,7 +277,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             paragon_core::game::commands::queue::queue_new_command(&mut f.game, object, c, TABLE_DECIDES, true)
         })?;
     } else {
-        script.add_command(object, c);
+        rules::rules_mut(world).add_command(object, c);
     }
     Ok(json!({ "object": object }))
 }

@@ -392,7 +392,7 @@ pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e
     if e.took(Taken::Controller) {
         e.give_back(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 1);
-        world.end_manual_placement(holder);
+        world.end_manual_placement(data.unwrap_or(&crate::game::NoTables), holder);
     }
     if e.took(Taken::Clip) {
         e.give_back(Taken::Clip);

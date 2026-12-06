@@ -321,7 +321,7 @@ fn with_a_finished_move() -> (World, u32, u64) {
     let (mut w, f) = party(1, BEHIND);
     w.add_command(f[0], script_move());
     w.start_next(f[0], &crate::game::NoTables);
-    w.complete(f[0], crate::game::commands::SUCCESSFUL);
+    w.complete(&crate::game::NoTables, f[0], crate::game::commands::SUCCESSFUL);
     assert!(w.finished(f[0]));
     let id = w.orders(f[0]).unwrap().current.as_ref().unwrap().id;
     (w, f[0], id)
@@ -2506,7 +2506,7 @@ fn a_followers_done_move_is_left_until_it_ends() {
     assert_eq!((c.id, c.location.unwrap().position), (id, Vec3::ZERO));
     assert!(!c.flag(FLAG_REGOAL));
     assert!(w.orders(follower).unwrap().commands.is_empty());
-    w.advance_step();
+    w.advance_step(&crate::game::NoTables);
     follow_update(&mut commands(&mut w).game, None);
     assert_eq!(
         goal(&w, follower),

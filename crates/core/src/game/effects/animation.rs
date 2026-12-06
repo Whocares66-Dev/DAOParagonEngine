@@ -491,13 +491,13 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn Data, playing: Opti
 
 /// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
 /// (`World::complete`; `Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900: its COMMAND_COMPLETE
-/// and the cast record's reset, 0x00695420, in the world's end).
+/// and the cast record's reset, 0x00695420, in the world's end, over `tables`).
 /// Whether it was under way.
-pub fn end_execute_effect(world: &mut World, object: u32) -> bool {
+pub fn end_execute_effect(world: &mut World, tables: &dyn Data, object: u32) -> bool {
     if !executing_effect(world, object) {
         return false;
     }
-    world.complete(object, crate::game::commands::SUCCESSFUL);
+    world.complete(tables, object, crate::game::commands::SUCCESSFUL);
     true
 }
 

@@ -87,7 +87,8 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
             host.info(&format!(
                 "{now:.2} s: object {attacker}'s deathblow on {target} starts nothing: the attacker is no combat humanoid"
             ));
-            cx.game.world.complete(attacker, START_REFUSED_END);
+            let tables = cx.game.tables();
+            cx.game.world.complete(tables, attacker, START_REFUSED_END);
             return;
         }
         DeathblowStarted::Refused(choice) => {
@@ -96,7 +97,8 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
                 choice.why
             ));
             stop_dead(host);
-            cx.game.world.complete(attacker, START_REFUSED_END);
+            let tables = cx.game.tables();
+            cx.game.world.complete(tables, attacker, START_REFUSED_END);
             return;
         }
         DeathblowStarted::Begun { choice, cast, placed } => (choice, cast, placed),
@@ -109,7 +111,8 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     // `AddPlayAnimationSubAction` (0x007A5FC0) adds nothing for the animation 0 and answers 0: none of the start's tail
     // runs (0x00746406), and the command has no sub-action.
     if cast == 0 {
-        cx.game.world.complete(attacker, START_REFUSED_END);
+        let tables = cx.game.tables();
+        cx.game.world.complete(tables, attacker, START_REFUSED_END);
         return;
     }
     host.fetch_clips(cast);

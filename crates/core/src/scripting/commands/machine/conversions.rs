@@ -166,9 +166,9 @@ mod tests {
         // The host takes the first command: the animation, with its arguments as given.
         let first = world.start_next(creature, &crate::game::NoTables).unwrap().clone();
         assert_eq!((first.kind, first.ints.as_slice()), (14, &[640, 1, 0, 1][..]));
-        world.complete(creature, 1);
+        world.complete(&crate::game::NoTables, creature, 1);
         // Its end at the next step's head runs COMMAND_COMPLETE (36) at once: the script ran again and queued two more.
-        crate::scripting::events::end_finished_commands(&mut world);
+        crate::scripting::events::end_finished_commands(&mut world, &crate::game::NoTables);
         let done = world.take_delivered_now();
         assert_eq!(done.ran[0].2, 36);
         assert_eq!(done.log, ["3", "14"]);

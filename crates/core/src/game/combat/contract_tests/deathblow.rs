@@ -34,10 +34,15 @@ fn attacker(w: &mut World) -> u32 {
     a
 }
 
-/// `a`'s deathblow command ended with `status`.
+/// `a`'s deathblow command ended with `status`, over no walk grid.
 fn end(w: &mut World, a: u32, status: i32) {
+    end_over(w, &crate::game::NoTables, a, status);
+}
+
+/// `a`'s deathblow command ended with `status`, its end's snap and search over `tables`' walk grid.
+fn end_over(w: &mut World, tables: &dyn Data, a: u32, status: i32) {
     let done = w.orders_mut(a).unwrap().current.take().unwrap();
-    w.command_ended(a, &done, status, false);
+    w.command_ended(tables, a, &done, status, false);
 }
 
 /// After a deathblow's cast is added, the deathblow command shall hold the game's time scale until its command ends,
@@ -138,18 +143,66 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
     let unsafe_place = attacker(&mut w);
     let safe = attacker(&mut w);
     w.place_mut(safe).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
+    w.take_placed();
     for c in [unsafe_place, safe] {
         w.deathblow_begun(c, 0);
-        end(&mut w, c, CLEARED);
+        end_over(&mut w, &Unsafe, c, CLEARED);
     }
-    w.take_placed();
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&Unsafe);
-    crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
     assert_eq!(w.place(unsafe_place).unwrap().position, Vec3::new(1.0, 0.0, 0.0));
     assert_eq!(w.place(safe).unwrap().position, Vec3::new(3.0, 0.0, 0.0));
     assert_eq!(w.take_placed(), [unsafe_place], "only the one moved is placed");
-    assert!(w.deathblow_ends.is_empty());
+}
+
+/// The search's walk grid: the ground at [`crate::test_support::GROUND_UNDER`] everywhere, and each place the safe place is
+/// looked for about kept, none found.
+struct SearchedFrom(std::cell::RefCell<Vec<Vec3>>);
+
+impl crate::world::game::Data for SearchedFrom {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ground_height(&self, _: Vec3) -> Option<f32> {
+        Some(crate::test_support::GROUND_UNDER)
+    }
+    fn snap_location(
+        &self,
+        at: Vec3,
+        _: f32,
+        _: Option<Vec2>,
+        _: &crate::world::placement::SafeProbe,
+    ) -> Option<Option<Vec3>> {
+        self.0.borrow_mut().push(at);
+        Some(None)
+    }
+}
+
+/// When a deathblow ends with its attacker's manual placement set, the deathblow command shall snap the attacker to the
+/// ground and then look for its safe place about the snapped place, both inside the end. [DeathblowEnd 0x00747360:
+/// EndManualPlacement 0x006BA870 (vtable +0x178) before ReverseIfPositive and GetSafeLocation 0x0073E370 at 0x00747447]
+#[test]
+fn a_deathblows_end_looks_for_the_safe_place_about_the_snapped_place() {
+    let (mut w, area) = world();
+    let a = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+    w.orders_mut(a).unwrap().current = Some(CommandData {
+        kind: DEATHBLOW,
+        ..CommandData::default()
+    });
+    w.place_mut(a).unwrap().placement.manual = true;
+    let grid = SearchedFrom(std::cell::RefCell::new(Vec::new()));
+    end_over(&mut w, &grid, a, CLEARED);
+    let snapped = Vec3::new(2.0, 0.0, crate::test_support::GROUND_UNDER);
+    assert_eq!(
+        w.place(a).unwrap().position,
+        snapped,
+        "snapped, and no safe place found"
+    );
+    assert_eq!(*grid.0.borrow(), [snapped], "the one search, about the snapped place");
 }
 
 /// When a creature's deathblow ends, the creature shall immediately have its controller interaction count set to 1, not
@@ -167,20 +220,24 @@ fn a_deathblows_end_sets_the_interaction_count_to_one() {
     }
 }
 
-/// When a creature's deathblow ends with its manual placement set, the creature shall immediately clear it and ask a
-/// ground snap; without it, it shall ask none. [DeathblowEnd: CCCreature::EndManualPlacement 0x006BA870]
+/// When a creature's deathblow ends with its manual placement set, the creature shall immediately clear it and be snapped
+/// to the ground inside the end; without it, it shall not be snapped. [DeathblowEnd: CCCreature::EndManualPlacement
+/// 0x006BA870, SnapToGround 0x006B1790]
 #[test]
 fn a_deathblows_end_gives_the_manual_placement_back() {
     for (case, placed) in [("with the manual placement", true), ("without it", false)] {
-        let mut w = World::default();
-        let a = attacker(&mut w);
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        w.orders_mut(a).unwrap().current = Some(CommandData {
+            kind: DEATHBLOW,
+            ..CommandData::default()
+        });
         if placed {
             w.place_mut(a).unwrap().placement.manual = true;
         }
-        end(&mut w, a, CLEARED);
+        end_over(&mut w, &crate::test_support::GROUNDED, a, CLEARED);
         assert!(!w.place(a).unwrap().placement.manual, "{case}");
-        assert_eq!(w.placement_snaps, if placed { vec![a] } else { vec![] }, "{case}");
-        assert!(w.deathblow_ends.contains(&a), "{case}: the safe place to be asked");
+        assert_eq!(crate::test_support::snapped(&w, a), placed, "{case}");
     }
 }
 
@@ -233,7 +290,13 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     let slowed = w.interface().time_scale.current();
     w.interface_mut().camera_followed.push(p);
     w.place_mut(p).unwrap().placement.manual = true;
-    w.command_ended(p, &done, CLEARED, false);
+    // A walk grid on which a snap and the search would each move it.
+    let grid = crate::test_support::Collision {
+        ground: Some(crate::test_support::GROUND_UNDER),
+        snap: Some(Some(Vec3::new(1.0, 0.0, 0.0))),
+        ..crate::test_support::Collision::default()
+    };
+    w.command_ended(&grid, p, &done, CLEARED, false);
     assert_eq!(
         (
             w.interface().time_scale.current(),
@@ -243,10 +306,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         "held, followed"
     );
     assert!(w.creature(p).is_none() && w.place(p).unwrap().placement.manual, "kept");
-    assert!(
-        w.deathblow_ends.is_empty() && w.placement_snaps.is_empty(),
-        "no safe place, no snap"
-    );
+    assert_eq!(w.place(p).unwrap().position, Vec3::ZERO, "no snap, no safe place");
     assert_eq!(w.orders(p).unwrap().previous.as_ref().map(|c| c.kind), Some(DEATHBLOW));
     assert!(crate::test_support::look_at_resumes(&w, p) > 0);
 }

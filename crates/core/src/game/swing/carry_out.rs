@@ -846,7 +846,8 @@ mod tests {
         };
         let answer = run_current_command(&mut runs, attacker, ms.max(FRAME_MS));
         if let Answer::Failed(status) = answer {
-            f.game.world.complete(attacker, status);
+            let tables = f.game.tables();
+            f.game.world.complete(tables, attacker, status);
         }
         answer
     }
@@ -1740,7 +1741,7 @@ mod tests {
         let mut world = World::default();
         let (attacker, target, order) = attacking(&mut world, 0);
         at_shot(&mut world, attacker, order, shooting(target, 1));
-        world.clear_all_commands(attacker);
+        world.clear_all_commands(&crate::game::NoTables, attacker);
         let mut host = Recorded { now: 1.1, ..host() };
         let mut f = crate::scripting::delivery::functions(&mut world);
         step(&mut f, &mut host, attacker, 1.2);

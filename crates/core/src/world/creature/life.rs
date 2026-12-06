@@ -174,7 +174,8 @@ fn die(game: &mut Game<'_>, o: u32, flag: bool) {
 /// (0x006BC60B, 0x006BC631); the interactive marker taken off (`RemoveInnateType2Effects` 0x0069B830 at 0x006BC638); and,
 /// unless a SimulateDeath effect is held, `SEffectsHolder_OnRevive` (0x006B3690 at 0x006BC655).
 fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
-    game.world.clear_all_commands_hard(o);
+    let tables = game.tables();
+    game.world.clear_all_commands_hard(tables, o);
     if flag {
         remove_death_effects(game, o);
     }

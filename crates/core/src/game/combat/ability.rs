@@ -541,6 +541,7 @@ pub fn use_item(
         return Err("the item has no ability".into());
     }
     let (row, _) = check_use_why(game, caster, ability, &tag, item).map_err(|(_, why)| why)?;
+    let tables = game.tables();
     let world = &mut *game.world;
     let target = match (target, point) {
         (Some(t), _) => t,
@@ -553,7 +554,7 @@ pub fn use_item(
             row.target_type
         ));
     }
-    world.clear_all_commands(caster);
+    world.clear_all_commands(tables, caster);
     world.add_command(
         caster,
         crate::game::commands::CommandData {

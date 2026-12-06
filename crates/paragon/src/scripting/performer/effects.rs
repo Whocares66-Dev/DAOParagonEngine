@@ -895,7 +895,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             performer.pose.is_some()
         };
         if !posed && !shows {
-            end_execute_effect(rules::rules_mut(world), object, now, &mut traced);
+            end_execute_effect(rules::rules_mut(world), &data, object, now, &mut traced);
         }
     }
     // A creature with no body to pose shows nothing: its 32 ends once no effect is left to show. An object that is no
@@ -916,7 +916,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
         }
         let shows = shows_an_effect(w, o); // 0x007AACB7
         if executing_effect(w, o) && !shows {
-            end_execute_effect(w, o, now, &mut traced);
+            end_execute_effect(w, &data, o, now, &mut traced);
         }
     }
     poses.apply(world);
@@ -1024,8 +1024,14 @@ pub(in crate::scripting) fn begin_effect_command(world: &mut World) {
 /// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
 /// (`paragon_core::game::effects::animation::end_execute_effect`; `Commands::ExecuteEffectEnd` 0x00747250), its trace's line
 /// kept.
-fn end_execute_effect(world: &mut paragon_core::world::World, object: u32, now: f32, traced: &mut Vec<String>) {
-    if paragon_core::game::effects::animation::end_execute_effect(world, object) {
+fn end_execute_effect(
+    world: &mut paragon_core::world::World,
+    tables: &dyn paragon_core::world::game::Data,
+    object: u32,
+    now: f32,
+    traced: &mut Vec<String>,
+) {
+    if paragon_core::game::effects::animation::end_execute_effect(world, tables, object) {
         traced.push(format!("{now:.2} s: object {object} finishes command 32"));
     }
 }

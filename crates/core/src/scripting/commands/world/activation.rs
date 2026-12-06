@@ -58,7 +58,8 @@ impl Functions<'_> {
             }
             // The pending animated deactivation (+0x421) is ended by clearing every command first (0x006619A2).
             if pending {
-                self.game.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
+                let tables = self.game.tables();
+                self.game.world.clear_all_commands_with(tables, o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
             }
             script_commands::set_active(&mut self.game, o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
             // The clip is for the host to play at once (an `AppearClip` told, slot 0xB0), and a STATIC Wait of the

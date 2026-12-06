@@ -17,7 +17,7 @@ fn attacking(world: &mut World, attacker: u32, target: u32) {
 /// `attacker`'s attack on `target` ends (a clear: the shared end runs however a command ends).
 fn end_attack(world: &mut World, attacker: u32, target: u32) {
     attacking(world, attacker, target);
-    world.clear_all_commands(attacker);
+    world.clear_all_commands(&crate::game::NoTables, attacker);
     assert!(world.orders(attacker).unwrap().current.is_none(), "the command ended");
 }
 
@@ -127,7 +127,7 @@ fn a_targets_death_releases_no_claim() {
     attacking(&mut world, a, target);
     world.set_dead_for_test(target, true);
     assert_eq!(holders(&world, target, 0), [a], "dead: the claim stays");
-    world.clear_all_commands(a);
+    world.clear_all_commands(&crate::game::NoTables, a);
     assert!(holders(&world, target, 0).is_empty(), "the command's end releases it");
 }
 

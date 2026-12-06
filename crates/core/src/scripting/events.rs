@@ -335,20 +335,20 @@ fn dispatch_within(
 /// [`World::deliver_now`]), so what the handler queues is started by the same step (`StartNextCommand` 0x0073C7D0
 /// follows the end, 0x0073D38B; here the host's runner, later in the frame). An object of no step (inactive, a held
 /// update) keeps its command (`World::take_finished`). One object's head, at its turn in the world pass (the levels 4
-/// to 0): the objects after it in the pass see what its COMMAND_COMPLETE did.
-pub fn end_finished_command(world: &mut World, id: u32) {
+/// to 0): the objects after it in the pass see what its COMMAND_COMPLETE did. The end's work is over `tables`.
+pub fn end_finished_command(world: &mut World, tables: &dyn Data, id: u32) {
     let Some(command) = world.take_finished(id) else {
         return;
     };
-    world.command_ended(id, &command, crate::game::commands::SUCCESSFUL, true);
+    world.command_ended(tables, id, &command, crate::game::commands::SUCCESSFUL, true);
 }
 
 /// [`end_finished_command`] for every object in the pass's order so far, then the rest by id: what a test runs in place of
 /// the whole loop ([`crate::world_update`]).
 #[cfg(test)]
-pub(crate) fn end_finished_commands(world: &mut World) {
+pub(crate) fn end_finished_commands(world: &mut World, tables: &dyn Data) {
     for id in world.update_order() {
-        end_finished_command(world, id);
+        end_finished_command(world, tables, id);
     }
 }
 

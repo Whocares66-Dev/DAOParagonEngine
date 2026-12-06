@@ -1000,7 +1000,7 @@ pub(super) fn due(w: &mut World) -> Vec<(u32, i32, Vec<u32>)> {
 
 /// `c`'s command ended with `status` by its last sub-action (`Commands::Complete`).
 pub(super) fn complete_use(w: &mut World, c: u32, status: i32) {
-    w.complete(c, status);
+    w.complete(&crate::game::NoTables, c, status);
 }
 
 /// The world's clock at `now` seconds, as the frames before left it.
@@ -1010,7 +1010,7 @@ pub(super) fn at_time(w: &mut World, now: f64) {
 
 /// One step of the commands (`StepCommands` 0x0073D320's head).
 pub(super) fn step_commands(w: &mut World) {
-    w.advance_step();
+    w.advance_step(&crate::game::NoTables);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1601,11 +1601,11 @@ pub(super) fn run_use(
     })();
     match answer {
         Answer::Failed(status) => {
-            f.game.world.complete(caster, status);
+            f.game.world.complete(&crate::game::NoTables, caster, status);
             (None, launched)
         }
         Answer::Done if state.row.conjure_unread && matches!(state.phase, CastPhase::Approach) => {
-            f.game.world.complete(caster, SUCCESSFUL);
+            f.game.world.complete(&crate::game::NoTables, caster, SUCCESSFUL);
             (None, launched)
         }
         _ => (Some(state), launched),

@@ -356,7 +356,7 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
             return on_deathblow_clip_event(f.game.world, creature, event.kind);
         }
         // `EnableControllerCollision` 0x006A0E10.
-        ClipEventKind::ControllerOn => movement::enable_controller_collision(f.game.world, creature),
+        ClipEventKind::ControllerOn => movement::enable_controller_collision(f.game.world, f.game.tables(), creature),
         ClipEventKind::HideNode => body.show_node(creature, text.trim(), false),
         ClipEventKind::ShowNode => body.show_node(creature, text.trim(), true),
         _ => return false,

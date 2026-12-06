@@ -234,7 +234,7 @@ fn a_finished_drive_takes_no_steering() {
     let mut w = World::default();
     let a = driver(&mut w);
     steered(&mut w, a, steer(10.0, false));
-    w.complete(a, SUCCESSFUL);
+    w.complete(&crate::game::NoTables, a, SUCCESSFUL);
     assert!(w.finished(a));
     let before = w.orders(a).unwrap().current.clone();
     steer_drive(&mut w, a, 0.0, steer(20.0, true));

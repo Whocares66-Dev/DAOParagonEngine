@@ -1106,7 +1106,7 @@ mod cast_end_tests {
         }
         let (answer, _) = hosted(world, install, |f, host| state.cast_run(&mut f.game, host, object));
         if let Answer::Failed(status) = answer {
-            world.complete(object, status);
+            world.complete(&paragon_core::game::NoTables, object, status);
             return None;
         }
         Some(state)
@@ -1203,7 +1203,7 @@ mod cast_end_tests {
         };
         paragon_core::game::commands::queue::queue_command_front(&mut world, caster, execute, 2);
         // The next step's head finds it cleared: nothing to end.
-        world.advance_step();
+        world.advance_step(&paragon_core::game::NoTables);
         assert!(frame(&mut world, &install, caster, state).is_none());
         let completes: Vec<_> = due(&mut world)
             .into_iter()
@@ -1248,7 +1248,7 @@ mod cast_end_tests {
         let (answer, _) = hosted(&mut world, &install, |f, host| state.cast(&mut f.game, host, caster));
         assert_eq!(answer, Answer::Failed(-1));
         // The runner ends the command with the step's answer (`StepCommands` 0x0073D436).
-        world.complete(caster, -1);
+        world.complete(&paragon_core::game::NoTables, caster, -1);
         let events = due(&mut world);
         assert!(
             events
@@ -1313,7 +1313,7 @@ mod cast_end_tests {
         assert!(due(&mut world).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
         // The next step's head ends it (`end_finished_command`, at its turn in the world pass), then the runner lets it go.
         keep_event_ints(&mut world, caster);
-        world.advance_step();
+        world.advance_step(&paragon_core::game::NoTables);
         assert!(world.orders(caster).unwrap().current.is_none());
         assert!(frame(&mut world, &install, caster, state).is_none());
         // Its COMMAND_COMPLETE ran inside the end (`RunEventScript` at 0x00743EFA), and none waits on the queue.

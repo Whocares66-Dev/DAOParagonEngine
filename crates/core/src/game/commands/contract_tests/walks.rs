@@ -111,7 +111,7 @@ fn ends(w: &mut World, c: u32) -> Vec<(i32, i32)> {
 
 /// The COMMAND_COMPLETEs of `c` once the owner's next step's head has ended a finished command.
 fn ended(w: &mut World, c: u32) -> Vec<(i32, i32)> {
-    w.advance_step();
+    w.advance_step(&crate::game::NoTables);
     ends(w, c)
 }
 
@@ -1758,7 +1758,10 @@ fn a_soft_clear_ends_a_walk_under_way_with_minus_two() {
                 .is_some_and(|e| !e.uninterruptible),
             "{case}"
         );
-        assert!(w.clear_current_command(c, false, false), "{case}: a soft clear ends it");
+        assert!(
+            w.clear_current_command(&crate::game::NoTables, c, false, false),
+            "{case}: a soft clear ends it"
+        );
         assert!(w.orders(c).unwrap().current.is_none(), "{case}");
         assert_eq!(
             w.orders(c).unwrap().previous.as_ref().map(|q| q.kind),
@@ -2479,8 +2482,14 @@ fn a_flights_clip_gives_way_to_a_hard_clear_only() {
     fly_step(&mut w, &mut host, c, 0.0);
     assert!(w.orders(c).unwrap().sub_actions.plays_animation(), "the clip plays");
     assert_eq!(host.controller.desired_facing, Vec3::ZERO);
-    assert!(!w.clear_current_command(c, false, false), "a soft clear leaves it");
-    assert!(w.clear_current_command(c, true, false), "a hard clear ends it");
+    assert!(
+        !w.clear_current_command(&crate::game::NoTables, c, false, false),
+        "a soft clear leaves it"
+    );
+    assert!(
+        w.clear_current_command(&crate::game::NoTables, c, true, false),
+        "a hard clear ends it"
+    );
 }
 
 /// If a creature's flight is past 30 m, or its flag 0 is clear with no straight way, then the flight shall fail with -4
@@ -3065,7 +3074,7 @@ fn a_creatures_move_to_a_placeable_in_reach_succeeds_using_nothing() {
         searching(&w, c).is_none() && use_walk(&w, c).is_none(),
         "no search, no walk"
     );
-    w.advance_step();
+    w.advance_step(&crate::game::NoTables);
     let all = events(&mut w);
     assert!(all.iter().all(|e| e.1 != EVENT_TYPE_USE), "no EVENT_TYPE_USE");
     let ended: Vec<_> = all

@@ -649,7 +649,8 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
         crate::game::commands::current_command_type(f.game.world, o),
         crate::game::commands::ATTACK | crate::game::commands::USE_ABILITY
     ) {
-        f.game.world.clear_all_commands_hard(o);
+        let tables = f.game.tables();
+        f.game.world.clear_all_commands_hard(tables, o);
     }
     crate::game::items::switch_weapon_set(&mut f.game, o, -1);
     update_quickbar_usable(f, o);

@@ -474,7 +474,7 @@ pub fn controller_off(world: &mut World, object: u32) {
 ///
 /// Left: the tests of a null object (0x007472EB) and a null command (0x007472F1). The one caller,
 /// `World::command_completed`, passes the object whose command ended and that command.
-pub fn interact_end(world: &mut World, object: u32) {
+pub fn interact_end(world: &mut World, tables: &dyn Data, object: u32) {
     if world
         .get(object)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
@@ -482,5 +482,5 @@ pub fn interact_end(world: &mut World, object: u32) {
         return;
     }
     movement::set_controller_interaction_count(world, object, 1);
-    world.end_manual_placement(object);
+    world.end_manual_placement(tables, object);
 }

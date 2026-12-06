@@ -871,7 +871,7 @@ fn a_death_whose_command_is_cleared_waits_for_it() {
     scripted_death(&mut w, killer, v);
     w.start_next(v, &crate::game::NoTables);
     tick(&mut w, None);
-    w.clear_all_commands(v);
+    w.clear_all_commands(&crate::game::NoTables, v);
     w.clock_mut().now += 10.0;
     for _ in 0..4 {
         tick(&mut w, None);
@@ -888,7 +888,7 @@ fn a_waiting_deaths_command_begun_again_restarts_its_step() {
     scripted_death(&mut w, killer, v);
     w.start_next(v, &crate::game::NoTables);
     tick(&mut w, None);
-    w.clear_all_commands(v);
+    w.clear_all_commands(&crate::game::NoTables, v);
     tick(&mut w, None);
     assert!(update_execute_effect(&mut w, v), "the command queued again");
     w.start_next(v, &crate::game::NoTables);
@@ -908,7 +908,7 @@ fn death_runs_no_second_time_for_a_command_begun_again() {
     play_death(&mut w, v, 0.0);
     tick(&mut w, None);
     assert_eq!(heard(&mut w, v), [death_heard(killer)], "DEATH ran");
-    w.clear_all_commands(v);
+    w.clear_all_commands(&crate::game::NoTables, v);
     assert!(update_execute_effect(&mut w, v));
     w.start_next(v, &crate::game::NoTables);
     assert!(
@@ -1128,7 +1128,7 @@ fn dying_hidden() -> (World, u32) {
 
 fn dying_cleared() -> (World, u32) {
     let (mut w, c) = dying_hidden();
-    w.clear_all_commands(c);
+    w.clear_all_commands(&crate::game::NoTables, c);
     (w, c)
 }
 

@@ -194,8 +194,10 @@ pub struct Apply {
 /// stamps are the host's). The vector 0 write of the position is never read by anything.
 pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
     let live = game.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
-    if crate::game::commands::queue::move_blocked_by_hold_position(game.world, game.tables(), object) {
-        game.world.complete(object, crate::game::combat::ability::DISABLED);
+    let tables = game.tables();
+    if crate::game::commands::queue::move_blocked_by_hold_position(game.world, tables, object) {
+        game.world
+            .complete(tables, object, crate::game::combat::ability::DISABLED);
         return None;
     }
     let started = live.flag(FLAG_STARTED);
@@ -230,7 +232,7 @@ pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
         if in_party {
             follow::replan(game.world);
         }
-        game.world.complete(object, SUCCESSFUL);
+        game.world.complete(tables, object, SUCCESSFUL);
     }
     Some(Step {
         direction,

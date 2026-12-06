@@ -724,7 +724,7 @@ mod tests {
                 kind: WAIT,
                 ..Default::default()
             });
-            w.clear_all_commands(id);
+            w.clear_all_commands(&paragon_core::game::NoTables, id);
             assert!(w.twitch_reset_due(id), "the end owes the roll");
         }
         app.world_mut()
@@ -755,7 +755,7 @@ mod tests {
         let (entity, id) = creature(&mut app);
         let ask = move |world: &mut World| {
             if let Some(statue) = world.resource_mut::<Asked>().0.take() {
-                set_is_statue(rules::rules_mut(world), id, statue);
+                set_is_statue(rules::rules_mut(world), &paragon_core::game::NoTables, id, statue);
             }
         };
         app.add_message::<PlayRow>()

@@ -371,7 +371,7 @@ mod tests {
             crate::game::commands::CLEARED,
         ] {
             world.take_all_command_ends();
-            world.command_ended(hero, &attack, status, false);
+            world.command_ended(&crate::game::NoTables, hero, &attack, status, false);
             assert_eq!(
                 world.all_command_ends(),
                 [CommandEnd {
@@ -389,7 +389,13 @@ mod tests {
             ..Default::default()
         };
         world.take_all_command_ends();
-        world.command_ended(hero, &other, crate::game::commands::SUCCESSFUL, false);
+        world.command_ended(
+            &crate::game::NoTables,
+            hero,
+            &other,
+            crate::game::commands::SUCCESSFUL,
+            false,
+        );
         assert_eq!(
             world.all_command_ends(),
             [CommandEnd {
@@ -419,7 +425,7 @@ mod tests {
             crate::game::commands::CLEARED,
         ] {
             world.take_all_command_ends();
-            world.command_ended(hero, &turn, status, false);
+            world.command_ended(&crate::game::NoTables, hero, &turn, status, false);
             assert_eq!(
                 world.all_command_ends(),
                 [CommandEnd {
@@ -460,7 +466,13 @@ mod tests {
             kind: crate::game::commands::TURN,
             ..Default::default()
         };
-        world.command_ended(door, &turn, crate::game::commands::SUCCESSFUL, false);
+        world.command_ended(
+            &crate::game::NoTables,
+            door,
+            &turn,
+            crate::game::commands::SUCCESSFUL,
+            false,
+        );
         assert!(world.all_command_ends().is_empty());
         let previous = world.orders(door).unwrap().previous.as_ref().map(|p| p.kind);
         assert_eq!(previous, Some(crate::game::commands::TURN));
@@ -478,7 +490,13 @@ mod tests {
             kind: crate::game::commands::ATTACK,
             ..Default::default()
         };
-        world.command_ended(hero, &attack, crate::game::commands::CLEARED, false);
+        world.command_ended(
+            &crate::game::NoTables,
+            hero,
+            &attack,
+            crate::game::commands::CLEARED,
+            false,
+        );
         assert!(!world.creature_data(hero).root_motion.is_lunging());
         assert_eq!(
             world.orders(hero).unwrap().previous.as_ref().map(|p| p.kind),
@@ -509,7 +527,13 @@ mod tests {
             kind: crate::game::commands::ATTACK,
             ..Default::default()
         };
-        world.command_ended(door, &attack, crate::game::combat::attack::FAILED, false);
+        world.command_ended(
+            &crate::game::NoTables,
+            door,
+            &attack,
+            crate::game::combat::attack::FAILED,
+            false,
+        );
         assert!(world.all_command_ends().is_empty());
     }
 

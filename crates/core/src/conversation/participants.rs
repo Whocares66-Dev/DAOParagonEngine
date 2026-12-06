@@ -267,7 +267,10 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
         kind,
         Some(crate::world::state::object::ObjectType::Creature | crate::world::state::object::ObjectType::Placeable)
     ) {
-        world.clear_all_commands_hard(object);
+        scripts.with_game(world, &mut |game| {
+            let tables = game.tables();
+            game.world.clear_all_commands_hard(tables, object);
+        });
     }
     world.insert_frozen(object)
 }

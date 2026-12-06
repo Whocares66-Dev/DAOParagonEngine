@@ -605,7 +605,7 @@ fn a_clear_drops_the_queued_commands_not_static_with_no_event() {
             Clear::Deactivation => {
                 s.cmd(c, SET_OBJECT_ACTIVE, &[O(c), I(0), I(0), I(0)]);
             }
-            Clear::Statue => crate::world::creature::setters::set_is_statue(&mut s.w, c, true),
+            Clear::Statue => crate::world::creature::setters::set_is_statue(&mut s.w, &crate::game::NoTables, c, true),
         }
         assert_eq!(queue_ms(&mut s, c), [1000, 3000], "{clear:?}");
         assert!(s.queued().is_empty(), "{clear:?}: no event");
@@ -843,7 +843,7 @@ fn a_clear_that_asks_for_static_commands_ends_a_static_one_under_way() {
             s.cmd(c, SET_OBJECT_ACTIVE, &[O(c), I(0), I(0), I(0)]);
             assert_eq!(s.cmd(c, GET_OBJECT_ACTIVE, &[O(c)]), [I(0)], "{case}");
         } else {
-            crate::world::creature::setters::set_is_statue(&mut s.w, c, true);
+            crate::world::creature::setters::set_is_statue(&mut s.w, &crate::game::NoTables, c, true);
         }
         assert_eq!((s.current(c), s.previous(c)), (0, WAIT), "{case}");
         assert_eq!(s.completes(c), [(WAIT, CLEARED)], "{case}");

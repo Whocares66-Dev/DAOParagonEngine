@@ -582,14 +582,14 @@ mod tests {
         world.add_command(hurlock, attack(OBJECT_INVALID));
         world.start_next(hurlock, &crate::game::NoTables);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
-        world.complete(hurlock, 1);
-        world.advance_step();
+        world.complete(&crate::game::NoTables, hurlock, 1);
+        world.advance_step(&crate::game::NoTables);
         world.add_command(hurlock, attack(archer));
         world.start_next(hurlock, &crate::game::NoTables);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
         // The attack's end leaves it.
-        world.complete(hurlock, 1);
-        world.advance_step();
+        world.complete(&crate::game::NoTables, hurlock, 1);
+        world.advance_step(&crate::game::NoTables);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
         // Leaving combat clears it (SetCombatState returns at once for a state held, so it was in combat).
         call(&mut world, area, 525, &[O(hurlock), I(1)]);
@@ -751,8 +751,8 @@ mod tests {
         world.add_command(walker, plain.clone());
         world.start_next(walker, &crate::game::NoTables);
         assert!(active(&mut world, walker));
-        world.complete(walker, SUCCESSFUL);
-        world.advance_step();
+        world.complete(&crate::game::NoTables, walker, SUCCESSFUL);
+        world.advance_step(&crate::game::NoTables);
         assert!(world.activity(walker).unwrap().active);
         // Arrival, a failure (-4, no path) and a clear each deactivate.
         for end in [SUCCESSFUL, -4, CLEARED] {
@@ -766,8 +766,8 @@ mod tests {
             if end == CLEARED {
                 crate::game::combat::tests::call(&mut world, c, 540, &[Value::Object(c)]);
             } else {
-                world.complete(c, end);
-                world.advance_step();
+                world.complete(&crate::game::NoTables, c, end);
+                world.advance_step(&crate::game::NoTables);
             }
             let a = world.activity(c).unwrap();
             assert!(!a.active && !a.deactivating, "{end}");
@@ -796,13 +796,13 @@ mod tests {
         world.add_command(member, leaving.clone());
         world.start_next(member, &crate::game::NoTables);
         assert!(!active(&mut world, member));
-        world.complete(member, SUCCESSFUL);
-        world.advance_step();
+        world.complete(&crate::game::NoTables, member, SUCCESSFUL);
+        world.advance_step(&crate::game::NoTables);
         assert!(active(&mut world, member));
         let chest = world.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
         world.add_command(chest, leaving);
         assert!(world.start_next(chest, &crate::game::NoTables).is_none());
-        world.advance_step();
+        world.advance_step(&crate::game::NoTables);
         let a = world.activity(chest).unwrap();
         assert!(a.active && !a.deactivating);
         assert_eq!(
@@ -854,8 +854,8 @@ mod tests {
         crate::test_support::install_scripts(&mut world, scripts, None);
         world.add_command(gossip, leaving.clone());
         world.start_next(gossip, &crate::game::NoTables);
-        world.complete(gossip, SUCCESSFUL);
-        crate::scripting::events::end_finished_commands(&mut world);
+        world.complete(&crate::game::NoTables, gossip, SUCCESSFUL);
+        crate::scripting::events::end_finished_commands(&mut world, &crate::game::NoTables);
         assert!(world.idle(gossip));
         // Once only: its next COMPLETE's handler keeps what it queues (made active again, as only an active object steps:
         // StepCommands' head tests its byte +0x2C5).
@@ -863,8 +863,8 @@ mod tests {
         let plain = move_to(&mut world, false);
         world.add_command(gossip, plain);
         world.start_next(gossip, &crate::game::NoTables);
-        world.complete(gossip, SUCCESSFUL);
-        crate::scripting::events::end_finished_commands(&mut world);
+        world.complete(&crate::game::NoTables, gossip, SUCCESSFUL);
+        crate::scripting::events::end_finished_commands(&mut world, &crate::game::NoTables);
         assert_eq!(world.orders(gossip).unwrap().commands.len(), 1);
     }
 

@@ -681,6 +681,22 @@ const MOST_FRAMES: usize = 400;
 
 /// A stage with the two sync tables, the animation table's rows, a creature that has every clip, and a bench at +x.
 fn bench_stage() -> (Stage, u32, u32) {
+    let table: &'static TableRows = Box::leak(Box::new(bench_tables()));
+    bench_stage_over(table)
+}
+
+/// [`bench_stage`] with `data` its tables (the bench's rows, [`bench_tables`], with whatever else a test gives).
+fn bench_stage_over(data: &'static (dyn Data + Sync)) -> (Stage, u32, u32) {
+    let mut s = Stage::new();
+    s.data = Some(data);
+    let actor = actor(&mut s);
+    let area = s.area;
+    let bench = s.w.add(ObjectType::Placeable, "bench", "bench", area, Vec3::X);
+    (s, actor, bench)
+}
+
+/// The two sync tables and the animation table's rows of the bench's interactions.
+fn bench_tables() -> TableRows {
     let mut table = TableRows::default()
         .int(crate::tables::syncplaceableanimations::ID, "Enter", SIT, SIT_DOWN)
         .int(crate::tables::syncplaceableanimations::ID, "Pose1", SIT, SITTING)
@@ -712,13 +728,7 @@ fn bench_stage() -> (Stage, u32, u32) {
     ] {
         table = table.text(crate::tables::anim_base::ID, "AnimName", row, name);
     }
-    let table: &'static TableRows = Box::leak(Box::new(table));
-    let mut s = Stage::new();
-    s.data = Some(table);
-    let actor = actor(&mut s);
-    let area = s.area;
-    let bench = s.w.add(ObjectType::Placeable, "bench", "bench", area, Vec3::X);
-    (s, actor, bench)
+    table
 }
 
 /// A creature that has every clip of the interactions.
@@ -1837,8 +1847,9 @@ fn a_phase_plays_each_sides_cell_on_its_creature() {
 }
 
 /// When an interaction's command ends, by any result, the interact command shall immediately give the controller back:
-/// interaction count 1, the manual placement ended with one snap. [0x007A6EA0: 0x007A7130, 0x007A7139;
-/// `Commands::InteractEnd` 0x007472E0: 0x00747309, `EndManualPlacement` 0x006BA870 at 0x00747318]
+/// interaction count 1, the manual placement ended with its snap to the ground inside the end. [0x007A6EA0: 0x007A7130,
+/// 0x007A7139; `Commands::InteractEnd` 0x007472E0: 0x00747309, `EndManualPlacement` 0x006BA870 at 0x00747318,
+/// `SnapToGround` 0x006B1790]
 #[test]
 fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
     /// How the interaction is ended.
@@ -1854,8 +1865,13 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
         ("a clear", Ends::AHardClear, CLEARED),
         ("a failure", Ends::ItsPartnerGone, TARGET_DESTROYED),
     ];
+    let grounded: &'static crate::test_support::Fixture = Box::leak(Box::new(
+        crate::test_support::Fixture::default()
+            .tables(bench_tables())
+            .collision(crate::test_support::GROUNDED),
+    ));
     for (case, ends, result) in CASES {
-        let (mut s, c, bench) = bench_stage();
+        let (mut s, c, bench) = bench_stage_over(grounded);
         sit(&mut s, c, bench, SIT, 1, 0, false);
         s.frame(FRAME_MS);
         assert_eq!(
@@ -1864,7 +1880,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
             "{case}: out of the way"
         );
         assert!(s.w.place(c).unwrap().placement.manual, "{case}");
-        assert!(s.w.placement_snaps.is_empty(), "{case}: no snap while it plays");
+        assert!(!crate::test_support::snapped(&s.w, c), "{case}: no snap while it plays");
         match ends {
             Ends::ItsOwnFinish => {}
             Ends::AHardClear => s.clear(c, true),
@@ -1875,7 +1891,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
         lasted(&mut s, c);
         assert_eq!(s.w.creature_data(c).controller.interaction_count, 1, "{case}");
         assert!(!s.w.place(c).unwrap().placement.manual, "{case}");
-        assert_eq!(s.w.placement_snaps, [c], "{case}");
+        assert!(crate::test_support::snapped(&s.w, c), "{case}: snapped by the end");
         assert_eq!(s.completes(c), [(INTERACT, result)], "{case}");
     }
 }
@@ -1897,7 +1913,7 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let p = creature(&mut w, area, 1, Vec3::X);
             set_controller_interaction_count(&mut w, c, before);
-            w.command_ended(c, &interact_command(p), status, false);
+            w.command_ended(&crate::game::NoTables, c, &interact_command(p), status, false);
             assert_eq!(
                 w.creature_data(c).controller.interaction_count,
                 1,
@@ -1920,10 +1936,10 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
         let o = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let p = creature(&mut w, area, 0, Vec3::X);
         w.place_mut(o).unwrap().placement.manual = true;
-        w.command_ended(o, &interact_command(p), status, false);
+        w.command_ended(&crate::test_support::GROUNDED, o, &interact_command(p), status, false);
         assert!(w.creature(o).is_none(), "{status}: no creature");
         assert!(w.place(o).unwrap().placement.manual, "{status}");
-        assert!(w.placement_snaps.is_empty(), "{status}");
+        assert!(!crate::test_support::snapped(&w, o), "{status}: no snap");
         assert!(w.has_queued(COMMAND_COMPLETE), "{status}: the shared end still runs");
     }
 }

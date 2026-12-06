@@ -808,7 +808,8 @@ fn statue_block_with(
 /// host's command step follows.
 fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     crate::game::creature_update::heartbeat(f.game.world, id, frame.frame_ms);
-    crate::scripting::events::end_finished_command(f.game.world, id);
+    let tables = f.game.tables();
+    crate::scripting::events::end_finished_command(f.game.world, tables, id);
     done.absorb(f.game.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
 }
 
@@ -851,7 +852,8 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
         // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
         _ => {}
     }
-    crate::scripting::events::end_finished_command(f.game.world, id);
+    let tables = f.game.tables();
+    crate::scripting::events::end_finished_command(f.game.world, tables, id);
     done.absorb(f.game.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
     let update_ms = f.game.world.update_ms(id, frame.frame_ms);
     crate::game::carry_out::step_object_commands(f.game.world, f.game.tables(), id, update_ms);
@@ -1064,7 +1066,7 @@ mod tests {
                 ..Default::default()
             });
         w.start_next(p, &crate::game::NoTables);
-        w.complete(p, crate::game::commands::SUCCESSFUL);
+        w.complete(&crate::game::NoTables, p, crate::game::commands::SUCCESSFUL);
         let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(w.slice().list(0), &[p], "the placeable is level 0's");
@@ -1219,7 +1221,7 @@ mod tests {
             },
         );
         assert!(w.start_next(p, &crate::game::NoTables).is_some());
-        w.complete(p, crate::game::commands::SUCCESSFUL);
+        w.complete(&crate::game::NoTables, p, crate::game::commands::SUCCESSFUL);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
@@ -1324,7 +1326,7 @@ mod tests {
             },
         );
         w.start_next(i, &crate::game::NoTables);
-        w.complete(i, crate::game::commands::SUCCESSFUL);
+        w.complete(&crate::game::NoTables, i, crate::game::commands::SUCCESSFUL);
         i
     }
 
@@ -1438,7 +1440,7 @@ mod tests {
             },
         );
         w.start_next(t, &crate::game::NoTables);
-        w.complete(t, crate::game::commands::SUCCESSFUL);
+        w.complete(&crate::game::NoTables, t, crate::game::commands::SUCCESSFUL);
         w.activity_mut(t).unwrap().active = active;
         t
     }
@@ -1600,7 +1602,7 @@ mod tests {
                 },
             );
             assert!(w.start_next(id, &crate::game::NoTables).is_some());
-            w.complete(id, crate::game::commands::SUCCESSFUL);
+            w.complete(&crate::game::NoTables, id, crate::game::commands::SUCCESSFUL);
             id
         };
         let mut w = World::default();

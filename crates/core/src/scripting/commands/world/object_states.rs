@@ -409,7 +409,8 @@ impl Functions<'_> {
     /// everything the creature is doing ([`set_is_statue`]).
     pub(crate) fn set_creature_is_statue(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        set_is_statue(self.game.world, o, v != 0);
+        let tables = self.game.tables();
+        set_is_statue(self.game.world, tables, o, v != 0);
         Ok(())
     }
 

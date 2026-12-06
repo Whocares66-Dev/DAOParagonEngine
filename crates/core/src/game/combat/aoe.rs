@@ -1238,17 +1238,23 @@ mod trigger_membership_tests {
         }
     }
 
+    /// `c`'s deathblow command ended as cleared, over [`safe_place`]'s walk grid: its end (`Commands::DeathblowEnd`
+    /// 0x00747360) looks for the safe place inside it.
+    fn end_deathblow(w: &mut crate::world::World, c: u32) {
+        w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+            kind: crate::game::commands::DEATHBLOW,
+            ..Default::default()
+        });
+        assert!(w.clear_current_command(&safe_place(), c, true, true));
+    }
+
     /// `Commands::DeathblowEnd` 0x00747403 to 0x00747459: the creature is put on the safe place by `CCObject::SetPosition(found, 0)`
     /// (0x00695540), whose handler `CCCreature::OnPositionChanged` (0x006B5EF0) ends with `RefreshTriggerMembership` (0x006B610A): the
     /// triggers it now stands in are its set at once, its ENTER queued.
     #[test]
     fn deathblow_end_0x00747403_refreshes_the_triggers_as_set_position_does() {
         let (mut w, trigger, c) = plate(OUTSIDE);
-        w.deathblow_ends.push(c);
-        let place = safe_place();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&place);
-        crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
+        end_deathblow(&mut w, c);
         assert_eq!(w.place(c).unwrap().position, SAFE);
         assert_eq!(
             call(&mut w, c, IS_IN_TRIGGER, &[Value::Object(c), Value::Object(trigger)]),
@@ -1263,11 +1269,7 @@ mod trigger_membership_tests {
     fn deathblow_end_at_its_own_place_refreshes_nothing_0x0069555e() {
         let (mut w, trigger, c) = plate(SAFE);
         w.creature_data_mut(c).regions.clear();
-        w.deathblow_ends.push(c);
-        let place = safe_place();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&place);
-        crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
+        end_deathblow(&mut w, c);
         assert_eq!(w.place(c).unwrap().position, SAFE);
         assert!(w.creature_data(c).regions.is_empty(), "no refresh");
         assert!(!events(&mut w).iter().any(|e| e.0 == trigger));

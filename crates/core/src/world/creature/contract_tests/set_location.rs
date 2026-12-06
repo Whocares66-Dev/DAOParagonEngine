@@ -433,7 +433,7 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
             "{case}: the answer"
         );
         assert_eq!(p.w.orders(c).unwrap().current.is_none(), in_area, "{case}");
-        p.w.advance_step();
+        p.w.advance_step(&crate::game::NoTables);
         let completes: Vec<i32> = std::iter::from_fn(|| p.w.next_given())
             .filter(|q| q.event.kind == COMMAND_COMPLETE)
             .map(|q| q.event.data.ints()[1])

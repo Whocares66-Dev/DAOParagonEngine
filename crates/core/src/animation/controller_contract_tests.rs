@@ -557,7 +557,13 @@ fn a_commands_end_clears_the_flags_and_an_attacks_end_its_end_time_too() {
             kind,
             ..Default::default()
         };
-        w.command_ended(c, &ended, crate::game::commands::SUCCESSFUL, false);
+        w.command_ended(
+            &crate::game::NoTables,
+            c,
+            &ended,
+            crate::game::commands::SUCCESSFUL,
+            false,
+        );
         let record = &w.creature_data(c).root_motion;
         assert!(!record.is_lunging(), "kind {kind}: the lunge is over");
         assert!(record.is_root_motion_clip_held(), "kind {kind}: the clip kept");

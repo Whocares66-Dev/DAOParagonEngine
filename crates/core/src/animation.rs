@@ -1517,9 +1517,9 @@ mod animation_tests {
                 ..CommandData::default()
             });
             w.sync_requests.clear();
-            assert!(w.clear_current_command(attacker, true, true));
+            assert!(w.clear_current_command(&crate::test_support::GROUNDED, attacker, true, true));
             assert!(!w.place(attacker).unwrap().placement.manual);
-            assert_eq!(w.placement_snaps, [attacker]);
+            assert!(crate::test_support::snapped(&w, attacker), "snapped inside the end");
             assert!(w.sync_align(attacker).unwrap().is_rate_negative());
             assert!(w.sync_requests.contains(&SyncRequest::RebaseRootMotion(attacker)));
         }
@@ -1762,7 +1762,8 @@ mod animation_tests {
         }
 
         /// `ExecuteEffectEnd` (0x00747250): the 32's end, however it ends, counts the creature's controller in again (0x0074727F) and
-        /// ends its manual placement (slot +0x178 at 0x0074728E, `EndManualPlacement` 0x006BA870), which asks for its snap.
+        /// ends its manual placement (slot +0x178 at 0x0074728E, `EndManualPlacement` 0x006BA870), which snaps it to the ground
+        /// inside the end (`SnapToGround(0)` 0x006B1790).
         #[test]
         fn execute_effect_end_0x00747250_gives_the_controller_back() {
             let (mut w, area) = world();
@@ -1773,11 +1774,11 @@ mod animation_tests {
                 kind: EXECUTE_EFFECT,
                 ..CommandData::default()
             });
-            assert!(w.clear_current_command(victim, true, true));
+            assert!(w.clear_current_command(&crate::test_support::GROUNDED, victim, true, true));
             let v_place = w.place(victim).unwrap();
             assert_eq!(w.creature_data(victim).controller.interaction_count, 1);
             assert!(!v_place.placement.manual);
-            assert_eq!(w.placement_snaps, [victim]);
+            assert!(crate::test_support::snapped(&w, victim), "snapped inside the end");
         }
     }
 }

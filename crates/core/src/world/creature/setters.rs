@@ -20,15 +20,15 @@ pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
 /// 0x0069F500); made a creature again, it is unpaused (0x0069F515) and its speed set back to 1 (0x0069F524). The clips are the
 /// host's: each call tells it a [`StatueChange`], whatever the byte held, as each call plays. The update's statue block, which a
 /// statue skips, is the turn's [`Turn::statue_block`](crate::frame::Turn::statue_block). Nothing for a thing that is not a
-/// creature.
-pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
+/// creature. The clear's ends do their work over `tables` (`World::command_completed`).
+pub fn set_is_statue(world: &mut crate::world::World, tables: &dyn crate::world::game::Data, o: u32, statue: bool) {
     let Some(x) = world.creature_mut(o) else {
         return;
     };
     x.statue.is_statue = statue; // MOV byte [ESI + 0xC94], AL at 0x0069F4A9
     if statue {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
-        world.clear_all_commands_with(o, true, true);
+        world.clear_all_commands_with(tables, o, true, true);
     }
     // Slot 0x4C, the creature's `SetAnimationPaused`: paused at 0x0069F4C9, unpaused at 0x0069F515.
     set_animation_paused(world, o, statue);

@@ -133,7 +133,7 @@ fn a_commands_end_zeroes_the_scripts_times() {
         );
         assert!(w.start_next(c, &crate::game::NoTables).is_some(), "{case}");
         if by_clear {
-            w.clear_all_commands(c);
+            w.clear_all_commands(&crate::game::NoTables, c);
         } else {
             let done = w.orders_mut(c).unwrap().current.take().unwrap();
             w.end_shared_creature(c, &done, status);

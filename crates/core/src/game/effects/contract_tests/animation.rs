@@ -1007,7 +1007,7 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     start_execute_effect(&mut w, c, &ANIM_ROWS, None);
     assert!(executing_effect(&w, c) && shows_an_effect(&w, c));
     // Ended under its standing effect, the 32 comes back on the next update.
-    w.complete(c, CLEARED);
+    w.complete(&crate::game::NoTables, c, CLEARED);
     start_execute_effect(&mut w, c, &ANIM_ROWS, None);
     assert!(executing_effect(&w, c), "back at the next update");
     while w.next_given_to().is_some() {}
@@ -1016,13 +1016,13 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     assert!(shows_an_effect(&w, c), "a feign death holds the 32");
     w.effects_mut(c).unwrap().clear();
     assert!(!shows_an_effect(&w, c), "nothing left to show");
-    end_execute_effect(&mut w, c);
+    end_execute_effect(&mut w, &crate::game::NoTables, c);
     assert!(
         w.finished(c) && !executing_effect(&w, c),
         "finished, current until the next step"
     );
     assert!(w.next_given_to().is_none(), "no event before the next step");
-    w.advance_step();
+    w.advance_step(&crate::game::NoTables);
     assert!(w.orders(c).unwrap().current.is_none());
     assert_eq!(
         w.orders(c).unwrap().previous.as_ref().map(|p| p.kind),
@@ -1036,7 +1036,7 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     start_execute_effect(&mut w, c, &ANIM_ROWS, None);
     assert!(current_of(&w, c).is_none(), "a wait first is not begun");
     w.start_next(c, &crate::game::NoTables);
-    end_execute_effect(&mut w, c);
+    end_execute_effect(&mut w, &crate::game::NoTables, c);
     let current = current_of(&w, c).as_ref().map(|p| p.kind);
     assert_eq!(current, Some(WAIT), "a wait is not ended");
 }

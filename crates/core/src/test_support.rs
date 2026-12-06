@@ -623,6 +623,29 @@ impl crate::world::game::Data for Collision {
     collision_answers!();
 }
 
+/// Fixture: the ground's height under every spot of [`GROUNDED`], below the z 0 a test makes its creatures at, so a snap to
+/// it shows.
+pub(crate) const GROUND_UNDER: f32 = -1.0;
+
+/// A walk grid whose ground is at [`GROUND_UNDER`] everywhere and that answers nothing else: what a snap to the ground
+/// (`CCCreature::SnapToGround` 0x006B1790) puts a creature with a controller on.
+pub(crate) const GROUNDED: Collision = Collision {
+    ground: Some(GROUND_UNDER),
+    capsule_overlaps: None,
+    controllers_overlap: None,
+    line_of_sight: None,
+    attack_line_of_sight: None,
+    location_safe: None,
+    walk_straight: None,
+    snap: None,
+    safe: None,
+};
+
+/// Whether `object` stands on [`GROUNDED`]'s ground: snapped to it.
+pub(crate) fn snapped(w: &World, object: u32) -> bool {
+    w.place(object).is_some_and(|o| o.position.z == GROUND_UNDER)
+}
+
 impl crate::world::game::Data for Fixture {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
         self.tables.m2da_int(table, column, row, file)
