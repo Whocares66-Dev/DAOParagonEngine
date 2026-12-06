@@ -54,9 +54,8 @@
 //!    the scene and a scene's edges (`UpdateDoorCollision` 0x0074E850), so after `SetActive` the two can differ until
 //!    the next of them; an inactive placeable's shapes being out of the scene was seen in the game (#242), how is
 //!    `CCObject::SetActive`'s to read. `health.rs`'s open item 3 test states Paragon's side.
-//! 4. PLACEABLE_COLLISION is raised from a per-frame overlap test with a baseline sample (`PlaceableCollisions`,
-//!    game/traps.rs, marked inferred) standing for the physics report's enter (0x007E96B0) and the once-a-frame byte
-//!    (+0x6CD, cleared in `AIUpdate` 0x0074D8C0). `trap.rs`'s open item 4 test states Paragon's side.
+//! 4. The physics report's enters and stays (0x007E96B0) come from a per-frame overlap test (`TriggerReport`,
+//!    game/traps.rs, marked inferred) standing for PhysX 2.8.1's trigger pairs; the rules on them are `trap.rs`'s.
 //! 5. The state table is read by column name through the host's data (`placeable_row`), where the exe finds the action
 //!    groups by position against BlockVis (0x00A3BBB0); the same for every shipped table.
 

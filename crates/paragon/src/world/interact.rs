@@ -23,31 +23,40 @@ impl Plugin for InteractPlugin {
             (
                 // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
                 cross_triggers.after(crate::scripting::world_pass::world_frame),
-                placeable_collisions.after(crate::scripting::world_pass::world_frame),
-                controller_triggers.after(placeable_collisions),
+                trigger_report.after(crate::scripting::world_pass::world_frame),
             ),
         );
     }
 }
 
-/// What `placeable_collisions` keeps between frames.
+/// What `trigger_report` keeps between frames.
 #[derive(Default)]
-struct CollisionState {
-    tracker: paragon_core::game::traps::PlaceableCollisions,
+struct ReportState {
+    report: paragon_core::game::traps::TriggerReport,
     /// Whether a placeable_types row has a non-zero EnableCollisionEvent, by row.
     enabled: std::collections::HashMap<i32, bool>,
 }
 
-/// EVENT_TYPE_PLACEABLE_COLLISION (77): the controlled creature, moving, entering a trigger box of a placeable whose
-/// `placeable_types` row has a non-zero EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes the boxes'
-/// trigger twins, `PhysicsActor::CreateTriggerShapes` 0x00820120 with 0.2; `CPhysicsTriggerReport::OnTrigger` 0x007E96B0
-/// -> `RaisePlaceableCollisionEvent` 0x0074DAA0). A per-frame overlap test of the creature's capsule with each box stands
-/// for PhysX's trigger reports (INFERRED), and the rule on the overlaps is `paragon_core::game::traps::PlaceableCollisions`'.
-/// The event is delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
-/// runs after the world's frame. The creature's movement state is `World::moving` (the host keeps it as the walkers move).
-/// Unpaused is the game not paused and the world not held by a cutscene (INFERRED for the cutscene: no creature is
-/// updated while it is). Exclusive: the collision's event is a rule over the whole world.
-fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
+/// The physics scene's trigger report (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0), both its branches from one
+/// capsule: each creature of the controlled creature's area that has a controller, its capsule at
+/// `REPORT_CAPSULE_SCALE` of the controller's radius and height about the same centre (the controller's kinematic actor,
+/// the shape PhysX reports for), against each placeable's own boxes (the first branch: a trap on enter, a still door's
+/// put-back on stay) and against the trigger twins of the placeables whose `placeable_types` row has a non-zero
+/// EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes them, `PhysicsActor::CreateTriggerShapes` 0x00820120
+/// with 0.2; the second branch: EVENT_TYPE_PLACEABLE_COLLISION, 77). Both under the mask last written over the
+/// placeable's shapes (`Ground::box_overlaps`). The edges and the rules on them are paragon_core's (`traps::TriggerReport`,
+/// `traps::on_trigger`).
+///
+/// A per-frame overlap test stands for PhysX's reports (INFERRED). Unpaused is the game not paused and the world not
+/// held by a cutscene (INFERRED for the cutscene: no creature is updated while it is). The events are delivered at the
+/// next drain, `AIMaster::Update` coming before the physics step in the world pass, so this runs after the world's
+/// frame. Left: a placeable's spheres, capsules and meshes, which the first branch also meets, and the vector the trap
+/// event carries (the placeable actor's velocity, zero for one not being moved: zero is given always). Exclusive: the
+/// trap's events and the snap are rules over the whole world.
+fn trigger_report(world: &mut World, mut state: Local<ReportState>) {
+    use paragon_core::game::traps::{self, PlaceableShape};
+    use paragon_core::world::placement;
+    use paragon_core::world::state::object::ObjectType;
     if !rules::has_rules(world)
         || !world.contains_resource::<crate::world::level::Install>()
         || !world.contains_resource::<crate::movement::ground::Ground>()
@@ -57,68 +66,7 @@ fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
     let w = rules::rules(world);
     let paused = w.paused() || w.world_held();
     let who = paragon_core::game::party::selection::controlled(w.party_state());
-    let moving = w.moving(who);
     let mut overlapping = std::collections::HashSet::new();
-    if !paused && let Some(feet) = w.place(who).map(|o| o.position) {
-        let capsule = rules::rules_mut(world).with_installed_tables(|f| {
-            paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), who)
-        });
-        let CollisionState { enabled, .. } = &mut *state;
-        let enabled = std::cell::RefCell::new(enabled);
-        let (install, ground) = (
-            world.resource::<crate::world::level::Install>(),
-            world.resource::<crate::movement::ground::Ground>(),
-        );
-        let w = rules::rules(world);
-        let wanted = |owner: u32| {
-            let Some(appearance) = w.model_state(owner).map(|m| m.appearance) else {
-                return false;
-            };
-            *enabled.borrow_mut().entry(appearance).or_insert_with(|| {
-                install
-                    .0
-                    .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
-                    .ok()
-                    .and_then(|c| c.number())
-                    .is_some_and(|n| n != 0.0)
-            })
-        };
-        overlapping = ground.box_overlaps(
-            capsule,
-            feet.to_array(),
-            paragon_core::game::traps::TRIGGER_MARGIN,
-            &wanted,
-        );
-    }
-    for placeable in state.tracker.step(paused, who, moving, &overlapping) {
-        paragon_core::game::traps::raise_placeable_collision_event(rules::rules_mut(world), placeable, who);
-    }
-}
-
-/// The trigger report's controller half (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, its first branch): each
-/// creature's controller capsule against the placeables' own shapes. On enter the placeable's trap is triggered
-/// (EVENT_TYPE_TRAP_TRIGGERED, 16, the creature its object 0: `RaiseTrapTriggeredEvent` 0x0074F900); while it stays in
-/// a door that is not moving the creature is put back through its snap (`OnPositionChanged(position, 1)`). The rules
-/// and the edges are paragon_core's (`traps::controller_entered`, `controller_stays`, `ControllerTriggers`).
-///
-/// The overlaps are measured here, a per-frame test standing for PhysX's reports (INFERRED, as `placeable_collisions`'
-/// is): every creature of the controlled creature's area that has a controller, its capsule at
-/// `REPORT_CAPSULE_SCALE` of the controller's radius and height about the same centre (the controller's kinematic
-/// actor, the shape PhysX reports for), against each box of each placeable's `.phy` whose own groups mask has
-/// `PLACEABLE_MASK`. Left: a placeable's spheres, capsules and meshes, which the per-prop query does not answer (the
-/// engine's report covers every shape), and the vector the event carries (the placeable actor's velocity, zero for
-/// one not being moved: zero is given always). Exclusive: the trap's events and the snap are rules over the whole world.
-fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game::traps::ControllerTriggers>) {
-    use paragon_core::game::traps;
-    use paragon_core::world::placement;
-    use paragon_core::world::state::object::ObjectType;
-    if !rules::has_rules(world) || !world.contains_resource::<crate::movement::ground::Ground>() {
-        return;
-    }
-    let w = rules::rules(world);
-    let paused = w.paused() || w.world_held();
-    let mut overlapping = std::collections::HashSet::new();
-    let who = paragon_core::game::party::selection::controlled(w.party_state());
     if !paused && let Some(area) = w.place(who).map(|o| o.area) {
         let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
             rules::rules_mut(world).with_installed_tables(|f| {
@@ -142,35 +90,44 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
                 }
                 found
             });
-        let ground = world.resource::<crate::movement::ground::Ground>();
+        let ReportState { enabled, .. } = &mut *state;
+        let enabled = std::cell::RefCell::new(enabled);
+        let (install, ground) = (
+            world.resource::<crate::world::level::Install>(),
+            world.resource::<crate::movement::ground::Ground>(),
+        );
         let w = rules::rules(world);
-        let wanted = |owner: u32| w.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
+        let placeable = |owner: u32| w.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
+        let twinned = |owner: u32| {
+            let Some(appearance) = w.model_state(owner).map(|m| m.appearance) else {
+                return false;
+            };
+            *enabled.borrow_mut().entry(appearance).or_insert_with(|| {
+                install
+                    .0
+                    .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
+                    .ok()
+                    .and_then(|c| c.number())
+                    .is_some_and(|n| n != 0.0)
+            })
+        };
         for (creature, feet, whole) in capsules {
             let report = placement::Controller {
                 radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
                 height: whole.height * traps::REPORT_CAPSULE_SCALE,
                 above: whole.above,
             };
-            for (placeable, shape) in ground.box_overlaps(report, feet, 0.0, &wanted) {
-                overlapping.insert((creature, placeable, shape));
+            for (owner, number) in ground.box_overlaps(report, feet, 0.0, &placeable) {
+                overlapping.insert((creature, owner, PlaceableShape::Own(number)));
+            }
+            for (owner, number) in ground.box_overlaps(report, feet, traps::TRIGGER_MARGIN, &twinned) {
+                overlapping.insert((creature, owner, PlaceableShape::Twin(number)));
             }
         }
     }
-    let reports = tracker.step(paused, &overlapping);
-    for (creature, placeable) in reports.entered {
-        traps::controller_entered(
-            rules::rules_mut(world),
-            creature,
-            placeable,
-            paragon_core::math::Vec3::ZERO,
-        );
-    }
-    if !reports.staying.is_empty() {
-        rules::rules_mut(world).with_installed_tables(|f| {
-            for (creature, placeable) in reports.staying {
-                traps::controller_stays(f.game.world, f.game.tables(), creature, placeable);
-            }
-        });
+    let reports = state.report.step(paused, &overlapping);
+    if !reports.entered.is_empty() || !reports.staying.is_empty() {
+        rules::rules_mut(world).with_installed_tables(|f| traps::on_trigger(f.game.world, f.game.tables(), &reports));
     }
 }
 

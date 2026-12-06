@@ -414,7 +414,7 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
 /// ([`crate::world::rooms::LAYOUT_CHUNK`], whose +0x100 the host does not keep) is in view, as its darkness is 0.
 ///
 /// Done elsewhere: its animation events (`DispatchAnimationEvents` 0x0069A600, at 0x0074D8C9) are the app's clip readers;
-/// the repeat byte +0x6CD cleared (0x0074D9D0) is [`crate::game::traps::PlaceableCollisions`]'s once a frame; the fade applied
+/// the repeat byte +0x6CD cleared (0x0074D9D0) is [`crate::game::traps::on_trigger`]'s once a step; the fade applied
 /// to a placeable shown (`ApplyFade` 0x00695080, at 0x0074D9FD) is the app's drawing of the stored fade; its turn
 /// (`UpdateTurn` 0x0074CE50, at 0x0074DA28) is [`placeable_update_turn`], run in the placeable's world update.
 ///

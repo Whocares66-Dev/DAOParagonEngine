@@ -6,11 +6,13 @@
 //! 0x00838EB0 with the trigger shape's groups mask, the other shape's and the status: enter 1, stay 2, leave 4,
 //! `FromNxTriggerFlags`) has two halves, and the exe's shapes reach both:
 //! - **The placeable's twin as the trigger, a controller the other** (masks 0x04 and 0x10, on enter; the tests at
-//!   0x007E97CC to 0x007E97DA): event 77, [`PlaceableCollisions`]. The twins are in shape group 3
+//!   0x007E97CC to 0x007E97DA): event 77 ([`raise_placeable_collision`]). The twins are in shape group 3
 //!   (`PhysicsActor::CreateTriggerShapes` 0x00820120).
 //! - **A controller as the trigger, a placeable's shape the other** (masks 0x10 and 0x04; 0x007E96B4, 0x007E96C3): on
 //!   enter event 16 ([`controller_entered`]), on stay a still door's put-back of the creature ([`controller_stays`]),
-//!   on leave nothing. [`ControllerTriggers`] keeps the enter and stay edges.
+//!   on leave nothing.
+//!
+//! One report keeps the edges of both ([`TriggerReport`]) and [`on_trigger`] dispatches them.
 //!
 //! How the second half is reached. A controller's capsule is a trigger shape (`SetTrigger(1)` 0x008385F0, the shape's
 //! `setFlag(NX_TRIGGER_ENABLE)`, at `CreatePhysicsController` 0x006B1ED0), in shape group 4 with mask 0x10. A
@@ -84,48 +86,59 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
 /// `capsuleDesc.height = height * 0.8f`; `setRadius` and `setHeight` keep the share).
 pub const REPORT_CAPSULE_SCALE: f32 = 0.8;
 
-/// What one sample of the controllers' overlaps reports ([`ControllerTriggers::step`]): (creature, placeable) for each
-/// shape entered and each shape stayed in, as PhysX reports a pair of shapes once a step.
+/// Which shape of a placeable a creature's report capsule overlaps, the box numbered among the placeable's boxes: the
+/// box itself (the controller the trigger shape, the report's first branch) or its trigger twin (the twin the trigger
+/// shape, the second branch). The two are shapes of their own to PhysX, reported apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PlaceableShape {
+    /// A box of the placeable's own (group 8), which the controller's capsule, a trigger shape, overlaps.
+    Own(u32),
+    /// The box's trigger twin (group 3, `CreateTriggerShapes` 0x00820120), which overlaps the controller's capsule.
+    Twin(u32),
+}
+
+/// One pair of shapes the report is made for: (creature, placeable, the placeable's shape).
+pub type ShapePair = (u32, u32, PlaceableShape);
+
+/// What one step of the physics scene reports ([`TriggerReport::step`]): each pair of shapes entered and each stayed in,
+/// in the order of the ids (PhysX's own order is unread).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TriggerReports {
-    /// `NX_TRIGGER_ON_ENTER` (the report's status bit 1): a shape the capsule did not overlap at the last sample.
-    pub entered: Vec<(u32, u32)>,
-    /// `NX_TRIGGER_ON_STAY` (status bit 2): a shape it overlapped then and overlaps still.
-    pub staying: Vec<(u32, u32)>,
+    /// `NX_TRIGGER_ON_ENTER` (the report's status bit 1): a pair that did not overlap at the last step.
+    pub entered: Vec<ShapePair>,
+    /// `NX_TRIGGER_ON_STAY` (status bit 2): a pair that overlapped then and overlaps still.
+    pub staying: Vec<ShapePair>,
 }
 
-/// The enter and stay edges of the creatures' controller capsules against the placeables' own shapes, the first branch
-/// of `CPhysicsTriggerReport::OnTrigger` (0x007E96B0: the trigger shape's mask has 0x10, the other's 0x04). The host
-/// measures the overlaps (each creature's report capsule, [`REPORT_CAPSULE_SCALE`], against each placeable shape whose
-/// own groups mask has [`PLACEABLE_MASK`]); this keeps the report's edges: a pair of shapes is entered at the first
-/// sample that finds it, stayed in at each sample after while it lasts, and can be entered again once left. Every
-/// creature counts, moving or not, controlled or not: the branch tests nothing of the creature but that its
-/// controller has a user (0x007E9716, 0x007E9766).
+/// The scene's trigger report (`CPhysicsTriggerReport`, `setUserTriggerReport` in `PhysicsScene`'s constructor
+/// 0x0082DA80): the edges of every pair of a creature's controller capsule and a placeable's shape. The host measures
+/// the overlaps, each creature's report capsule ([`REPORT_CAPSULE_SCALE`]) against each placeable's boxes and their
+/// twins; this keeps the edges, a pair entered at the first step that finds it, stayed in at each step after while it
+/// lasts, and entered again once left, and [`on_trigger`] acts on them. One report for both branches, so the two share
+/// the capsule and the step.
 ///
-/// Inferred, as [`PlaceableCollisions`]' reports are: a per-frame overlap test stands for the physics step's reports,
-/// and a pair already overlapping at the first sample of an area is entered at that sample (what PhysX 2.8.1 reports
-/// for a capsule made inside a shape is unread; its probe showed only that a capsule set down by `setGlobalPosition`
-/// reports nothing and one moved by `moveGlobalPosition`, as the controller's is, does).
+/// Inferred, as before the report was one: a per-frame overlap test stands for the physics step's reports, and a pair
+/// already overlapping at the first sample of an area is entered at that sample (what PhysX 2.8.1 reports for a capsule
+/// made inside a shape is unread; its probe showed only that a capsule set down by `setGlobalPosition` reports nothing
+/// and one moved by `moveGlobalPosition`, as the controller's is, does).
 #[derive(Debug, Default)]
-pub struct ControllerTriggers {
-    /// The (creature, placeable, shape) triples overlapping at the last sample.
-    inside: HashSet<(u32, u32, u32)>,
+pub struct TriggerReport {
+    /// The pairs overlapping at the last step.
+    inside: HashSet<ShapePair>,
 }
 
-impl ControllerTriggers {
-    /// One frame's sample: `overlapping` is every (creature, placeable, shape) whose shapes overlap now. Paused,
-    /// nothing is sampled (the physics does not step) and what was inside is kept. The reports are in the order of
-    /// the ids, a pair of one creature and one placeable once for each of the placeable's shapes.
-    pub fn step(&mut self, paused: bool, overlapping: &HashSet<(u32, u32, u32)>) -> TriggerReports {
+impl TriggerReport {
+    /// One step: `overlapping` is every pair whose shapes overlap now. Paused, nothing is sampled (the physics does not
+    /// step) and what was inside is kept.
+    pub fn step(&mut self, paused: bool, overlapping: &HashSet<ShapePair>) -> TriggerReports {
         if paused {
             return TriggerReports::default();
         }
-        let mut now: Vec<(u32, u32, u32)> = overlapping.iter().copied().collect();
+        let mut now: Vec<ShapePair> = overlapping.iter().copied().collect();
         now.sort_unstable();
         let mut reports = TriggerReports::default();
-        for triple in now {
-            let pair = (triple.0, triple.1);
-            if self.inside.contains(&triple) {
+        for pair in now {
+            if self.inside.contains(&pair) {
                 reports.staying.push(pair);
             } else {
                 reports.entered.push(pair);
@@ -134,6 +147,42 @@ impl ControllerTriggers {
         self.inside.clone_from(overlapping);
         reports
     }
+}
+
+/// `CPhysicsTriggerReport::OnTrigger` (0x007E96B0) for one step's reports, the entered before the stayed:
+/// - a box entered (the controller the trigger, 0x007E96B4, 0x007E96C3): its placeable's trap ([`controller_entered`]);
+/// - a box stayed in: a still door's put-back of the creature ([`controller_stays`]);
+/// - a twin entered (0x007E97CC to 0x007E97DA): the placeable's collision event, as `RaisePlaceableCollisionEvent`
+///   (0x0074DAA0) lets it through ([`raise_placeable_collision`]);
+/// - a twin stayed in, and any leave: nothing.
+pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports) {
+    let mut raised = Vec::new();
+    for &(creature, placeable, shape) in &reports.entered {
+        match shape {
+            PlaceableShape::Own(_) => _ = controller_entered(world, creature, placeable, Vec3::ZERO),
+            PlaceableShape::Twin(_) => raise_placeable_collision(world, placeable, creature, &mut raised),
+        }
+    }
+    for &(creature, placeable, shape) in &reports.staying {
+        if let PlaceableShape::Own(_) = shape {
+            controller_stays(world, tables, creature, placeable);
+        }
+    }
+}
+
+/// `CCPlaceable::RaisePlaceableCollisionEvent` (0x0074DAA0): the event is raised for the controlled creature alone
+/// (`GetControlledCreatureId`), only while the placeable's repeat byte (+0x6CD) is clear and only while the creature's
+/// movement controller's state is not 0 (walking, running, stopping, turning in place: creature +0xB20); the raise sets
+/// the byte ([`raise_placeable_collision_event`]). `CCPlaceable::AIUpdate` (0x0074D8C0) clears the byte each unpaused
+/// frame (`ClientAIMaster::Update` 0x0064A2D0), so within one step's reports a placeable raises once though two of its
+/// twins are entered together: `raised` holds the placeables whose byte this step set.
+fn raise_placeable_collision(world: &mut World, placeable: u32, creature: u32, raised: &mut Vec<u32>) {
+    let controlled = crate::game::party::selection::controlled(world.party_state());
+    if creature != controlled || raised.contains(&placeable) || !world.moving(creature) {
+        return;
+    }
+    raised.push(placeable);
+    raise_placeable_collision_event(world, placeable, creature);
 }
 
 /// The report's enter (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, status bit 1 at 0x007E96D0): where the other
@@ -195,58 +244,6 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
         crate::game::combat::aoe::position_set(world, creature, at);
     }
     true
-}
-
-/// The enter edges of the controlled creature's controller into the placeables' trigger boxes
-/// (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0 -> `CCPlaceable::RaisePlaceableCollisionEvent` 0x0074DAA0). The host
-/// measures the overlaps; this keeps the engine's rule for them.
-///
-/// The engine's rule: PhysX reports a trigger on enter, leave and stay and OnTrigger acts on the
-/// enter alone, so a creature standing in a box raises the event once until it leaves and enters again. Only the
-/// controlled creature counts, and only while its movement controller's state is not 0 (walking, running, stopping,
-/// turning in place: creature +0xB20 = controller +0xF0). The placeable is tested for nothing but the repeat byte
-/// (+0x6CD), which the raise sets and `ClientAIMaster::Update` (0x0064A2D0) clears, through `CCPlaceable::AIUpdate`
-/// (0x0074D8C0), every unpaused frame: so one placeable raises once a frame, though two of its boxes are entered
-/// together.
-///
-/// The reports come from PhysX 2.8.1's simulation, a DLL the exe only loads (`PhysXLoader.dll!NxCreatePhysicsSDK`, called at
-/// 0x008194A6 in `PhysicsManager::Initialize` 0x00819420), and reach `CPhysicsTriggerReport::OnTrigger` 0x007E96B0 as its
-/// flags say (enter 0x10 or 0x4 of the shape flags, 1 the status's enter bit); the rule that makes them is the DLL's.
-///
-/// Inferred: the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule
-/// and each box (the host's), and the first sample after the controlled creature changes is a baseline, with no
-/// enter.
-#[derive(Debug, Default)]
-pub struct PlaceableCollisions {
-    /// Whose overlaps `inside` holds.
-    who: u32,
-    /// The (placeable, box) pairs the creature overlapped at the last sample.
-    inside: HashSet<(u32, u32)>,
-}
-
-impl PlaceableCollisions {
-    /// One frame's sample: `overlapping` is every (placeable, box) pair the controlled creature `who` overlaps now,
-    /// over the placeables that have trigger boxes (AddToScene's EnableCollisionEvent test is the host's); `moving`
-    /// whether its movement state is not 0. The placeables to raise the event on, each once. Paused, nothing is
-    /// sampled (the physics does not step, and the byte is not cleared).
-    pub fn step(&mut self, paused: bool, who: u32, moving: bool, overlapping: &HashSet<(u32, u32)>) -> Vec<u32> {
-        if paused {
-            return Vec::new();
-        }
-        let baseline = who != self.who;
-        let mut raised = Vec::new();
-        if !baseline && moving {
-            for pair in overlapping.difference(&self.inside) {
-                if !raised.contains(&pair.0) {
-                    raised.push(pair.0);
-                }
-            }
-            raised.sort_unstable();
-        }
-        self.who = who;
-        self.inside.clone_from(overlapping);
-        raised
-    }
 }
 
 /// `RaisePlaceableCollisionEvent` (0x0074DAA0): the event, queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10,

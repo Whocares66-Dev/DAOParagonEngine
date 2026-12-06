@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::game::traps::{
-    ControllerTriggers, PLACEABLE_COLLISION, PlaceableCollisions, TRAP_TRIGGERED, TRIGGER_MARGIN, controller_entered,
-    raise_placeable_collision_event, raise_trap_triggered_event, still_door, trap_on_use,
+    PLACEABLE_COLLISION, PlaceableShape, ShapePair, TRAP_TRIGGERED, TRIGGER_MARGIN, TriggerReport, controller_entered,
+    on_trigger, raise_placeable_collision_event, raise_trap_triggered_event, still_door, trap_on_use,
 };
 use crate::scripting::commands::names::SET_TRAP_DETECTED;
 use std::collections::HashSet;
@@ -123,58 +123,49 @@ fn a_sprung_trap_takes_its_count_off_the_grid_in_the_call_and_stays_detected() {
     assert_eq!(cell_under(&w, area).1, 0, "the undetect's count is at its floor");
 }
 
-/// Open item 4: when the controlled creature, moving, enters a placeable's trigger box while the game runs, the trap
-/// shall at that update raise PLACEABLE_COLLISION once for the placeable. [RaisePlaceableCollisionEvent 0x0074DAA0;
-/// AIUpdate 0x0074D8C0; open item 4]
+/// When the controlled creature, moving, enters a placeable's trigger twin while the game runs, the trigger report shall
+/// at that step raise PLACEABLE_COLLISION once for the placeable, though two of its twins are entered together; standing
+/// in it shall raise none until it has left and come in again; a creature that is not the controlled one, or not
+/// moving at its enter, shall raise none, then or while it stays; and while the game is paused nothing shall be
+/// reported. [OnTrigger 0x007E96B0: 0x007E97CC to 0x007E97DA; RaisePlaceableCollisionEvent 0x0074DAA0; AIUpdate
+/// 0x0074D8C0]
 #[test]
-fn open_item_4_the_controlled_creatures_enter_raises_the_collision_once() {
-    let set = |pairs: &[(u32, u32)]| pairs.iter().copied().collect::<HashSet<(u32, u32)>>();
-    struct Step {
-        name: &'static str,
-        paused: bool,
-        who: u32,
-        moving: bool,
-        inside: &'static [(u32, u32)],
-        raised: &'static [u32],
-    }
+fn the_controlled_creatures_enter_into_a_twin_raises_the_collision_once() {
+    use PlaceableShape::Twin;
+    let (mut w, p, hero) = trap_and_hero();
+    let other = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    crate::game::party::selection::set_selection(&mut w, hero, false);
+    let mut report = TriggerReport::default();
+    let mut step = |w: &mut World, paused: bool, moving: bool, pairs: &[ShapePair]| {
+        w.set_moving(hero, moving);
+        w.set_moving(other, true);
+        let before = w.waiting();
+        let reports = report.step(paused, &pairs.iter().copied().collect());
+        on_trigger(w, &DOORS, &reports);
+        w.waiting() - before
+    };
     #[rustfmt::skip]
-    const fn row(name: &'static str, paused: bool, who: u32, moving: bool, inside: &'static [(u32, u32)], raised: &'static [u32]) -> Step {
-        Step { name, paused, who, moving, inside, raised }
-    }
-    #[rustfmt::skip]
-    let runs = [
-        vec![
-            row("the baseline", false, 1, true, &[], &[]),
-            row("the enter", false, 1, true, &[(7, 0)], &[7]),
-            row("standing in it", false, 1, true, &[(7, 0)], &[]),
-            row("the leave", false, 1, true, &[], &[]),
-            row("entered again", false, 1, true, &[(7, 0)], &[7]),
-        ],
-        vec![
-            row("the baseline", false, 1, true, &[], &[]),
-            row("not moving", false, 1, false, &[(7, 0)], &[]),
-            row("already in it: no new enter", false, 1, true, &[(7, 0)], &[]),
-            row("control moves to one inside: its baseline", false, 2, true, &[(7, 0), (8, 0)], &[]),
-            row("a new box of another placeable", false, 2, true, &[(7, 0), (8, 0), (9, 1)], &[9]),
-        ],
-        vec![
-            row("the baseline", false, 1, true, &[], &[]),
-            row("paused", true, 1, true, &[(7, 0)], &[]),
-            row("two boxes of one placeable: one event", false, 1, true, &[(7, 0), (7, 1), (8, 0)], &[7, 8]),
-            row("a second box entered while in the first", false, 1, true, &[(7, 0), (7, 1), (8, 0), (8, 1)], &[8]),
-        ],
+    let steps: [(&str, bool, bool, &[ShapePair], usize); 9] = [
+        ("outside", false, true, &[], 0),
+        ("the enter", false, true, &[(hero, p, Twin(0))], 1),
+        ("standing in it", false, true, &[(hero, p, Twin(0))], 0),
+        ("the leave", false, true, &[], 0),
+        ("two twins of one placeable", false, true, &[(hero, p, Twin(0)), (hero, p, Twin(1))], 1),
+        ("another creature enters", false, true, &[(hero, p, Twin(0)), (hero, p, Twin(1)), (other, p, Twin(0))], 0),
+        ("left again", false, true, &[], 0),
+        ("entered standing still", false, false, &[(hero, p, Twin(0))], 0),
+        ("moving in it: no new enter", false, true, &[(hero, p, Twin(0))], 0),
     ];
-    for run in runs {
-        let mut c = PlaceableCollisions::default();
-        for step in run {
-            assert_eq!(
-                c.step(step.paused, step.who, step.moving, &set(step.inside)),
-                step.raised,
-                "{}",
-                step.name
-            );
-        }
+    for (name, paused, moving, pairs, raised) in steps {
+        assert_eq!(step(&mut w, paused, moving, pairs), raised, "{name}");
     }
+    assert_eq!(step(&mut w, false, true, &[]), 0);
+    assert_eq!(step(&mut w, true, true, &[(hero, p, Twin(0))]), 0, "paused");
+    assert_eq!(
+        step(&mut w, false, true, &[(hero, p, Twin(0))]),
+        1,
+        "entered once the game goes on"
+    );
 }
 
 /// When a placeable collision is raised, the trap shall immediately queue PLACEABLE_COLLISION (77) to the placeable for
@@ -264,28 +255,30 @@ fn a_trap_detected_glows_as_a_trap() {
 /// the scene's pair (8, 4) in PhysicsScene's constructor 0x0082DA80]
 #[test]
 fn a_controller_entering_a_placeables_shape_springs_its_trap_once_and_then_stays() {
-    let set = |triples: &[(u32, u32, u32)]| triples.iter().copied().collect::<HashSet<(u32, u32, u32)>>();
-    let mut edges = ControllerTriggers::default();
-    let first = edges.step(false, &set(&[(1, 7, 0)]));
-    assert_eq!(first.entered, [(1, 7)], "the enter");
+    use PlaceableShape::Own;
+    let set = |pairs: &[ShapePair]| pairs.iter().copied().collect::<HashSet<ShapePair>>();
+    let mut edges = TriggerReport::default();
+    let first = edges.step(false, &set(&[(1, 7, Own(0))]));
+    assert_eq!(first.entered, [(1, 7, Own(0))], "the enter");
     assert!(first.staying.is_empty());
-    let held = edges.step(true, &set(&[(1, 7, 0), (2, 7, 0)]));
+    let held = edges.step(true, &set(&[(1, 7, Own(0)), (2, 7, Own(0))]));
     assert!(
         held.entered.is_empty() && held.staying.is_empty(),
         "paused: no step, no report"
     );
-    let second = edges.step(false, &set(&[(1, 7, 0), (2, 7, 0)]));
-    assert_eq!(second.entered, [(2, 7)], "another creature enters");
-    assert_eq!(second.staying, [(1, 7)], "the first stays");
-    let left = edges.step(false, &set(&[(2, 7, 0)]));
+    let second = edges.step(false, &set(&[(1, 7, Own(0)), (2, 7, Own(0))]));
+    assert_eq!(second.entered, [(2, 7, Own(0))], "another creature enters");
+    assert_eq!(second.staying, [(1, 7, Own(0))], "the first stays");
+    let left = edges.step(false, &set(&[(2, 7, Own(0))]));
     assert!(left.entered.is_empty(), "a leave reports nothing here");
-    assert_eq!(left.staying, [(2, 7)]);
-    let again = edges.step(false, &set(&[(1, 7, 0), (2, 7, 0)]));
-    assert_eq!(again.entered, [(1, 7)], "entered again once left");
+    assert_eq!(left.staying, [(2, 7, Own(0))]);
+    let again = edges.step(false, &set(&[(1, 7, Own(0)), (2, 7, Own(0))]));
+    assert_eq!(again.entered, [(1, 7, Own(0))], "entered again once left");
 
-    // The enter's event: a placeable with no trap flag, entered by any creature.
+    // The enter's event: a placeable with no trap flag, entered by any creature, not the controlled one.
     let (mut w, p, hero) = trap_and_hero();
-    assert!(controller_entered(&mut w, hero, p, Vec3::ZERO));
+    let reports = TriggerReport::default().step(false, &set(&[(hero, p, Own(0))]));
+    on_trigger(&mut w, &DOORS, &reports);
     let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
     assert_eq!((queued.event.creator, queued.event.target), (p, p));
     assert_eq!(queued.event.data.objects(), [hero]);
