@@ -281,7 +281,7 @@ pub(super) fn record_bind(player: &mut CutscenePlayer, actor: &Actor, object: u3
 /// show or hide flag changed (slot 0xA4 asked at 0x007D42DC, then 0x9C or 0xA0 and 0x130, and the call ends): no scene
 /// membership, no effects. One with no model (holder slot 0x60 null) is only added to or taken from the scene's list
 /// (`ISceneInstance::AddObject` 0x0053A260, which appends it to the scene's list, CALL at 0x007D43EF; `RemoveObject`, CALL at 0x007D4401) with no effects run (0x007D43A1): `acted.entity`, the model, is that test here. The flag is `CutHidden` and the figure's visibility (`update`), so here it does nothing. Any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
-/// asked, [`Acted::out_of_scene`]) and a creature mapped with a model in the area, has the creature's effects run (`visible`,
+/// asked, [`Acted::out_of_scene`]) and a creature mapped (not a placeable) with a model in the area, has the creature's effects run (`visible`,
 /// CALL at 0x007D43BA) or taken off (CALL at 0x007D43D6) through `CCCreature::SetEffectsActive` (0x006A0F10,
 /// [`paragon_core::game::effects::suspend::set_effects_active`]), inside the call over `game`, whose tables an apply reads.
 /// The model's own show and hide is `CutHidden` and the figure's visibility (`update`).
@@ -301,7 +301,15 @@ pub(super) fn set_visible(
         return;
     }
     acted.out_of_scene = !visible;
-    paragon_core::game::effects::suspend::set_effects_active(game, object, visible);
+    // Only the mapped creature's (`GetMappedCreature` 0x007CDD10, its id kept for a creature alone): a placeable's actor has
+    // its model added to or taken from the scene and no effects run (daodecomp Cutscene.cpp:4185-4220).
+    if game
+        .world
+        .get(object)
+        .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
+    {
+        paragon_core::game::effects::suspend::set_effects_active(game, object, visible);
+    }
 }
 
 /// A cutscene let go: its figures gone, its creatures put back (a script's where they were bound; a
@@ -1325,6 +1333,37 @@ mod tests {
                 "visible {visible}"
             );
         }
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a placeable's actor has no mapped creature (`GetMappedCreature` 0x007CDD10 answers
+    /// one for a creature alone): its model leaves the scene and comes back with the placeable's own effects untouched.
+    #[test]
+    fn set_visible_0x007d4220_a_placeables_actor_runs_no_effects() {
+        let mut world = paragon_core::world::World::default();
+        let placeable = world.add(
+            paragon_core::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            0,
+            Vec3::ZERO.core(),
+        );
+        hold_made_visual(&mut world, placeable);
+        let mut acted = Acted {
+            object: Some(placeable),
+            entity: Some(bevy::prelude::World::new().spawn_empty().id()),
+            ..Default::default()
+        };
+        set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, false);
+        assert!(acted.out_of_scene, "its model taken from the scene");
+        assert!(taken_off(&mut world).is_empty(), "no effects taken off");
+        set_visible_alone(&mut world, &visible_actors(None), 0, &mut acted, true);
+        assert!(!acted.out_of_scene, "its model back in the scene");
+        assert!(
+            world
+                .take_told::<paragon_core::game::effects::visuals::VisualOrder>()
+                .is_empty(),
+            "none run"
+        );
     }
 
     /// `Actor::SetVisible` (0x007D4220): an actor with no model (`GetModelHandle` null, the leave at 0x007D4234) does nothing.
