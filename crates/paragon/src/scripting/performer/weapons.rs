@@ -300,6 +300,7 @@ mod figure_tests {
     use crate::scripting::performer::tests_support::{creature, hands, set};
     use crate::world::level::Weapons;
     use bevy::platform::collections::HashMap;
+    use paragon_core::game::combat::combat_data::DrawnHand;
 
     use super::*;
 
@@ -307,21 +308,62 @@ mod figure_tests {
         app.world().get::<ChildOf>(drawn.holders[0]).unwrap().parent()
     }
 
+    /// An app running `systems`, with the rows' messages, and a creature in it; with `turn`, the creature's turn every
+    /// frame (the stance is the creature's turn's: its step's head, world_pass.rs).
+    fn creature_app<M>(
+        systems: impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, M>,
+        turn: bool,
+    ) -> (App, Entity, u32) {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_message::<ReplayRow>()
+            .add_message::<PlayRow>()
+            .add_systems(Update, systems);
+        let (entity, id) = creature(&mut app);
+        if turn {
+            app.insert_resource(crate::scripting::world_pass::PassCreature {
+                id,
+                entity: Some(entity),
+                ..Default::default()
+            });
+        }
+        (app, entity, id)
+    }
+
+    /// `SetWeaponState(1, overlay 1)` on the creature, as `ApproachRanged` asks it: a draw on the move.
+    fn draw_on_the_move(app: &mut App, entity: Entity, id: u32) {
+        let world = app.world_mut();
+        let mut performer = std::mem::replace(
+            &mut *world.get_mut::<Performer>(entity).unwrap(),
+            Performer::new(AnimationNodeIndex::new(1), HashMap::default()),
+        );
+        let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
+        set_weapon_state(rules::rules_mut(world), &mut performer, &mut player, id, 1, 0.0);
+        *world.get_mut::<Performer>(entity).unwrap() = performer;
+        *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
+    }
+
+    /// A shield (slot 4) hung on the figure's sheathed node, drawn on its drawn node.
+    fn add_shield(app: &mut App, drawn: &Drawn) -> Entity {
+        let shield = app.world_mut().spawn(ChildOf(drawn.bones[1])).id();
+        app.world_mut()
+            .get_mut::<Weapons>(drawn.figure)
+            .unwrap()
+            .0
+            .push(crate::world::level::Wielded {
+                holder: shield,
+                slot: 4,
+                sheathed: (drawn.bones[1], Transform::IDENTITY),
+                drawn: Some((drawn.bones[0], Transform::IDENTITY)),
+            });
+        shield
+    }
+
     /// Combat with weapons drawn, and the creature changes shape in it and back (the Fade's mouse wields nothing, 6855be8):
     /// its stance moves the holders of the figure it has, and none of an old one.
     #[test]
     fn a_stance_runs_through_shape_changes_in_combat() {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.add_message::<ReplayRow>()
-            .add_systems(Update, (stance, hang_weapons).chain());
-        let (entity, id) = creature(&mut app);
-        // The stance is the creature's turn's (its step's head, world_pass.rs): its turn every frame here.
-        app.insert_resource(crate::scripting::world_pass::PassCreature {
-            id,
-            entity: Some(entity),
-            ..Default::default()
-        });
+        let (mut app, entity, id) = creature_app((stance, hang_weapons).chain(), true);
         let drawn = draw(app.world_mut(), entity, true);
         app.update();
         hands(&mut app, id, true);
@@ -353,17 +395,7 @@ mod figure_tests {
     /// set back while the creature is out of combat with its weapons drawn.
     #[test]
     fn a_draw_on_the_move_holds_the_combat_set() {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.add_message::<ReplayRow>()
-            .add_message::<PlayRow>()
-            .add_systems(Update, (stance, hang_weapons, apply_mode_trees).chain());
-        let (entity, id) = creature(&mut app);
-        app.insert_resource(crate::scripting::world_pass::PassCreature {
-            id,
-            entity: Some(entity),
-            ..Default::default()
-        });
+        let (mut app, entity, id) = creature_app((stance, hang_weapons, apply_mode_trees).chain(), true);
         let stance_of = |speed: f32| crate::scripting::performer::Stance {
             pause: AnimationNodeIndex::new(1),
             walk: Some((AnimationNodeIndex::new(3), 1.0)),
@@ -398,18 +430,7 @@ mod figure_tests {
                 .unwrap()
                 .walk_speed
         };
-        // The draw on the move: `ApproachRanged`'s `SetWeaponState(1, overlay 1)`.
-        {
-            let world = app.world_mut();
-            let mut performer = std::mem::replace(
-                &mut *world.get_mut::<Performer>(entity).unwrap(),
-                Performer::new(AnimationNodeIndex::new(1), HashMap::default()),
-            );
-            let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
-            set_weapon_state(rules::rules_mut(world), &mut performer, &mut player, id, 1, 0.0);
-            *world.get_mut::<Performer>(entity).unwrap() = performer;
-            *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
-        }
+        draw_on_the_move(&mut app, entity, id);
         app.update();
         assert_eq!(speed(&app), 4.66, "the draw switches to the combat set");
         // EquipR and EquipL raise the hands' bytes 0.2 s in, and `UpdateWeaponTrees` (0x006A56B0) moves the trees (the host's
@@ -434,10 +455,7 @@ mod figure_tests {
     #[test]
     fn a_draw_on_the_move_keeps_the_main_hand_drawn_through_the_clips_end() {
         for combat in [0, 1] {
-            let mut app = App::new();
-            rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-            app.add_message::<ReplayRow>().add_message::<PlayRow>().add_systems(
-                Update,
+            let (mut app, entity, id) = creature_app(
                 (
                     stance,
                     move_weapons,
@@ -446,13 +464,8 @@ mod figure_tests {
                     additive_animations,
                 )
                     .chain(),
+                true,
             );
-            let (entity, id) = creature(&mut app);
-            app.insert_resource(crate::scripting::world_pass::PassCreature {
-                id,
-                entity: Some(entity),
-                ..Default::default()
-            });
             set(&mut app, id, "combat_state", combat);
             {
                 let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
@@ -469,17 +482,7 @@ mod figure_tests {
             hands(&mut app, id, false);
             app.update();
             let main_hand = |app: &App| rules::rules(app.world()).creature(id).unwrap().combat.main_hand_drawn();
-            {
-                let world = app.world_mut();
-                let mut performer = std::mem::replace(
-                    &mut *world.get_mut::<Performer>(entity).unwrap(),
-                    Performer::new(AnimationNodeIndex::new(1), HashMap::default()),
-                );
-                let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
-                set_weapon_state(rules::rules_mut(world), &mut performer, &mut player, id, 1, 0.0);
-                *world.get_mut::<Performer>(entity).unwrap() = performer;
-                *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
-            }
+            draw_on_the_move(&mut app, entity, id);
             // Frames of a tenth of a second to well past the clip's end.
             for frame in 1..=20 {
                 rules::rules_mut(app.world_mut()).clock_mut().now = f64::from(frame) * 0.1;
@@ -498,10 +501,7 @@ mod figure_tests {
     /// after find the new figure's list, or none.
     #[test]
     fn a_draw_under_way_goes_on_through_a_shape_change() {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.add_systems(Update, (move_weapons, hang_weapons).chain());
-        let (entity, _) = creature(&mut app);
+        let (mut app, entity, _) = creature_app((move_weapons, hang_weapons).chain(), false);
         let drawn = draw(app.world_mut(), entity, true);
         {
             let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
@@ -531,22 +531,9 @@ mod figure_tests {
     /// (`WeaponsDrawn` 0x007C34C0 for the WS record).
     #[test]
     fn a_sword_and_shield_draw_hangs_the_shield_first_and_counts_after_the_sword() {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.add_systems(Update, (move_weapons, hang_weapons).chain());
-        let (entity, id) = creature(&mut app);
+        let (mut app, entity, id) = creature_app((move_weapons, hang_weapons).chain(), false);
         let drawn = draw(app.world_mut(), entity, true);
-        let shield = app.world_mut().spawn(ChildOf(drawn.bones[1])).id();
-        app.world_mut()
-            .get_mut::<Weapons>(drawn.figure)
-            .unwrap()
-            .0
-            .push(crate::world::level::Wielded {
-                holder: shield,
-                slot: 4,
-                sheathed: (drawn.bones[1], Transform::IDENTITY),
-                drawn: Some((drawn.bones[0], Transform::IDENTITY)),
-            });
+        let shield = add_shield(&mut app, &drawn);
         set(&mut app, id, "weapon_record", 1);
         {
             let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
@@ -575,18 +562,14 @@ mod figure_tests {
     }
 
     /// One hand's drawn byte, the other's left as it is.
-    fn hand(app: &mut App, id: u32, which: paragon_core::game::combat::combat_data::DrawnHand, drawn: bool) {
+    fn hand(app: &mut App, id: u32, which: DrawnHand, drawn: bool) {
         let w = rules::rules_mut(app.world_mut());
         w.creature_mut(id).unwrap().combat.set_weapons_drawn(drawn, which);
     }
 
     /// An app that only hangs the weapons, and a creature in it.
     fn hanging() -> (App, Entity, u32) {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.add_systems(Update, hang_weapons);
-        let (entity, id) = creature(&mut app);
-        (app, entity, id)
+        creature_app(hang_weapons, false)
     }
 
     /// `AttachWeaponPart` (0x006A1350) attaches nothing for a creature with no wielding figure (its guards at 0x006A1357,
@@ -632,17 +615,7 @@ mod figure_tests {
     fn hang_weapons_moves_each_slots_weapon_by_its_own_hand() {
         let (mut app, entity, id) = hanging();
         let drawn = draw(app.world_mut(), entity, true);
-        let shield = app.world_mut().spawn(ChildOf(drawn.bones[1])).id();
-        app.world_mut()
-            .get_mut::<Weapons>(drawn.figure)
-            .unwrap()
-            .0
-            .push(crate::world::level::Wielded {
-                holder: shield,
-                slot: 4,
-                sheathed: (drawn.bones[1], Transform::IDENTITY),
-                drawn: Some((drawn.bones[0], Transform::IDENTITY)),
-            });
+        let shield = add_shield(&mut app, &drawn);
         let parents = |app: &App| {
             (
                 app.world().get::<ChildOf>(drawn.holders[0]).unwrap().parent(),
@@ -650,28 +623,13 @@ mod figure_tests {
             )
         };
         let (head, back) = (drawn.bones[0], drawn.bones[1]);
-        hand(
-            &mut app,
-            id,
-            paragon_core::game::combat::combat_data::DrawnHand::Main,
-            true,
-        );
+        hand(&mut app, id, DrawnHand::Main, true);
         app.update();
         assert_eq!(parents(&app), (head, back), "the main hand's byte moves slot 3's alone");
-        hand(
-            &mut app,
-            id,
-            paragon_core::game::combat::combat_data::DrawnHand::Off,
-            true,
-        );
+        hand(&mut app, id, DrawnHand::Off, true);
         app.update();
         assert_eq!(parents(&app), (head, head));
-        hand(
-            &mut app,
-            id,
-            paragon_core::game::combat::combat_data::DrawnHand::Main,
-            false,
-        );
+        hand(&mut app, id, DrawnHand::Main, false);
         app.update();
         assert_eq!(parents(&app), (back, head), "the off hand's byte holds slot 4's");
     }
