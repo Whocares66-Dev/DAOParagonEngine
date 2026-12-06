@@ -3077,35 +3077,31 @@ mod tests {
         #[test]
         fn release_pull_in_0x006c35a0_lets_the_pull_out_and_grows_the_speed_by_its_mode() {
             use CollisionMode::{Band, Close, Off, Tactical};
-            for (name, pull, speed, mode, out, grown) in [
-                ("by the speed", 2.0, 5.0, Close, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
-                (
-                    "by the top speed at most",
-                    2.0,
-                    100.0,
-                    Close,
-                    2.0 - RELEASE_MAX * DT,
-                    100.0 + RELEASE_GAIN * DT,
-                ),
-                ("never under 0", 1.0, 50.0, Close, 0.0, 50.0 + RELEASE_GAIN * DT),
-                ("mode 3", 2.0, 5.0, Tactical, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
-                ("mode 0", 2.0, 5.0, Off, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
-                (
-                    "mode 2",
-                    2.0,
-                    5.0,
-                    Band,
-                    2.0 - 5.0 * DT,
-                    5.0 + RELEASE_BAND * RELEASE_GAIN * DT,
-                ),
-                ("from rest", 2.0, 0.0, Close, 2.0, RELEASE_GAIN * DT),
-            ] {
+            for (row, (pull, speed, mode, out, grown)) in [
+                // By the speed.
+                (2.0, 5.0, Close, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
+                // By the top speed at most.
+                (2.0, 100.0, Close, 2.0 - RELEASE_MAX * DT, 100.0 + RELEASE_GAIN * DT),
+                // Never under 0.
+                (1.0, 50.0, Close, 0.0, 50.0 + RELEASE_GAIN * DT),
+                // Mode 3.
+                (2.0, 5.0, Tactical, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
+                // Mode 0.
+                (2.0, 5.0, Off, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
+                // Mode 2.
+                (2.0, 5.0, Band, 2.0 - 5.0 * DT, 5.0 + RELEASE_BAND * RELEASE_GAIN * DT),
+                // From rest.
+                (2.0, 0.0, Close, 2.0, RELEASE_GAIN * DT),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut rig = pulled(pull, speed);
                 rig.set_collision_mode(mode, false);
                 rig.release_pull_in(DT, &Around::nothing());
                 assert!(
                     close_to(rig.pull_in, out) && close_to(rig.release_speed, grown),
-                    "{name}: {} {}",
+                    "row {row}: {} {}",
                     rig.pull_in,
                     rig.release_speed
                 );
@@ -3176,37 +3172,28 @@ mod tests {
         #[test]
         fn apply_pull_in_hit_0x006c32c0_wants_the_hits_distance_capped_short_of_the_centre() {
             let stage = Stage::with_scene();
-            for (name, raw, hit, pull, want) in [
-                ("the hit's distance", RAW, Vec3::new(0.0, 7.0, 0.0), 9.9, 3.0),
-                (
-                    "short of the centre",
-                    RAW,
-                    Vec3::new(0.0, -5.0, 0.0),
-                    12.0,
-                    10.0 - PULL_RADIUS,
-                ),
-                (
-                    "never under 0",
-                    Vec3::new(0.0, 0.1, 0.0),
-                    Vec3::new(0.0, 0.05, 0.0),
-                    0.5,
-                    0.0,
-                ),
-                ("a pull further in", RAW, Vec3::new(0.0, 7.0, 0.0), 5.0, 3.0),
-                ("a pull on the want", RAW, Vec3::new(0.0, 7.0, 0.0), 3.0, 3.0),
-                (
-                    "a pull within the least gap",
-                    RAW,
-                    Vec3::new(0.0, 7.0, 0.0),
-                    2.999_999_5,
-                    3.0,
-                ),
-            ] {
+            for (row, (raw, hit, pull, want)) in [
+                // The hit's distance.
+                (RAW, Vec3::new(0.0, 7.0, 0.0), 9.9, 3.0),
+                // Short of the centre.
+                (RAW, Vec3::new(0.0, -5.0, 0.0), 12.0, 10.0 - PULL_RADIUS),
+                // Never under 0.
+                (Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.0, 0.05, 0.0), 0.5, 0.0),
+                // A pull further in.
+                (RAW, Vec3::new(0.0, 7.0, 0.0), 5.0, 3.0),
+                // A pull on the want.
+                (RAW, Vec3::new(0.0, 7.0, 0.0), 3.0, 3.0),
+                // A pull within the least gap.
+                (RAW, Vec3::new(0.0, 7.0, 0.0), 2.999_999_5, 3.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut rig = pulled(pull, 0.0);
                 rig.blended = lanes(raw);
                 rig.place = lanes(raw);
                 apply_hit(&mut rig, &stage, hit, SHORT);
-                assert_eq!(rig.pull_in, want, "{name}");
+                assert_eq!(rig.pull_in, want, "row {row}");
             }
             assert!(stage.asked().is_empty(), "no ray where the want is taken at once");
         }
@@ -3218,20 +3205,21 @@ mod tests {
         fn apply_pull_in_hit_0x006c32c0_a_move_back_against_the_look_changes_nothing() {
             let stage = Stage::with_scene();
             let hit = Vec3::new(0.0, 7.0, 0.0);
-            for (name, place, pull, release) in [
-                ("behind the camera", Vec3::new(0.0, 5.0, 0.0), 1.0, 7.0),
-                ("ahead of it", Vec3::new(0.0, 8.0, 0.0), 1.0 + PULL_IN * DT, 0.0),
-                (
-                    "no move to speak of",
-                    Vec3::new(0.0, 6.9995, 0.0),
-                    1.0 + PULL_IN * DT,
-                    0.0,
-                ),
-            ] {
+            for (row, (place, pull, release)) in [
+                // Behind the camera.
+                (Vec3::new(0.0, 5.0, 0.0), 1.0, 7.0),
+                // Ahead of it.
+                (Vec3::new(0.0, 8.0, 0.0), 1.0 + PULL_IN * DT, 0.0),
+                // No move to speak of.
+                (Vec3::new(0.0, 6.9995, 0.0), 1.0 + PULL_IN * DT, 0.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut rig = pulled(1.0, 7.0);
                 rig.place = lanes(place);
                 apply_hit(&mut rig, &stage, hit, DT);
-                assert_eq!((rig.pull_in, rig.release_speed), (pull, release), "{name}");
+                assert_eq!((rig.pull_in, rig.release_speed), (pull, release), "row {row}");
             }
         }
 

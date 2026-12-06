@@ -529,45 +529,21 @@ mod tests {
     #[test]
     fn a_renderable_is_lit_by_its_kind_and_flags() {
         let cases = [
-            (
-                "a mesh",
-                RENDERABLE_MESH,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            (
-                "a cloth",
-                RENDERABLE_CLOTH,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            (
-                "kind 8",
-                RENDERABLE_KIND_8,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            ("another kind", 2, LIT_AS_FIGURE, OWNER_PROP, None),
-            (
-                "a figure's mesh",
-                RENDERABLE_MESH,
-                LIT_AS_FIGURE,
-                OWNER_PROP,
-                Some(LightsChoice::Figure),
-            ),
-            (
-                "a prop's mesh",
-                RENDERABLE_MESH,
-                0,
-                OWNER_PROP,
-                Some(LightsChoice::Level { prop: true }),
-            ),
+            // A mesh.
+            (RENDERABLE_MESH, 0, 0, Some(LightsChoice::Level { prop: false })),
+            // A cloth.
+            (RENDERABLE_CLOTH, 0, 0, Some(LightsChoice::Level { prop: false })),
+            // Kind 8.
+            (RENDERABLE_KIND_8, 0, 0, Some(LightsChoice::Level { prop: false })),
+            // Another kind.
+            (2, LIT_AS_FIGURE, OWNER_PROP, None),
+            // A figure's mesh.
+            (RENDERABLE_MESH, LIT_AS_FIGURE, OWNER_PROP, Some(LightsChoice::Figure)),
+            // A prop's mesh.
+            (RENDERABLE_MESH, 0, OWNER_PROP, Some(LightsChoice::Level { prop: true })),
         ];
-        for (case, kind, flags, owner, choice) in cases {
-            assert_eq!(choice_for(kind, flags, owner), choice, "{case}");
+        for (row, (kind, flags, owner, choice)) in cases.into_iter().enumerate() {
+            assert_eq!(choice_for(kind, flags, owner), choice, "row {row}");
         }
     }
 

@@ -236,45 +236,21 @@ mod tests {
     #[test]
     fn the_rank_is_priority_then_version_then_score() {
         let cases = [
-            (
-                "priority over a better score",
-                candidate(0, true, 1, 0.0),
-                candidate(1, false, 0, 9.0),
-                true,
-            ),
-            (
-                "no priority under one",
-                candidate(0, false, 0, 9.0),
-                candidate(1, true, 1, 0.0),
-                false,
-            ),
-            (
-                "the lower version",
-                candidate(0, false, 0, 1.0),
-                candidate(1, false, 1, 9.0),
-                true,
-            ),
-            (
-                "the higher score",
-                candidate(0, false, 0, 2.0),
-                candidate(1, false, 0, 1.0),
-                true,
-            ),
-            (
-                "a NaN score after a score",
-                candidate(0, false, 0, f32::NAN),
-                candidate(1, false, 0, -1.0),
-                false,
-            ),
-            (
-                "a score before a NaN",
-                candidate(0, false, 0, -1.0),
-                candidate(1, false, 0, f32::NAN),
-                true,
-            ),
+            // Priority over a better score.
+            (candidate(0, true, 1, 0.0), candidate(1, false, 0, 9.0), true),
+            // No priority under one.
+            (candidate(0, false, 0, 9.0), candidate(1, true, 1, 0.0), false),
+            // The lower version.
+            (candidate(0, false, 0, 1.0), candidate(1, false, 1, 9.0), true),
+            // The higher score.
+            (candidate(0, false, 0, 2.0), candidate(1, false, 0, 1.0), true),
+            // A NaN score after a score.
+            (candidate(0, false, 0, f32::NAN), candidate(1, false, 0, -1.0), false),
+            // A score before a NaN.
+            (candidate(0, false, 0, -1.0), candidate(1, false, 0, f32::NAN), true),
         ];
-        for (case, a, b, before) in cases {
-            assert_eq!(ranks_before(&a, &b), before, "{case}");
+        for (row, (a, b, before)) in cases.into_iter().enumerate() {
+            assert_eq!(ranks_before(&a, &b), before, "row {row}");
         }
         let alike = [candidate(4, false, 0, 1.0), candidate(2, false, 0, 1.0)];
         assert_eq!(ranked(&alike).iter().map(|c| c.light.0).collect::<Vec<_>>(), [4, 2]);

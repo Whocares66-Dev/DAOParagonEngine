@@ -1395,142 +1395,56 @@ mod tests {
         /// z < 0.5, the line itself being the close view.
         #[test]
         fn update_view_switch_0x0076fbf0_the_setting_and_the_flag_by_case() {
-            for (name, z, setting, tactical, want) in [
-                (
-                    "zooming out, the zoom not yet under the line",
-                    0.9,
-                    0.4,
-                    false,
-                    (0.4, false, false),
-                ),
-                (
-                    "close and at rest on the line's setting",
-                    0.6,
-                    0.5,
-                    false,
-                    (0.5, false, false),
-                ),
-                (
-                    "going out, the zoom just under the line",
-                    0.49,
-                    0.4,
-                    false,
-                    (-1.0, true, true),
-                ),
-                (
-                    "going out, a setting just under the line",
-                    0.3,
-                    0.49,
-                    false,
-                    (-1.0, true, true),
-                ),
-                (
-                    "going out, a setting at the middle",
-                    0.3,
-                    0.0,
-                    false,
-                    (-1.0, true, true),
-                ),
-                (
-                    "going out, a setting near the end",
-                    0.3,
-                    -0.9,
-                    false,
-                    (-1.0, true, true),
-                ),
-                ("tactical, the setting at the end", 0.4, -1.0, true, (-1.0, true, false)),
-                (
-                    "tactical in the band, the setting at the end",
-                    0.0,
-                    -1.0,
-                    true,
-                    (-1.0, true, false),
-                ),
-                (
-                    "coming in from the end of the zoom",
-                    -1.0,
-                    -0.9,
-                    true,
-                    (0.5, true, false),
-                ),
-                (
-                    "coming in, a setting under the line",
-                    -0.5,
-                    0.4,
-                    true,
-                    (0.5, true, false),
-                ),
-                (
-                    "coming in, a setting under the middle",
-                    0.0,
-                    -0.5,
-                    true,
-                    (0.5, true, false),
-                ),
-                (
-                    "coming in, a setting above the line is left",
-                    0.2,
-                    0.8,
-                    true,
-                    (0.8, true, false),
-                ),
-                (
-                    "coming in, a setting near the close end is left",
-                    0.0,
-                    0.9,
-                    true,
-                    (0.9, true, false),
-                ),
-                (
-                    "close flag, the setting on the line",
-                    0.0,
-                    CLOSE_VIEW_ZOOM,
-                    false,
-                    (CLOSE_VIEW_ZOOM, true, false),
-                ),
-                (
-                    "close flag, the setting above the line",
-                    0.49,
-                    0.8,
-                    false,
-                    (0.8, true, false),
-                ),
-                (
-                    "the zoom on the line clears the flag",
-                    0.5,
-                    0.8,
-                    true,
-                    (0.8, false, false),
-                ),
-                (
-                    "on the line, a tactical setting is left",
-                    CLOSE_VIEW_ZOOM,
-                    -1.0,
-                    true,
-                    (-1.0, false, false),
-                ),
-                (
-                    "over the line, a low setting is left",
-                    0.7,
-                    0.2,
-                    false,
-                    (0.2, false, false),
-                ),
-                (
-                    "at the close end, a low setting is left",
-                    1.0,
-                    -0.5,
-                    true,
-                    (-0.5, false, false),
-                ),
-            ] {
+            for (row, (z, setting, tactical, want)) in [
+                // Zooming out, the zoom not yet under the line.
+                (0.9, 0.4, false, (0.4, false, false)),
+                // Close and at rest on the line's setting.
+                (0.6, 0.5, false, (0.5, false, false)),
+                // Going out, the zoom just under the line.
+                (0.49, 0.4, false, (-1.0, true, true)),
+                // Going out, a setting just under the line.
+                (0.3, 0.49, false, (-1.0, true, true)),
+                // Going out, a setting at the middle.
+                (0.3, 0.0, false, (-1.0, true, true)),
+                // Going out, a setting near the end.
+                (0.3, -0.9, false, (-1.0, true, true)),
+                // Tactical, the setting at the end.
+                (0.4, -1.0, true, (-1.0, true, false)),
+                // Tactical in the band, the setting at the end.
+                (0.0, -1.0, true, (-1.0, true, false)),
+                // Coming in from the end of the zoom.
+                (-1.0, -0.9, true, (0.5, true, false)),
+                // Coming in, a setting under the line.
+                (-0.5, 0.4, true, (0.5, true, false)),
+                // Coming in, a setting under the middle.
+                (0.0, -0.5, true, (0.5, true, false)),
+                // Coming in, a setting above the line is left.
+                (0.2, 0.8, true, (0.8, true, false)),
+                // Coming in, a setting near the close end is left.
+                (0.0, 0.9, true, (0.9, true, false)),
+                // Close flag, the setting on the line.
+                (0.0, CLOSE_VIEW_ZOOM, false, (CLOSE_VIEW_ZOOM, true, false)),
+                // Close flag, the setting above the line.
+                (0.49, 0.8, false, (0.8, true, false)),
+                // The zoom on the line clears the flag.
+                (0.5, 0.8, true, (0.8, false, false)),
+                // On the line, a tactical setting is left.
+                (CLOSE_VIEW_ZOOM, -1.0, true, (-1.0, false, false)),
+                // Over the line, a low setting is left.
+                (0.7, 0.2, false, (0.2, false, false)),
+                // At the close end, a low setting is left.
+                (1.0, -0.5, true, (-0.5, false, false)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut c = CameraController {
                     setting,
                     tactical,
                     ..CameraController::default()
                 };
                 c.update_view_switch(&mut rig_zoomed(z), 0.0);
-                assert_eq!((c.setting, c.tactical, c.kept_pitch.is_some()), want, "{name}");
+                assert_eq!((c.setting, c.tactical, c.kept_pitch.is_some()), want, "row {row}");
             }
         }
 
@@ -1815,32 +1729,22 @@ mod tests {
         fn ease_tactical_height_0x00770030_the_step_by_case() {
             let within = 1.0 - PARTY_SNAP / 2.0;
             assert!(within != 1.0 && (1.0 - within).abs() < PARTY_SNAP);
-            for (name, from, heights, dt, want) in [
-                ("no member leaves the height", 2.0, &[][..], FRAME, 2.0),
-                (
-                    "a height within the least gap is put on the goal",
-                    within,
-                    &[1.0][..],
-                    FRAME,
-                    1.0,
-                ),
-                (
-                    "eases by the gap over its time",
-                    0.0,
-                    &[3.0][..],
-                    FRAME,
-                    3.0 / PARTY_EASE * FRAME,
-                ),
-                ("never past the goal", 0.0, &[3.0][..], 1.0, 3.0),
-                (
-                    "a height above the goal steps down",
-                    6.0,
-                    &[3.0][..],
-                    FRAME,
-                    6.0 - 3.0 / PARTY_EASE * FRAME,
-                ),
-            ] {
-                assert_eq!(eased_party_height(from, heights, dt), want, "{name}");
+            for (row, (from, heights, dt, want)) in [
+                // No member leaves the height.
+                (2.0, &[][..], FRAME, 2.0),
+                // A height within the least gap is put on the goal.
+                (within, &[1.0][..], FRAME, 1.0),
+                // Eases by the gap over its time.
+                (0.0, &[3.0][..], FRAME, 3.0 / PARTY_EASE * FRAME),
+                // Never past the goal.
+                (0.0, &[3.0][..], 1.0, 3.0),
+                // A height above the goal steps down.
+                (6.0, &[3.0][..], FRAME, 6.0 - 3.0 / PARTY_EASE * FRAME),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(eased_party_height(from, heights, dt), want, "row {row}");
             }
         }
 
@@ -1946,31 +1850,27 @@ mod tests {
             const OUT_OF_SIGHT: f32 = 10.0;
             let pan = Vec3::new(1.0, 0.0, 0.0);
             let held = Vec3::new(0.5, 0.0, 0.0);
-            for (name, anchor, read, level_blocked, dt) in [
-                ("keys into the level, no drag", None, keys(0.0, 1.0), true, QUARTER),
-                (
-                    "keys into the level, a drag held",
-                    Some([1, 2]),
-                    keys(0.0, 1.0),
-                    true,
-                    QUARTER,
-                ),
-                ("keys out of sight", Some([1, 2]), keys(0.0, 1.0), false, OUT_OF_SIGHT),
-                ("a new drag into the level", None, dragged(3.0, 3.0), true, QUARTER),
-                (
-                    "a held drag into the level",
-                    Some([1, 2]),
-                    dragged(3.0, 3.0),
-                    true,
-                    QUARTER,
-                ),
-            ] {
+            for (row, (anchor, read, level_blocked, dt)) in [
+                // Keys into the level, no drag.
+                (None, keys(0.0, 1.0), true, QUARTER),
+                // Keys into the level, a drag held.
+                (Some([1, 2]), keys(0.0, 1.0), true, QUARTER),
+                // Keys out of sight.
+                (Some([1, 2]), keys(0.0, 1.0), false, OUT_OF_SIGHT),
+                // A new drag into the level.
+                (None, dragged(3.0, 3.0), true, QUARTER),
+                // A held drag into the level.
+                (Some([1, 2]), dragged(3.0, 3.0), true, QUARTER),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let drag = if anchor.is_some() { held } else { Vec3::ZERO };
                 let mut c = panning(pan, drag, anchor);
                 let stage = pan_stage(level_blocked, Some(CURSOR));
                 c.player_pan(&rig_seeing(), &stage.frame(), &creature(), &read, dt);
-                assert_eq!(c.drag_anchor, Some(CURSOR), "{name}");
-                assert_eq!((c.pan, c.drag), (pan + drag, Vec3::ZERO), "{name}");
+                assert_eq!(c.drag_anchor, Some(CURSOR), "row {row}");
+                assert_eq!((c.pan, c.drag), (pan + drag, Vec3::ZERO), "row {row}");
             }
         }
 
@@ -2183,42 +2083,26 @@ mod tests {
                 [320.0, 180.0]
             );
             let (right, forward) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-            for (name, pixel, moved, holds) in [
-                (
-                    "above the height's margin, along the right only",
-                    [640.5, 179.5],
-                    right,
-                    true,
-                ),
-                (
-                    "above the height's margin, along the forward",
-                    [640.5, 179.5],
-                    forward,
-                    false,
-                ),
-                (
-                    "on the height's margin, along the forward",
-                    [640.5, 180.5],
-                    forward,
-                    true,
-                ),
-                (
-                    "left of the width's margin, along the forward only",
-                    [319.5, 360.5],
-                    forward,
-                    true,
-                ),
-                (
-                    "left of the width's margin, along the right",
-                    [319.5, 360.5],
-                    right,
-                    false,
-                ),
-                ("on the width's margin, along the right", [320.5, 360.5], right, true),
-            ] {
+            for (row, (pixel, moved, holds)) in [
+                // Above the height's margin, along the right only.
+                ([640.5, 179.5], right, true),
+                // Above the height's margin, along the forward.
+                ([640.5, 179.5], forward, false),
+                // On the height's margin, along the forward.
+                ([640.5, 180.5], forward, true),
+                // Left of the width's margin, along the forward only.
+                ([319.5, 360.5], forward, true),
+                // Left of the width's margin, along the right.
+                ([319.5, 360.5], right, false),
+                // On the width's margin, along the right.
+                ([320.5, 360.5], right, true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let party = fought(vec![member_at(at_pixel(pixel[0], pixel[1]), true)]);
                 let want = if holds { moved } else { Vec3::ZERO };
-                assert_eq!(kept_after_move(moved, party), want, "{name}");
+                assert_eq!(kept_after_move(moved, party), want, "row {row}");
             }
         }
 
@@ -2229,44 +2113,23 @@ mod tests {
         #[test]
         fn keep_in_view_0x00770bb0_folds_a_drag_and_cuts_the_offset_to_the_way() {
             let way = Vec3::new(1.0, 0.0, 0.0);
-            for (name, pan, drag, anchor, want) in [
-                (
-                    "ends a grab",
-                    Vec3::new(0.5, 0.0, 0.0),
-                    Vec3::new(0.5, 0.0, 0.0),
-                    Some(ANCHOR),
-                    way,
-                ),
-                (
-                    "the cut measures the folded drag",
-                    way,
-                    Vec3::new(2.0, 0.0, 0.0),
-                    Some(ANCHOR),
-                    way,
-                ),
-                (
-                    "a longer pan is cut to the way",
-                    Vec3::new(3.0, 0.0, 0.0),
-                    Vec3::ZERO,
-                    None,
-                    way,
-                ),
-                (
-                    "the cut counts and zeroes the pan height",
-                    Vec3::new(1.0, 0.0, 0.5),
-                    Vec3::ZERO,
-                    None,
-                    way,
-                ),
-                ("a pan as long as the way is kept", way, Vec3::ZERO, None, way),
-                (
-                    "a shorter pan is kept with its height",
-                    Vec3::new(0.5, 0.0, 0.5),
-                    Vec3::ZERO,
-                    None,
-                    Vec3::new(0.5, 0.0, 0.5),
-                ),
-            ] {
+            for (row, (pan, drag, anchor, want)) in [
+                // Ends a grab.
+                (Vec3::new(0.5, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0), Some(ANCHOR), way),
+                // The cut measures the folded drag.
+                (way, Vec3::new(2.0, 0.0, 0.0), Some(ANCHOR), way),
+                // A longer pan is cut to the way.
+                (Vec3::new(3.0, 0.0, 0.0), Vec3::ZERO, None, way),
+                // The cut counts and zeroes the pan height.
+                (Vec3::new(1.0, 0.0, 0.5), Vec3::ZERO, None, way),
+                // A pan as long as the way is kept.
+                (way, Vec3::ZERO, None, way),
+                // A shorter pan is kept with its height.
+                (Vec3::new(0.5, 0.0, 0.5), Vec3::ZERO, None, Vec3::new(0.5, 0.0, 0.5)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let stage = Stage {
                     target: Some(creature()),
                     ..Stage::default()
@@ -2282,7 +2145,7 @@ mod tests {
                     ..CameraController::default()
                 };
                 c.keep_in_view(&rig_seeing(), &stage.frame(), &creature());
-                assert_eq!((c.pan, c.drag, c.drag_anchor), (want, Vec3::ZERO, None), "{name}");
+                assert_eq!((c.pan, c.drag, c.drag_anchor), (want, Vec3::ZERO, None), "row {row}");
             }
         }
 
@@ -2668,32 +2531,23 @@ mod tests {
         #[test]
         fn pull_to_party_0x0076fdd0_picks_the_nearest_member_by_xy_from_member_zero() {
             let focus = pan_far();
-            for (name, places, toward_plus_x) in [
-                (
-                    "nearer in x and y though farther in 3D",
-                    [Vec3::new(-30.0, 60.0, 0.0), Vec3::new(20.0, 60.0, 100.0)],
-                    true,
-                ),
-                (
-                    "every member 256 m or more off: member 0",
-                    [Vec3::new(300.0, 60.0, 0.0), Vec3::new(0.0, -200.0, 0.0)],
-                    true,
-                ),
-                (
-                    "a tie keeps the earlier, east first",
-                    [Vec3::new(100.0, 60.0, 0.0), Vec3::new(-100.0, 60.0, 0.0)],
-                    true,
-                ),
-                (
-                    "a tie keeps the earlier, west first",
-                    [Vec3::new(-100.0, 60.0, 0.0), Vec3::new(100.0, 60.0, 0.0)],
-                    false,
-                ),
-            ] {
+            for (row, (places, toward_plus_x)) in [
+                // Nearer in x and y though farther in 3D.
+                ([Vec3::new(-30.0, 60.0, 0.0), Vec3::new(20.0, 60.0, 100.0)], true),
+                // Every member 256 m or more off: member 0.
+                ([Vec3::new(300.0, 60.0, 0.0), Vec3::new(0.0, -200.0, 0.0)], true),
+                // A tie keeps the earlier, east first.
+                ([Vec3::new(100.0, 60.0, 0.0), Vec3::new(-100.0, 60.0, 0.0)], true),
+                // A tie keeps the earlier, west first.
+                ([Vec3::new(-100.0, 60.0, 0.0), Vec3::new(100.0, 60.0, 0.0)], false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let c = pulled(pan_far(), Vec3::ZERO, focus, &places, false);
                 assert!(
                     c.pan.x != 0.0 && (c.pan.x > 0.0) == toward_plus_x,
-                    "{name}: {:?}",
+                    "row {row}: {:?}",
                     c.pan
                 );
             }
@@ -3034,39 +2888,22 @@ mod tests {
             let drag = look_drag([0, 4]);
             let mouse = read(drag, options()).pitch;
             assert!(mouse != 0.0);
-            for (name, input, options, want) in [
-                (
-                    "up on the mouse's",
-                    tilt(drag, true, false),
-                    options(),
-                    mouse + TILT_KEY_RATE,
-                ),
-                (
-                    "down on the mouse's",
-                    tilt(drag, false, true),
-                    options(),
-                    mouse - TILT_KEY_RATE,
-                ),
-                (
-                    "both keys: up",
-                    tilt(Input::default(), true, true),
-                    options(),
-                    TILT_KEY_RATE,
-                ),
-                (
-                    "up after the inversion",
-                    tilt(drag, true, false),
-                    inverted,
-                    -mouse + TILT_KEY_RATE,
-                ),
-                (
-                    "down is not inverted",
-                    tilt(Input::default(), false, true),
-                    inverted,
-                    -TILT_KEY_RATE,
-                ),
-            ] {
-                assert_eq!(read(input, options).pitch, want, "{name}");
+            for (row, (input, options, want)) in [
+                // Up on the mouse's.
+                (tilt(drag, true, false), options(), mouse + TILT_KEY_RATE),
+                // Down on the mouse's.
+                (tilt(drag, false, true), options(), mouse - TILT_KEY_RATE),
+                // Both keys: up.
+                (tilt(Input::default(), true, true), options(), TILT_KEY_RATE),
+                // Up after the inversion.
+                (tilt(drag, true, false), inverted, -mouse + TILT_KEY_RATE),
+                // Down is not inverted.
+                (tilt(Input::default(), false, true), inverted, -TILT_KEY_RATE),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(read(input, options).pitch, want, "row {row}");
             }
         }
 
@@ -3468,37 +3305,26 @@ mod tests {
         #[test]
         fn update_0x007eeb70_runs_a_scripts_zoom_by_dt_to_an_end_of_the_range() {
             let dt = 0.1;
-            for (name, setting, target, dt, wheel, want) in [
-                ("a target below moves down", 0.2, 0.0, dt, 3, (0.2 - dt, Some(0.0))),
-                (
-                    "a target at the setting moves down",
-                    0.2,
-                    0.2,
-                    dt,
-                    3,
-                    (0.2 - dt, Some(0.2)),
-                ),
-                ("a target above moves up", 0.2, 0.9, dt, 3, (0.2 + dt, Some(0.9))),
-                ("past the most it ends at 1", 0.95, 1.0, dt, 0, (1.0, None)),
-                ("past the least it ends at -1", -0.95, -1.0, dt, 0, (-1.0, None)),
-                (
-                    "short of the least it stays pending",
-                    -0.85,
-                    -1.0,
-                    dt,
-                    0,
-                    (-0.85 - dt, Some(-1.0)),
-                ),
-                (
-                    "the load-time step moves nothing",
-                    0.2,
-                    -1.0,
-                    SETTLE_STEP,
-                    0,
-                    (0.2, Some(-1.0)),
-                ),
-            ] {
-                assert_eq!(script_zoomed(setting, target, dt, wheel), want, "{name}");
+            for (row, (setting, target, dt, wheel, want)) in [
+                // A target below moves down.
+                (0.2, 0.0, dt, 3, (0.2 - dt, Some(0.0))),
+                // A target at the setting moves down.
+                (0.2, 0.2, dt, 3, (0.2 - dt, Some(0.2))),
+                // A target above moves up.
+                (0.2, 0.9, dt, 3, (0.2 + dt, Some(0.9))),
+                // Past the most it ends at 1.
+                (0.95, 1.0, dt, 0, (1.0, None)),
+                // Past the least it ends at -1.
+                (-0.95, -1.0, dt, 0, (-1.0, None)),
+                // Short of the least it stays pending.
+                (-0.85, -1.0, dt, 0, (-0.85 - dt, Some(-1.0))),
+                // The load-time step moves nothing.
+                (0.2, -1.0, SETTLE_STEP, 0, (0.2, Some(-1.0))),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(script_zoomed(setting, target, dt, wheel), want, "row {row}");
             }
             // A target inside the range is never reached: the setting passes it, turns back the frame after (the side
             // is read anew each frame, 0x007EEBF4), and swings about it within a frame's step for as long as the game
@@ -3562,34 +3388,25 @@ mod tests {
             };
             let step = CREATURE / TARGET_HEIGHT_EASE_SECONDS * FRAME;
             assert_eq!(TARGET_HEIGHT_EASE_SECONDS, 0.15);
-            for (name, height, tall, dt, want) in [
-                (
-                    "a gap under the epsilon from below snaps",
-                    CREATURE - TARGET_HEIGHT_SNAP / 2.0,
-                    CREATURE,
-                    0.001,
-                    CREATURE,
-                ),
-                (
-                    "a gap under the epsilon from above snaps",
-                    CREATURE + TARGET_HEIGHT_SNAP / 2.0,
-                    CREATURE,
-                    0.001,
-                    CREATURE,
-                ),
-                (
-                    "it rises by the gap over the ease's seconds",
-                    0.0,
-                    CREATURE,
-                    FRAME,
-                    step,
-                ),
-                ("it falls by the same step", 2.0, 0.25, FRAME, 2.0 - step),
-                ("it rises the whole gap at most", 0.0, CREATURE, 1.0, CREATURE),
-                ("it falls the whole gap at most", 2.0, 0.25, 1.0, 0.25),
-            ] {
-                assert_ne!(height, tall, "{name}: the fixture has a gap");
-                assert_eq!(after(height, tall, dt), want, "{name}");
+            for (row, (height, tall, dt, want)) in [
+                // A gap under the epsilon from below snaps.
+                (CREATURE - TARGET_HEIGHT_SNAP / 2.0, CREATURE, 0.001, CREATURE),
+                // A gap under the epsilon from above snaps.
+                (CREATURE + TARGET_HEIGHT_SNAP / 2.0, CREATURE, 0.001, CREATURE),
+                // It rises by the gap over the ease's seconds.
+                (0.0, CREATURE, FRAME, step),
+                // It falls by the same step.
+                (2.0, 0.25, FRAME, 2.0 - step),
+                // It rises the whole gap at most.
+                (0.0, CREATURE, 1.0, CREATURE),
+                // It falls the whole gap at most.
+                (2.0, 0.25, 1.0, 0.25),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_ne!(height, tall, "row {row}: the fixture has a gap");
+                assert_eq!(after(height, tall, dt), want, "row {row}");
             }
             let eased = after(0.0, TARGET_HEIGHT_SNAP, FRAME);
             assert!(eased > 0.0 && eased < TARGET_HEIGHT_SNAP, "{eased}");
@@ -3613,25 +3430,25 @@ mod tests {
         /// rig's zoom is found under 0.5 and freed the frame it is found at 0.5 again.
         #[test]
         fn set_pitch_lock_for_view_0x0076ea90_locks_the_tactical_view_and_frees_the_close_one() {
-            for (name, z, setting, flag, was_locked, want) in [
-                ("held in the close view", 0.9, 0.9, false, true, (false, false)),
-                ("held in the tactical view", -1.0, -1.0, true, false, (true, true)),
-                (
-                    "crossing under the line",
-                    CLOSE_VIEW_ZOOM - 0.01,
-                    0.8,
-                    false,
-                    false,
-                    (true, true),
-                ),
-                ("back at the line", CLOSE_VIEW_ZOOM, 0.8, true, true, (false, false)),
-            ] {
+            for (row, (z, setting, flag, was_locked, want)) in [
+                // Held in the close view.
+                (0.9, 0.9, false, true, (false, false)),
+                // Held in the tactical view.
+                (-1.0, -1.0, true, false, (true, true)),
+                // Crossing under the line.
+                (CLOSE_VIEW_ZOOM - 0.01, 0.8, false, false, (true, true)),
+                // Back at the line.
+                (CLOSE_VIEW_ZOOM, 0.8, true, true, (false, false)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut c = CameraController {
                     pitch_lock: was_locked,
                     ..zoomed(setting, flag, false, false)
                 };
                 c.update_view_switch(&mut rig_zoomed(z), STEP);
-                assert_eq!((c.tactical, c.pitch_lock), want, "{name}");
+                assert_eq!((c.tactical, c.pitch_lock), want, "row {row}");
             }
         }
 
@@ -3699,41 +3516,28 @@ mod tests {
                 c.reset_behind(&mut rig, &Stage::default().frame());
                 rig.measured_pitch()
             };
-            for (name, z, setting, close, want) in [
-                (
-                    "the tactical setting under a close zoom",
-                    1.0,
-                    -1.0,
-                    RESET_PITCH,
-                    TACTICAL_PITCH,
-                ),
-                (
-                    "the tactical setting under a far zoom",
-                    -1.0,
-                    -1.0,
-                    RESET_PITCH,
-                    TACTICAL_PITCH,
-                ),
-                (
-                    "the close setting under a far zoom",
-                    -1.0,
-                    1.0,
-                    RESET_PITCH,
-                    RESET_PITCH,
-                ),
-                ("the tactical setting, close pitch 30", 0.0, -1.0, 30.0, TACTICAL_PITCH),
-                (
-                    "the tactical setting, close pitch 120",
-                    0.0,
-                    -1.0,
-                    120.0,
-                    TACTICAL_PITCH,
-                ),
-                ("the close setting, close pitch 30", 0.0, 1.0, 30.0, 30.0),
-                ("the close setting, close pitch 60", 0.0, 1.0, 60.0, 60.0),
-                ("the close setting, close pitch 120", 0.0, 1.0, 120.0, 120.0),
-            ] {
-                assert_eq!(reset(z, setting, close), degrees_to_radians(want), "{name}");
+            for (row, (z, setting, close, want)) in [
+                // The tactical setting under a close zoom.
+                (1.0, -1.0, RESET_PITCH, TACTICAL_PITCH),
+                // The tactical setting under a far zoom.
+                (-1.0, -1.0, RESET_PITCH, TACTICAL_PITCH),
+                // The close setting under a far zoom.
+                (-1.0, 1.0, RESET_PITCH, RESET_PITCH),
+                // The tactical setting, close pitch 30.
+                (0.0, -1.0, 30.0, TACTICAL_PITCH),
+                // The tactical setting, close pitch 120.
+                (0.0, -1.0, 120.0, TACTICAL_PITCH),
+                // The close setting, close pitch 30.
+                (0.0, 1.0, 30.0, 30.0),
+                // The close setting, close pitch 60.
+                (0.0, 1.0, 60.0, 60.0),
+                // The close setting, close pitch 120.
+                (0.0, 1.0, 120.0, 120.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(reset(z, setting, close), degrees_to_radians(want), "row {row}");
             }
         }
 
@@ -3937,25 +3741,21 @@ mod tests {
         /// are both clear, or in a level of rooms whatever the scene answers.
         #[test]
         fn release_blocked_tactical_0x0076fbc0_asks_the_wide_test_with_its_ray() {
-            for (name, rooms, sphere_blocked_from, ray_blocked, released) in [
-                ("all clear", false, None, false, true),
-                (
-                    "the wide sphere met, the ray clear",
-                    false,
-                    Some(WIDE_SPHERE_ONLY),
-                    false,
-                    false,
-                ),
-                (
-                    "the wide sphere met, the ray blocked",
-                    false,
-                    Some(WIDE_SPHERE_ONLY),
-                    true,
-                    false,
-                ),
-                ("the sphere clear, the ray blocked", false, None, true, false),
-                ("a level of rooms, everything met", true, Some(EVERY_SPHERE), true, true),
-            ] {
+            for (row, (rooms, sphere_blocked_from, ray_blocked, released)) in [
+                // All clear.
+                (false, None, false, true),
+                // The wide sphere met, the ray clear.
+                (false, Some(WIDE_SPHERE_ONLY), false, false),
+                // The wide sphere met, the ray blocked.
+                (false, Some(WIDE_SPHERE_ONLY), true, false),
+                // The sphere clear, the ray blocked.
+                (false, None, true, false),
+                // A level of rooms, everything met.
+                (true, Some(EVERY_SPHERE), true, true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut c = CameraController {
                     room_level: rooms,
                     ..zoomed(CLOSE_VIEW_ZOOM, true, false, true)
@@ -3968,7 +3768,7 @@ mod tests {
                 } else {
                     (CLOSE_VIEW_ZOOM, true)
                 };
-                assert_eq!((c.setting, c.tactical_blocked), want, "{name}");
+                assert_eq!((c.setting, c.tactical_blocked), want, "row {row}");
                 if !rooms {
                     assert_eq!(
                         stage.asked()[0],
@@ -3977,7 +3777,7 @@ mod tests {
                             radius: WIDE_SCALE * PULL_RADIUS,
                             mask: PULL_MASK,
                         },
-                        "{name}"
+                        "row {row}"
                     );
                 }
             }
@@ -3989,41 +3789,29 @@ mod tests {
         #[test]
         fn is_tactical_view_clear_0x0076f380_answers_by_the_sphere_then_the_ray() {
             // name, rooms, the scene (spheres met from, rays blocked), wide, the answer, spheres and rays asked.
-            for (name, rooms, scene, wide, want, spheres, rays) in [
-                (
-                    "rooms, narrow",
-                    true,
-                    Some((Some(EVERY_SPHERE), true)),
-                    false,
-                    true,
-                    0,
-                    0,
-                ),
-                ("rooms, wide", true, Some((Some(EVERY_SPHERE), true)), true, true, 0, 0),
-                ("narrow, the sphere clear", false, Some((None, true)), false, true, 1, 0),
-                (
-                    "narrow, the sphere met",
-                    false,
-                    Some((Some(EVERY_SPHERE), false)),
-                    false,
-                    false,
-                    1,
-                    0,
-                ),
-                (
-                    "wide, the sphere met casts no ray",
-                    false,
-                    Some((Some(EVERY_SPHERE), false)),
-                    true,
-                    false,
-                    1,
-                    0,
-                ),
-                ("wide, the ray clear", false, Some((None, false)), true, true, 1, 1),
-                ("wide, the ray blocked", false, Some((None, true)), true, false, 1, 1),
-                ("no scene, narrow", false, None, false, true, 0, 0),
-                ("no scene, wide", false, None, true, true, 0, 0),
-            ] {
+            for (row, (rooms, scene, wide, want, spheres, rays)) in [
+                // Rooms, narrow.
+                (true, Some((Some(EVERY_SPHERE), true)), false, true, 0, 0),
+                // Rooms, wide.
+                (true, Some((Some(EVERY_SPHERE), true)), true, true, 0, 0),
+                // Narrow, the sphere clear.
+                (false, Some((None, true)), false, true, 1, 0),
+                // Narrow, the sphere met.
+                (false, Some((Some(EVERY_SPHERE), false)), false, false, 1, 0),
+                // Wide, the sphere met casts no ray.
+                (false, Some((Some(EVERY_SPHERE), false)), true, false, 1, 0),
+                // Wide, the ray clear.
+                (false, Some((None, false)), true, true, 1, 1),
+                // Wide, the ray blocked.
+                (false, Some((None, true)), true, false, 1, 1),
+                // No scene, narrow.
+                (false, None, false, true, 0, 0),
+                // No scene, wide.
+                (false, None, true, true, 0, 0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let stage = scene.map_or_else(Stage::default, |(met, blocked)| level(met, blocked));
                 let c = CameraController {
                     room_level: rooms,
@@ -4032,7 +3820,7 @@ mod tests {
                 assert_eq!(
                     c.is_tactical_view_clear(&rig_zoomed(-1.0), &stage.frame(), wide),
                     want,
-                    "{name}"
+                    "row {row}"
                 );
                 let asked = stage.asked();
                 let count = |sphere: bool| {
@@ -4041,7 +3829,7 @@ mod tests {
                         .filter(|a| matches!(a, Asked::Sphere { .. }) == sphere)
                         .count()
                 };
-                assert_eq!((count(true), count(false)), (spheres, rays), "{name}");
+                assert_eq!((count(true), count(false)), (spheres, rays), "row {row}");
             }
         }
 
@@ -4233,44 +4021,27 @@ mod tests {
         #[test]
         fn get_pivot_offset_0x0076f640_is_the_ramp_or_the_height_blended_under_the_close_view() {
             // name, the zoom, the running ramp's value, the eased height, the pivot's height and its tolerance.
-            for (name, z, ramp, height, want, tolerance) in [
-                ("the running ramp's value", 1.0, Some(3.0), 1.0, 3.0, 0.0),
-                ("without a ramp the height", 1.0, None, 1.0, 1.0, 0.0),
-                ("without a ramp a taller height", 1.0, None, 2.5, 2.5, 0.0),
-                (
-                    "unblended at the close view's edge",
-                    CLOSE_VIEW_ZOOM,
-                    None,
-                    1.0,
-                    1.0,
-                    0.0,
-                ),
-                (
-                    "the ramp unblended at the close view's edge",
-                    CLOSE_VIEW_ZOOM,
-                    Some(3.0),
-                    1.0,
-                    3.0,
-                    0.0,
-                ),
-                ("unblended above the edge", 0.8, None, 1.0, 1.0, 0.0),
-                (
-                    "the ramp's value is the tactical height at the end",
-                    -1.0,
-                    Some(3.0),
-                    1.0,
-                    TACTICAL_HEIGHT,
-                    0.0,
-                ),
-                (
-                    "the ramp's value is blended in the band",
-                    -0.25,
-                    Some(3.0),
-                    1.0,
-                    (3.0 + TACTICAL_HEIGHT) / 2.0,
-                    1e-6,
-                ),
-            ] {
+            for (row, (z, ramp, height, want, tolerance)) in [
+                // The running ramp's value.
+                (1.0, Some(3.0), 1.0, 3.0, 0.0),
+                // Without a ramp the height.
+                (1.0, None, 1.0, 1.0, 0.0),
+                // Without a ramp a taller height.
+                (1.0, None, 2.5, 2.5, 0.0),
+                // Unblended at the close view's edge.
+                (CLOSE_VIEW_ZOOM, None, 1.0, 1.0, 0.0),
+                // The ramp unblended at the close view's edge.
+                (CLOSE_VIEW_ZOOM, Some(3.0), 1.0, 3.0, 0.0),
+                // Unblended above the edge.
+                (0.8, None, 1.0, 1.0, 0.0),
+                // The ramp's value is the tactical height at the end.
+                (-1.0, Some(3.0), 1.0, TACTICAL_HEIGHT, 0.0),
+                // The ramp's value is blended in the band.
+                (-0.25, Some(3.0), 1.0, (3.0 + TACTICAL_HEIGHT) / 2.0, 1e-6),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let c = CameraController {
                     height,
                     height_ramp: HeightRamp {
@@ -4281,7 +4052,7 @@ mod tests {
                     ..CameraController::default()
                 };
                 let got = c.pivot_height(&rig_zoomed(z));
-                assert!((got - want).abs() <= tolerance, "{name}: {got}");
+                assert!((got - want).abs() <= tolerance, "row {row}: {got}");
             }
         }
 
@@ -4339,31 +4110,21 @@ mod tests {
                 ..Stage::default()
             };
             // name, the setting, the rig's zoom, whether the offsets are held, the focus.
-            for (name, setting, z, offsets, want) in [
-                (
-                    "at the close view's edge",
-                    -1.0,
-                    CLOSE_VIEW_ZOOM,
-                    true,
-                    Vec3::new(5.5, -6.25, 3.0),
-                ),
-                (
-                    "at the close end, the setting already out",
-                    -1.0,
-                    1.0,
-                    true,
-                    Vec3::new(5.5, -6.25, 3.0),
-                ),
-                ("at the tactical end", -1.0, -1.0, true, Vec3::new(5.5, -6.25, 9.0)),
-                ("halfway down the band", -1.0, -0.25, true, Vec3::new(5.5, -6.25, 6.0)),
-                (
-                    "the zoom still out, the setting close",
-                    1.0,
-                    -1.0,
-                    false,
-                    Vec3::new(4.0, -8.0, 9.0),
-                ),
-            ] {
+            for (row, (setting, z, offsets, want)) in [
+                // At the close view's edge.
+                (-1.0, CLOSE_VIEW_ZOOM, true, Vec3::new(5.5, -6.25, 3.0)),
+                // At the close end, the setting already out.
+                (-1.0, 1.0, true, Vec3::new(5.5, -6.25, 3.0)),
+                // At the tactical end.
+                (-1.0, -1.0, true, Vec3::new(5.5, -6.25, 9.0)),
+                // Halfway down the band.
+                (-1.0, -0.25, true, Vec3::new(5.5, -6.25, 6.0)),
+                // The zoom still out, the setting close.
+                (1.0, -1.0, false, Vec3::new(4.0, -8.0, 9.0)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut c = focusing(setting);
                 if offsets {
                     c.drag = DRAG;
@@ -4371,8 +4132,8 @@ mod tests {
                     c.pan = Vec3::ZERO;
                 }
                 c.update_focus(&mut rig_zoomed(z), &stage.frame(), STEP);
-                assert_eq!(c.focus, want, "{name}");
-                assert_eq!(c.target_was, LIVE, "{name}");
+                assert_eq!(c.focus, want, "row {row}");
+                assert_eq!(c.target_was, LIVE, "row {row}");
             }
         }
 
