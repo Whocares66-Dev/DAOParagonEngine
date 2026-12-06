@@ -219,9 +219,11 @@ mod tests {
 
     /// GameModeController::HandleMessage_TakeScreenshotMessage 0x00642050: the player's screenshot is `Screenshot`, the local time to
     /// the millisecond (0x00642505) and `.jpg`, in the documents' Screenshots\User folder (0x00642094, SetUpFileAliases 0x0040FBD0).
+    /// A message that names a story event (0x0064244A) is named by the event's id (0x00642499) instead of the time.
     #[test]
     fn take_screenshot_message_0x00642050_names_the_file_by_the_local_time() {
         assert_eq!(file_name(&time(), 0), "Screenshot20261107090503042.jpg");
+        assert_eq!(file_name(&time(), 17), "Screenshot_17.jpg");
         let path = user_path(&PathBuf::from("docs"), &time(), 0);
         assert_eq!(
             path,
@@ -229,13 +231,6 @@ mod tests {
                 .iter()
                 .collect::<PathBuf>()
         );
-    }
-
-    /// HandleMessage_TakeScreenshotMessage 0x00642050: a message that names a story event (0x0064244A) is named by the event's id
-    /// (0x00642499) instead of the time.
-    #[test]
-    fn take_screenshot_message_0x00642050_a_story_event_names_the_file_by_its_id() {
-        assert_eq!(file_name(&time(), 17), "Screenshot_17.jpg");
     }
 
     /// ToD3DXImageFileFormat 0x00876680 by the request's format: the extensions of the engine's formats 0 to 4.
@@ -333,26 +328,25 @@ mod tests {
         }
     }
 
-    /// IGraphicsInternal::RenderFrame 0x0052A600: the world-off byte +0x16C is tested first (0x0052A62B) and its path never
-    /// asks the movie player, so the frame is the loading task's whether a movie plays or not.
+    /// IGraphicsInternal::RenderFrame 0x0052A600's frame by the world-off byte and the movie player: the world-off byte
+    /// +0x16C is tested first (0x0052A62B) and its path never asks the movie player, so the frame is the loading task's
+    /// whether a movie plays or not; with the world on and the renderer's movie player playing (0x0052A70E not taken) the
+    /// frame is the movie's (0x0052A726 to 0x0052A74F), not `EndFrame`'s; with no movie playing (the JZ at 0x0052A70E)
+    /// it is `EndFrame`'s (slot +0x58 at 0x0052A78C).
     #[test]
-    fn render_frame_0x0052a600_with_the_world_off_is_the_loading_tasks_frame() {
-        assert_eq!(render_frame(true, false), RenderFrame::LoadingGui);
-        assert_eq!(render_frame(true, true), RenderFrame::LoadingGui);
-    }
-
-    /// RenderFrame 0x0052A600: with the world on and the renderer's movie player playing (0x0052A70E not taken) the frame
-    /// is the movie's (0x0052A726 to 0x0052A74F), not `EndFrame`'s.
-    #[test]
-    fn render_frame_0x0052a600_with_a_movie_playing_is_the_movies_frame() {
-        assert_eq!(render_frame(false, true), RenderFrame::Movie);
-    }
-
-    /// RenderFrame 0x0052A600: with the world on and no movie playing (the JZ at 0x0052A70E) the frame is `EndFrame`'s
-    /// (slot +0x58 at 0x0052A78C).
-    #[test]
-    fn render_frame_0x0052a600_with_no_movie_is_end_frames() {
-        assert_eq!(render_frame(false, false), RenderFrame::EndFrame);
+    fn render_frame_0x0052a600_is_the_loading_tasks_the_movies_or_end_frames() {
+        for (world_off, movie_playing, frame) in [
+            (true, false, RenderFrame::LoadingGui),
+            (true, true, RenderFrame::LoadingGui),
+            (false, true, RenderFrame::Movie),
+            (false, false, RenderFrame::EndFrame),
+        ] {
+            assert_eq!(
+                render_frame(world_off, movie_playing),
+                frame,
+                "{world_off} {movie_playing}"
+            );
+        }
     }
 
     /// RenderFrame 0x0052A600: a loading frame returns (0x0052A6A0, 0x0052A798) past no `SaveScreenshots`, so a request

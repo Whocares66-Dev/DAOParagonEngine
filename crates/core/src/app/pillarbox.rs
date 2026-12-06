@@ -74,193 +74,106 @@ impl Pillarbox {
 mod tests {
     use super::*;
 
+    /// The camera's aspect for a viewport, the two whole numbers divided and rounded once (0x00A25A36..0x00A25A42).
+    fn ratio(width: u32, height: u32) -> Option<f32> {
+        Some((f64::from(width) / f64::from(height)) as f32)
+    }
+
+    /// Scenarios of frames, each frame (in a conversation or a cutscene, the window) then what the interface and the
+    /// camera are given after it: entering on a window wider than 16:9 gives both the rectangle, worked out afresh on
+    /// each entering, from the window's size that frame; at 16:9 or narrower nothing changes; leaving gives both the
+    /// whole window from that frame on. A resize inside the mode gives the camera the whole new window and keeps the
+    /// interface's rectangle while it fits. A viewport with no width or no height keeps the camera's aspect, so a
+    /// window gone to no size keeps the last aspect until it has one again. The movies' views take `interface` every
+    /// frame (gui.rs), so they lie in the rectangle from the frame it is set, and in the whole window from the frame
+    /// it is left.
     #[test]
-    fn none_at_zero_height() {
+    fn the_pillarbox_follows_the_mode_and_the_window_frame_by_frame() {
+        type Frame = (bool, (u32, u32), (u32, (u32, u32)), Option<f32>);
+        let wide: (u32, u32) = (2560, 1080);
+        let boxed = (320, (1920, 1080));
+        let laptop = (1366, 768);
+        let ultra = (3440, 1440);
+        let scenarios: [&[Frame]; 14] = [
+            &[
+                (false, wide, (0, wide), ratio(2560, 1080)),
+                (true, wide, boxed, ratio(1920, 1080)),
+            ],
+            &[(true, ultra, (440, (2560, 1440)), ratio(2560, 1440))],
+            &[(true, laptop, (1, (1365, 768)), ratio(1365, 768))],
+            &[
+                (true, wide, boxed, ratio(1920, 1080)),
+                (false, wide, (0, wide), ratio(2560, 1080)),
+            ],
+            &[
+                (true, laptop, (1, (1365, 768)), ratio(1365, 768)),
+                (false, laptop, (0, laptop), ratio(1366, 768)),
+                (false, laptop, (0, laptop), ratio(1366, 768)),
+            ],
+            &[
+                (true, wide, boxed, ratio(1920, 1080)),
+                (false, wide, (0, wide), ratio(2560, 1080)),
+                (false, ultra, (0, ultra), ratio(3440, 1440)),
+                (true, ultra, (440, (2560, 1440)), ratio(2560, 1440)),
+            ],
+            &[
+                (true, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
+                (false, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
+            ],
+            &[(false, wide, (0, wide), ratio(2560, 1080))],
+            &[
+                (true, wide, boxed, ratio(1920, 1080)),
+                (true, (2600, 1080), boxed, ratio(2600, 1080)),
+                (true, (2600, 1080), boxed, ratio(2600, 1080)),
+                (true, (2600, 1200), boxed, ratio(2600, 1200)),
+            ],
+            &[
+                (true, wide, boxed, ratio(1920, 1080)),
+                (true, (2600, 1080), boxed, ratio(2600, 1080)),
+                (false, (2600, 1080), (0, (2600, 1080)), ratio(2600, 1080)),
+            ],
+            &[
+                (false, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
+                (false, wide, (0, wide), ratio(2560, 1080)),
+                (true, wide, boxed, ratio(1920, 1080)),
+            ],
+            &[
+                (false, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
+                (true, ultra, (440, (2560, 1440)), ratio(2560, 1440)),
+            ],
+            &[
+                (false, (1600, 1000), (0, (1600, 1000)), Some(1.6)),
+                (false, (0, 1000), (0, (0, 1000)), Some(1.6)),
+                (false, (1600, 0), (0, (1600, 0)), Some(1.6)),
+                (false, ultra, (0, ultra), ratio(3440, 1440)),
+            ],
+            &[
+                (true, wide, boxed, ratio(1920, 1080)),
+                (true, (2560, 0), (0, (2560, 0)), ratio(1920, 1080)),
+                (false, (2560, 0), (0, (2560, 0)), ratio(1920, 1080)),
+                (false, wide, (0, wide), ratio(2560, 1080)),
+            ],
+        ];
+        for (i, frames) in scenarios.into_iter().enumerate() {
+            let mut p = Pillarbox::default();
+            for &(in_mode, window, interface, aspect) in frames {
+                p.step(in_mode, window);
+                assert_eq!(p.interface(window), interface, "scenario {i}: {in_mode} {window:?}");
+                assert_eq!(p.aspect(), aspect, "scenario {i}: {in_mode} {window:?}");
+            }
+        }
+    }
+
+    /// No rectangle for a window with no height, nor at 16:9: the camera and the interface keep the whole window.
+    #[test]
+    fn no_rectangle_at_zero_height_or_at_sixteen_nine() {
         assert_eq!(rectangle(1920, 0), None);
         let mut p = Pillarbox::default();
+        assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
         p.step(true, (1920, 0));
         assert_eq!(p.interface((1920, 0)), (0, (1920, 0)));
-    }
-
-    #[test]
-    fn entering_gives_the_camera_the_rectangle_s_aspect() {
-        let mut p = Pillarbox::default();
-        p.step(false, (2560, 1080));
-        assert_eq!(p.aspect(), Some(2560.0 / 1080.0));
-        p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
-    }
-
-    #[test]
-    fn entering_gives_the_interface_the_same_rectangle() {
-        let mut p = Pillarbox::default();
-        p.step(true, (3440, 1440));
-        let r = rectangle(3440, 1440).unwrap();
-        assert_eq!(p.interface((3440, 1440)), (r.x, (r.width, r.height)));
-        assert_eq!(p.aspect(), Some(r.width as f32 / r.height as f32));
-    }
-
-    #[test]
-    fn the_interface_is_laid_out_in_the_rectangle_from_the_frame_it_is_entered() {
-        // The movies' views take `interface` every frame (gui.rs), so they lie in the rectangle as soon as it is set.
-        let mut p = Pillarbox::default();
-        assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
-        p.step(true, (1366, 768));
-        assert_eq!(p.interface((1366, 768)), (1, (1365, 768)));
-    }
-
-    #[test]
-    fn leaving_gives_the_camera_the_whole_window() {
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
-        p.step(false, (2560, 1080));
-        assert_eq!(p.aspect(), Some(2560.0 / 1080.0));
-    }
-
-    #[test]
-    fn leaving_clears_the_interface_s_rectangle() {
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        assert_eq!(p.interface((2560, 1080)), (320, (1920, 1080)));
-        p.step(false, (2560, 1080));
-        assert_eq!(p.interface((2560, 1080)), (0, (2560, 1080)));
-    }
-
-    #[test]
-    fn the_interface_is_laid_out_over_the_whole_window_from_the_frame_it_is_left() {
-        // The movies' views take `interface` every frame (gui.rs): the first frame out of the mode is the window's.
-        let mut p = Pillarbox::default();
-        p.step(true, (1366, 768));
-        assert_eq!(p.interface((1366, 768)), (1, (1365, 768)));
-        p.step(false, (1366, 768));
-        assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
-        // And stays it while out of the mode.
-        p.step(false, (1366, 768));
-        assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
-    }
-
-    #[test]
-    fn entering_again_works_the_rectangle_out_afresh() {
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        p.step(false, (2560, 1080));
-        p.step(false, (3440, 1440));
-        p.step(true, (3440, 1440));
-        assert_eq!(p.interface((3440, 1440)), (440, (2560, 1440)));
-        assert_eq!(p.aspect(), Some(2560.0 / 1440.0));
-    }
-
-    #[test]
-    fn leaving_with_no_pillarbox_on_changes_nothing() {
-        let mut p = Pillarbox::default();
-        p.step(true, (1920, 1080));
+        assert_eq!(p.aspect(), None);
         p.step(false, (1920, 1080));
-        assert_eq!(p.interface((1920, 1080)), (0, (1920, 1080)));
-        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
-        // Never entered at all.
-        let mut q = Pillarbox::default();
-        q.step(false, (2560, 1080));
-        assert_eq!(q.interface((2560, 1080)), (0, (2560, 1080)));
-        assert_eq!(q.aspect(), Some(2560.0 / 1080.0));
-    }
-
-    #[test]
-    fn a_resize_gives_the_camera_the_whole_new_window() {
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
-        p.step(true, (2600, 1080));
-        assert_eq!(p.aspect(), Some(2600.0 / 1080.0));
-        // And stays the window's while the mode goes on.
-        p.step(true, (2600, 1080));
-        assert_eq!(p.aspect(), Some(2600.0 / 1080.0));
-    }
-
-    #[test]
-    fn entering_after_a_resize_works_from_the_new_size() {
-        let mut p = Pillarbox::default();
-        p.step(false, (1920, 1080));
-        p.step(false, (2560, 1080));
-        p.step(true, (2560, 1080));
-        assert_eq!(p.interface((2560, 1080)), (320, (1920, 1080)));
-        // Resized on the very frame the mode is entered: the new size.
-        let mut q = Pillarbox::default();
-        q.step(false, (1920, 1080));
-        q.step(true, (3440, 1440));
-        assert_eq!(q.interface((3440, 1440)), (440, (2560, 1440)));
-        assert_eq!(q.aspect(), Some(2560.0 / 1440.0));
-    }
-
-    #[test]
-    fn a_resize_inside_keeps_the_interface_s_rectangle() {
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        p.step(true, (2600, 1080));
-        assert_eq!(p.interface((2600, 1080)), (320, (1920, 1080)));
-        p.step(true, (2600, 1200));
-        assert_eq!(p.interface((2600, 1200)), (320, (1920, 1080)));
-    }
-
-    #[test]
-    fn leaving_after_a_resize_inside_gives_the_interface_the_whole_window() {
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        p.step(true, (2600, 1080));
-        p.step(false, (2600, 1080));
-        assert_eq!(p.interface((2600, 1080)), (0, (2600, 1080)));
-        assert_eq!(p.aspect(), Some(2600.0 / 1080.0));
-    }
-
-    #[test]
-    fn the_camera_s_aspect_is_its_viewport_s_width_over_its_height_rounded_once() {
-        let mut p = Pillarbox::default();
-        p.step(false, (1600, 1000));
-        assert_eq!(p.aspect(), Some(1.6));
-        // The whole window's while there is no pillarbox.
-        p.step(false, (3440, 1440));
-        assert_eq!(p.aspect(), Some((3440f64 / 1440f64) as f32));
-        // The rectangle's while there is one: 1365 wide in a 1366x768 window.
-        let mut q = Pillarbox::default();
-        q.step(true, (1366, 768));
-        assert_eq!(q.aspect(), Some((1365f64 / 768f64) as f32));
-    }
-
-    #[test]
-    fn a_viewport_with_no_width_keeps_the_camera_s_aspect() {
-        let mut p = Pillarbox::default();
-        p.step(false, (1600, 1000));
-        p.step(false, (0, 1000));
-        assert_eq!(p.aspect(), Some(1.6));
-    }
-
-    #[test]
-    fn a_viewport_with_no_height_keeps_the_camera_s_aspect() {
-        let mut p = Pillarbox::default();
-        p.step(false, (1600, 1000));
-        p.step(false, (1600, 0));
-        assert_eq!(p.aspect(), Some(1.6));
-    }
-
-    #[test]
-    fn a_window_gone_to_no_size_keeps_the_last_aspect_until_it_has_one_again() {
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
-        // Minimised inside the mode: the resize's whole window has no height.
-        p.step(true, (2560, 0));
-        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
-        // Left while still minimised: the whole window given back has none either.
-        p.step(false, (2560, 0));
-        assert_eq!(p.aspect(), Some(1920.0 / 1080.0));
-        // Restored: the window's.
-        p.step(false, (2560, 1080));
-        assert_eq!(p.aspect(), Some(2560.0 / 1080.0));
-    }
-
-    #[test]
-    fn entering_at_sixteen_nine_changes_nothing() {
-        let mut p = Pillarbox::default();
         p.step(true, (1920, 1080));
         assert_eq!(p.camera, None);
         assert_eq!(p.interface((1920, 1080)), (0, (1920, 1080)));
