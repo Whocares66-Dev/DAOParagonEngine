@@ -1,4 +1,5 @@
-//! The local variable script commands' handlers of resources, locations, players and item properties, each a slot of the exe's `CVirtualMachineCommands` table.
+//! The local variable script commands' handlers of resources, locations, players and item properties, each a slot of
+//! the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::Location;
 use crate::game::commands::script_commands;
@@ -35,10 +36,10 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
         let r = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x00657BE8
-        // ForScript_SetLocalResource (0x00704200, called at 0x00657C77 with create 0 and the changed flag 1): a declared
-        // name only. The table is GetLocalResource's: the module's, an area's or a CCObject's; the party, a world map and
-        // a pin have none (slot 0x18 null, the `JZ` at 0x00657C37) and are left alone, as is an id `GetGameObjectById`
-        // (0x00657BFC) does not find.
+        // ForScript_SetLocalResource (0x00704200, called at 0x00657C77 with create 0 and the changed flag 1): a
+        // declared name only. The table is GetLocalResource's: the module's, an area's or a CCObject's; the party, a
+        // world map and a pin have none (slot 0x18 null, the `JZ` at 0x00657C37) and are left alone, as is an id
+        // `GetGameObjectById` (0x00657BFC) does not find.
         if let Some(o) = self.game.world.kept_script_state_mut(o) {
             commands::store(&mut o.locals.resources, name, r);
         }
@@ -73,10 +74,10 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
         let l = script_commands::pop_location(m)?;
-        // ForScript_SetLocalLocation (0x00703EB0, called at 0x00656E97 with create 0): a declared name only, as the other
-        // setters. The table is GetLocalLocation's: the module's, an area's or a CCObject's; the party, a world map and a
-        // pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id `GetGameObjectById`
-        // (0x00656E1B) does not find.
+        // ForScript_SetLocalLocation (0x00703EB0, called at 0x00656E97 with create 0): a declared name only, as the
+        // other setters. The table is GetLocalLocation's: the module's, an area's or a CCObject's; the party, a world
+        // map and a pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id
+        // `GetGameObjectById` (0x00656E1B) does not find.
         if let Some(o) = self.game.world.kept_script_state_mut(o) {
             commands::store(&mut o.locals.locations, name, l);
         }
@@ -84,7 +85,8 @@ impl Functions<'_> {
     }
 
     // A player is kept as the handle given (no player structure is made here yet), the null handle where none was set.
-    // GetLocalPlayer 0x00656EF0 (ForScript_GetLocalPlayer 0x007030A0: the variable table's type-6 entry by name, its value at +0xC; 0 for none)
+    // GetLocalPlayer 0x00656EF0 (ForScript_GetLocalPlayer 0x007030A0: the variable table's type-6 entry by name, its
+    // value at +0xC; 0 for none)
     /// The handler of `GET_LOCAL_PLAYER`.
     pub(crate) fn get_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
@@ -132,9 +134,9 @@ impl Functions<'_> {
 /// `SETLOCALLOCATION` (0x00656D60, `ForScript_GetLocalLocation` 0x00702FE0, `ForScript_SetLocalLocation` 0x00703EB0),
 /// `GETLOCALPLAYER` (0x00656EF0) and `SETLOCALPLAYER` (0x00657070, `ForScript_GetLocalPlayer` 0x007030A0,
 /// `ForScript_SetLocalPlayer` 0x00703F50), `GETLOCALRESOURCE` (0x00657980) and `SETLOCALRESOURCE` (0x00657B40,
-/// `ForScript_GetLocalResource` 0x00703370, `ForScript_SetLocalResource` 0x00704200 with the changed flag 1). Each reads
-/// or writes the object's own variable table (an area's +0x260, the module's +0x394, a CCObject's +0x2E0), a setter a
-/// declared name alone (create 0); the party, a world map and a pin have none.
+/// `ForScript_GetLocalResource` 0x00703370, `ForScript_SetLocalResource` 0x00704200 with the changed flag 1). Each
+/// reads or writes the object's own variable table (an area's +0x260, the module's +0x394, a CCObject's +0x2E0), a
+/// setter a declared name alone (create 0); the party, a world map and a pin have none.
 #[cfg(test)]
 mod tests {
     use super::super::locations::tests::{BENEATH, given, held, held_or_null, over};
@@ -166,9 +168,9 @@ mod tests {
     }
 
     /// A type of local the commands keep: its getter and setter; a value of it, told apart by `n`; what a name not set
-    /// (or declared and never set) reads; what an object with no table, or none, reads; its table written as a load sets
-    /// it (`put`) and as a template declares it; what the table holds under a name; and values a setter's pop of it
-    /// refuses.
+    /// (or declared and never set) reads; what an object with no table, or none, reads; its table written as a load
+    /// sets it (`put`) and as a template declares it; what the table holds under a name; and values a setter's pop of
+    /// it refuses.
     struct Local {
         get: u16,
         set: u16,
@@ -259,8 +261,8 @@ mod tests {
         }
     }
 
-    /// `local`'s setter of `o`, `name` and `value` run by the hero above [`BENEATH`]: the stack left, none where the run
-    /// failed.
+    /// `local`'s setter of `o`, `name` and `value` run by the hero above [`BENEATH`]: the stack left, none where the
+    /// run failed.
     fn set(w: &mut World, local: &Local, o: u32, name: &str, value: Value) -> Option<Vec<Value>> {
         over(w, local.set, 3, &[O(o), text(name), value])
     }
@@ -271,13 +273,13 @@ mod tests {
             .map(|kind| w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO))
     }
 
-    /// The getters read the found object's own table, its copy of the value kept: a creature's and a placeable's (GETLOCAL
-    /// LOCATION 0x00656C9E..0x00656CB0 then 0x00702FE0's copy; PLAYER 0x00656FCE..0x00656FE0 then 0x007030B3, its +0xC;
-    /// RESOURCE 0x00657A62..0x00657A74 then 0x007033D9), and the module's (type byte 4) and an area's (type byte 3), tables
-    /// of their own (0x00656C76..0x00656C96, 0x00656FA6..0x00656FC6, 0x00657A3A..0x00657A5A). A value kept on one object
-    /// is not another's, and a name not set (FindVariable finding nothing) reads the type's default: the default
-    /// `CScriptLocation` (0x007ABD00: no area, both vectors zero, facing -90), the handle 0 (0x007030BA), the empty
-    /// resource (0x007033D7).
+    /// The getters read the found object's own table, its copy of the value kept: a creature's and a placeable's
+    /// (GETLOCAL LOCATION 0x00656C9E..0x00656CB0 then 0x00702FE0's copy; PLAYER 0x00656FCE..0x00656FE0 then 0x007030B3,
+    /// its +0xC; RESOURCE 0x00657A62..0x00657A74 then 0x007033D9), and the module's (type byte 4) and an area's (type
+    /// byte 3), tables of their own (0x00656C76..0x00656C96, 0x00656FA6..0x00656FC6, 0x00657A3A..0x00657A5A). A value
+    /// kept on one object is not another's, and a name not set (FindVariable finding nothing) reads the type's default:
+    /// the default `CScriptLocation` (0x007ABD00: no area, both vectors zero, facing -90), the handle 0 (0x007030BA),
+    /// the empty resource (0x007033D7).
     #[test]
     fn get_local_reads_the_objects_own_table_and_the_default_for_a_name_not_set() {
         assert_eq!(Location::empty().area, OBJECT_INVALID);
@@ -299,8 +301,8 @@ mod tests {
     }
 
     /// `FindVariable(key, type)` asks the getter's own type alone (5, a location: 0x00703005; 6, a player: PUSH 0x6 at
-    /// 0x007030A5; 0xC, a resource: PUSH 0xC at 0x007033BB): an int, a string or a local of another type of the name asked
-    /// answers the default, while one of the type beside them comes back.
+    /// 0x007030A5; 0xC, a resource: PUSH 0xC at 0x007033BB): an int, a string or a local of another type of the name
+    /// asked answers the default, while one of the type beside them comes back.
     #[test]
     fn get_local_looks_up_its_own_type_alone() {
         let all = locals();
@@ -321,9 +323,9 @@ mod tests {
 
     /// The party, a world map and a pin have no table (slot 0x18 null: the `JZ` at 0x00656CA5, 0x00656FD5, 0x00657A69),
     /// and an id `GetGameObjectById` (0x005D5840) does not find has none (0x00656C71, 0x00656FA1, 0x00657A31), whatever
-    /// Paragon holds under the name: the null location (StackPushEngineStructure(1, 0) at 0x00656CED), the handle -1, the
-    /// 32-bit 0xFFFFFFFF (0x00656FE6; `CopyGameDefinedStructure` 0x00674AF0 answers a player handle, type 5, as it is: the
-    /// `SETNZ DL / SUB EDX,1 / AND EDX,[ESP+0x20]` at 0x00674BF8), and the empty resource (0x00657AC8).
+    /// Paragon holds under the name: the null location (StackPushEngineStructure(1, 0) at 0x00656CED), the handle -1,
+    /// the 32-bit 0xFFFFFFFF (0x00656FE6; `CopyGameDefinedStructure` 0x00674AF0 answers a player handle, type 5, as it
+    /// is: the `SETNZ DL / SUB EDX,1 / AND EDX,[ESP+0x20]` at 0x00674BF8), and the empty resource (0x00657AC8).
     #[test]
     fn get_local_answers_the_no_table_value_for_the_party_a_map_a_pin_and_an_id_not_there() {
         assert_eq!(NO_TABLE_PLAYER, 0xFFFF_FFFF);
@@ -338,8 +340,8 @@ mod tests {
         }
     }
 
-    /// The null location GetLocalLocation pushes for an id not there is read as the empty location: GetFacingFromLocation
-    /// reads -90.
+    /// The null location GetLocalLocation pushes for an id not there is read as the empty location:
+    /// GetFacingFromLocation reads -90.
     #[test]
     fn get_local_location_null_location_reads_as_the_empty_one() {
         let (mut w, area) = world();
@@ -373,9 +375,9 @@ mod tests {
         }
     }
 
-    /// `ForScript_GetLocalLocation` (0x00702FE0) answers a new location (operator_new at 0x00703011) that the stored one
-    /// is copied into (0x00703021..0x00703049): a script moving the location it read (SetLocationPosition) leaves the
-    /// local as it was, and the next read gives the stored location again.
+    /// `ForScript_GetLocalLocation` (0x00702FE0) answers a new location (operator_new at 0x00703011) that the stored
+    /// one is copied into (0x00703021..0x00703049): a script moving the location it read (SetLocationPosition) leaves
+    /// the local as it was, and the next read gives the stored location again.
     #[test]
     fn get_local_location_0x00702fe0_answers_a_copy() {
         let (mut w, area) = world();
@@ -393,9 +395,9 @@ mod tests {
         assert_eq!(get(&mut w, location, c, "SPOT"), location_value(given(area)));
     }
 
-    /// `ForScript_GetLocalResource` (0x00703370) copies the stored string into the caller's own (`wstring::operator=` at
-    /// 0x007033DF): a resource read keeps its value when the local is changed afterwards, and the local is not changed by
-    /// the read.
+    /// `ForScript_GetLocalResource` (0x00703370) copies the stored string into the caller's own (`wstring::operator=`
+    /// at 0x007033DF): a resource read keeps its value when the local is changed afterwards, and the local is not
+    /// changed by the read.
     #[test]
     fn get_local_resource_0x00703370_answers_a_copy() {
         let (mut w, area) = world();
@@ -443,9 +445,9 @@ mod tests {
     }
 
     /// Create 0 into `FindOrCreateVariable(key, type, create)` (0x00703BF0: PUSH 0x0 at 0x00656E8D, 0x0065719F,
-    /// 0x00657C6A; the type PUSH 0x5 at 0x00703EC1 for a location): where the templates declare the names, an undeclared
-    /// one is not made, and an int or a string of the name does not make it declared; a declared one takes the value, the
-    /// int and the string of the name keeping theirs.
+    /// 0x00657C6A; the type PUSH 0x5 at 0x00703EC1 for a location): where the templates declare the names, an
+    /// undeclared one is not made, and an int or a string of the name does not make it declared; a declared one takes
+    /// the value, the int and the string of the name keeping theirs.
     #[test]
     fn set_local_makes_no_undeclared_name_and_writes_its_own_type_alone() {
         for local in locals() {
@@ -467,8 +469,8 @@ mod tests {
     }
 
     /// The party, a world map and a pin have no table (slot 0x18 null, the `JZ` at 0x00656E56, 0x00657166, 0x00657C37),
-    /// and an id `GetGameObjectById` (0x005D5840) does not find has none (0x00656E24, 0x00657134, 0x00657C05): nothing is
-    /// written, a declared name keeping its value (a resource's not even marked changed), and the call succeeds.
+    /// and an id `GetGameObjectById` (0x005D5840) does not find has none (0x00656E24, 0x00657134, 0x00657C05): nothing
+    /// is written, a declared name keeping its value (a resource's not even marked changed), and the call succeeds.
     #[test]
     fn set_local_writes_nothing_for_the_party_a_map_a_pin_or_an_id_not_there() {
         for local in locals() {
@@ -497,8 +499,8 @@ mod tests {
 
     /// A failed pop of the object (SETLOCALLOCATION 0x00656DAB, SETLOCALPLAYER 0x006570BB, SETLOCALRESOURCE 0x00657B98,
     /// the failure at 0x00656DC5, 0x006570D5 and 0x00657BBF), of the name (0x00656DD6, 0x006570E6, 0x00657BD4; the
-    /// failure at 0x00656DF0 and 0x00657100) or of the value (0x00656E07, 0x00657117) fails the script before the lookup,
-    /// an object not found failing the same, and nothing is written.
+    /// failure at 0x00656DF0 and 0x00657100) or of the value (0x00656E07, 0x00657117) fails the script before the
+    /// lookup, an object not found failing the same, and nothing is written.
     #[test]
     fn set_local_fails_on_a_failed_pop_and_writes_nothing() {
         for local in locals() {

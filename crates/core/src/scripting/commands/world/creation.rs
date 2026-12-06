@@ -1,4 +1,5 @@
-//! The script commands' handlers that make and destroy objects (CreateObject, DestroyObject, IsDestroyable, SetDestroyable), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that make and destroy objects (CreateObject, DestroyObject, IsDestroyable,
+//! SetDestroyable), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
 use crate::game::items::inventory;
@@ -81,8 +82,10 @@ impl Functions<'_> {
         let l = script_commands::pop_location(m)?;
         let script = m.pop_string()?;
         let active = m.pop_int()? != 0;
-        let no_perm_death = if args > 5 { m.pop_int()? } else { 0 }; // kept as +0xBD8 by a pooled creature only (0x00669550)
-        let made = create::create_object(&mut self.game, kind, &template, l, &script, active, no_perm_death); // CALL 0x00687830 at 0x00669705
+        // kept as +0xBD8 by a pooled creature only (0x00669550)
+        let no_perm_death = if args > 5 { m.pop_int()? } else { 0 };
+        // CALL 0x00687830 at 0x00669705
+        let made = create::create_object(&mut self.game, kind, &template, l, &script, active, no_perm_death);
         m.push(Value::Object(made));
         Ok(())
     }
@@ -134,8 +137,8 @@ mod tests {
         [area, w.module(), party]
     }
 
-    /// 0x00659A37 into 0x00696A6F and 0x00696A9B: a creature's, a placeable's and a waypoint's flag is set and event 0xB is
-    /// queued to it, the delay in milliseconds on; it is still there until the event comes.
+    /// 0x00659A37 into 0x00696A6F and 0x00696A9B: a creature's, a placeable's and a waypoint's flag is set and event
+    /// 0xB is queued to it, the delay in milliseconds on; it is still there until the event comes.
     #[test]
     fn destroy_object_marks_the_object_and_queues_its_event_the_delay_on() {
         let (mut w, area) = world();
@@ -194,9 +197,9 @@ mod tests {
         listed
     }
 
-    /// `CCItem::ForScript_DestroyObject` 0x00752C90, the slot 0x198 called at 0x00659A37 for an item: with a zero delay the
-    /// item leaves its holder at once (0x00752CA7) and its destroy is queued (0x00752CBB); with a delay it stays held (the
-    /// `JNZ` at 0x00752C9D) until its event.
+    /// `CCItem::ForScript_DestroyObject` 0x00752C90, the slot 0x198 called at 0x00659A37 for an item: with a zero delay
+    /// the item leaves its holder at once (0x00752CA7) and its destroy is queued (0x00752CBB); with a delay it stays
+    /// held (the `JNZ` at 0x00752C9D) until its event.
     #[test]
     fn destroy_object_takes_an_item_from_its_holder_only_with_no_delay() {
         let (mut w, area) = world();
@@ -212,9 +215,9 @@ mod tests {
         }
     }
 
-    /// 0x00752CA7 before 0x00752CBB: the item is removed before the base slot tests the pending flag (0x00696A60), so an
-    /// item whose delayed destroy is pending still leaves its holder on a later call with no delay, and no second event
-    /// is queued.
+    /// 0x00752CA7 before 0x00752CBB: the item is removed before the base slot tests the pending flag (0x00696A60), so
+    /// an item whose delayed destroy is pending still leaves its holder on a later call with no delay, and no second
+    /// event is queued.
     #[test]
     fn destroy_object_takes_a_pending_item_from_its_holder_with_no_delay() {
         let (mut w, area) = world();
@@ -227,9 +230,9 @@ mod tests {
         assert_eq!(due_at(&w, item), Some(w.world_ms() + 3000));
     }
 
-    /// `CCItem::ForScript_DestroyObject` 0x00752C90 destroys nothing itself: an item with no delay is out of its holder but
-    /// there until its event 0xB is delivered (0x00752CBB into 0x00696A9B), and that event destroys only a destroyable one
-    /// (`CCObject::EventHandler` 0x00698A50, +0x2BC): one not destroyable stays, out of its holder.
+    /// `CCItem::ForScript_DestroyObject` 0x00752C90 destroys nothing itself: an item with no delay is out of its holder
+    /// but there until its event 0xB is delivered (0x00752CBB into 0x00696A9B), and that event destroys only a
+    /// destroyable one (`CCObject::EventHandler` 0x00698A50, +0x2BC): one not destroyable stays, out of its holder.
     #[test]
     fn destroy_object_destroys_an_item_only_by_its_event_and_only_if_destroyable() {
         let (mut w, area) = world();
@@ -263,8 +266,8 @@ mod tests {
         assert_eq!(destroys_queued(&w, item), 1);
     }
 
-    /// `ForScript_RemoveItem` (0x00762100) removes nothing for an item no location holds (0x007621B6), and 0x00752CBB runs
-    /// all the same: a loose item's destroy is queued due now, and its event destroys it.
+    /// `ForScript_RemoveItem` (0x00762100) removes nothing for an item no location holds (0x007621B6), and 0x00752CBB
+    /// runs all the same: a loose item's destroy is queued due now, and its event destroys it.
     #[test]
     fn destroy_object_queues_the_destroy_of_an_item_with_no_holder() {
         let (mut w, area) = world();
@@ -279,9 +282,10 @@ mod tests {
         assert!(w.get(item).is_none());
     }
 
-    /// `CCItem::EventHandler` (0x00753B10) calls the slot 0x198 with 0 for the last of a stack (CALL EDX at 0x00753B6C):
-    /// the event 0xB that 0x00752CBB queues is due at once, and `AIMaster::UpdateState` (0x0064AE30) delivers while an
-    /// event is pending, so the same drain that delivers the event 0x10 takes the item out of its holder and destroys it.
+    /// `CCItem::EventHandler` (0x00753B10) calls the slot 0x198 with 0 for the last of a stack (CALL EDX at
+    /// 0x00753B6C): the event 0xB that 0x00752CBB queues is due at once, and `AIMaster::UpdateState` (0x0064AE30)
+    /// delivers while an event is pending, so the same drain that delivers the event 0x10 takes the item out of its
+    /// holder and destroys it.
     #[test]
     fn destroy_queued_by_an_items_last_use_is_delivered_in_the_same_drain() {
         let (mut w, area) = world();
@@ -313,8 +317,8 @@ mod tests {
         assert!(!w.activity(c).unwrap().destroy_pending);
     }
 
-    /// 0x006599ED, 0x00659A0C: the object popped first, then the delay, nothing pushed, the stack below left alone; with
-    /// the delay on top the object's pop fails and the call with it (0x006599F6).
+    /// 0x006599ED, 0x00659A0C: the object popped first, then the delay, nothing pushed, the stack below left alone;
+    /// with the delay on top the object's pop fails and the call with it (0x006599F6).
     #[test]
     fn destroy_object_pops_the_object_then_the_delay_and_pushes_nothing() {
         let (mut w, area) = world();
@@ -355,9 +359,9 @@ mod tests {
         assert!(over(&mut w, IS_DESTROYABLE, 1, &[I(3)]).is_none());
     }
 
-    /// SetDestroyable stores whether the int is not 0 (`CMP 0; SETNZ` at 0x00659AF8..0x00659AFD, the store at 0x00659B00)
-    /// into a creature's or a placeable's +0x2BC, nothing pushed; IsDestroyable reads the byte zero-extended (0x00659A8F):
-    /// FALSE 0, TRUE again over it 1, any non-zero 1.
+    /// SetDestroyable stores whether the int is not 0 (`CMP 0; SETNZ` at 0x00659AF8..0x00659AFD, the store at
+    /// 0x00659B00) into a creature's or a placeable's +0x2BC, nothing pushed; IsDestroyable reads the byte
+    /// zero-extended (0x00659A8F): FALSE 0, TRUE again over it 1, any non-zero 1.
     #[test]
     fn set_destroyable_0x00659ab0_stores_whether_the_int_is_not_0() {
         let (mut w, area) = world();
@@ -388,8 +392,8 @@ mod tests {
         assert!(w.get(gone).is_none());
     }
 
-    /// 0x00659AF6 to 0x00659B06: `GetObjectById` answers null for an area, the module and the party, and an id not found
-    /// is none: nothing stored, no error, nothing pushed.
+    /// 0x00659AF6 to 0x00659B06: `GetObjectById` answers null for an area, the module and the party, and an id not
+    /// found is none: nothing stored, no error, nothing pushed.
     #[test]
     fn set_destroyable_0x00659ab0_leaves_an_area_the_module_the_party_and_an_id_not_there_alone() {
         let (mut w, area) = world();

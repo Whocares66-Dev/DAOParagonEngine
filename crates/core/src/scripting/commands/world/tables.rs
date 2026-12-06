@@ -1,4 +1,5 @@
-//! The 2DA script commands' handlers (GetM2DARows, GetM2DARowIdFromRowIndex, GetHashedM2DAInt), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The 2DA script commands' handlers (GetM2DARows, GetM2DARowIdFromRowIndex, GetHashedM2DAInt), each a slot of the
+//! exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -87,8 +88,8 @@ mod tests {
         Value::String(Arc::from(s))
     }
 
-    /// `command` with `cells` (the first on top, as many arguments) above [`BENEATH`] in a world of its own, over `host`
-    /// or no tables: whether it ran to its end, and the stack it leaves.
+    /// `command` with `cells` (the first on top, as many arguments) above [`BENEATH`] in a world of its own, over
+    /// `host` or no tables: whether it ran to its end, and the stack it leaves.
     fn over_host(host: Option<&dyn Data>, command: u16, cells: &[Value]) -> (bool, Vec<Value>) {
         let ran = run_over(&mut World::default(), command, cells.len() as u8, cells, host);
         (ran.ok(), ran.stack)
@@ -151,8 +152,8 @@ mod tests {
     }
 
     /// 0x00654A5C-0x00654A82: table -1 is found by the file name (FindTableByName 0x004E0590), any other number by its
-    /// number (FindTable 0x004DF580), the name then unused. 0x00654A92, 0x00654A9D, 0x00654ABF: the table's row count is
-    /// pushed, one int, the arguments gone and the value beneath kept; the command succeeds.
+    /// number (FindTable 0x004DF580), the name then unused. 0x00654A92, 0x00654A9D, 0x00654ABF: the table's row count
+    /// is pushed, one int, the arguments gone and the value beneath kept; the command succeeds.
     #[test]
     fn get_m2da_rows_0x006549d0_pushes_the_row_count_of_minus_one_by_name_and_others_by_number() {
         let host = Rows::default();
@@ -204,10 +205,10 @@ mod tests {
         }
     }
 
-    /// GETM2DAROWIDFROMROWINDEX 0x006543B0 pops the table (0x006543F1), the row index (0x0065440D), then for more than 2
-    /// arguments the file name (0x00654439, `CMP argc,2 / JLE` at 0x0065441F); a call of 2 has the empty name. One int is
-    /// pushed (0x006544AD), the value beneath kept. A failed pop of the index is the command's error (0x00654414), no
-    /// table asked and nothing pushed.
+    /// GETM2DAROWIDFROMROWINDEX 0x006543B0 pops the table (0x006543F1), the row index (0x0065440D), then for more than
+    /// 2 arguments the file name (0x00654439, `CMP argc,2 / JLE` at 0x0065441F); a call of 2 has the empty name. One
+    /// int is pushed (0x006544AD), the value beneath kept. A failed pop of the index is the command's error
+    /// (0x00654414), no table asked and nothing pushed.
     #[test]
     fn get_m2da_row_id_from_row_index_0x006543b0_pops_table_index_then_the_name_for_more_than_two() {
         let host = RowIds::default();
@@ -229,9 +230,10 @@ mod tests {
 
     /// The row's ID pushed, the table found by its number (FindTable 0x004DF580, 0x0065445A-0x00654468: the name then
     /// unused) or, for -1, the one named by the file (FindTableByName 0x004E0590, 0x0065446F-0x0065447D); the table's
-    /// getter asked the "ID" column (hash 0x66FBC936) of the row at the index (0x0065448A-0x006544A0): index i, from 0, is
-    /// the i-th row's ID. The answer starts at -1 (0x00654484) and no table skips the getter (0x00654488), so no table (by
-    /// number or name, or no tables at all) pushes -1, as does an index before the first row or past the last.
+    /// getter asked the "ID" column (hash 0x66FBC936) of the row at the index (0x0065448A-0x006544A0): index i, from 0,
+    /// is the i-th row's ID. The answer starts at -1 (0x00654484) and no table skips the getter (0x00654488), so no
+    /// table (by number or name, or no tables at all) pushes -1, as does an index before the first row or past the
+    /// last.
     #[test]
     fn get_m2da_row_id_from_row_index_0x006543b0_pushes_the_id_of_the_row_at_the_index() {
         let host = RowIds::default();
@@ -262,10 +264,10 @@ mod tests {
         w.standing(o).unwrap().map_marker.plot_giver
     }
 
-    /// 0x00663EE5 `SETNZ CL`: any non-zero flag, 2 or negative too, is stored as 1 (0x0074E6B0 writes the byte), a flag 0
-    /// on a plot giver clears it (0x0074E6A8..0x0074E6B0): a creature's, and a placeable's, whose slot 0x188 is
-    /// `CCPlaceable::ForScript_SetPlotGiver` (0x0074E6A0), its +0x25A set as a creature's. The handler answers 0 and pushes
-    /// nothing (0x00663EED).
+    /// 0x00663EE5 `SETNZ CL`: any non-zero flag, 2 or negative too, is stored as 1 (0x0074E6B0 writes the byte), a flag
+    /// 0 on a plot giver clears it (0x0074E6A8..0x0074E6B0): a creature's, and a placeable's, whose slot 0x188 is
+    /// `CCPlaceable::ForScript_SetPlotGiver` (0x0074E6A0), its +0x25A set as a creature's. The handler answers 0 and
+    /// pushes nothing (0x00663EED).
     #[test]
     fn set_plot_giver_0x00663e90_stores_whether_the_flag_is_not_0() {
         let (mut w, area) = world();
@@ -279,8 +281,8 @@ mod tests {
         }
     }
 
-    /// 0x00663ED6: `GetObjectById` (0x005D5BE0) null for an area, the module, the party and an id no object has skips the
-    /// slot and answers 0: the script goes on, no flag set; and only a creature and a placeable carry +0x25A
+    /// 0x00663ED6: `GetObjectById` (0x005D5BE0) null for an area, the module, the party and an id no object has skips
+    /// the slot and answers 0: the script goes on, no flag set; and only a creature and a placeable carry +0x25A
     /// (dev/ledger_notes.csv, 0x006f20a9): a waypoint, a store, an item and a trigger get no flag.
     #[test]
     fn set_plot_giver_0x00663e90_sets_no_flag_on_anything_else() {
@@ -314,8 +316,8 @@ mod tests {
     }
 
     /// A host of two plots, each found by its GUID or its resref exactly (`PlotManager::FindPlot` 0x0075E850): "GUIDX"
-    /// (plt_x) whose flag 1's journal text is strref 10, holding `text`, flag 2 with no text and flag 3 a strref the table
-    /// lacks; and "GUIDY" (plt_y) whose flag 1's text, strref 20, is "<summary>y</summary>".
+    /// (plt_x) whose flag 1's journal text is strref 10, holding `text`, flag 2 with no text and flag 3 a strref the
+    /// table lacks; and "GUIDY" (plt_y) whose flag 1's text, strref 20, is "<summary>y</summary>".
     struct Plots {
         text: String,
     }
@@ -384,7 +386,8 @@ mod tests {
     #[test]
     fn get_plot_summary_0x006640b0_answers_the_text_between_the_first_tags() {
         for (text, want) in [
-            // 0x0066425F: substr from the open tag's end (open + 9, the size at 0x00C34B78) for close - (open + 9) units.
+            // 0x0066425F: substr from the open tag's end (open + 9, the size at 0x00C34B78) for close - (open + 9)
+            // units.
             ("Intro <summary>The gist.</summary> more", "The gist."),
             // 0x00664246 and 0x0066424A: either tag missing pushes L"" (0x006642C3).
             ("no tags", ""),
@@ -408,8 +411,8 @@ mod tests {
         }
     }
 
-    /// 0x0075F520 leaves the default LocString, and `LocString::GetText` (0x004D1EB0) gives "": no plot, no such flag, a
-    /// flag with no journal text, or a strref the table lacks answers "".
+    /// 0x0075F520 leaves the default LocString, and `LocString::GetText` (0x004D1EB0) gives "": no plot, no such flag,
+    /// a flag with no journal text, or a strref the table lacks answers "".
     #[test]
     fn get_plot_summary_0x006640b0_no_text_answers_empty() {
         for (plot, flag) in [("plt_none", 1), ("plt_x", 4), ("plt_x", 2), ("plt_x", 3)] {
@@ -427,8 +430,8 @@ mod tests {
         }
     }
 
-    /// 0x00664100 then 0x00664132: the plot string is popped first, then the flag; one string pushed. An int on top fails
-    /// the string pop and the call (0xFFFFFD81 at 0x0066411D).
+    /// 0x00664100 then 0x00664132: the plot string is popped first, then the flag; one string pushed. An int on top
+    /// fails the string pop and the call (0xFFFFFD81 at 0x0066411D).
     #[test]
     fn get_plot_summary_0x006640b0_pops_the_plot_then_the_flag_and_pushes_one_string() {
         let got = get_plot_summary_run("<summary>s</summary>", &[text("plt_x"), I(1)]);
@@ -450,7 +453,8 @@ mod tests {
         Value::Engine(Engine::new(crate::game::effects::EFFECT, id))
     }
 
-    /// The location GetVisualEffectLocation answers for `effect`, one location pushed (0x006647D8) above the stack kept.
+    /// The location GetVisualEffectLocation answers for `effect`, one location pushed (0x006647D8) above the stack
+    /// kept.
     fn visual_effect_location(w: &mut World, effect: Value) -> Location {
         match over(w, GET_VISUAL_EFFECT_LOCATION, 1, &[effect]).as_deref() {
             Some([I(BENEATH), cell]) => super::super::locations::tests::held(cell),
@@ -471,8 +475,8 @@ mod tests {
         );
     }
 
-    /// 0x00664766 to 0x00664786: an area holder gives the area, vector 0 as the position and vector 1 as the orientation;
-    /// a vector the effect lacks is (0, 0, 0) (`GetVector` 0x00A59F10), the area still given.
+    /// 0x00664766 to 0x00664786: an area holder gives the area, vector 0 as the position and vector 1 as the
+    /// orientation; a vector the effect lacks is (0, 0, 0) (`GetVector` 0x00A59F10), the area still given.
     #[test]
     fn get_visual_effect_location_0x006646b0_an_area_gives_the_effects_vectors() {
         let (mut w, area) = world();
@@ -525,8 +529,8 @@ mod tests {
         );
     }
 
-    /// 0x00664717 and 0x006647D8: the effect is popped and one location pushed, the stack below kept (every test above);
-    /// anything else on top fails the pop and the call (0x0066471E).
+    /// 0x00664717 and 0x006647D8: the effect is popped and one location pushed, the stack below kept (every test
+    /// above); anything else on top fails the pop and the call (0x0066471E).
     #[test]
     fn get_visual_effect_location_0x006646b0_fails_without_an_effect() {
         let (mut w, _) = world();
@@ -560,8 +564,9 @@ mod tests {
         assert_eq!(name_of(&w, c), Some("Loghain"));
     }
 
-    /// `GetObjectById` (0x005D5BE0, at 0x0066BAA2) answers null for an area, the module, the party and an id of nothing:
-    /// the `JZ` at 0x0066BAAB names none of them, an area tagged as the dog not giving the party its dog's name either.
+    /// `GetObjectById` (0x005D5BE0, at 0x0066BAA2) answers null for an area, the module, the party and an id of
+    /// nothing: the `JZ` at 0x0066BAAB names none of them, an area tagged as the dog not giving the party its dog's
+    /// name either.
     #[test]
     fn set_name_0x0066ba00_names_no_area_module_party_or_missing_id() {
         let (mut w, _) = world();
@@ -574,8 +579,8 @@ mod tests {
         assert_eq!(w.party_state().names.dog, "");
     }
 
-    /// 0x0066BAB8: the tag compared, with case, against "gen00fl_dog" (0x00B05EF8); equal, the party's dog name (+0x48C)
-    /// is the name too (0x0066BADB), and the object is named all the same (0x0066BAF4).
+    /// 0x0066BAB8: the tag compared, with case, against "gen00fl_dog" (0x00B05EF8); equal, the party's dog name
+    /// (+0x48C) is the name too (0x0066BADB), and the object is named all the same (0x0066BAF4).
     #[test]
     fn set_name_0x0066ba00_the_dog_names_the_party_dog_and_itself() {
         let (mut w, area) = world();
@@ -585,7 +590,8 @@ mod tests {
         assert_eq!(name_of(&w, dog), Some("Barkspawn"));
     }
 
-    /// 0x0066BABF: any other tag, one differing only in case too, skips the party: its dog name is kept, the object named.
+    /// 0x0066BABF: any other tag, one differing only in case too, skips the party: its dog name is kept, the object
+    /// named.
     #[test]
     fn set_name_0x0066ba00_another_tag_leaves_the_party_dog_name() {
         let (mut w, area) = world();
@@ -627,7 +633,8 @@ mod tests {
         vec![I(BENEATH), F(v.x), F(v.y), F(v.z)]
     }
 
-    /// 0x0066CADC then 0x0066CB03: the object is the cell on top, the index under it; the creature's ring 0 is answered.
+    /// 0x0066CADC then 0x0066CB03: the object is the cell on top, the index under it; the creature's ring 0 is
+    /// answered.
     #[test]
     fn get_melee_ring_position_0x0066cac0_pops_the_object_then_the_index() {
         let (mut w, area) = world();
@@ -654,8 +661,8 @@ mod tests {
         );
     }
 
-    /// 0x0066CB54..0x0066CB61 read the ring's stored centre (its +0..+8), which only `UpdateMeleeRingCentre` (0x006A3060)
-    /// writes: a creature moved since keeps the centre last made, until it is made again.
+    /// 0x0066CB54..0x0066CB61 read the ring's stored centre (its +0..+8), which only `UpdateMeleeRingCentre`
+    /// (0x006A3060) writes: a creature moved since keeps the centre last made, until it is made again.
     #[test]
     fn get_melee_ring_position_0x0066cac0_answers_the_centre_last_made() {
         let (mut w, area) = world();
@@ -677,8 +684,8 @@ mod tests {
         }
     }
 
-    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066CB2C: a placeable, an area, the module, the party and an id
-    /// of nothing give (0, 0, 0).
+    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066CB2C: a placeable, an area, the module, the party and an
+    /// id of nothing give (0, 0, 0).
     #[test]
     fn get_melee_ring_position_0x0066cac0_anything_not_a_creature_is_zero() {
         let (mut w, area) = world();
@@ -688,9 +695,9 @@ mod tests {
         }
     }
 
-    /// IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90) of `o` and `trigger`, the object then the trigger as the script
-    /// gives them (StackPopObject at 0x0066DA9D, then at 0x0066DABC): the int it pushes (StackPushInteger at 0x0066DAF9,
-    /// one int on both paths).
+    /// IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90) of `o` and `trigger`, the object then the trigger as the
+    /// script gives them (StackPopObject at 0x0066DA9D, then at 0x0066DABC): the int it pushes (StackPushInteger at
+    /// 0x0066DAF9, one int on both paths).
     fn in_trigger(w: &mut World, o: u32, trigger: u32) -> Vec<Value> {
         let hero = w.hero();
         call(w, hero, IS_IN_TRIGGER, &[O(o), O(trigger)])
@@ -708,8 +715,8 @@ mod tests {
         assert_eq!(in_trigger(&mut w, t, c), [I(0)]);
     }
 
-    /// `Core::VectorContains` (0x008663A0, at 0x0066DAEA) over the creature's +0xBA8 as it stands: 0 before the trigger is
-    /// listed, 1 while it is, 0 once it is taken out.
+    /// `Core::VectorContains` (0x008663A0, at 0x0066DAEA) over the creature's +0xBA8 as it stands: 0 before the trigger
+    /// is listed, 1 while it is, 0 once it is taken out.
     #[test]
     fn is_in_trigger_0x0066da90_answers_the_creatures_trigger_list() {
         let (mut w, area) = world();
@@ -724,8 +731,8 @@ mod tests {
         assert_eq!(in_trigger(&mut w, c, other), [I(1)]);
     }
 
-    /// The id is not looked up (no `GetObjectById` of it): an area of effect listed answers 1 as a trigger does, an id of
-    /// nothing listed answers 1 too, and one not listed 0.
+    /// The id is not looked up (no `GetObjectById` of it): an area of effect listed answers 1 as a trigger does, an id
+    /// of nothing listed answers 1 too, and one not listed 0.
     #[test]
     fn is_in_trigger_0x0066da90_any_listed_id_is_in() {
         let (mut w, area) = world();
@@ -738,8 +745,8 @@ mod tests {
         assert_eq!(in_trigger(&mut w, c, 0x7FFF_0001), [I(0)]);
     }
 
-    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066DAD9: a placeable, a trigger, an area, the module, the party
-    /// and an id of nothing answer 0, whatever they hold.
+    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066DAD9: a placeable, a trigger, an area, the module, the
+    /// party and an id of nothing answer 0, whatever they hold.
     #[test]
     fn is_in_trigger_0x0066da90_anything_not_a_creature_is_in_none() {
         let (mut w, area) = world();
@@ -751,8 +758,8 @@ mod tests {
     }
 
     /// `ScriptCommand::IsPerceivingOrInAOE` (0x0066E040) as `command` (IsPerceiving or IsInAOE) of `o` and `other`, the
-    /// creature then the other id as the script gives them (StackPopObject at 0x0066E051, then at 0x0066E071): the int it
-    /// pushes (StackPushInteger at 0x0066E0C4 on every path).
+    /// creature then the other id as the script gives them (StackPopObject at 0x0066E051, then at 0x0066E071): the int
+    /// it pushes (StackPushInteger at 0x0066E0C4 on every path).
     fn perceiving_or_in_aoe(w: &mut World, command: u16, o: u32, other: u32) -> Vec<Value> {
         let hero = w.hero();
         call(w, hero, command, &[O(o), O(other)])
@@ -761,8 +768,8 @@ mod tests {
     /// The two commands the handler serves: the one 0xAA names (the `CMP` at 0x0066E08E) and IsInAOE.
     const PERCEIVING_OR_IN_AOE: [u16; 2] = [IS_PERCEIVING, IS_IN_AOE];
 
-    /// 0x0066E051 then 0x0066E071: the creature is the cell on top, the other id under it; asked the other way round, the
-    /// other creature's own (empty) lists are read.
+    /// 0x0066E051 then 0x0066E071: the creature is the cell on top, the other id under it; asked the other way round,
+    /// the other creature's own (empty) lists are read.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_pops_the_creature_then_the_other() {
         let (mut w, area) = world();
@@ -776,9 +783,9 @@ mod tests {
         }
     }
 
-    /// IsPerceiving (0xAA): `std::set::Contains` (0x008704D0, at 0x0066E0AB) over the creature's perceived set (+0xC18) as
-    /// it stands: 0 before the other is in it, 1 while it is, 0 once it is out. The other id is looked up in the set alone
-    /// (no `GetCreatureById` of it): an id listed answers 1 though it is a placeable or names nothing.
+    /// IsPerceiving (0xAA): `std::set::Contains` (0x008704D0, at 0x0066E0AB) over the creature's perceived set (+0xC18)
+    /// as it stands: 0 before the other is in it, 1 while it is, 0 once it is out. The other id is looked up in the set
+    /// alone (no `GetCreatureById` of it): an id listed answers 1 though it is a placeable or names nothing.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_is_perceiving_reads_the_perceived_set() {
         let (mut w, area) = world();
@@ -816,8 +823,9 @@ mod tests {
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, seen), [I(0)]);
     }
 
-    /// IsInAOE (the `JNZ` at 0x0066E09A into `IsInsideTriggerOrAOE` 0x006AE2B0): the creature's +0xBA8 list as it stands,
-    /// 0 before the id is in it, 1 while it is, 0 once it is out; the id is not looked up, so one naming nothing is in too.
+    /// IsInAOE (the `JNZ` at 0x0066E09A into `IsInsideTriggerOrAOE` 0x006AE2B0): the creature's +0xBA8 list as it
+    /// stands, 0 before the id is in it, 1 while it is, 0 once it is out; the id is not looked up, so one naming
+    /// nothing is in too.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_is_in_aoe_reads_the_trigger_and_aoe_list() {
         let (mut w, area) = world();
@@ -832,8 +840,8 @@ mod tests {
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, aoe), [I(0)]);
     }
 
-    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066E08C: for either command a placeable, an area, the module,
-    /// the party and an id of nothing answer 0, whatever their lists hold.
+    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066E08C: for either command a placeable, an area, the
+    /// module, the party and an id of nothing answer 0, whatever their lists hold.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_anything_not_a_creature_answers_0() {
         let (mut w, area) = world();
@@ -853,8 +861,8 @@ mod tests {
         call(w, hero, SET_TEAM_ID, &[O(o), I(team)]);
     }
 
-    /// `CCArea::GetTeam` (0x0066E3D0) as GETTEAM (0x0066E570) reaches it, over the current area: the members of `team` of
-    /// the type `kind` (an `OBJECT_TYPE_*` bit), in the list's order.
+    /// `CCArea::GetTeam` (0x0066E3D0) as GETTEAM (0x0066E570) reaches it, over the current area: the members of `team`
+    /// of the type `kind` (an `OBJECT_TYPE_*` bit), in the list's order.
     fn team_members(w: &mut World, team: i32, kind: ObjectType) -> Vec<u32> {
         let hero = w.hero();
         match call(w, hero, GET_TEAM, &[I(team), I(kind.bit())]).as_slice() {
@@ -871,8 +879,8 @@ mod tests {
     }
 
     /// `MapFindValue` (0x005D0AB0) finds the team's vector, which `AddObjectToTeam` (0x00687980) fills at the back
-    /// (`push_back` at 0x00687A2A): the members in the order they joined, not their ids'; `CCArea::GetTeam` (0x0066E3D0,
-    /// called at 0x0066E646) answers that order, copied as it is (0x0066E66E).
+    /// (`push_back` at 0x00687A2A): the members in the order they joined, not their ids'; `CCArea::GetTeam`
+    /// (0x0066E3D0, called at 0x0066E646) answers that order, copied as it is (0x0066E66E).
     #[test]
     fn get_team_0x0066e3d0_lists_the_members_in_join_order() {
         let (mut w, area) = world();
@@ -896,10 +904,10 @@ mod tests {
         assert_eq!(team_members(&mut w, 7, ObjectType::Placeable), [p]);
     }
 
-    /// `MapFindValue`'s miss (0x005D0B04, the map's own default slot): a team no object joined is the empty list, team -1
-    /// too, which `CCArea::AddObjectToTeam` (0x00687980) never keeps: it returns at once for -1 (`CMP EBP, -1; JZ` at
-    /// 0x006879AB), the object on no list, -1's or another team's. Any other team with no list yet gets a new empty vector
-    /// (0x006879D2 to 0x00687A12) before the push, so its first member is its only one.
+    /// `MapFindValue`'s miss (0x005D0B04, the map's own default slot): a team no object joined is the empty list, team
+    /// -1 too, which `CCArea::AddObjectToTeam` (0x00687980) never keeps: it returns at once for -1 (`CMP EBP, -1; JZ`
+    /// at 0x006879AB), the object on no list, -1's or another team's. Any other team with no list yet gets a new empty
+    /// vector (0x006879D2 to 0x00687A12) before the push, so its first member is its only one.
     #[test]
     fn get_team_0x0066e3d0_a_team_nobody_joined_is_empty() {
         let (mut w, area) = world();
@@ -963,9 +971,9 @@ mod tests {
         assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [here, mover]);
     }
 
-    /// GETTEAM (0x0066E570) run by the hero with `args` arguments over `cells` (the first on top) above [`BENEATH`]: the
-    /// stack it leaves, none where the run failed. One object array is pushed on every path, the empty one where nothing
-    /// is found (0x0066E6A3, 0x0066E6BD).
+    /// GETTEAM (0x0066E570) run by the hero with `args` arguments over `cells` (the first on top) above [`BENEATH`]:
+    /// the stack it leaves, none where the run failed. One object array is pushed on every path, the empty one where
+    /// nothing is found (0x0066E6A3, 0x0066E6BD).
     fn get_team(w: &mut World, cells: &[Value], args: u8) -> Option<Vec<Value>> {
         over(w, GET_TEAM, args, cells)
     }
@@ -978,8 +986,8 @@ mod tests {
         ])
     }
 
-    /// 0x0066E5C9-0x0066E5D6: with one argument only the team is popped, the type staying the creature's (6, 0x0066E5CE):
-    /// the cell beneath stays and a placeable of the team is not listed.
+    /// 0x0066E5C9-0x0066E5D6: with one argument only the team is popped, the type staying the creature's (6,
+    /// 0x0066E5CE): the cell beneath stays and a placeable of the team is not listed.
     #[test]
     fn get_team_0x0066e570_one_argument_pops_the_team_alone_and_lists_creatures() {
         let (mut w, area) = world();
@@ -993,8 +1001,8 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    /// 0x0066E5EC-0x0066E610: a popped mask becomes the type truncate(ln(mask) / ln(2)) + 1, its highest set bit's, so a
-    /// mask with a lower bit added asks for the same type as its highest bit alone.
+    /// 0x0066E5EC-0x0066E610: a popped mask becomes the type truncate(ln(mask) / ln(2)) + 1, its highest set bit's, so
+    /// a mask with a lower bit added asks for the same type as its highest bit alone.
     #[test]
     fn get_team_0x0066e570_a_combined_mask_asks_for_its_highest_type() {
         let (mut w, area) = world();
@@ -1031,8 +1039,8 @@ mod tests {
         assert_eq!(get_team(&mut w, &[I(-1)], 1), objects(&[]));
     }
 
-    /// 0x0066E631: the area searched is the module's current one, the controlled creature's, not the caller's: moving the
-    /// controlled creature moves the list with it.
+    /// 0x0066E631: the area searched is the module's current one, the controlled creature's, not the caller's: moving
+    /// the controlled creature moves the list with it.
     #[test]
     fn get_team_0x0066e570_lists_the_current_areas_team() {
         let (mut w, area) = world();
@@ -1084,9 +1092,9 @@ mod tests {
         }
     }
 
-    /// GETHASHEDM2DAINT 0x00654700 pops the table (0x0065472D), the column hash (0x0065474C), then the row (0x00654760),
-    /// and asks the table's getter (row, hash) (0x0065478E-0x0065479A): the cell's int is pushed as it is, a negative one
-    /// too (0x0065479C-0x006547A7), one int, the value beneath kept.
+    /// GETHASHEDM2DAINT 0x00654700 pops the table (0x0065472D), the column hash (0x0065474C), then the row
+    /// (0x00654760), and asks the table's getter (row, hash) (0x0065478E-0x0065479A): the cell's int is pushed as it
+    /// is, a negative one too (0x0065479C-0x006547A7), one int, the value beneath kept.
     #[test]
     fn get_hashed_m2da_int_0x00654700_pushes_the_cell_at_the_row_and_hash() {
         let host = Cells::default();

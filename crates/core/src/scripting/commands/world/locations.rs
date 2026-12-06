@@ -191,8 +191,8 @@ pub(crate) mod tests {
         [F(v.x), F(v.y), F(v.z)]
     }
 
-    /// [`BENEATH`], then `under`, then `Location(area, at, facing)`, then each of `commands` (a command and its count), as
-    /// the hero's script runs them over `host`: the stack it leaves.
+    /// [`BENEATH`], then `under`, then `Location(area, at, facing)`, then each of `commands` (a command and its count),
+    /// as the hero's script runs them over `host`: the stack it leaves.
     fn location_then(
         w: &mut World,
         under: &[Value],
@@ -220,12 +220,13 @@ pub(crate) mod tests {
     //
     // The handler copies the search's `out` into the script's location only when the search answered 0 (`test eax, eax;
     // jnz` at 0x0065B1FD), so a script sees the opposite of what it asks. The grid itself is the host's: the rule that
-    // `ISLOCATIONSAFE`'s first test, `Grid::CircleClear` 0x00A46FC0, reads a far off-grid point as clear is pinned over a
-    // real grid in the host (`walkgrid.rs`, `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
+    // `ISLOCATIONSAFE`'s first test, `Grid::CircleClear` 0x00A46FC0, reads a far off-grid point as clear is pinned over
+    // a real grid in the host (`walkgrid.rs`,
+    // `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
 
     /// A host whose search answers `search`, and asserts the call is the handler's: reach 20.0 (0x00AE72FC), the
-    /// throw-away mover's radius 0.5 (`SetRadius(0.5, -1)`) as the probe's half, creatureCheck 0 (no discs), no mover to
-    /// except.
+    /// throw-away mover's radius 0.5 (`SetRadius(0.5, -1)`) as the probe's half, creatureCheck 0 (no discs), no mover
+    /// to except.
     struct Search(SafeSearch);
 
     impl Data for Search {
@@ -247,7 +248,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// GetPositionFromLocation(GetSafeLocation(Location(area, at, 0))) as a script runs it, the search answering `answer`.
+    /// GetPositionFromLocation(GetSafeLocation(Location(area, at, 0))) as a script runs it, the search answering
+    /// `answer`.
     fn safe_position(w: &mut World, area: u32, at: Vec3, answer: SafeSearch) -> Vec3 {
         let commands = [(GET_SAFE_LOCATION, 1), (GET_POSITION_FROM_LOCATION, 1)];
         match &location_then(w, &[], (area, at, 0.0), &commands, Some(&Search(answer)))[..] {
@@ -256,8 +258,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// 0x0065B1F8: reach 20.0 (0x00AE72FC), the path's radius 0.5 (0x00AE7104), creatureCheck 0 and no mover: a creature
-    /// standing on the point gives the search no disc (`Search` asserts each), and the found spot is not taken.
+    /// 0x0065B1F8: reach 20.0 (0x00AE72FC), the path's radius 0.5 (0x00AE7104), creatureCheck 0 and no mover: a
+    /// creature standing on the point gives the search no disc (`Search` asserts each), and the found spot is not
+    /// taken.
     #[test]
     fn get_safe_location_0x0065b0d0_searches_at_20_with_radius_0_5_and_no_creature_check() {
         let (mut w, area) = world();
@@ -267,8 +270,8 @@ pub(crate) mod tests {
         assert_eq!(safe_position(&mut w, area, at, found), at);
     }
 
-    /// Only the position is written (0x0065B20A, the first 16 bytes): the location's area and facing come back as they went
-    /// in whatever the search answers.
+    /// Only the position is written (0x0065B20A, the first 16 bytes): the location's area and facing come back as they
+    /// went in whatever the search answers.
     #[test]
     fn get_safe_location_0x0065b0d0_keeps_the_area_and_the_facing() {
         let (mut w, area) = world();
@@ -295,8 +298,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// 0x0065B123 and 0x0065B242: one location popped and one location pushed, the stack below left alone; a non-location
-    /// on top fails the pop and the call with it (0x0065B12C).
+    /// 0x0065B123 and 0x0065B242: one location popped and one location pushed, the stack below left alone; a
+    /// non-location on top fails the pop and the call with it (0x0065B12C).
     #[test]
     fn get_safe_location_0x0065b0d0_pops_one_location_and_pushes_one() {
         let (mut w, area) = world();
@@ -317,8 +320,8 @@ pub(crate) mod tests {
         let at = Vec3::new(54.59, 152.49, -14.43);
         let stopped = Vec3::new(54.59, 152.49, 7.01);
         for (case, area, answer, want) in [
-            // Answer 1, the found spot discarded: a point that is safe and a blocked one with a safe spot nearby come back
-            // as they went in, not moved and not snapped.
+            // Answer 1, the found spot discarded: a point that is safe and a blocked one with a safe spot nearby come
+            // back as they went in, not moved and not snapped.
             ("safe", area, SafeSearch::Found(at), at),
             (
                 "blocked, found nearby",
@@ -326,9 +329,9 @@ pub(crate) mod tests {
                 SafeSearch::Found(Vec3::new(45.59, 149.49, 7.01)),
                 at,
             ),
-            // Answer 0 (0x0065B1FD taken): the search's `out` is the script's result. The search that stopped at the point
-            // (blocked by geometry, 0x0073E496) wrote the point with its z on the ground; the one that found nothing wrote
-            // nothing (0x0073E750), so the handler's zeroed vector comes back, whatever the point was.
+            // Answer 0 (0x0065B1FD taken): the search's `out` is the script's result. The search that stopped at the
+            // point (blocked by geometry, 0x0073E496) wrote the point with its z on the ground; the one that found
+            // nothing wrote nothing (0x0073E750), so the handler's zeroed vector comes back, whatever the point was.
             ("stopped", area, SafeSearch::Stopped(stopped), stopped),
             ("nothing found", area, SafeSearch::Nothing, Vec3::ZERO),
             // `GetAreaById` of the location's area answering 0 skips the search (0x0065B0D0): no area, as it was.
@@ -340,7 +343,8 @@ pub(crate) mod tests {
 
     /// `MovementPath::IsFree` 0x00A62A90 answers clear when the path has no grid (`test edx, edx; mov al, 1; jz` at
     /// 0x00A62A9C-0x00A62AA0), before `CircleClear` is reached; ISLOCATIONSAFE (0x0065AF40 over `IsLocationSafe`
-    /// 0x0073DE70) then goes on to its ray, so with no grid and nothing on the ray a location, however far off, is safe.
+    /// 0x0073DE70) then goes on to its ray, so with no grid and nothing on the ray a location, however far off, is
+    /// safe.
     #[test]
     fn is_location_safe_0x0065af40_takes_no_grid_as_clear_through_is_free() {
         let (mut w, area) = world();
@@ -350,8 +354,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// What a host's `location_safe` was asked: the point, the probe's half, whether a mover was excepted, how many discs
-    /// (creatureCheck) and how many controllers.
+    /// What a host's `location_safe` was asked: the point, the probe's half, whether a mover was excepted, how many
+    /// discs (creatureCheck) and how many controllers.
     type Asked = (Vec3, f32, bool, usize, usize);
 
     /// A host whose `IsLocationSafe` answers `safe` and keeps what it was asked.
@@ -434,8 +438,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Only x, y and z are copied (0x0065B01A..0x0065B038): the location's facing changes neither the point asked nor the
-    /// answer.
+    /// Only x, y and z are copied (0x0065B01A..0x0065B038): the location's facing changes neither the point asked nor
+    /// the answer.
     #[test]
     fn is_location_safe_0x0065af40_ignores_the_facing() {
         let (mut w, area) = world();
@@ -466,19 +470,19 @@ pub(crate) mod tests {
         assert_eq!(near, [I(BENEATH), I(1)]);
     }
 
-    /// 0x0065AF88 and 0x0065B06F: one location popped and one int pushed, the stack below left alone (every test above); a
-    /// non-location on top fails the pop and the call with it (0x0065AF91).
+    /// 0x0065AF88 and 0x0065B06F: one location popped and one int pushed, the stack below left alone (every test
+    /// above); a non-location on top fails the pop and the call with it (0x0065AF91).
     #[test]
     fn is_location_safe_0x0065af40_fails_on_a_non_location() {
         let (mut w, area) = world();
         assert!(over(&mut w, IS_LOCATION_SAFE, 1, &[O(area)]).is_none());
     }
 
-    // `ScriptCommand::SETLOCATIONAREA` (0x00651000): the location popped, then the object; the object's id stored at the
-    // location's +0x20 (0x00651046) and the location pushed back (0x00651055).
+    // `ScriptCommand::SETLOCATIONAREA` (0x00651000): the location popped, then the object; the object's id stored at
+    // the location's +0x20 (0x00651046) and the location pushed back (0x00651055).
 
-    /// `read(SetLocationArea(Location(area, at, facing), to))` as a script runs it, or `read(Location(area, at, facing))`
-    /// with no `to`: the stack it leaves.
+    /// `read(SetLocationArea(Location(area, at, facing), to))` as a script runs it, or `read(Location(area, at,
+    /// facing))` with no `to`: the stack it leaves.
     fn area_read(w: &mut World, (area, at, facing): (u32, Vec3, f32), to: Option<u32>, read: u16) -> Vec<Value> {
         let under: Vec<Value> = to.into_iter().map(O).collect();
         let mut commands = Vec::new();
@@ -527,8 +531,9 @@ pub(crate) mod tests {
         assert!(over(&mut w, SET_LOCATION_AREA, 2, &[I(1), O(area)]).is_none());
     }
 
-    // `ScriptCommand::SETLOCATIONPOSITION` (0x0065B580): the location popped (0x0065B5AD), then the vector (0x0065B5CD);
-    // the vector copied over the location's position (0x0065B5DA..0x0065B5DF) and the location pushed back (0x0065B5EF).
+    // `ScriptCommand::SETLOCATIONPOSITION` (0x0065B580): the location popped (0x0065B5AD), then the vector
+    // (0x0065B5CD); the vector copied over the location's position (0x0065B5DA..0x0065B5DF) and the location pushed
+    // back (0x0065B5EF).
 
     /// SetLocationPosition(l, v) run by the hero: the location it pushes.
     fn set_location_position(w: &mut World, l: Location, v: Vec3) -> Location {
@@ -541,8 +546,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// 0x0065B5DA..0x0065B5DF: the position is the vector as given, with no normalizing or snapping, whatever it was. The
-    /// copy writes the position alone (offsets 0..0xC) before the push at 0x0065B5EF: the area, the facing and the
+    /// 0x0065B5DA..0x0065B5DF: the position is the vector as given, with no normalizing or snapping, whatever it was.
+    /// The copy writes the position alone (offsets 0..0xC) before the push at 0x0065B5EF: the area, the facing and the
     /// orientation come back as given, an area that is none or no object's too.
     #[test]
     fn set_location_position_0x0065b580_takes_the_vector_as_given_and_keeps_the_rest() {
@@ -569,9 +574,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// A pop that fails fails the call: a top of the stack that is no location fails the location's pop (0x0065B5B4), the
-    /// vector where the location belongs too; and a vector's pop that fails (0x0065B5D4), whichever of its cells is no
-    /// float.
+    /// A pop that fails fails the call: a top of the stack that is no location fails the location's pop (0x0065B5B4),
+    /// the vector where the location belongs too; and a vector's pop that fails (0x0065B5D4), whichever of its cells is
+    /// no float.
     #[test]
     fn set_location_position_0x0065b580_fails_on_a_pop_that_fails() {
         let (mut w, area) = world();
@@ -587,7 +592,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The location pushed is a copy (0x0065B5EF pushes the popped copy): the handle given still holds the old position.
+    /// The location pushed is a copy (0x0065B5EF pushes the popped copy): the handle given still holds the old
+    /// position.
     #[test]
     fn set_location_position_0x0065b580_leaves_the_location_given_unchanged() {
         let (mut w, area) = world();
@@ -598,9 +604,9 @@ pub(crate) mod tests {
         assert_eq!(held(&l), given(area));
     }
 
-    // `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0): the location popped (0x0065B70F), then the float (0x0065B72F); the
-    // orientation (+0x10) made `Vector3::FromAngle(a)` with its y times -1 (0x0065B74E) and the location pushed back
-    // (0x0065B775).
+    // `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0): the location popped (0x0065B70F), then the float (0x0065B72F);
+    // the orientation (+0x10) made `Vector3::FromAngle(a)` with its y times -1 (0x0065B74E) and the location pushed
+    // back (0x0065B775).
 
     /// 0x0065B745 then 0x0065B74E: the orientation is `FromAngle(a)` (its x as it is) with its y times
     /// [`SET_LOCATION_FACING_Y_SCALE`], (-sin a, -cos a, 0): script facing 0 is south, 90 west, 180 north, 270 east.
@@ -612,7 +618,8 @@ pub(crate) mod tests {
             assert_eq!(v.x, e.x, "{a}");
             assert_eq!(v.y, e.y * SET_LOCATION_FACING_Y_SCALE, "{a}");
         }
-        // FromAngle's factor (the double at 0x00AF14C0) is a little under pi / 180: a quarter turn's cosine is 1.2e-6, not 0.
+        // FromAngle's factor (the double at 0x00AF14C0) is a little under pi / 180: a quarter turn's cosine is 1.2e-6,
+        // not 0.
         let near = |v: Vec3, x: f32, y: f32| (v.x - x).abs() < 1e-5 && (v.y - y).abs() < 1e-5;
         assert!(near(set_location_facing(given(7), 0.0).vector(), 0.0, -1.0));
         assert!(near(set_location_facing(given(7), 90.0).vector(), -1.0, 0.0));
@@ -620,8 +627,8 @@ pub(crate) mod tests {
         assert!(near(set_location_facing(given(7), 270.0).vector(), 1.0, 0.0));
     }
 
-    /// FromAngle's z is 0 (0x004EAE76) and the 16 bytes at +0x10 are written whole (0x0065B764): a tilted orientation, and
-    /// the empty one of the default location, come back flat and unit. Only +0x10 is written before the push: the
+    /// FromAngle's z is 0 (0x004EAE76) and the 16 bytes at +0x10 are written whole (0x0065B764): a tilted orientation,
+    /// and the empty one of the default location, come back flat and unit. Only +0x10 is written before the push: the
     /// position and the area are the location's as given.
     #[test]
     fn set_location_facing_0x0065b6f0_drops_the_orientations_z_and_keeps_position_and_area() {
@@ -648,8 +655,8 @@ pub(crate) mod tests {
         assert!((facing - 37.5).abs() < 1e-4, "{facing}");
     }
 
-    /// 0x0065B70F then 0x0065B72F: the location first, then the float, one location pushed and the stack below kept; the
-    /// float on top fails the location's pop (0x0065B716), an int where the float is fails its pop (0x0065B736).
+    /// 0x0065B70F then 0x0065B72F: the location first, then the float, one location pushed and the stack below kept;
+    /// the float on top fails the location's pop (0x0065B716), an int where the float is fails its pop (0x0065B736).
     #[test]
     fn set_location_facing_0x0065b6f0_pops_the_location_then_the_float() {
         let (mut w, area) = world();
@@ -666,9 +673,9 @@ pub(crate) mod tests {
     // `ScriptCommand::GETORIENTATIONFROMLOCATION` (0x0065B7B0): the location popped (0x0065B7DD) and its orientation
     // vector (+0x10..+0x18) pushed as it is held (StackPushVector at 0x0065B820).
 
-    /// 0x0065B7F6..0x0065B812: the vector as held, neither normalized nor flattened: a tilted one keeps its z, a long one
-    /// its length, and SetLocationFacing's (-sin a, -cos a, 0) comes back bit for bit. No Normalize between the copy and
-    /// the push: the default location's empty orientation is (0, 0, 0), not (1, 0, 0).
+    /// 0x0065B7F6..0x0065B812: the vector as held, neither normalized nor flattened: a tilted one keeps its z, a long
+    /// one its length, and SetLocationFacing's (-sin a, -cos a, 0) comes back bit for bit. No Normalize between the
+    /// copy and the push: the default location's empty orientation is (0, 0, 0), not (1, 0, 0).
     #[test]
     fn get_orientation_from_location_0x0065b7b0_gives_the_vector_as_held() {
         let (mut w, area) = world();
@@ -716,9 +723,9 @@ pub(crate) mod tests {
     // (0x0065B8AD); the vector made unit (`Vector3::Normalized`, 0x0065B8C0) stored as the orientation (0x0065B8D1) and
     // the location pushed back.
 
-    /// 0x0065B8C0..0x0065B8D1: the orientation is `Vector3::Normalized` of the vector, bit for bit: a z kept, the length
-    /// not, a flat vector stored as its own unit vector. Only +0x10 is written (0x0065B8D1) before the push: the position
-    /// and the area are the location's as given.
+    /// 0x0065B8C0..0x0065B8D1: the orientation is `Vector3::Normalized` of the vector, bit for bit: a z kept, the
+    /// length not, a flat vector stored as its own unit vector. Only +0x10 is written (0x0065B8D1) before the push: the
+    /// position and the area are the location's as given.
     #[test]
     fn set_location_orientation_0x0065b860_stores_the_vector_normalized() {
         for v in [
@@ -739,8 +746,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Normalized's guard (0x00451A64): a squared length of 1e-6 or less, (0, 0, 0) too, is stored as (1, 0, 0); one just
-    /// above is scaled.
+    /// Normalized's guard (0x00451A64): a squared length of 1e-6 or less, (0, 0, 0) too, is stored as (1, 0, 0); one
+    /// just above is scaled.
     #[test]
     fn set_location_orientation_0x0065b860_stores_a_tiny_vector_as_east() {
         for v in [Vec3::ZERO, Vec3::new(0.0005, 0.0005, 0.0), Vec3::new(0.0, 0.0, -0.0009)] {

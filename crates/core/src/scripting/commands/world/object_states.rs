@@ -1,4 +1,5 @@
-//! The script commands' handlers of an object's own states (its group, team, combat state, rank, plot and immortal flags, AI level, gender and race), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of an object's own states (its group, team, combat state, rank, plot and immortal
+//! flags, AI level, gender and race), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::ai::ai_level;
 use crate::game::combat::attack::deathblow_start;
@@ -66,10 +67,10 @@ impl Functions<'_> {
     // the engine chooses it (or the one a script pinned), -1 unlocking.
     pub(crate) fn get_ai_level(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x00659E0B): an area, the module or the party is none,
-        // and so is an id not there; the answer then stays -1 (`OR ESI, -1` at 0x00659E08, `JZ` at 0x00659E12). Any
-        // other object answers the level its `CCObject` holds at +0x2B0 (0x00659E14), a placeable's, a trigger's or an
-        // area of effect's as well as a creature's (`held_ai_level`).
+        // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x00659E0B): an area, the module or the party is
+        // none, and so is an id not there; the answer then stays -1 (`OR ESI, -1` at 0x00659E08, `JZ` at 0x00659E12).
+        // Any other object answers the level its `CCObject` holds at +0x2B0 (0x00659E14), a placeable's, a trigger's or
+        // an area of effect's as well as a creature's (`held_ai_level`).
         let v = if self.game.world.object(o).is_some() {
             ai_level::held_ai_level(self.game.world, o)
         } else {
@@ -82,16 +83,17 @@ impl Functions<'_> {
     pub(crate) fn set_ai_level(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        // SETAILEVEL (0x00659E40) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x00659E80): any class but an
-        // area, the module or the party, which `set_ai_level` tests.
+        // SETAILEVEL (0x00659E40) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x00659E80): any class but
+        // an area, the module or the party, which `set_ai_level` tests.
         ai_level::set_ai_level(self.game.world, o, v);
         Ok(())
     }
 
     pub(crate) fn set_object_interactive_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetObjectInteractive (case 0x2A4 of `ScriptCommand::SetObjectProperty` 0x0066BE50, 0x0066C163): any object
-        // `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) finds, an area, the module and the party none, given whether the
-        // int is not 0 (`SETNZ` at 0x0066C172) through `CCObject::SetObjectInteractive` (CALL 0x0069BA70 at 0x0066C176).
+        // `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) finds, an area, the module and the party none, given whether
+        // the int is not 0 (`SETNZ` at 0x0066C172) through `CCObject::SetObjectInteractive` (CALL 0x0069BA70 at
+        // 0x0066C176).
         let (o, on) = Self::pop_object_property_value(m, args)?;
         let on = on != 0;
         if self.game.world.object(o).is_some() {
@@ -280,9 +282,10 @@ impl Functions<'_> {
     }
 
     /// SetTeamId (`ScriptCommand::SETTEAMID` 0x0065BC30): the object and the int popped. Only where `GetObjectById`
-    /// (0x005D5BE0) finds the object and its area (slot 0xA0) is found (`JZ` at 0x0065BC94: with none, no removal, no add and no store): the object is taken out
-    /// of its area's team and put at the end of the new team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50,
-    /// `AddObjectToTeam` 0x00687980, the CALL at 0x0065BCAD), which GetTeam lists in that order. It writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
+    /// (0x005D5BE0) finds the object and its area (slot 0xA0) is found (`JZ` at 0x0065BC94: with none, no removal, no
+    /// add and no store): the object is taken out of its area's team and put at the end of the new team's list
+    /// (`CCArea::RemoveObjectFromTeam` 0x00687A50, `AddObjectToTeam` 0x00687980, the CALL at 0x0065BCAD), which GetTeam
+    /// lists in that order. It writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
     /// creature's reset (0x006AB900) puts back: the team its last template or instance read gave it.
     pub(crate) fn set_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
@@ -360,7 +363,8 @@ impl Functions<'_> {
         }
         let stored = appearance::set_gender(v);
         c.identity.gender = stored;
-        crate::game::items::equipment::set_appearance(&mut self.game, o, held != stored); // CALL 0x006C1400 at 0x0065A562
+        // CALL 0x006C1400 at 0x0065A562
+        crate::game::items::equipment::set_appearance(&mut self.game, o, held != stored);
         set_gender(self.game.world, o); // CALL 0x006A68C0 at 0x0065A56E
         Ok(())
     }
@@ -532,9 +536,9 @@ mod tests {
     type CreatureGetter = (u16, fn(&mut World, u32, i32), i32, Option<i32>);
 
     /// Each getter pops one object and pushes one int whatever the object is, the cell under its argument staying under
-    /// the answer; a creature answers its field as written, raw, and anything else, the module, an area, a placeable, an
-    /// item or a trigger, a creature destroyed after its field was written, an id never made and OBJECT_INVALID, answers
-    /// the getter's start.
+    /// the answer; a creature answers its field as written, raw, and anything else, the module, an area, a placeable,
+    /// an item or a trigger, a creature destroyed after its field was written, an id never made and OBJECT_INVALID,
+    /// answers the getter's start.
     #[test]
     fn creature_getters_answer_a_creatures_field_and_their_start_for_anything_else() {
         let getters: [CreatureGetter; 9] = [
@@ -546,8 +550,8 @@ mod tests {
                 0,
                 Some(0),
             ),
-            // GetCreatureRank (0x0066BB30): the rank attribute (+0x4B0, read at 0x0066BB74) as it stands (`MOV ESI, EAX`
-            // at 0x0066BB79, `PUSH ESI` at 0x0066BB81), no clamp; the 0 ESI holds (0x0066BB45) past the `JZ` at
+            // GetCreatureRank (0x0066BB30): the rank attribute (+0x4B0, read at 0x0066BB74) as it stands (`MOV ESI,
+            // EAX` at 0x0066BB79, `PUSH ESI` at 0x0066BB81), no clamp; the 0 ESI holds (0x0066BB45) past the `JZ` at
             // 0x0066BB6C after `GetCreatureById` (CALL 0x005D58C0 at 0x0066BB65).
             (
                 GET_CREATURE_RANK,
@@ -566,8 +570,8 @@ mod tests {
                 0,
                 Some(0),
             ),
-            // GetCreatureTreasureCategory (0x0065F430, command 315): +0xBD0, read at 0x0065F466; 0 (0x0065F43D) past the
-            // `JZ` at 0x0065F464.
+            // GetCreatureTreasureCategory (0x0065F430, command 315): +0xBD0, read at 0x0065F466; 0 (0x0065F43D) past
+            // the `JZ` at 0x0065F464.
             (
                 GET_CREATURE_TREASURE_CATEGORY,
                 |w, c, v| w.creature_data_mut(c).profile.treasure_category = v,
@@ -588,18 +592,18 @@ mod tests {
                 0,
                 None,
             ),
-            // GetCreatureRacialType (0x0065A590): the answer starts at -1 (`OR ESI,-1` at 0x0065A59D) and only a creature
-            // (slot +0x10 at 0x0065A5CE non-null) replaces it; an id `GetGameObjectById` (0x005D5840) does not find goes
-            // straight to the push (`JZ` at 0x0065A5C5, the push at 0x0065A5E4).
+            // GetCreatureRacialType (0x0065A590): the answer starts at -1 (`OR ESI,-1` at 0x0065A59D) and only a
+            // creature (slot +0x10 at 0x0065A5CE non-null) replaces it; an id `GetGameObjectById` (0x005D5840) does not
+            // find goes straight to the push (`JZ` at 0x0065A5C5, the push at 0x0065A5E4).
             (
                 GET_CREATURE_RACIAL_TYPE,
                 |w, c, v| w.creature_data_mut(c).identity.race = v,
                 -1,
                 Some(0),
             ),
-            // GetStealthEnabled and GetCreatureCanBeTracked (cases 0x2F7 and 0x2FD of `ScriptCommand::GetObjectProperty`
-            // 0x00668A20), which starts its answer at 0 and reads a creature's alone (the `JZ` at 0x00668A8E to the
-            // push); the trackable word 1 until a script says otherwise.
+            // GetStealthEnabled and GetCreatureCanBeTracked (cases 0x2F7 and 0x2FD of
+            // `ScriptCommand::GetObjectProperty` 0x00668A20), which starts its answer at 0 and reads a creature's alone
+            // (the `JZ` at 0x00668A8E to the push); the trackable word 1 until a script says otherwise.
             (
                 GET_STEALTH_ENABLED,
                 |w, c, v| w.creature_data_mut(c).concealment.stealth_mode = v,
@@ -687,8 +691,8 @@ mod tests {
                 Some(0),
                 &[Creature, Placeable, Item, Trigger],
             ),
-            // GetAILevel (0x00659DE0): the level a CCObject holds at +0x2B0 (0x00659E14), as stored; -1 (`OR ESI, -1` at
-            // 0x00659E08) past the `JZ` at 0x00659E12 after `GetObjectById` (CALL 0x005D5BE0 at 0x00659E0B).
+            // GetAILevel (0x00659DE0): the level a CCObject holds at +0x2B0 (0x00659E14), as stored; -1 (`OR ESI, -1`
+            // at 0x00659E08) past the `JZ` at 0x00659E12 after `GetObjectById` (CALL 0x005D5BE0 at 0x00659E0B).
             (
                 GET_AI_LEVEL,
                 crate::ai::ai_level::ccobject_set_ai_level,
@@ -807,10 +811,10 @@ mod tests {
         );
     }
 
-    /// When an object's read gives it a TeamId, the object shall hold it as its team and its original team; a team a save
-    /// then gives it and SetTeamId's shall change its team alone, so the original stays the read one. [CCObject::ReadFields
-    /// 0x0069AAD0: 0x0069B154, 0x0069B15A; CCObject::LoadFromStruct 0x00698ED0: +0x3C4 alone at 0x006993BC; SETTEAMID
-    /// 0x0065BC30: +0x3C4 alone]
+    /// When an object's read gives it a TeamId, the object shall hold it as its team and its original team; a team a
+    /// save then gives it and SetTeamId's shall change its team alone, so the original stays the read one.
+    /// [CCObject::ReadFields 0x0069AAD0: 0x0069B154, 0x0069B15A; CCObject::LoadFromStruct 0x00698ED0: +0x3C4 alone at
+    /// 0x006993BC; SETTEAMID 0x0065BC30: +0x3C4 alone]
     #[test]
     fn a_reads_team_is_the_original_that_a_save_and_set_team_id_leave() {
         let (mut w, area) = team_world();
@@ -844,8 +848,8 @@ mod tests {
 
     /// GetActiveWeaponSet (0x0065CD20): a creature's equipment's active set (`ForScript_GetActiveWeaponSet` 0x00797410,
     /// +0x10), the one SwitchWeaponSet made active last. The read (the tail call to `SmartData::Attribute::Get` at
-    /// 0x00797413) stores nothing, so reading twice answers the same set and the set the last switch stored stays active.
-    /// A placeable switched to a set answers 0 (`JZ` at 0x0065CD54).
+    /// 0x00797413) stores nothing, so reading twice answers the same set and the set the last switch stored stays
+    /// active. A placeable switched to a set answers 0 (`JZ` at 0x0065CD54).
     #[test]
     fn get_active_weapon_set_answers_the_set_switched_to() {
         let (mut w, area) = team_world();
@@ -909,8 +913,8 @@ mod tests {
         assert_eq!(call(&mut w, caller, GET_CREATURE_RACIAL_TYPE, &[O(caller)]), [I(0)]);
     }
 
-    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): the race the creature already has (`CMP` at 0x0065A663, `JZ`
-    /// 0x0065A665) skips both `SetRacialType` and `SetAppearance`: the LOD class is not touched.
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): the race the creature already has (`CMP` at 0x0065A663,
+    /// `JZ` 0x0065A665) skips both `SetRacialType` and `SetAppearance`: the LOD class is not touched.
     #[test]
     fn setcreatureracialtype_0x0065a600_the_same_race_does_nothing() {
         use crate::rendering::model_lod_level::LOD_CLASS_PARTY;
@@ -928,8 +932,9 @@ mod tests {
         assert_eq!(w.model_state(d).unwrap().lod_class, LOD_CLASS_PARTY);
     }
 
-    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): an id `GetGameObjectById` (0x005D5840) does not find (`JZ` at
-    /// 0x0065A646) does nothing: a creature destroyed, an id never made, the invalid id; the caller's race is as it was.
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): an id `GetGameObjectById` (0x005D5840) does not find (`JZ`
+    /// at 0x0065A646) does nothing: a creature destroyed, an id never made, the invalid id; the caller's race is as it
+    /// was.
     #[test]
     fn setcreatureracialtype_0x0065a600_an_id_naming_nothing_does_nothing() {
         let mut w = World::default();
@@ -1022,9 +1027,9 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
     }
 
-    /// `ScriptCommand::SETIMMORTAL` (0x00659C50) on a creature (slot +0x16C, 0x006AD130): a non-zero int makes it immortal
-    /// (IsImmortal 1) and its Health's minimum 1, so a set of its current to 0 stops at 1; zero clears both, and the same
-    /// set then takes it to 0.
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50) on a creature (slot +0x16C, 0x006AD130): a non-zero int makes it
+    /// immortal (IsImmortal 1) and its Health's minimum 1, so a set of its current to 0 stops at 1; zero clears both,
+    /// and the same set then takes it to 0.
     #[test]
     fn setimmortal_0x00659c50_a_creature_is_made_immortal_or_mortal() {
         let mut w = World::default();
@@ -1037,9 +1042,9 @@ mod tests {
         assert_eq!(set_health_current(&mut w, c, 0.0), 0.0);
     }
 
-    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): an id `GetObjectById` (0x005D5BE0) does not find skips the call (`JZ` at
-    /// 0x00659C99): the module, an area and the party keep no state, and an id naming nothing (destroyed, never made, the
-    /// invalid id) changes no other object.
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): an id `GetObjectById` (0x005D5BE0) does not find skips the call (`JZ`
+    /// at 0x00659C99): the module, an area and the party keep no state, and an id naming nothing (destroyed, never
+    /// made, the invalid id) changes no other object.
     #[test]
     fn setimmortal_0x00659c50_an_id_not_found_stores_nothing() {
         let mut w = World::default();
@@ -1060,8 +1065,8 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
     }
 
-    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): a failed pop of the object (0x00659C64) or of the int (0x00659C83) fails
-    /// the command (-639, 0x00659C66) before anything is found, so nothing is stored.
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): a failed pop of the object (0x00659C64) or of the int (0x00659C83)
+    /// fails the command (-639, 0x00659C66) before anything is found, so nothing is stored.
     #[test]
     fn setimmortal_0x00659c50_a_failed_pop_fails_and_stores_nothing() {
         let mut w = World::default();
@@ -1076,8 +1081,8 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
     }
 
-    /// SetPlot (0x00659B70) hands slot +0x164 the int != 0 (SETNZ at 0x00659BC5), stored as the plot byte (+0x2C4), which
-    /// IsPlot (0x00659B10) reads back: on a creature (`CCCreature::ForScript_SetPlot` 0x006AD1A0, 0x006AD1A5), a
+    /// SetPlot (0x00659B70) hands slot +0x164 the int != 0 (SETNZ at 0x00659BC5), stored as the plot byte (+0x2C4),
+    /// which IsPlot (0x00659B10) reads back: on a creature (`CCCreature::ForScript_SetPlot` 0x006AD1A0, 0x006AD1A5), a
     /// placeable, a trigger or an item (`CCObject::ForScript_SetPlot` 0x00699FD0) any non-zero int, negative or large,
     /// stores 1, and 0 stores 0.
     #[test]
@@ -1097,8 +1102,8 @@ mod tests {
         }
     }
 
-    /// `CCObject::ForScript_SetPlot` (0x00699FD0) is a single byte store: setting 0 on a plot object makes IsPlot answer
-    /// 0 again, and nothing else of the object changes.
+    /// `CCObject::ForScript_SetPlot` (0x00699FD0) is a single byte store: setting 0 on a plot object makes IsPlot
+    /// answer 0 again, and nothing else of the object changes.
     #[test]
     fn for_script_set_plot_replaces_the_flag_and_nothing_else() {
         let mut w = World::default();
@@ -1181,8 +1186,8 @@ mod tests {
     }
 
     /// `CCObject::SetObjectInteractive` (0x0069BA70): after the byte, a living creature's slot 0x94
-    /// (`ShouldShowInteractiveEffect` 0x006BA840: dead, interactive and with loot) answers no, so its innate type 2 effects
-    /// are removed (0x0069B830 at 0x0069BA96), even when it is made interactive.
+    /// (`ShouldShowInteractiveEffect` 0x006BA840: dead, interactive and with loot) answers no, so its innate type 2
+    /// effects are removed (0x0069B830 at 0x0069BA96), even when it is made interactive.
     #[test]
     fn set_object_interactive_0x0069ba70_strips_the_sparkle_where_none_is_shown() {
         let mut w = World::default();
@@ -1247,9 +1252,9 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(p)]), [I(5)]);
     }
 
-    /// SetCreatureRank (0x00664520): a creature's rank attribute (+0x4B0) takes the int as given through its setter (slot
-    /// +0x54, CALL at 0x00664588), no flag and no clamp, each call over the last; GetCreatureRank (0x0066BB30) reads it
-    /// back, the object popped being the one read, not the caller.
+    /// SetCreatureRank (0x00664520): a creature's rank attribute (+0x4B0) takes the int as given through its setter
+    /// (slot +0x54, CALL at 0x00664588), no flag and no clamp, each call over the last; GetCreatureRank (0x0066BB30)
+    /// reads it back, the object popped being the one read, not the caller.
     #[test]
     fn setcreaturerank_0x00664520_stores_the_int_raw_on_a_creature() {
         let mut w = World::default();
@@ -1281,8 +1286,8 @@ mod tests {
         }
     }
 
-    /// ShowAsAllyOnMap (0x006665C0) pops the object (0x006665D5) and then the int (0x0066660E), pushes nothing, and leaves
-    /// what is under them; the flag goes on the object named, not the caller.
+    /// ShowAsAllyOnMap (0x006665C0) pops the object (0x006665D5) and then the int (0x0066660E), pushes nothing, and
+    /// leaves what is under them; the flag goes on the object named, not the caller.
     #[test]
     fn showasallyonmap_0x006665c0_pops_object_then_int_and_pushes_nothing() {
         let mut w = World::default();
@@ -1296,8 +1301,8 @@ mod tests {
         assert!(!w.creature_data(hero).ally_marker.show_as_ally_on_map);
     }
 
-    /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null for
-    /// a placeable (0x0065DDB6, 0x0065DE0C), so nothing is stored and the getter answers 0.
+    /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null
+    /// for a placeable (0x0065DDB6, 0x0065DE0C), so nothing is stored and the getter answers 0.
     #[test]
     fn set_get_combat_state_0x0065dd60_leave_a_non_creature_alone() {
         let (mut w, area) = world();
@@ -1328,8 +1333,9 @@ mod tests {
         assert!(w.combat_body.is_empty());
     }
 
-    /// SetCombatState (0x0065DD60) pops the object, then the int, and hands the int to `CCCreature::SetCombatState` (CALL
-    /// 0x006AE0A0 at 0x0065DDBF) as given, pushing nothing (returns 0 at 0x0065DDC4): GetCombatState answers it raw.
+    /// SetCombatState (0x0065DD60) pops the object, then the int, and hands the int to `CCCreature::SetCombatState`
+    /// (CALL 0x006AE0A0 at 0x0065DDBF) as given, pushing nothing (returns 0 at 0x0065DDC4): GetCombatState answers it
+    /// raw.
     #[test]
     fn set_combat_state_0x0065dd60_stores_the_int_raw() {
         let mut w = World::default();

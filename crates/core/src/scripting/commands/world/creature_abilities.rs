@@ -1,4 +1,5 @@
-//! The script commands' handlers of a creature's abilities, modal abilities, class ranks and equipped items, each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of a creature's abilities, modal abilities, class ranks and equipped items, each a
+//! slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::abilities::giving;
 use crate::game::abilities::giving::{Acquisition, Removal};
@@ -22,8 +23,8 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let on = m.pop_int()? != 0;
-        // `ScriptCommand::SETMODALABILITY` calls `Engine_SetModalAbilityGUI` (0x0071DA90) at 0x00669F0A with quiet 0, which
-        // tells the interface through `SetAbilityGuiAttribute` (0x00719A40) at 0x0071DCA8. The object is found by
+        // `ScriptCommand::SETMODALABILITY` calls `Engine_SetModalAbilityGUI` (0x0071DA90) at 0x00669F0A with quiet 0,
+        // which tells the interface through `SetAbilityGuiAttribute` (0x00719A40) at 0x0071DCA8. The object is found by
         // `GetCreatureById` (CALL 0x005D58C0 at 0x00669EE8): anything not a creature is none and nothing is done
         // (`JZ` at 0x00669EEF). The first int popped is the ability, the second the switch (pushed in that order
         // before the call, 0x00669EFB..0x00669EFC).
@@ -66,10 +67,11 @@ impl Functions<'_> {
     }
 
     pub(crate) fn set_class_rank(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetClassRank (0x0065F490 into `CCCreature::ForScript_SetClassRank` 0x006B6120, DAOLib dev/script_commands/placeables.md): a creature's
-        // class list (combat.rs's CreatureData) walked in order for the first entry of the class: a rank of 0 takes it out
-        // where it stands (`RemoveAt`), any other sets its rank in place; with none found, a rank other than 0 is added at
-        // the end (`push_back`) and 0 does nothing. Nothing is recomputed and no event sent. Anything not a creature: nothing.
+        // SetClassRank (0x0065F490 into `CCCreature::ForScript_SetClassRank` 0x006B6120, DAOLib
+        // dev/script_commands/placeables.md): a creature's class list (combat.rs's CreatureData) walked in order for
+        // the first entry of the class: a rank of 0 takes it out where it stands (`RemoveAt`), any other sets its rank
+        // in place; with none found, a rank other than 0 is added at the end (`push_back`) and 0 does nothing. Nothing
+        // is recomputed and no event sent. Anything not a creature: nothing.
         let o = m.pop_object()?;
         let class = m.pop_int()?;
         let rank = m.pop_int()?;
@@ -78,9 +80,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_class_rank(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the rank of the first entry of the
-        // class in a creature's list (+0x544, walked in order), else 0. The list is a save's as loaded, then as SetClassRank
-        // changes it.
+        // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the rank of the first entry
+        // of the class in a creature's list (+0x544, walked in order), else 0. The list is a save's as loaded, then as
+        // SetClassRank changes it.
         let o = m.pop_object()?;
         let class = m.pop_int()?;
         let rank = self
@@ -127,7 +129,8 @@ impl Functions<'_> {
                 if !known || item_ability {
                     return Ok(());
                 }
-                giving::add_ability(&mut self.game, o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
+                // CALL 0x0071EAC0 at 0x00669BCB
+                giving::add_ability(&mut self.game, o, ability, None, Acquisition::Live);
                 if third != 0 && membership::in_pool(self.game.world, o) {
                     crate::world::creature::alert_ability_given(
                         self.game.world,
@@ -142,7 +145,8 @@ impl Functions<'_> {
                 if let Some(kind) =
                     AbilityType::of_ability(self.game.tables(), ability).filter(|_| known && !item_ability)
                 {
-                    giving::remove_ability(&mut self.game, o, ability, kind, "", Removal::Whole); // CALL 0x0071EF00 at 0x00669BA2
+                    // CALL 0x0071EF00 at 0x00669BA2
+                    giving::remove_ability(&mut self.game, o, ability, kind, "", Removal::Whole);
                 }
             }
         }
@@ -166,8 +170,8 @@ mod tests {
     use crate::world::creature::tests_support::{ability_command, creature_with_ranks, held, ranks_of, stranger};
     use crate::world::state::object::ObjectType;
 
-    /// `Notifications::AddUberAbilityAlert` 0x006291C0: no banner for an ability whose GUI record's GUIType is 12 (the JZ
-    /// at 0x0062921D) or that has no record (0x00629209), the ability given all the same.
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: no banner for an ability whose GUI record's GUIType is 12 (the
+    /// JZ at 0x0062921D) or that has no record (0x00629209), the ability given all the same.
     #[test]
     fn add_uber_ability_alert_0x006291c0_none_for_a_hidden_or_missing_record() {
         let mut w = World::default();
@@ -233,10 +237,10 @@ mod tests {
     }
 
     /// `ForScript_GetClassRank` (0x006B1560) answers the rank (+0x68) of the entry whose class (+0x58) is the one asked
-    /// for (0x006B15BE, 0x006B15E3), wherever it stands in the list, walking it from its start and returning at the first
-    /// match (0x006B15C2); 0 for a class no entry has (0x006B15D7), an empty list included (`JBE` at 0x006B1595). The int
-    /// popped after the object is the class (pushed to it at 0x0065F55F), not a rank. It reads a copy of the list
-    /// (0x006B1577) and writes nothing: the list keeps its entries and order.
+    /// for (0x006B15BE, 0x006B15E3), wherever it stands in the list, walking it from its start and returning at the
+    /// first match (0x006B15C2); 0 for a class no entry has (0x006B15D7), an empty list included (`JBE` at 0x006B1595).
+    /// The int popped after the object is the class (pushed to it at 0x0065F55F), not a rank. It reads a copy of the
+    /// list (0x006B1577) and writes nothing: the list keeps its entries and order.
     #[test]
     fn get_class_rank_0x006b1560_answers_the_rank_of_the_first_entry_of_the_class() {
         let mut w = World::default();
@@ -274,8 +278,8 @@ mod tests {
         }
     }
 
-    /// `GetClassRank` (0x0065F510) reads the list `SetClassRank` (0x0065F490) writes: the rank set, a changed rank, and 0
-    /// once a rank of 0 has taken the class out.
+    /// `GetClassRank` (0x0065F510) reads the list `SetClassRank` (0x0065F490) writes: the rank set, a changed rank, and
+    /// 0 once a rank of 0 has taken the class out.
     #[test]
     fn getclassrank_0x0065f510_reads_what_setclassrank_wrote() {
         let mut w = World::default();
@@ -286,9 +290,9 @@ mod tests {
         }
     }
 
-    /// `SetClassRank` (0x0065F490 into 0x006B6120): the first int popped is the class and the second the rank (pushed to
-    /// `ForScript_SetClassRank` at 0x0065F4F5 and 0x0065F4F4), not the two swapped; a class the creature lacks is added
-    /// at the end, one it has is given the new rank where it stands.
+    /// `SetClassRank` (0x0065F490 into 0x006B6120): the first int popped is the class and the second the rank (pushed
+    /// to `ForScript_SetClassRank` at 0x0065F4F5 and 0x0065F4F4), not the two swapped; a class the creature lacks is
+    /// added at the end, one it has is given the new rank where it stands.
     #[test]
     fn setclassrank_0x0065f490_adds_a_new_class_last_and_sets_a_held_one_in_place() {
         let mut w = World::default();
@@ -299,8 +303,8 @@ mod tests {
         assert_eq!(ranks_of(&w, c), [(1, 9), (3, 4), (5, 6)]);
     }
 
-    /// `SetClassRank` (0x0065F490 into 0x006B6120): a rank of 0 takes the class's entry out, the others kept in order; 0
-    /// for a class not held adds nothing.
+    /// `SetClassRank` (0x0065F490 into 0x006B6120): a rank of 0 takes the class's entry out, the others kept in order;
+    /// 0 for a class not held adds nothing.
     #[test]
     fn setclassrank_0x0065f490_a_rank_of_0_removes_the_class() {
         let mut w = World::default();
@@ -312,8 +316,8 @@ mod tests {
     }
 
     /// `SetClassRank` (0x0065F490): `GetCreatureById` answers null for anything not a creature and for an id naming
-    /// nothing, and the `JZ` at 0x0065F4EA skips the call: no creature's list is touched. It returns 0 at 0x0065F4FD with
-    /// nothing pushed.
+    /// nothing, and the `JZ` at 0x0065F4EA skips the call: no creature's list is touched. It returns 0 at 0x0065F4FD
+    /// with nothing pushed.
     #[test]
     fn setclassrank_0x0065f490_writes_nothing_for_a_non_creature_or_no_object() {
         let mut w = World::default();
@@ -352,7 +356,8 @@ mod tests {
         call(w, o, GET_ITEM_IN_EQUIP_SLOT, &[I(slot), O(o), I(set)])
     }
 
-    /// `GETITEMINEQUIPSLOT` (0x00669C70): one object pushed, the item in the slot (`GetItemAt` 0x00761260 at 0x00669D99).
+    /// `GETITEMINEQUIPSLOT` (0x00669C70): one object pushed, the item in the slot (`GetItemAt` 0x00761260 at
+    /// 0x00669D99).
     #[test]
     fn get_item_in_equip_slot_0x00669c70_answers_the_item_in_the_slot() {
         let mut w = World::default();
@@ -362,8 +367,8 @@ mod tests {
     }
 
     /// The equipment set is popped only for more than 2 arguments (`CMP 3`, 0x00669CB2; the pop skipped at 0x00669CBB):
-    /// with 2 the set is -1 (`OR ESI,-1` at 0x00669CAF), the active set, as is a set number not below the count; nothing
-    /// else popped and one object answered.
+    /// with 2 the set is -1 (`OR ESI,-1` at 0x00669CAF), the active set, as is a set number not below the count;
+    /// nothing else popped and one object answered.
     #[test]
     fn get_item_in_equip_slot_0x00669c70_set_minus_one_is_the_active_set() {
         let mut w = World::default();
@@ -404,8 +409,8 @@ mod tests {
         assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, 1), [O(bite)]);
     }
 
-    /// The bite is asked for slot 0 alone (`JNZ` at 0x00669D38): another slot answers its own item, a bite held. An empty
-    /// slot answers OBJECT_INVALID (`JZ` at 0x00669DA2), slot 0 with neither bite nor main hand too.
+    /// The bite is asked for slot 0 alone (`JNZ` at 0x00669D38): another slot answers its own item, a bite held. An
+    /// empty slot answers OBJECT_INVALID (`JZ` at 0x00669DA2), slot 0 with neither bite nor main hand too.
     #[test]
     fn get_item_in_equip_slot_0x00669c70_the_bite_is_asked_for_slot_0_alone() {
         let mut w = World::default();
