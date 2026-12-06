@@ -903,12 +903,6 @@ impl Playing {
         }
     }
 
-    /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the clock's seek target becomes the next skip marker the seconds
-    /// have not reached; the next update goes there (state 3, 0x007E4306); false where there is none.
-    pub(super) fn seek_marker(&mut self) -> bool {
-        self.player.seek_to_next_skip_marker()
-    }
-
     /// The step (`0x007DD4C0`): every action's start and stop in [the time before, t] and t itself, each time in turn, each
     /// actor advanced through it (`Actor::Advance` 0x007DA1E0); then what the whole of it shows: the camera, and the frame
     /// effects live at t. An actor's state carries from one step to the next: its place and turn are what the actions last set.

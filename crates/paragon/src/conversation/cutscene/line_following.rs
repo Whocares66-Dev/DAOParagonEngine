@@ -278,7 +278,7 @@ pub(crate) fn hold_replies(world: &mut World) {
     };
     world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
         world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-            let speaking = dialogue.voice_speaking(now);
+            let speaking = dialogue.mode.voice_speaking(now);
             if let Some(playing) = cutscenes.playing.as_mut()
                 && playing.line.is_some()
                 && playing.finished(speaking)
@@ -287,7 +287,7 @@ pub(crate) fn hold_replies(world: &mut World) {
                 playing.continued = true;
                 dialogue.cut_finished(world, playing.shows_continue());
             }
-            let hold = dialogue.cut_holds_replies();
+            let hold = dialogue.mode.cut_holds_replies();
             if let Some(mut held) = world.get_resource_mut::<RepliesHeld>()
                 && held.0 != hold
             {

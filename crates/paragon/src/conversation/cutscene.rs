@@ -1480,7 +1480,7 @@ mod tests {
         let mut playing = play(fog_cut());
         playing.run_to(1.0);
         assert!(playing.fog().is_some());
-        assert!(playing.seek_marker(), "the marker at 5 s is ahead");
+        assert!(playing.player.seek_to_next_skip_marker(), "the marker at 5 s is ahead");
         let sought = (0..3).any(|_| playing.step(0.1));
         assert!(sought, "an update goes to the marker");
         assert!(playing.player.time() >= 5.0);
@@ -1522,7 +1522,7 @@ mod tests {
     fn a_seek_to_a_marker_stops_the_cuts_movies() {
         let mut playing = play(movie_cut());
         playing.started.insert((0, 0));
-        assert!(playing.seek_marker(), "the marker at 5 s is ahead");
+        assert!(playing.player.seek_to_next_skip_marker(), "the marker at 5 s is ahead");
         let sought = (0..3).any(|_| playing.step(0.1));
         assert!(sought, "an update goes to the marker");
         assert_eq!(playing.movie_stops, [stop_on_movie(), stop_on_movie()]);

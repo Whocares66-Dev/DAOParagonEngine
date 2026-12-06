@@ -22,7 +22,6 @@ pub struct Dialogue {
     owner_tag: String,
 }
 
-#[cfg_attr(not(feature = "remote"), allow(dead_code))]
 impl Dialogue {
     /// The install's reading of the active conversation's file, read once a conversation.
     pub(super) fn follow_source(&mut self, install: &daolib_sys::Index) {
@@ -118,11 +117,6 @@ impl Dialogue {
         talk(world, |talk| mode.skip(talk, Some(seek)))
     }
 
-    /// Whether the line's cut holds its replies back.
-    pub fn cut_holds_replies(&self) -> bool {
-        self.mode.cut_holds_replies()
-    }
-
     /// The line `file` `line`'s cut was made, `length` its timer's: the cut is made the pass after the line is shown
     /// (cutscene.rs `follow_dialogue`), where the exe makes it inside `ShowLine`.
     pub fn cut_line_shown(&mut self, file: &str, line: u32, length: f32) {
@@ -133,16 +127,6 @@ impl Dialogue {
 
     fn is_file(&self, file: &str) -> bool {
         self.mode.file().is_some_and(|f| f.name == file)
-    }
-
-    /// Whether a voice stopped now has its speaker's face reset at once (`StopVoice`'s cancelFade, 0x00A5D360).
-    pub fn resets_face(&self) -> bool {
-        self.mode.resets_face()
-    }
-
-    /// Whether the conversation's line has a voice playing at `now`.
-    pub fn voice_speaking(&self, now: f32) -> bool {
-        self.mode.voice_speaking(now)
     }
 
     /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it: the
@@ -157,11 +141,6 @@ impl Dialogue {
         if self.is_file(file) {
             self.mode.cut_voice_until(line, until);
         }
-    }
-
-    /// The conversation's voice began, `seconds` long, at `now`.
-    pub fn voice_began(&mut self, now: f32, seconds: f32) {
-        self.mode.voice_began(now, seconds);
     }
 
     /// A line cut with no voice of its own, for the line `file` `line`.
@@ -263,16 +242,19 @@ impl Dialogue {
     }
 
     /// Whether the line's replies are on offer.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub fn offering(&self, held: bool) -> bool {
         self.mode.offering(held)
     }
 
     /// Whether a reply chosen now is taken by the next update.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub fn accepts_reply(&self, held: bool) -> bool {
         self.mode.accepts_reply(held)
     }
 
     /// Who speaks, the line, and the replies offered, as shown.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub fn view(&self, talks: &mut Talks) -> Option<(String, String, Vec<String>)> {
         let line = self.mode.shown_line()?;
         let file = self.mode.file()?;

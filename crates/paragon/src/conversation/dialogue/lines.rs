@@ -26,7 +26,7 @@ pub(super) fn voice_began(
     time: Res<Time>,
 ) {
     for b in began.read().filter(|b| b.slot == VoiceSlot::Conversation) {
-        dialogue.voice_began(time.elapsed_secs(), b.seconds);
+        dialogue.mode.voice_began(time.elapsed_secs(), b.seconds);
     }
 }
 
@@ -215,7 +215,7 @@ fn voice_of_line(
 ) -> Option<Voiced> {
     // The previous voice's stop (`AnimBase::StopVoice` 0x00A5D360) resets its face at once where the skip's flag is set
     // (`CancelFadeOut` 0x0084E790), else the face eases to rest.
-    let reset = dialogue.resets_face();
+    let reset = dialogue.mode.resets_face();
     if !dialogue.is_playing() {
         if std::mem::take(&mut *s.was_playing) {
             out.cancel = reset;

@@ -73,7 +73,7 @@ fn skip_with(
     let given = line
         && match f.input.0 {
             Some(0) => true,
-            Some(_) => dialogue.as_ref().is_some_and(|d| d.cut_holds_replies()),
+            Some(_) => dialogue.as_ref().is_some_and(|d| d.mode.cut_holds_replies()),
             None => false,
         };
     if given {
@@ -88,7 +88,7 @@ fn skip_with(
         // script cutscene's skip to its end sets too.
         Some(dialogue) => {
             use paragon_core::conversation::dialogue_mode::SkipDialog;
-            let skip = dialogue.cut_skipped(world, &mut || playing.seek_marker());
+            let skip = dialogue.cut_skipped(world, &mut || playing.player.seek_to_next_skip_marker());
             match skip {
                 None | Some(SkipDialog::Ignored) => return,
                 Some(SkipDialog::Sought) => true,
