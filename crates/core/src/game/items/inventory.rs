@@ -330,14 +330,7 @@ pub(crate) fn load_equip_item_list(game: &mut Game<'_>, creature: u32, items: &s
 /// placeable or store); the items made ([`items_from_template`]); each tagged if a tag is given and droppable as
 /// asked; each added as loot is (`add_item`), INVENTORY_ADDED queued for each placed one (copper onto the party becomes
 /// money, no item); then a placeable target made interactive. The last item's id, or none.
-pub(crate) fn create_items(
-    game: &mut Game<'_>,
-    resref: &str,
-    target: u32,
-    count: i32,
-    tag: &str,
-    droppable: bool,
-) -> u32 {
+pub fn create_items(game: &mut Game<'_>, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
     if count <= 0 || !possessor(game.world, target) {
         return OBJECT_INVALID;
     }

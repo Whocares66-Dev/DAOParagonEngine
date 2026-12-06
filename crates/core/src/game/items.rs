@@ -39,7 +39,6 @@ pub(crate) mod worth;
 pub(crate) mod contract_tests;
 pub mod list_item_location;
 pub mod money;
-pub mod purse;
 #[cfg(test)]
 mod tests;
 

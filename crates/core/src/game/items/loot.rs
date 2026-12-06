@@ -96,11 +96,6 @@ pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> 
     loot
 }
 
-/// Items made in an object's inventory from a template (the scripts' CreateItemOnObject): for a host that tests a panel.
-pub fn create_items_in(game: &mut Game<'_>, owner: u32, resref: &str, count: i32) -> u32 {
-    inventory::create_items(game, resref, owner, count, "", true)
-}
-
 /// `SelectedChar.AcquireItem <item>` (`CCCreature::HandleMessage` 0x006A70E0): one item, from whatever holds
 /// it, into the receiver's backpack. The flags 0x424 are or'd in at 0x006A7184 (restored at 0x006A729B), so the
 /// events are delivered at once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.

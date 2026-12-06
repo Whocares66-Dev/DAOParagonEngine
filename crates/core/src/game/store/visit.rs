@@ -14,7 +14,7 @@
 //! `GUI::GUIStore::Close` 0x00729820 and `Store::HandleMessage_CloseStoreMessage` 0x007EC8B0 ([`close`]). The close's
 //! telemetry of what was bought (sent only to the online service) is not part of the game.
 
-use super::{StoreMark, get, mark_of, set_mark};
+use super::{StoreMark, mark_of, set_mark};
 use crate::game::Game;
 use crate::game::items;
 use crate::game::items::inventory;
@@ -27,7 +27,7 @@ const SILENT: u32 = NO_EVENTS | NO_ALERT;
 /// The store screen opened over `store` (`OpenStore`): the store bound to the data tree's `Store`, which the interface
 /// shows full-screen. Whether it was a store; anything else is left alone.
 pub fn open(world: &mut World, store: u32) -> bool {
-    if get(world, store).is_none() {
+    if world.store(store).is_none() {
         return false;
     }
     world.interface_mut().store = Some(store);

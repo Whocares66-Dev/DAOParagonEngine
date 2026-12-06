@@ -23,16 +23,16 @@
 //! `Store::HandleMessage_SellItemMessage` 0x007EC740 ([`sell`]), `Store::SellItem` 0x007EC2C0 ([`sell_lot`]). The handlers
 //! answer a byte; here a trade answers the copper that changed hands, or why it stopped.
 
-use super::{Refused, get, get_mut, mark_of, set_mark};
+use super::{Refused, mark_of, set_mark};
 use crate::game::Game;
 use crate::game::items::inventory;
 use crate::game::items::inventory::ListItemLocation;
 use crate::game::items::stacking;
 use crate::game::items::stacking::Removal;
 use crate::game::items::{DELIVER_NOW, NO_ALERT};
+use crate::game::party::membership::is_creature;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
 
 /// The global item flags a purchase runs under, from the take to the last move (`g_inventoryFlags |= 0x404`, 0x007ECFA2):
 /// the owners' events delivered at once, and no "items received" notice.
@@ -42,7 +42,7 @@ const SALE: u32 = DELIVER_NOW;
 
 /// The buyer buys `count` of an item from the store (the screen's BuyItemMessage): the copper paid.
 pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -> Result<i32, Refused> {
-    if get(game.world, store).is_none() {
+    if game.world.store(store).is_none() {
         return Err(Refused::NotAStore);
     }
     if !is_creature(game.world, buyer) || game.world.item(item).is_none() {
@@ -72,7 +72,7 @@ pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
 
 /// The seller sells `count` of an item to the store (the screen's SellItemMessage): the copper received.
 pub fn sell(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32) -> Result<i32, Refused> {
-    if get(game.world, store).is_none() {
+    if game.world.store(store).is_none() {
         return Err(Refused::NotAStore);
     }
     let Some(holder) = game.world.item(item).map(|i| i.owner) else {
@@ -109,7 +109,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
         }
         set_mark(game.world, taken, mark.after_purchase());
         if inventory::move_into(game, taken, buyer) {
-            if let Some(s) = get_mut(game.world, store) {
+            if let Some(s) = game.world.store_mut(store) {
                 s.receive(price);
             }
             game.world.purse_add(buyer, price.wrapping_neg()); // `Money::Subtract` 0x007CA020
@@ -130,7 +130,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
 fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32) -> Result<i32, Refused> {
     let price = super::pays(game.world, store, item, count);
     let base_item = game.world.item(item).map_or(0, |i| i.base_item);
-    if !get(game.world, store).is_some_and(|s| s.will_buy(base_item, price)) {
+    if !game.world.store(store).is_some_and(|s| s.will_buy(base_item, price)) {
         return Err(Refused::WillNotBuy);
     }
     inventory::with_flags(game, SALE, |game| {
@@ -138,7 +138,7 @@ fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
         let taken = take(game, item, count).ok_or(Refused::Missing)?;
         set_mark(game.world, taken, mark.after_sale());
         if inventory::move_into(game, taken, store) {
-            if let Some(s) = get_mut(game.world, store) {
+            if let Some(s) = game.world.store_mut(store) {
                 s.pay_out(price);
             }
             game.world.purse_add(seller, price); // `Money::Add` 0x007C9FE0
@@ -175,8 +175,4 @@ fn same_group(world: &World, tables: &dyn Data, holder: u32, item: u32) -> Vec<u
         .into_iter()
         .filter(|&i| group(i) == wanted)
         .collect()
-}
-
-fn is_creature(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
 }

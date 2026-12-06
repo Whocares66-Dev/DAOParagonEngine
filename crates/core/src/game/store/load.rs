@@ -15,7 +15,7 @@
 //! 0x007EBDD0 (the template, [`read_template`]), `Store::LoadFromStruct` 0x007EC0B0 (the save, [`read_save`]),
 //! `ItemLocation::LoadItemsFromTemplate` 0x00761EC0 (the stock).
 
-use super::{StoreFields, StoreStock, StoreTemplate, get, get_mut};
+use super::{StoreFields, StoreStock, StoreTemplate};
 use crate::game::Game;
 use crate::game::items::inventory;
 use crate::game::items::saved;
@@ -48,13 +48,13 @@ pub fn load(game: &mut Game<'_>, store: u32, template: Option<&StoreTemplate>, s
     let Some(template) = template else {
         return false;
     };
-    if get(game.world, store).is_none() {
+    if game.world.store(store).is_none() {
         return false;
     }
     match source {
         Source::Area(fields) => {
             read_template(game, store, template, true);
-            if let Some(s) = get_mut(game.world, store) {
+            if let Some(s) = game.world.store_mut(store) {
                 s.read_fields(fields);
             }
         }
@@ -71,7 +71,7 @@ pub fn load(game: &mut Game<'_>, store: u32, template: Option<&StoreTemplate>, s
 /// The template's fields read over the store, and its stock made where `with_stock` (`ReadFields`' flags 9 leave it out,
 /// the test at 0x007EBFFC).
 fn read_template(game: &mut Game<'_>, store: u32, template: &StoreTemplate, with_stock: bool) {
-    if let Some(s) = get_mut(game.world, store) {
+    if let Some(s) = game.world.store_mut(store) {
         s.read_fields(&template.fields);
     }
     if with_stock {
@@ -107,7 +107,7 @@ fn read_save(game: &mut Game<'_>, store: u32, saved: &SavedStore<'_>) {
     {
         o.script = saved.event_script.to_owned();
     }
-    if let Some(s) = get_mut(game.world, store) {
+    if let Some(s) = game.world.store_mut(store) {
         s.read_fields(&saved.fields);
     }
     if let Some(slots) = saved.max_items {

@@ -45,7 +45,7 @@ pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let count = param(&params, "count").and_then(Value::as_i64).unwrap_or(1) as i32;
     let object = object_of(world, tag)?;
     let made = game(world, |f| {
-        paragon_core::game::items::loot::create_items_in(&mut f.game, object, &item, count)
+        paragon_core::game::items::inventory::create_items(&mut f.game, &item, object, count, "", true)
     })?;
     Ok(json!({ "object": object, "item": made }))
 }
@@ -67,7 +67,7 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let mark = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
     let (markup, markdown) = (mark("markup"), mark("markdown"));
     let trades = game(world, |f| {
-        if let Some(s) = paragon_core::game::store::get_mut(f.game.world, store) {
+        if let Some(s) = f.game.world.store_mut(store) {
             if let Some(percent) = markup {
                 s.set_markup(percent);
             }

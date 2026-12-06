@@ -1106,7 +1106,7 @@ impl Scene {
 
     /// The store's money.
     pub(crate) fn gold(&self) -> i32 {
-        crate::game::store::get(&self.b.w, self.store).unwrap().money()
+        self.b.w.store(self.store).unwrap().money()
     }
 
     /// Whether the item's stack is infinite.

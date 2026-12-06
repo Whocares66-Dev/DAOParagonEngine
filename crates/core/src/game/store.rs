@@ -300,25 +300,14 @@ pub struct StoreTemplate {
     pub items: Vec<StoreStock>,
 }
 
-/// The store of an object; none for an object that is not one (the object's "as a store" cast, slot +0x50, which only a
-/// `Store` answers).
-pub fn get(world: &World, id: u32) -> Option<&Store> {
-    world.store(id)
-}
-
-/// The store of an object, to change.
-pub fn get_mut(world: &mut World, id: u32) -> Option<&mut Store> {
-    world.store_mut(id)
-}
-
 /// The store's mark-up and mark-down, as the store screen shows them; 100 each for an object that is no store.
 pub fn marks(world: &World, store: u32) -> (i32, i32) {
-    get(world, store).map_or((100, 100), |s| (s.markup, s.markdown))
+    world.store(store).map_or((100, 100), |s| (s.markup, s.markdown))
 }
 
 /// What the store asks for `count` of the item as it is now (its cost and its mark); 0 where either is missing.
 pub fn charges(world: &World, store: u32, item: u32, count: i32) -> i32 {
-    let (Some(s), Some(i)) = (get(world, store), world.item(item)) else {
+    let (Some(s), Some(i)) = (world.store(store), world.item(item)) else {
         return 0;
     };
     s.charges(i.value, i.store_mark, count)
@@ -326,7 +315,7 @@ pub fn charges(world: &World, store: u32, item: u32, count: i32) -> i32 {
 
 /// What the store pays for `count` of the item as it is now; 0 where either is missing.
 pub fn pays(world: &World, store: u32, item: u32, count: i32) -> i32 {
-    let (Some(s), Some(i)) = (get(world, store), world.item(item)) else {
+    let (Some(s), Some(i)) = (world.store(store), world.item(item)) else {
         return 0;
     };
     s.pays(i.value, i.store_mark, count)
