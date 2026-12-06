@@ -588,7 +588,7 @@ fn drive_movies(
                         advances: advances.clone(),
                         install: index.clone(),
                         talks: talks.clone(),
-                        tree: tree.0.clone(),
+                        tree: tree.clone(),
                         calls: calls.0.clone(),
                         messages: messages.0.clone(),
                         sounds: sounds.clone(),

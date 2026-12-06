@@ -41,7 +41,7 @@ pub(crate) fn gui_external_send_message(args: &[ExternalValue], send: impl FnOnc
 pub(super) struct Hook {
     pub(super) install: Arc<daolib_sys::Index>,
     pub(super) talks: Talks,
-    pub(super) tree: Arc<Mutex<Tree>>,
+    pub(super) tree: SharedTree,
     pub(super) calls: Arc<Mutex<Vec<String>>>,
     pub(super) messages: Arc<Mutex<Vec<String>>>,
     /// The interface sounds the movie asked for (`PlayGUISound`).
@@ -70,7 +70,7 @@ impl Hook {
     /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80), none
     /// for a path the tree lacks, which is logged the first time it is asked for.
     fn tree_value(&self, name: &str, path: &str) -> Option<String> {
-        let mut tree = self.tree.lock().unwrap();
+        let mut tree = self.tree.lock();
         let text = tree.get(path);
         if text.is_none() && tree.missing.insert(path.to_owned()) {
             drop(tree);
@@ -83,11 +83,11 @@ impl Hook {
     /// values (0x0051C800) made into the same text.
     fn send_message(&mut self, message: &str) {
         // Answered as it is sent, as the engine's `Messages::Send` is: the movie reads the result on its next line.
-        let tree = SharedTree(self.tree.clone());
+        let tree = &self.tree;
         let handled = self.lend.with(|lent| {
             dispatch(
                 &mut Cx {
-                    tree: &tree,
+                    tree,
                     world: &mut lent.world,
                     install: &self.install,
                     cache: &mut lent.cache,
@@ -203,7 +203,6 @@ impl Host for Hook {
                 let text = self
                     .tree
                     .lock()
-                    .unwrap()
                     .replace_designer_tags(args, &self.tags, |id| self.talks.string(id));
                 self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
                 // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's Ruffle (the
@@ -275,7 +274,7 @@ impl Host for Hook {
             "GetItemRequirements" => {
                 let (item, creature) = paragon_core::game::items::can_use::get_item_requirements_ids(args);
                 let creature = i64::from(creature);
-                let tree = self.tree.lock().unwrap();
+                let tree = self.tree.lock();
                 let answer = crate::ui::requirements::answer(&tree, &self.install, &self.talks, item, creature);
                 Some(ExternalValue::String(answer).into())
             }
@@ -335,12 +334,11 @@ impl Host for Hook {
             // "<id>": an object's name (the per-follower targets' and conditions').
             // `GuiFSCommand::GetObjectNameByID` 0x007160B0: the object's name, "" with none.
             "GetObjectNameByID" => {
-                let name =
-                    paragon_core::ai::tactics::screen::object_name_by_id(&self.tree.lock().unwrap().object_names, args);
+                let name = paragon_core::ai::tactics::screen::object_name_by_id(&self.tree.lock().object_names, args);
                 Some(ExternalValue::String(name).into())
             }
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
-            "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
+            "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().count(args.trim()) as f64).into()),
             // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
             // value (with no space both the whole argument), set on the attribute (nothing for a path the tree lacks);
             // SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).
@@ -350,15 +348,15 @@ impl Host for Hook {
                 if name == "SetValue" {
                     let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
                     let tree = &self.tree;
-                    let written = self.lend.with(|lent| {
-                        crate::ui::tactics::set_value(&mut tree.lock().unwrap(), &mut lent.world, path, value)
-                    });
+                    let written = self
+                        .lend
+                        .with(|lent| crate::ui::tactics::set_value(&mut tree.lock(), &mut lent.world, path, value));
                     if written == Some(true) {
                         return None;
                     }
                 }
                 let message = {
-                    let mut tree = self.tree.lock().unwrap();
+                    let mut tree = self.tree.lock();
                     if name == "SetValueUnicode" {
                         tree.set_value_unicode(args)
                     } else {
@@ -383,7 +381,7 @@ impl Host for Hook {
             // The start menu's Quit (StartMenu.as:150): the game quits (0x0051BB50).
             "QuitGame" => {
                 info!("gui {}: QuitGame", self.movie);
-                gui_fs_command_quit_game(&mut self.tree.lock().unwrap());
+                gui_fs_command_quit_game(&mut self.tree.lock());
                 None
             }
             // "<event path>": the whole argument, untrimmed, is the event's path, played in 2-D (`GuiFSCommand::PlaySound`
@@ -432,7 +430,7 @@ impl Host for Hook {
             // `ScaleformManager::Update` (0x00516760) gives the movie's cursor to the interface's default each frame
             // (cursor.rs `interface_default`).
             "SetCursor" => {
-                gui_fs_command_set_cursor(&mut self.tree.lock().unwrap(), &self.movie, args);
+                gui_fs_command_set_cursor(&mut self.tree.lock(), &self.movie, args);
                 None
             }
             // The load screens' `FinishIntro` and `FinishOutro` (LoadScreen.as): `GuiFSCommand::StopMovie` 0x0051CBF0 posts a
@@ -445,7 +443,6 @@ impl Host for Hook {
                 let movie = paragon_core::gui::system::gui_fs_command_stop_movie(&self.movie, args);
                 self.tree
                     .lock()
-                    .unwrap()
                     .invokes
                     .push(Invoke::new(movie, "_root", "FinishSceneFromGame"));
                 None
@@ -525,7 +522,6 @@ impl Host for Hook {
                 let text = paragon_core::gui::system::gui_external_replace_designer_tags(first, |text| {
                     self.tree
                         .lock()
-                        .unwrap()
                         .replace_designer_tags(text, &self.tags, |id| self.talks.string(id))
                 });
                 self.log(format!("external ReplaceDesignerTags {args:?} -> {text:?}"));
@@ -538,7 +534,7 @@ impl Host for Hook {
                 if let Some((filter, command)) = paragon_core::input::contexts::filter_keyboard_input(args.len(), path)
                 {
                     self.contexts.send(command);
-                    self.tree.lock().unwrap().illegal = filter;
+                    self.tree.lock().illegal = filter;
                 }
                 ExternalValue::Undefined
             }
@@ -552,7 +548,7 @@ impl Host for Hook {
                     return ExternalValue::Undefined;
                 };
                 let id = paragon_core::gui::system::gui_external_id(*n);
-                let tree = self.tree.lock().unwrap();
+                let tree = self.tree.lock();
                 tree.creature(id)
                     .map_or(ExternalValue::Undefined, |m| ExternalValue::Bool(m.can_level_up))
             }
@@ -563,7 +559,7 @@ impl Host for Hook {
                     Some(ExternalValue::Number(n)) => paragon_core::gui::system::gui_external_id(*n),
                     _ => return ExternalValue::Undefined,
                 };
-                let gender = self.tree.lock().unwrap().creature(id).map_or(0, |m| m.gender);
+                let gender = self.tree.lock().creature(id).map_or(0, |m| m.gender);
                 ExternalValue::Number(f64::from(gender))
             }
             // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item (0x00713F65), else no
@@ -572,7 +568,7 @@ impl Host for Hook {
                 let [ExternalValue::Number(id)] = args else {
                     return ExternalValue::Undefined;
                 };
-                let tree = self.tree.lock().unwrap();
+                let tree = self.tree.lock();
                 let data = crate::scripting::install_data::InstallData::new(&self.install, None);
                 tree.item(paragon_core::gui::system::gui_external_id(*id))
                     .map_or(ExternalValue::Undefined, |item| {
@@ -600,7 +596,7 @@ impl Host for Hook {
             // Character creation's first page shows its backgrounds box only in the campaign's module (CharGen.as
             // MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
             "GetCurrentModuleName" => {
-                let tree = self.tree.lock().unwrap();
+                let tree = self.tree.lock();
                 tree.module_name
                     .clone()
                     .map_or(ExternalValue::Null, ExternalValue::String)
@@ -608,7 +604,7 @@ impl Host for Hook {
             // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570): [ID, UseType, Icon, GUIType, PrereqAbilityID,
             // DisplayState], which the bridge puts in `_root.ReturnedAbilityAttributes` as the engine does.
             "GetAbilityAttributes" => {
-                let tree = self.tree.lock().unwrap();
+                let tree = self.tree.lock();
                 let parts: Vec<&str> = path.split('.').collect();
                 debug!("gui: GetAbilityAttributes {path}");
                 match parts.as_slice() {
