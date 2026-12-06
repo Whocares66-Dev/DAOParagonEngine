@@ -198,15 +198,13 @@ pub fn map_view(
     let mut told = MapViewTold::default();
     let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
         let t = tree.0.lock().unwrap();
+        let plot_assist = t.options.get(&["GameOptions", "PlotAssist"]);
         (
             t.up(Screen::Map) || t.up(Screen::WorldMap),
             t.up(Screen::Map),
             t.front_end,
-            t.options.get(&["GameOptions", "PlotAssist"]).as_deref() != Some("0"),
-            t.options
-                .get(&["GameOptions", "PlotAssist"])
-                .and_then(|v| v.parse::<i32>().ok())
-                .unwrap_or(1),
+            plot_assist.as_deref() != Some("0"),
+            plot_assist.and_then(|v| v.parse::<i32>().ok()).unwrap_or(1),
         )
     };
     if front_end != 2 {
@@ -216,14 +214,10 @@ pub fn map_view(
     if layout.is_empty() {
         return told;
     }
+    let hero = world.place(world.hero());
+    let hero_area = hero.and_then(|h| world.get(h.area));
     // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
-    let resref = {
-        let w = world;
-        w.place(w.hero())
-            .and_then(|h| w.get(h.area))
-            .map(|a| a.resref.clone())
-            .unwrap_or_default()
-    };
+    let resref = hero_area.map(|a| a.resref.clone()).unwrap_or_default();
     if cache
         .as_ref()
         .is_none_or(|(l, r, m)| *l != layout || *r != resref || m.is_none())
@@ -233,21 +227,15 @@ pub fn map_view(
     }
     let map = cache.as_ref().and_then(|(_, _, m)| m.clone()).unwrap_or_default();
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
-    let tag = {
-        let w = world;
-        w.place(w.hero())
-            .and_then(|h| w.get(h.area))
-            .map(|a| a.tag.to_ascii_lowercase())
-            .unwrap_or_default()
-    };
+    let tag = hero_area.map(|a| a.tag.to_ascii_lowercase()).unwrap_or_default();
     if !tag.is_empty() && (fog.tag != tag || fog.layout != layout || fog.grid.is_none() && !map.texture.is_empty()) {
         fog.grid = Fog::make(world, saves.as_deref(), &tag, &map);
         fog.tag = tag.clone();
         fog.layout = layout.clone();
         fog.version += 1;
     }
+    let area = hero.map(|h| h.area);
     if let Some(grid) = fog.grid.as_mut() {
-        let area = world.place(world.hero()).map(|h| h.area);
         // Only the controlled creature marks, and only its own area's map (core's `marking_place`).
         let place = area.and_then(|a| paragon_core::gui::panels::fog::marking_place(world, a));
         // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF. The ask is taken by
@@ -341,9 +329,6 @@ pub fn map_view(
         }
     }
     fog.fogged = fogged;
-    let w = world;
-    let hero = w.place(w.hero());
-    let area = hero.map(|h| h.area);
     let (hx, hy) = hero.map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
     // The area's `North` (`CCArea::ReadAreaFields` 0x00682A70 reads it from the .are), read once for each area.
     if batch.north.as_ref().is_none_or(|(t, _)| *t != tag) {
@@ -390,10 +375,9 @@ pub fn map_view(
             batch.map = built;
         }
     }
-    let w = world;
     let Fog { grid, names, .. } = &mut *fog;
     let ((givers, destinations, notes), notes_visible) = pins(
-        w,
+        world,
         area,
         &install.0,
         &talks,
@@ -484,6 +468,23 @@ pub fn world_map_view(
     {
         t.worldmap = view;
     }
+}
+
+/// A creature's name as the party's screens show it (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc
+/// LocName, a string reference), else its tag.
+pub(crate) fn creature_name(
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    o: &paragon_core::world::state::object::Object,
+) -> String {
+    o.name
+        .text
+        .clone()
+        .or_else(|| {
+            let bytes = install.read(&format!("{}.utc", o.resref)).ok()?;
+            talks.text_of(Template::parse(&bytes).ok()?.creature().loc_name())
+        })
+        .unwrap_or_else(|| o.tag.clone())
 }
 
 /// An object's name as the map shows it: what a script named it, its template's, else its tag.

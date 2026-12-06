@@ -32,7 +32,6 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::full_screen::Screen;
 use paragon_data::tables::Tables;
-use paragon_formats::template::Template;
 
 use paragon_core::game_modes::screens::PARTYPICKER_INIT;
 use paragon_core::gui::GameMode;
@@ -268,14 +267,7 @@ fn pointer_over(
     let offered = paragon_core::game_modes::screens::picker_offered(w, &picker.order);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
-        let name = obj.name.text.clone().unwrap_or_else(|| {
-            install
-                .0
-                .read(&format!("{}.utc", obj.resref))
-                .ok()
-                .and_then(|b| talks.text_of(Template::parse(&b).ok()?.creature().loc_name()))
-                .unwrap_or_else(|| obj.tag.clone())
-        });
+        let name = crate::ui::map::creature_name(&install.0, &talks, obj);
         let tint = match picker.names.get(&o) {
             Some(n) => n.3,
             None => crate::ui::portrait::tint_of(&install.0, &obj.tag),

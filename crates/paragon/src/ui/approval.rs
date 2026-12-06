@@ -35,7 +35,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::gui::{AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, QuestBanner, QuestNotice};
 use paragon_core::world::codex::CodexUpdate;
-use paragon_formats::template::Template;
 
 use paragon_core::gui::panels::approval::*;
 
@@ -86,19 +85,10 @@ pub fn refresh(
     // UpdateCodexEntry's alerts (paragon-core `update_codex_entry`), in the order raised.
     let codex_updates: Vec<CodexUpdate> = told.codex.read().cloned().collect();
     let w = rules::rules(world);
-    // The follower's name (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc LocName, a string
-    // reference), else its tag. Read once a notice comes.
+    // The follower's name (`.ObjectID.Name`), read once a notice comes.
     let name = |id: u32| {
-        let Some(o) = w.get(id) else { return String::new() };
-        o.name
-            .text
-            .as_ref()
-            .cloned()
-            .or_else(|| {
-                let bytes = install.0.read(&format!("{}.utc", o.resref)).ok()?;
-                talks.text_of(Template::parse(&bytes).ok()?.creature().loc_name())
-            })
-            .unwrap_or_else(|| o.tag.clone())
+        w.get(id)
+            .map_or_else(String::new, |o| crate::ui::map::creature_name(&install.0, &talks, o))
     };
     let approvals: Vec<ApprovalView> = paragon_core::game::party::approval::approval_records(w)
         .iter()
