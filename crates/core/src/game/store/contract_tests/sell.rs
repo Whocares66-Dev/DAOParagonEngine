@@ -186,36 +186,12 @@ fn a_sale_pays_the_messages_creature() {
 /// HandleMessage_SellItemMessage 0x007EC8A8]
 #[test]
 fn a_sale_the_store_will_not_buy_changes_nothing() {
-    struct Unwanted {
-        case: &'static str,
-        not: Vec<i32>,
-        most: i32,
-        resref: &'static str,
-        n: i32,
-        count: i32,
-    }
-    let unwanted = |case, not, most, resref, n, count| Unwanted {
-        case,
-        not,
-        most,
-        resref,
-        n,
-        count,
-    };
     let cases = [
-        unwanted("a sword in WillNotBuy", vec![2], -1, "sword", 1, 1),
-        unwanted("arrows in WillNotBuy", vec![27], -1, "arrows", 3, 3),
-        unwanted("5 of 3 over a limit of 40", vec![], 40, "arrows", 3, 5),
+        ("a sword in WillNotBuy", vec![2], -1, "sword", 1, 1),
+        ("arrows in WillNotBuy", vec![27], -1, "arrows", 3, 3),
+        ("5 of 3 over a limit of 40", vec![], 40, "arrows", 3, 5),
     ];
-    for Unwanted {
-        case,
-        not,
-        most,
-        resref,
-        n,
-        count,
-    } in cases
-    {
+    for (case, not, most, resref, n, count) in cases {
         let mut s = scene(stock_of(&[], |d| {
             d.will_not_buy = not;
             d.markdown = Some(100);

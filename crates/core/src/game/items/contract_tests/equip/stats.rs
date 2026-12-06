@@ -361,69 +361,49 @@ fn a_creatures_layout_is_read_from_the_first_row_of_the_table() {
     );
 }
 
-/// A case of [`a_level_picks_the_column_of_the_equipped_items_material`]: the level asked, the area the creature stands in, that
-/// area's TargetLevel, and the material the boots end with ([`UNCHANGED`]: the one they were made of).
-struct Level {
-    case: &'static str,
-    level: i32,
-    area: Option<i32>,
-    target: Option<i32>,
-    want: i32,
-}
-
-impl Level {
-    const fn new(case: &'static str, level: i32, area: Option<i32>, target: Option<i32>, want: i32) -> Self {
-        Self {
-            case,
-            level,
-            area,
-            target,
-            want,
-        }
-    }
-}
-
 /// When a script scales a creature's equipped items to a level, the item script commands shall give each the material of
 /// column level / 3, the area's TargetLevel for a level of 0 or less. [`ForScript_ScaleEquippedItems` 0x006A88F0, 0x006A8950 to
 /// 0x006A89A3]
 #[test]
 fn a_level_picks_the_column_of_the_equipped_items_material() {
+    // Each row: the level asked, the area the creature stands in, that area's TargetLevel, and the material the
+    // boots end with ([`UNCHANGED`]: the one they were made of).
     let cases = [
-        Level::new("level 1", 1, NO_AREA, OWN_TARGET, 101),
-        Level::new("level 3", 3, NO_AREA, OWN_TARGET, 102),
-        Level::new("level 8", 8, NO_AREA, OWN_TARGET, 103),
-        Level::new("level 9", 9, NO_AREA, OWN_TARGET, 104),
-        Level::new("level 12", 12, NO_AREA, OWN_TARGET, 105),
-        Level::new("level 15", 15, NO_AREA, OWN_TARGET, 106),
-        Level::new("level 18", 18, NO_AREA, OWN_TARGET, 107),
-        Level::new("level 22", 22, NO_AREA, OWN_TARGET, 108),
-        Level::new("a positive level in an area", 13, AREA, OWN_TARGET, 105),
-        Level::new("level 24 is past the columns", 24, NO_AREA, OWN_TARGET, UNCHANGED),
-        Level::new("a huge level", i32::MAX, NO_AREA, OWN_TARGET, UNCHANGED),
-        Level::new("level 0, no AREA_ID", 0, NO_AREA, Some(4), UNCHANGED),
-        Level::new("a negative level, no AREA_ID", -5, NO_AREA, OWN_TARGET, UNCHANGED),
-        Level::new("level 0 takes TargetLevel 7", 0, AREA, OWN_TARGET, 103),
-        Level::new("a negative level takes it too", -30, AREA, OWN_TARGET, 103),
-        Level::new("an unread TargetLevel is -1", 0, Some(99), OWN_TARGET, 101),
-        Level::new("a TargetLevel of 2", 0, AREA, Some(2), 101),
-        Level::new("a TargetLevel of 5", 0, AREA, Some(5), 102),
-        Level::new("a TargetLevel of 23", 0, AREA, Some(23), 108),
-        Level::new("a TargetLevel of 24", 0, AREA, Some(24), UNCHANGED),
-        Level::new("a TargetLevel of -3", 0, AREA, Some(-3), UNCHANGED),
+        ("level 1", 1, NO_AREA, OWN_TARGET, 101),
+        ("level 3", 3, NO_AREA, OWN_TARGET, 102),
+        ("level 8", 8, NO_AREA, OWN_TARGET, 103),
+        ("level 9", 9, NO_AREA, OWN_TARGET, 104),
+        ("level 12", 12, NO_AREA, OWN_TARGET, 105),
+        ("level 15", 15, NO_AREA, OWN_TARGET, 106),
+        ("level 18", 18, NO_AREA, OWN_TARGET, 107),
+        ("level 22", 22, NO_AREA, OWN_TARGET, 108),
+        ("a positive level in an area", 13, AREA, OWN_TARGET, 105),
+        ("level 24 is past the columns", 24, NO_AREA, OWN_TARGET, UNCHANGED),
+        ("a huge level", i32::MAX, NO_AREA, OWN_TARGET, UNCHANGED),
+        ("level 0, no AREA_ID", 0, NO_AREA, Some(4), UNCHANGED),
+        ("a negative level, no AREA_ID", -5, NO_AREA, OWN_TARGET, UNCHANGED),
+        ("level 0 takes TargetLevel 7", 0, AREA, OWN_TARGET, 103),
+        ("a negative level takes it too", -30, AREA, OWN_TARGET, 103),
+        ("an unread TargetLevel is -1", 0, Some(99), OWN_TARGET, 101),
+        ("a TargetLevel of 2", 0, AREA, Some(2), 101),
+        ("a TargetLevel of 5", 0, AREA, Some(5), 102),
+        ("a TargetLevel of 23", 0, AREA, Some(23), 108),
+        ("a TargetLevel of 24", 0, AREA, Some(24), UNCHANGED),
+        ("a TargetLevel of -3", 0, AREA, Some(-3), UNCHANGED),
     ];
-    for r in cases {
+    for (case, level, area, target, want) in cases {
         let mut b = Bench::new();
         b.data = columned();
-        if let Some(target) = r.target {
+        if let Some(target) = target {
             b.data.ints.insert((areadata::ID, TARGET_LEVEL.into(), AREA_54), target);
             b.data.ints.insert((areadata::ID, TARGET_LEVEL.into(), 0), target);
         }
         let (c, boots) = scaling_boots(&mut b, BOOTS);
-        if let Some(id) = r.area {
+        if let Some(id) = area {
             set_area_id(&mut b, c, id);
         }
-        scale(&mut b, c, r.level);
-        assert_eq!(b.data(boots).material, r.want, "{}", r.case);
+        scale(&mut b, c, level);
+        assert_eq!(b.data(boots).material, want, "{case}");
     }
 }
 

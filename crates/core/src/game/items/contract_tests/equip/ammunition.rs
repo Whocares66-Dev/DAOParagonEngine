@@ -127,44 +127,24 @@ enum Ends {
     Real(i32),
 }
 
-/// A case of [`a_launcher_makes_the_ammunition_of_its_kind`]: the launcher, the set it goes to, what its ammunition slot held,
-/// and what that set's ammunition slot ends with.
-struct Launcher {
-    case: &'static str,
-    resref: &'static str,
-    set: i32,
-    before: Before,
-    ends: Ends,
-}
-
-impl Launcher {
-    const fn new(case: &'static str, resref: &'static str, set: i32, before: Before, ends: Ends) -> Self {
-        Self {
-            case,
-            resref,
-            set,
-            before,
-            ends,
-        }
-    }
-}
-
 /// When a launcher is added to a set, the equipment shall immediately make ammunition of the launcher's Ammo base item in that
 /// set's ammunition slot unless that slot already holds it. [`Equipment::OnItemAdded` 0x00797D10, `MakeAmmunition` 0x006A0750]
 #[test]
 fn a_launcher_makes_the_ammunition_of_its_kind() {
     use Before::{Nothing, OtherKind, OtherKindWhereTheMadeAreRefused as Refused, SameKind};
+    // Each row: the launcher, the set it goes to, what its ammunition slot held, and what that set's ammunition
+    // slot ends with.
     let cases = [
-        Launcher::new("a bow, active set", "bow", ACTIVE, Nothing, Ends::Made(ARROWS)),
-        Launcher::new("a bow, stowed set", "bow", SET_1, Nothing, Ends::Made(ARROWS)),
-        Launcher::new("a sword has no ammunition", "sword", ACTIVE, Nothing, Ends::Nothing),
-        Launcher::new("real arrows are kept", "bow", ACTIVE, SameKind, Ends::Real(ARROWS)),
-        Launcher::new("other kind replaced", "bow", ACTIVE, OtherKind, Ends::Made(ARROWS)),
-        Launcher::new("a refusing slot keeps", "bow", ACTIVE, Refused, Ends::Real(BOLTS)),
+        ("a bow, active set", "bow", ACTIVE, Nothing, Ends::Made(ARROWS)),
+        ("a bow, stowed set", "bow", SET_1, Nothing, Ends::Made(ARROWS)),
+        ("a sword has no ammunition", "sword", ACTIVE, Nothing, Ends::Nothing),
+        ("real arrows are kept", "bow", ACTIVE, SameKind, Ends::Real(ARROWS)),
+        ("other kind replaced", "bow", ACTIVE, OtherKind, Ends::Made(ARROWS)),
+        ("a refusing slot keeps", "bow", ACTIVE, Refused, Ends::Real(BOLTS)),
     ];
-    for r in cases {
+    for (case, resref, set, before, ends) in cases {
         let mut b = Bench::new();
-        if matches!(r.before, Refused) {
+        if matches!(before, Refused) {
             b.data
                 .strings
                 .insert((BITM_BASE, "defaultresource".into(), ARROWS), "broken_arrows".into());
@@ -181,49 +161,44 @@ fn a_launcher_makes_the_ammunition_of_its_kind() {
             );
         }
         let c = b.stranger();
-        let old = match r.before {
+        let old = match before {
             Nothing => None,
             SameKind => Some(b.loose("arrows")),
             OtherKind | Refused => Some(b.loose("bolts")),
         };
         if let Some(old) = old {
-            assert!(b.equip(c, old, AMMO, ACTIVE), "{}", r.case);
+            assert!(b.equip(c, old, AMMO, ACTIVE), "{case}");
         }
-        let launcher = b.loose(r.resref);
+        let launcher = b.loose(resref);
         b.heard();
-        assert!(b.equip(c, launcher, MAIN, r.set), "{}", r.case);
-        let stowed = r.set == SET_1;
+        assert!(b.equip(c, launcher, MAIN, set), "{case}");
+        let stowed = set == SET_1;
         let ammo = if stowed {
             b.stowed(c, SET_1, AMMO)
         } else {
             b.slot(c, AMMO)
         };
-        match r.ends {
-            Ends::Nothing => assert_eq!(ammo, None, "{}", r.case),
+        match ends {
+            Ends::Nothing => assert_eq!(ammo, None, "{case}"),
             Ends::Made(base) | Ends::Real(base) => {
-                let made = matches!(r.ends, Ends::Made(_));
-                let ammo = ammo.unwrap_or_else(|| panic!("{}: no ammunition", r.case));
-                assert_eq!((b.data(ammo).base_item, b.is_made(ammo)), (base, made), "{}", r.case);
+                let made = matches!(ends, Ends::Made(_));
+                let ammo = ammo.unwrap_or_else(|| panic!("{case}: no ammunition"));
+                assert_eq!((b.data(ammo).base_item, b.is_made(ammo)), (base, made), "{case}");
                 if made {
-                    assert!(!b.data(ammo).droppable, "{}: a made item is not droppable", r.case);
+                    assert!(!b.data(ammo).droppable, "{case}: a made item is not droppable");
                     let told = b.told();
-                    assert!(
-                        told.iter().all(|t| t.2 != ammo),
-                        "{}: no event for made ammunition",
-                        r.case
-                    );
+                    assert!(told.iter().all(|t| t.2 != ammo), "{case}: no event for made ammunition");
                 }
             }
         }
-        if matches!(r.before, OtherKind) {
+        if matches!(before, OtherKind) {
             assert!(
                 b.in_pack(c, old.unwrap()),
-                "{}: the replaced bolts reach the backpack",
-                r.case
+                "{case}: the replaced bolts reach the backpack"
             );
         }
         if stowed {
-            assert_eq!(b.slot(c, AMMO), None, "{}: none in the active set", r.case);
+            assert_eq!(b.slot(c, AMMO), None, "{case}: none in the active set");
         }
     }
 }
@@ -378,44 +353,24 @@ enum Leaves {
     Destroyed,
 }
 
-/// A case of [`a_launcher_leaving_takes_its_sets_made_ammunition_with_it`]: how it leaves, the set it was in, the flags held,
-/// and whether the made ammunition of that set is left.
-struct Gone {
-    case: &'static str,
-    how: Leaves,
-    set: i32,
-    flags: u32,
-    left: bool,
-}
-
-impl Gone {
-    const fn new(case: &'static str, how: Leaves, set: i32, flags: u32, left: bool) -> Self {
-        Self {
-            case,
-            how,
-            set,
-            flags,
-            left,
-        }
-    }
-}
-
 /// When a launcher leaves a slot, the equipment shall immediately destroy the made ammunition of the set it left, not under the
 /// flag 0x200; an item with no Ammo destroys none. [`Equipment::OnItemRemoved` 0x00797E20 at 0x00797EA1, `DestroyMadeAmmo` 0x006A5D0E;
 /// destroyed while worn: `CCItem::EventHandler` 0x00753B10, `ForScript_RemoveItem` 0x00762100]
 #[test]
 fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
     use Leaves::{Destroyed, DisplacedByAnEquip, Removal, SplitOffPart, Unequip};
+    // Each row: how it leaves, the set it was in, the flags held, and whether the made ammunition of that set
+    // is left.
     let cases = [
-        Gone::new("a removal, active set", Removal, SET_0, 0, DESTROYED),
-        Gone::new("a removal, a stowed set", Removal, SET_1, 0, DESTROYED),
-        Gone::new("a removal under 0x200", Removal, SET_0, NO_AMMO, LEFT),
-        Gone::new("a script's unequip", Unequip, SET_0, 0, DESTROYED),
-        Gone::new("an equip displaces it", DisplacedByAnEquip, SET_0, 0, DESTROYED),
-        Gone::new("a part split off a stack", SplitOffPart, SET_0, 0, DESTROYED),
-        Gone::new("destroyed while worn", Destroyed, SET_0, 0, DESTROYED),
+        ("a removal, active set", Removal, SET_0, 0, DESTROYED),
+        ("a removal, a stowed set", Removal, SET_1, 0, DESTROYED),
+        ("a removal under 0x200", Removal, SET_0, NO_AMMO, LEFT),
+        ("a script's unequip", Unequip, SET_0, 0, DESTROYED),
+        ("an equip displaces it", DisplacedByAnEquip, SET_0, 0, DESTROYED),
+        ("a part split off a stack", SplitOffPart, SET_0, 0, DESTROYED),
+        ("destroyed while worn", Destroyed, SET_0, 0, DESTROYED),
     ];
-    for r in cases {
+    for (case, how, set, flags, left) in cases {
         let mut b = Bench::new();
         let c = b.stranger();
         let [bow, other] = [b.loose("bow"), b.loose("bow")];
@@ -427,14 +382,14 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
                 b.stowed(c, SET_1, AMMO)
             }
         };
-        let launcher = if r.set == SET_0 { bow } else { other };
-        let (own, untouched) = (in_set(&b, r.set).unwrap(), in_set(&b, 1 - r.set).unwrap());
+        let launcher = if set == SET_0 { bow } else { other };
+        let (own, untouched) = (in_set(&b, set).unwrap(), in_set(&b, 1 - set).unwrap());
         let replacement = b.loose("sword");
         b.heard();
-        if matches!(r.how, SplitOffPart) {
+        if matches!(how, SplitOffPart) {
             b.data(launcher).stack = 3;
         }
-        if matches!(r.how, Destroyed) {
+        if matches!(how, Destroyed) {
             let tables: &'static crate::game::items::contract_tests::Tables =
                 Box::leak(Box::new(crate::game::items::contract_tests::Tables::new()));
             crate::test_support::install_scripts(
@@ -445,7 +400,7 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
             crate::game::items::remove_before_destroy(&mut b.w, launcher);
         }
         b.with(|f| {
-            crate::game::items::inventory::with_flags(&mut f.game, r.flags, |f| match r.how {
+            crate::game::items::inventory::with_flags(&mut f.game, flags, |f| match how {
                 Removal => {
                     crate::game::items::inventory::take_item(f, launcher);
                 }
@@ -453,7 +408,7 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
                     crate::game::items::equipment::unequip(f, c, launcher);
                 }
                 DisplacedByAnEquip => {
-                    crate::game::items::equipment::equip(f, c, replacement, MAIN, r.set);
+                    crate::game::items::equipment::equip(f, c, replacement, MAIN, set);
                 }
                 SplitOffPart => {
                     crate::game::items::inventory::remove_item(f, launcher, 1);
@@ -461,16 +416,15 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
                 Destroyed => {}
             })
         });
-        assert_eq!(!b.gone(own), r.left, "{}", r.case);
-        if matches!(r.how, SplitOffPart) {
+        assert_eq!(!b.gone(own), left, "{case}");
+        if matches!(how, SplitOffPart) {
             assert!(
                 b.told().is_empty(),
-                "{}: a part split off unequips nothing, the stack stays worn",
-                r.case
+                "{case}: a part split off unequips nothing, the stack stays worn"
             );
-            assert_eq!(b.slot(c, MAIN), Some(launcher), "{}", r.case);
+            assert_eq!(b.slot(c, MAIN), Some(launcher), "{case}");
         }
-        assert!(!b.gone(untouched), "{}: the other set's stays", r.case);
+        assert!(!b.gone(untouched), "{case}: the other set's stays");
     }
 }
 
@@ -557,58 +511,40 @@ fn an_unequip_of_real_ammunition_under_no_launcher_makes_none() {
     }
 }
 
-/// A shot fired with a given ammunition slot: the ammunition's resref (None: the launcher's made ammunition), its stack, and
-/// whether it is infinite.
-struct Quiver {
-    case: &'static str,
-    resref: Option<&'static str>,
-    stack: i32,
-    infinite: bool,
-}
-
-impl Quiver {
-    const fn new(case: &'static str, resref: Option<&'static str>, stack: i32, infinite: bool) -> Self {
-        Self {
-            case,
-            resref,
-            stack,
-            infinite,
-        }
-    }
-}
-
 /// When a shot is fired, the creature shall immediately spend one from the real ammunition in its slot, a stack of n
 /// becoming n - 1, and none of made, infinite or projectile-less ammunition. [`CCCreature::ConsumeAmmunition` 0x006A6740,
 /// 0x006A67A1 and 0x006A67D6, `ItemLocation::Remove` 0x007619E0]
 #[test]
 fn a_shot_spends_one_real_arrow_from_a_stack() {
+    // Each row: a shot fired with a given ammunition slot: the ammunition's resref (None: the launcher's made
+    // ammunition), its stack, and whether it is infinite.
     let cases = [
-        Quiver::new("a stack of five", Some("arrows"), 5, FINITE),
-        Quiver::new("a stack the launcher made", None, 1, FINITE),
-        Quiver::new("an infinite stack", Some("arrows"), 1, INFINITE),
-        Quiver::new("bolts with no Projectile", Some("bolts"), 1, FINITE),
+        ("a stack of five", Some("arrows"), 5, FINITE),
+        ("a stack the launcher made", None, 1, FINITE),
+        ("an infinite stack", Some("arrows"), 1, INFINITE),
+        ("bolts with no Projectile", Some("bolts"), 1, FINITE),
     ];
-    for r in cases {
+    for (case, resref, stack, infinite) in cases {
         let mut b = Bench::new();
         b.data.ints.remove(&(BITM_BASE, "projectile".into(), BOLTS));
         let c = b.stranger();
         let bow = b.loose("bow");
         assert!(b.equip(c, bow, MAIN, ACTIVE));
-        let slot = match r.resref {
+        let slot = match resref {
             Some(resref) => {
                 let ammo = b.loose(resref);
-                b.data(ammo).stack = r.stack;
-                b.data(ammo).props.infinite = r.infinite;
-                assert!(b.equip(c, ammo, AMMO, ACTIVE), "{}", r.case);
+                b.data(ammo).stack = stack;
+                b.data(ammo).props.infinite = infinite;
+                assert!(b.equip(c, ammo, AMMO, ACTIVE), "{case}");
                 ammo
             }
             None => b.slot(c, AMMO).unwrap(),
         };
         let before = b.data(slot).stack;
         b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
-        assert_eq!(b.slot(c, AMMO), Some(slot), "{}", r.case);
-        let spent = i32::from(r.resref == Some("arrows") && !r.infinite);
-        assert_eq!(b.data(slot).stack, before - spent, "{}", r.case);
+        assert_eq!(b.slot(c, AMMO), Some(slot), "{case}");
+        let spent = i32::from(resref == Some("arrows") && !infinite);
+        assert_eq!(b.data(slot).stack, before - spent, "{case}");
     }
 }
 

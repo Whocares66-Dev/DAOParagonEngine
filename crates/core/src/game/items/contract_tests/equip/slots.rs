@@ -128,48 +128,30 @@ enum Held {
     Damaged,
 }
 
-/// A case of [`an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have`]: what is held, the base item that chooses
-/// ([`THREE_SLOTS`] or [`TWO_SLOTS`]) and where it goes (the slot, in the active set), None for no slot.
-struct Choice {
-    case: &'static str,
-    held: Held,
-    base: i32,
-    expect: Option<i32>,
-}
-
-impl Choice {
-    const fn new(case: &'static str, held: Held, base: i32, expect: Option<i32>) -> Self {
-        Self {
-            case,
-            held,
-            base,
-            expect,
-        }
-    }
-}
-
 /// When an item is to choose its slot, the equipment shall immediately answer the first slot from 0 up that is empty or
 /// removably held and takes the item, passing irremovable items. [`Equipment::FindLocationFor` 0x00797EC0,
 /// `CanEquipItemInSlot` 0x006AF630]
 #[test]
 fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
     use Held::{Damaged, Nothing, OffHand, OneHanderMain, RemovableMain, StowedMain, TwoHanderMain};
+    // Each row: what is held, the base item that chooses ([`THREE_SLOTS`] or [`TWO_SLOTS`]) and where it goes
+    // (the slot, in the active set), None for no slot.
     let cases = [
-        Choice::new("both hands free", Nothing, THREE_SLOTS, Some(MAIN)),
-        Choice::new("a removable occupant", RemovableMain, THREE_SLOTS, Some(MAIN)),
-        Choice::new("an irremovable occupant", OffHand, TWO_SLOTS, Some(AMMO)),
-        Choice::new("two-hander shuts off hand", TwoHanderMain, THREE_SLOTS, Some(AMMO)),
-        Choice::new("a one-hander skips main", OneHanderMain, THREE_SLOTS, Some(OFF_HAND)),
-        Choice::new("a stowed item blocks nothing", StowedMain, THREE_SLOTS, Some(MAIN)),
-        Choice::new("an unusable item finds none", Damaged, THREE_SLOTS, None),
+        ("both hands free", Nothing, THREE_SLOTS, Some(MAIN)),
+        ("a removable occupant", RemovableMain, THREE_SLOTS, Some(MAIN)),
+        ("an irremovable occupant", OffHand, TWO_SLOTS, Some(AMMO)),
+        ("two-hander shuts off hand", TwoHanderMain, THREE_SLOTS, Some(AMMO)),
+        ("a one-hander skips main", OneHanderMain, THREE_SLOTS, Some(OFF_HAND)),
+        ("a stowed item blocks nothing", StowedMain, THREE_SLOTS, Some(MAIN)),
+        ("an unusable item finds none", Damaged, THREE_SLOTS, None),
     ];
-    for r in cases {
+    for (case, held, base, expect) in cases {
         let mut b = Bench::new();
         for (base, mask) in [(THREE_SLOTS, 7), (TWO_SLOTS, 6)] {
             b.data.ints.insert((BITM_BASE, "equippableslots".into(), base), mask);
         }
         let c = b.stranger();
-        match r.held {
+        match held {
             Nothing | Damaged => {}
             RemovableMain => {
                 let old = b.loose("sword");
@@ -197,12 +179,12 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
                 b.w.holdings_mut(c).unwrap().weapon_sets.insert((SET_1, MAIN), stowed);
             }
         }
-        let item = b.item_of(r.base);
-        if matches!(r.held, Damaged) {
+        let item = b.item_of(base);
+        if matches!(held, Damaged) {
             b.data(item).damaged = true;
         }
         let found = b.with(|f| crate::game::items::equipment::find_location_for(&mut f.game, c, item));
-        assert_eq!(found, r.expect.map(|slot| (slot, SET_0)), "{}", r.case);
+        assert_eq!(found, expect.map(|slot| (slot, SET_0)), "{case}");
     }
 }
 

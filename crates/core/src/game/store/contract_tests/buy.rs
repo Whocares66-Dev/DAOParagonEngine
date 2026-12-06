@@ -141,23 +141,9 @@ fn a_bought_item_is_marked_bought_unless_it_was_sold_in_this_visit() {
 #[test]
 fn an_infinite_item_is_bought_as_a_copy_of_the_count() {
     // The buyer's copy is named by `copy` and `stack`; `stocked` is the store's one item, of infinite stock.
-    struct Endless {
-        case: &'static str,
-        stocked: (&'static str, i32, bool),
-        count: i32,
-        copy: (&'static str, i32),
-        price: i32,
-    }
-    let endless = |case, stocked, count, copy, price| Endless {
-        case,
-        stocked,
-        count,
-        copy,
-        price,
-    };
     let cases = [
-        endless("one potion", ("potion", 1, true), 1, ("potion", 1), POTION_CHARGED),
-        endless(
+        ("one potion", ("potion", 1, true), 1, ("potion", 1), POTION_CHARGED),
+        (
             "past its size",
             ("arrows", 1, true),
             250,
@@ -165,14 +151,7 @@ fn an_infinite_item_is_bought_as_a_copy_of_the_count() {
             250 * ARROW_CHARGED,
         ),
     ];
-    for Endless {
-        case,
-        stocked,
-        count,
-        copy,
-        price,
-    } in cases
-    {
+    for (case, stocked, count, copy, price) in cases {
         let mut s = scene(stock_of(&[stocked], |_| {}));
         let (store, hero) = (s.store, s.hero);
         s.b.w.set_money(hero, 100_000);
@@ -197,30 +176,12 @@ fn an_infinite_item_is_bought_as_a_copy_of_the_count() {
 /// [BuyItem 0x007ECF8F, its JG; the price of the count as it came, 0x007ECF64]
 #[test]
 fn a_purchase_above_the_purse_changes_nothing() {
-    struct Short {
-        case: &'static str,
-        stocked: (&'static str, i32, bool),
-        purse: i32,
-        count: i32,
-    }
-    let short = |case, stocked, purse, count| Short {
-        case,
-        stocked,
-        purse,
-        count,
-    };
     let cases = [
-        short("a sword", ("sword", 1, false), SWORD_CHARGED - 1, 1),
-        short("3 arrows of 3", ("arrows", 3, false), 3 * ARROW_CHARGED - 8, 3),
-        short("5 of a stack of 3", ("arrows", 3, false), 5 * ARROW_CHARGED - 20, 5),
+        ("a sword", ("sword", 1, false), SWORD_CHARGED - 1, 1),
+        ("3 arrows of 3", ("arrows", 3, false), 3 * ARROW_CHARGED - 8, 3),
+        ("5 of a stack of 3", ("arrows", 3, false), 5 * ARROW_CHARGED - 20, 5),
     ];
-    for Short {
-        case,
-        stocked,
-        purse,
-        count,
-    } in cases
-    {
+    for (case, stocked, purse, count) in cases {
         let mut s = scene(stock_of(&[stocked], |d| d.money = Some(500)));
         let (store, hero) = (s.store, s.hero);
         s.b.w.set_money(hero, purse);
@@ -243,30 +204,12 @@ fn a_purchase_above_the_purse_changes_nothing() {
 /// its marks, an infinite item's copy destroyed, and no money moved. [BuyItem 0x007ED0B8..0x007ED107]
 #[test]
 fn a_purchase_the_pack_refuses_leaves_the_stock_as_it_was() {
-    struct PackFull {
-        case: &'static str,
-        stocked: (&'static str, i32, bool),
-        was: StoreMark,
-        count: i32,
-    }
-    let refused = |case, stocked, was, count| PackFull {
-        case,
-        stocked,
-        was,
-        count,
-    };
     let cases = [
-        refused("a whole item, sold", ("sword", 1, false), StoreMark::Sold, 1),
-        refused("a part, merged back", ("arrows", 20, false), StoreMark::Unmarked, 8),
-        refused("an infinite item's copy", ("potion", 1, true), StoreMark::Unmarked, 1),
+        ("a whole item, sold", ("sword", 1, false), StoreMark::Sold, 1),
+        ("a part, merged back", ("arrows", 20, false), StoreMark::Unmarked, 8),
+        ("an infinite item's copy", ("potion", 1, true), StoreMark::Unmarked, 1),
     ];
-    for PackFull {
-        case,
-        stocked,
-        was,
-        count,
-    } in cases
-    {
+    for (case, stocked, was, count) in cases {
         let mut s = scene(stock_of(&[stocked], |d| d.money = Some(500)));
         let (store, hero) = (s.store, s.hero);
         fill_pack(&mut s);

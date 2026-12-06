@@ -35,31 +35,13 @@ fn opening_a_store_binds_it_to_the_screen() {
 /// 0x007EC3B4, BuyItem 0x007ED02A]
 #[test]
 fn a_trade_undone_in_the_same_visit_returns_the_purse() {
-    struct Undone {
-        case: &'static str,
-        resref: &'static str,
-        n: i32,
-        buy_first: bool,
-    }
-    let undone = |case, resref, n, buy_first| Undone {
-        case,
-        resref,
-        n,
-        buy_first,
-    };
     let cases = [
-        undone("a sword bought, sold back", "sword", 1, true),
-        undone("arrows bought, sold back", "arrows", 5, true),
-        undone("a sword sold, bought back", "sword", 1, false),
-        undone("arrows sold, bought back", "arrows", 5, false),
+        ("a sword bought, sold back", "sword", 1, true),
+        ("arrows bought, sold back", "arrows", 5, true),
+        ("a sword sold, bought back", "sword", 1, false),
+        ("arrows sold, bought back", "arrows", 5, false),
     ];
-    for Undone {
-        case,
-        resref,
-        n,
-        buy_first,
-    } in cases
-    {
+    for (case, resref, n, buy_first) in cases {
         let mut s = scene(stock_of(&[(resref, n, false)], |d| d.money = Some(500)));
         let (store, hero) = (s.store, s.hero);
         let item = if buy_first {

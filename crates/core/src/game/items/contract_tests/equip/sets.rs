@@ -73,26 +73,6 @@ fn a_switch_to_no_other_set_changes_nothing() {
     }
 }
 
-/// A case of [`the_scripts_switch_takes_minus_one_as_the_next_set`]: the set asked for, the set active after, and the item that
-/// ends in the main hand.
-struct Switch {
-    case: &'static str,
-    asked: i32,
-    active: i32,
-    main: u32,
-}
-
-impl Switch {
-    const fn new(case: &'static str, asked: i32, active: i32, main: u32) -> Self {
-        Self {
-            case,
-            asked,
-            active,
-            main,
-        }
-    }
-}
-
 /// When the scripts switch weapon sets, the item script commands shall switch to the next set for -1, wrapping past the last, and
 /// to no set for a number not below the count. [`ForScript_SwitchWeaponSet` 0x006A8FA0, `Equipment::GetSetCount` 0x007977B0]
 #[test]
@@ -102,15 +82,16 @@ fn the_scripts_switch_takes_minus_one_as_the_next_set() {
     let [first, second] = [b.loose("sword"), b.loose("sword")];
     assert!(b.equip(c, first, MAIN, SET_0) && b.equip(c, second, MAIN, SET_1));
     let active = |b: &mut Bench| b.call(c, GET_ACTIVE_WEAPON_SET, &[O(c)]);
-    for r in [
-        Switch::new("a set past the count", 2, SET_0, first),
-        Switch::new("a negative set that is no -1", -5, SET_0, first),
-        Switch::new("-1 is the next set", -1, SET_1, second),
-        Switch::new("-1 wraps past the last", -1, SET_0, first),
+    // Each row: the set asked for, the set active after, and the item that ends in the main hand.
+    for (case, asked, want_active, want_main) in [
+        ("a set past the count", 2, SET_0, first),
+        ("a negative set that is no -1", -5, SET_0, first),
+        ("-1 is the next set", -1, SET_1, second),
+        ("-1 wraps past the last", -1, SET_0, first),
     ] {
-        b.call(c, SWITCH_WEAPON_SET, &[O(c), I(r.asked)]);
-        assert_eq!(active(&mut b), [I(r.active)], "{}", r.case);
-        assert_eq!(b.slot(c, MAIN), Some(r.main), "{}", r.case);
+        b.call(c, SWITCH_WEAPON_SET, &[O(c), I(asked)]);
+        assert_eq!(active(&mut b), [I(want_active)], "{case}");
+        assert_eq!(b.slot(c, MAIN), Some(want_main), "{case}");
     }
 }
 
@@ -259,57 +240,36 @@ enum Answer {
     Nothing,
 }
 
-/// A case of [`a_slot_of_a_set_answers_the_live_slot_or_the_sets_own_storage`]: the active set, the set and slot asked, the
-/// answer.
-struct Slot {
-    case: &'static str,
-    active: i32,
-    set: i32,
-    slot: i32,
-    answer: Answer,
-}
-
-impl Slot {
-    const fn new(case: &'static str, active: i32, set: i32, slot: i32, answer: Answer) -> Self {
-        Self {
-            case,
-            active,
-            set,
-            slot,
-            answer,
-        }
-    }
-}
-
 /// When a slot of a set is asked, the equipment shall answer the live slot for the active set or a number not below the
 /// count, else that set's own storage, which has the weapon slots alone. [`Equipment::GetItemAt` 0x00797C00,
 /// `EquipmentSet` 0x0080D390, GetItemInEquipSlot 0x00669C70]
 #[test]
 fn a_slot_of_a_set_answers_the_live_slot_or_the_sets_own_storage() {
     use Answer::{Armour, Axe, Nothing, Sword};
+    // Each row: the active set, the set and slot asked, the answer.
     let cases = [
-        Slot::new("-1 is the active set", SET_0, ACTIVE, MAIN, Sword),
-        Slot::new("a negative set", SET_0, -5, MAIN, Sword),
-        Slot::new("a set past the count", SET_1, 9, MAIN, Sword),
-        Slot::new("the active set's armour", SET_0, SET_0, CHEST, Armour),
-        Slot::new("set 1 active, its armour", SET_1, SET_1, CHEST, Armour),
-        Slot::new("the other set's weapon", SET_0, SET_1, MAIN, Axe),
-        Slot::new("the other set, no armour", SET_0, SET_1, CHEST, Nothing),
-        Slot::new("the active set, empty", SET_0, SET_0, OFF_HAND, Nothing),
-        Slot::new("the other set, empty", SET_0, SET_1, OFF_HAND, Nothing),
+        ("-1 is the active set", SET_0, ACTIVE, MAIN, Sword),
+        ("a negative set", SET_0, -5, MAIN, Sword),
+        ("a set past the count", SET_1, 9, MAIN, Sword),
+        ("the active set's armour", SET_0, SET_0, CHEST, Armour),
+        ("set 1 active, its armour", SET_1, SET_1, CHEST, Armour),
+        ("the other set's weapon", SET_0, SET_1, MAIN, Axe),
+        ("the other set, no armour", SET_0, SET_1, CHEST, Nothing),
+        ("the active set, empty", SET_0, SET_0, OFF_HAND, Nothing),
+        ("the other set, empty", SET_0, SET_1, OFF_HAND, Nothing),
     ];
-    for r in cases {
+    for (case, active, set, slot, answer) in cases {
         let mut b = Bench::new();
-        let TwoSets { c, sword, armour, axe } = two_sets(&mut b, r.active);
-        let want = match r.answer {
+        let TwoSets { c, sword, armour, axe } = two_sets(&mut b, active);
+        let want = match answer {
             Sword => Some(sword),
             Armour => Some(armour),
             Axe => Some(axe),
             Nothing => None,
         };
-        assert_eq!(crate::game::items::in_slot(&b.w, c, r.slot, r.set), want, "{}", r.case);
-        let asked = b.with(|f| crate::game::items::equipment::item_in_equip_slot(f.game.world, c, r.slot, r.set));
-        assert_eq!(asked, want.unwrap_or(OBJECT_INVALID), "{}: GetItemInEquipSlot", r.case);
+        assert_eq!(crate::game::items::in_slot(&b.w, c, slot, set), want, "{case}");
+        let asked = b.with(|f| crate::game::items::equipment::item_in_equip_slot(f.game.world, c, slot, set));
+        assert_eq!(asked, want.unwrap_or(OBJECT_INVALID), "{case}: GetItemInEquipSlot");
     }
 }
 
@@ -436,32 +396,18 @@ fn a_restored_items_stacking_group_is_the_saved_y_cut_toward_zero() {
     }
 }
 
-/// A case of [`a_saved_positions_slot_and_set_are_truncated_toward_zero`]: the saved Position, and the slot and set it gives.
-struct Position {
-    case: &'static str,
-    x: f32,
-    y: f32,
-    slot: i32,
-    set: i32,
-}
-
-impl Position {
-    const fn new(case: &'static str, x: f32, y: f32, slot: i32, set: i32) -> Self {
-        Self { case, x, y, slot, set }
-    }
-}
-
 /// When a load reads a saved item's Position, the item location shall take the slot from x and the set from y, each truncated
 /// toward zero. [`SlotItemLocation::PositionToLocation` 0x00797420, the rounding set toward zero by `OR 0xC00` at 0x00797432]
 #[test]
 fn a_saved_positions_slot_and_set_are_truncated_toward_zero() {
-    for r in [
-        Position::new("whole numbers", 2.0, 1.0, 2, 1),
-        Position::new("fractions", 2.7, 0.5, 2, 0),
-        Position::new("a negative and a near whole", -0.9, 1.99, 0, 1),
+    // Each row: the saved Position, and the slot and set it gives.
+    for (case, x, y, slot, set) in [
+        ("whole numbers", 2.0, 1.0, 2, 1),
+        ("fractions", 2.7, 0.5, 2, 0),
+        ("a negative and a near whole", -0.9, 1.99, 0, 1),
     ] {
-        let got = crate::game::items::saved::position_to_location(crate::math::Vec2::new(r.x, r.y));
-        assert_eq!(got, (r.slot, r.set), "{}", r.case);
+        let got = crate::game::items::saved::position_to_location(crate::math::Vec2::new(x, y));
+        assert_eq!(got, (slot, set), "{case}");
     }
 }
 
@@ -696,50 +642,21 @@ fn a_refused_template_entry_is_added_to_a_pool_members_backpack_as_any_add_is() 
     assert!(added > 0);
 }
 
-/// A case of [`closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand`]: whether the creature is an active party
-/// member, what its hands hold (resrefs, [`NO_ITEM`] for none) and what they hold after the close.
-struct Close {
-    case: &'static str,
-    member: bool,
-    main: &'static str,
-    off: &'static str,
-    main_after: &'static str,
-    off_after: &'static str,
-}
-
-impl Close {
-    const fn new(
-        case: &'static str,
-        member: bool,
-        main: &'static str,
-        off: &'static str,
-        main_after: &'static str,
-        off_after: &'static str,
-    ) -> Self {
-        Self {
-            case,
-            member,
-            main,
-            off,
-            main_after,
-            off_after,
-        }
-    }
-}
-
 /// When the inventory screen closes, the creature shall immediately unequip the off-hand weapon of each active party member with
 /// an empty main hand and equip it in the main hand, a shield left. [`GUIInventory::Close` 0x007315E0, 0x007317B9 to 0x0073189E]
 /// Lodged here, the interface's at its rollout: the close is the screen's.
 #[test]
 fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
+    // Each row: whether the creature is an active party member, what its hands hold (resrefs, [`NO_ITEM`] for
+    // none) and what they hold after the close.
     let cases = [
-        Close::new("a lone weapon of a member", MEMBER, NO_ITEM, "sword", "sword", NO_ITEM),
-        Close::new("outside the party", OUTSIDER, NO_ITEM, "sword", NO_ITEM, "sword"),
-        Close::new("a lone shield", MEMBER, NO_ITEM, "shield", NO_ITEM, "shield"),
-        Close::new("a held main hand", MEMBER, "sword", "sword", "sword", "sword"),
-        Close::new("a weapon refused", MEMBER, NO_ITEM, "dagger", NO_ITEM, NO_ITEM),
+        ("a lone weapon of a member", MEMBER, NO_ITEM, "sword", "sword", NO_ITEM),
+        ("outside the party", OUTSIDER, NO_ITEM, "sword", NO_ITEM, "sword"),
+        ("a lone shield", MEMBER, NO_ITEM, "shield", NO_ITEM, "shield"),
+        ("a held main hand", MEMBER, "sword", "sword", "sword", "sword"),
+        ("a weapon refused", MEMBER, NO_ITEM, "dagger", NO_ITEM, NO_ITEM),
     ];
-    for r in cases {
+    for (case, member, main, off, main_after, off_after) in cases {
         let mut b = Bench::new();
         b.data.ints.insert((BITM_BASE, "type".into(), DAGGER_BASE), 2);
         b.data
@@ -756,13 +673,13 @@ fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
             },
         );
         let c = b.stranger();
-        if r.member {
+        if member {
             crate::game::party::membership::set_follower_state(&mut b.w, c, 1);
         }
-        let [held_main, held_off] = [r.main, r.off].map(|resref| (!resref.is_empty()).then(|| b.loose(resref)));
+        let [held_main, held_off] = [main, off].map(|resref| (!resref.is_empty()).then(|| b.loose(resref)));
         for (item, slot) in [(held_main, MAIN), (held_off, OFF_HAND)] {
             if let Some(item) = item {
-                assert!(b.equip(c, item, slot, ACTIVE), "{}", r.case);
+                assert!(b.equip(c, item, slot, ACTIVE), "{case}");
             }
         }
         b.heard();
@@ -774,21 +691,15 @@ fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
         };
         assert_eq!(
             (resref(&b, MAIN).as_str(), resref(&b, OFF_HAND).as_str()),
-            (r.main_after, r.off_after),
-            "{}",
-            r.case
+            (main_after, off_after),
+            "{case}"
         );
-        if r.case == "a lone weapon of a member" {
+        if case == "a lone weapon of a member" {
             let moved = held_off.unwrap();
-            assert_eq!(
-                b.told(),
-                [(UNEQUIP, OFF_HAND, moved), (EQUIP, MAIN, moved)],
-                "{}",
-                r.case
-            );
+            assert_eq!(b.told(), [(UNEQUIP, OFF_HAND, moved), (EQUIP, MAIN, moved)], "{case}");
         }
-        if r.case == "a weapon refused" {
-            assert!(b.in_pack(c, held_off.unwrap()), "{}", r.case);
+        if case == "a weapon refused" {
+            assert!(b.in_pack(c, held_off.unwrap()), "{case}");
         }
     }
 }
@@ -860,38 +771,18 @@ fn the_first_item_of_a_tag_is_found_in_the_backpack_then_the_live_slots_then_eac
     assert_eq!(first(&mut b), [O(packed)], "the backpack before the equipment");
 }
 
-/// A case of [`a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give`]: how many are worn, how many are asked,
-/// whether the backpack's match is left held by no one (else destroyed), and how many worn are destroyed.
-struct ByTag {
-    case: &'static str,
-    worn: usize,
-    asked: i32,
-    pack_left: bool,
-    worn_destroyed: usize,
-}
-
-impl ByTag {
-    const fn new(case: &'static str, worn: usize, asked: i32, pack_left: bool, worn_destroyed: usize) -> Self {
-        Self {
-            case,
-            worn,
-            asked,
-            pack_left,
-            worn_destroyed,
-        }
-    }
-}
-
 /// When a script removes n items of a tag, the creature shall immediately take them from the backpack, then n less what
 /// it gave from the equipment. [`CCCreature::TakeItemsByTag` 0x006B3410, 0x006B34A7 and 0x006B34CF to 0x006B350F]
 #[test]
 fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
+    // Each row: how many are worn, how many are asked, whether the backpack's match is left held by no one (else
+    // destroyed), and how many worn are destroyed.
     let cases = [
-        ByTag::new("the backpack fills the count", 1, 1, DESTROYED, 0),
-        ByTag::new("one worn item makes up the count", 1, 2, LEFT, 1),
-        ByTag::new("two worn, one of them taken", 2, 2, LEFT, 1),
+        ("the backpack fills the count", 1, 1, DESTROYED, 0),
+        ("one worn item makes up the count", 1, 2, LEFT, 1),
+        ("two worn, one of them taken", 2, 2, LEFT, 1),
     ];
-    for r in cases {
+    for (case, worn_count, asked, pack_left, worn_destroyed) in cases {
         let mut b = Bench::new();
         let c = b.stranger();
         let tagged = |b: &mut Bench| {
@@ -907,27 +798,22 @@ fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
             let [O(item)] = made[..] else { panic!("{made:?}") };
             item
         };
-        let worn: Vec<u32> = (0..r.worn as i32)
+        let worn: Vec<u32> = (0..worn_count as i32)
             .map(|slot| {
                 let item = tagged(&mut b);
-                assert!(b.equip(c, item, slot, ACTIVE), "{}", r.case);
+                assert!(b.equip(c, item, slot, ACTIVE), "{case}");
                 item
             })
             .collect();
         let packed = tagged(&mut b);
-        b.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), S(Arc::from("x")), I(r.asked)]);
+        b.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), S(Arc::from("x")), I(asked)]);
         b.w.destroy_due();
-        assert!(
-            !b.w.backpack(c).contains(&packed),
-            "{}: taken out of the backpack",
-            r.case
-        );
-        assert_eq!(b.w.get(packed).is_some(), r.pack_left, "{}", r.case);
+        assert!(!b.w.backpack(c).contains(&packed), "{case}: taken out of the backpack");
+        assert_eq!(b.w.get(packed).is_some(), pack_left, "{case}");
         assert_eq!(
             worn.iter().filter(|&&i| b.w.get(i).is_none()).count(),
-            r.worn_destroyed,
-            "{}",
-            r.case
+            worn_destroyed,
+            "{case}"
         );
     }
 }
