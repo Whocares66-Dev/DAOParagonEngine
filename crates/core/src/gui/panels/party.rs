@@ -46,11 +46,11 @@ impl StagePan {
 }
 
 /// The seconds a pan of the stage's camera takes: the `FLD1` at 0x007659B0 handed to `CameraRig::SetPosition`.
-pub const PICKER_PAN_SECONDS: f32 = 1.0;
+const PICKER_PAN_SECONDS: f32 = 1.0;
 
 /// The ease kind of a pan of the stage's camera: the `PUSH 0x3` at 0x007659B9, `SetPosition`'s curve 3
 /// ([`crate::camera::camera_rig::eased`]: fast first, stopping at the end).
-pub const PICKER_PAN_EASE: u32 = 3;
+const PICKER_PAN_EASE: u32 = 3;
 
 /// `GameModePartyPicker::HandleMessage_PanCameraLeftMessage` (0x00765990): the rig's final place (+0x70) less its
 /// orientation's x axis (`Quaternion::GetXAxis` 0x004CBCE0 of +0x90, the camera's right, one metre for a unit quaternion) is
@@ -86,20 +86,20 @@ pub fn handle_message_pan_camera_right_message(rig: &mut CameraRig) -> bool {
 }
 
 /// The stage camera's vertical field of view, in degrees: `s_fieldOfView` (0x00C0D710), given `SetFOV` at 0x007672F0.
-pub const STAGE_FIELD_OF_VIEW: f32 = 30.0;
+const STAGE_FIELD_OF_VIEW: f32 = 30.0;
 /// How far in front of the hero's clone the stage camera stands: `s_distanceNarrow` (0x00C0D704, loaded at 0x00767421).
-pub const STAGE_DISTANCE_NARROW: f32 = 7.75;
+const STAGE_DISTANCE_NARROW: f32 = 7.75;
 /// The same from an aspect of [`STAGE_WIDE_ASPECT`] up: `s_distanceWide` (0x00C0D708, loaded at 0x00767450).
-pub const STAGE_DISTANCE_WIDE: f32 = 7.0;
+const STAGE_DISTANCE_WIDE: f32 = 7.0;
 /// The aspect from which the wide distance is taken: the double 1.6 at 0x00B010F0 (the `FCOMP` at 0x00767443).
-pub const STAGE_WIDE_ASPECT: f64 = 1.600000023841858;
+const STAGE_WIDE_ASPECT: f64 = 1.600000023841858;
 /// The stage camera's step along the hero's right, (F.y, -F.x, 0): `s_sideOffset` (0x00C0D70C, loaded at 0x007674AD), so it
 /// stands half a metre to the hero's left.
-pub const STAGE_SIDE_OFFSET: f32 = -0.5;
+const STAGE_SIDE_OFFSET: f32 = -0.5;
 /// The stage camera's height over the hero's clone: `s_heightOffset` (0x00C0D714, loaded at 0x0076749F).
-pub const STAGE_HEIGHT_OFFSET: f32 = 2.5;
+const STAGE_HEIGHT_OFFSET: f32 = 2.5;
 /// The height over the hero's clone the stage camera looks at: the float 0.75 at 0x00B0EB38 (loaded at 0x0076752B).
-pub const STAGE_LOOK_HEIGHT: f32 = 0.75;
+const STAGE_LOOK_HEIGHT: f32 = 0.75;
 
 /// `GameModePartyPicker::SetStageCamera` (0x007672C0): the game's rig (the mode's +0x58, the game-mode controller's)
 /// set on the stage at once. Its behaviours are cleared (`ClearBehaviours` 0x006C4410, so a pan asked for before the
@@ -417,16 +417,12 @@ impl StageMarks {
 /// 0x007663AE (`CAppearance::SetSlotBaseItem` 0x00747D10 with 0xFFFF, no base item) and at 0x007663BE (`SetSlotVariation`
 /// 0x00747D50 with 0xFF, no variation). Slot 5 is the head's ([`crate::animation::character::slot_of_inventory_slot`]): the
 /// clone wears no helmet.
-pub const STAGE_CLONE_BARE_SLOT: u8 = 5;
+const STAGE_CLONE_BARE_SLOT: u8 = 5;
 
 /// The look-at slot the stage's look target is put in on each clone: the `PUSH 0x2` at 0x0076646B, handed to
 /// `CCCreature::SetLookAtTarget` (0x0069EAA0) at 0x00766478. Slot 2 is the player-select slot, tried within the globals'
 /// player-select distance ([`crate::animation::look_at::Globals::slot_limits`]).
-pub const STAGE_CLONE_LOOK_SLOT: usize = 2;
-
-/// The levels of detail a stage clone's model never loads: the `PUSH 0xE` at 0x00766358 handed to
-/// `CCObject::SetUnavailableLevels` (0x00695220), bits 1 to 3, so the clone is drawn at its level 0 whatever its distance.
-pub const STAGE_CLONE_UNAVAILABLE_LEVELS: u32 = 0xE;
+const STAGE_CLONE_LOOK_SLOT: usize = 2;
 
 /// What `GameModePartyPicker::CreateStageClone` (0x007662A0) makes of a pool creature: the stage's own figure of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -463,7 +459,7 @@ pub fn stage_clone_look_slots(look_target: Option<Vec3>) -> [Option<Vec3>; 4] {
 /// The clone's look-at is enabled (`LookAt::Enable` 0x006CAB00 at 0x0076645C) and aimed at the mode's look target
 /// ([`stage_clone_look_slots`]); the entry's update runs it (`PartyPickerEntry::Update` 0x00765880, `UpdateLookAt`).
 /// The clone's name and sound set are the source's (0x00766420, 0x00766488): the host asks the source for both. Its model
-/// loads level 0 alone ([`STAGE_CLONE_UNAVAILABLE_LEVELS`]) and its fade is reset to opaque (`CCObject::ResetFade`
+/// loads level 0 alone (`CCObject::SetUnavailableLevels` 0x00695220 with 0xE, the `PUSH 0xE` at 0x00766358: bits 1 to 3 never load) and its fade is reset to opaque (`CCObject::ResetFade`
 /// 0x006951D0), as a figure just drawn is.
 ///
 /// Left: the coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E): the host casts the stage's
@@ -1064,7 +1060,10 @@ mod tests {
         assert!(world.take_due_for_test().is_empty());
     }
 
-    /// 0x007281C0: the cover shown while it is not up clears its byte (+0xC0), set by an earlier FadeComplete.
+    /// 0x007281C0: the cover shown while it is not up clears its byte (+0xC0), set by an earlier FadeComplete, also after an
+    /// earlier cover was hidden (`GameModePartyPicker::Enter` 0x0076CF40 after the opening's end, 0x0076C720). 0x0060AFA3:
+    /// `ShowScene` skips a scene already up (+0xBC), so the cover's OnShow is not run: its byte stays as it was, set or not,
+    /// and the cover is up once, on no stack.
     #[test]
     fn on_show_0x007281c0_clears_the_byte_as_the_cover_comes_up() {
         let mut t = Tree {
@@ -1074,15 +1073,7 @@ mod tests {
         gui_fade_to_black_loading_on_show(&mut t);
         assert!(t.up(Screen::FadeToBlackLoading));
         assert!(!t.fade_complete);
-    }
-
-    /// 0x0060AFA3: `ShowScene` skips a scene already up (+0xBC), so the cover's OnShow is not run: its byte stays as it was,
-    /// set or not, and the cover is up once.
-    #[test]
-    fn a_cover_already_up_keeps_its_byte() {
         for byte in [true, false] {
-            let mut t = Tree::default();
-            gui_fade_to_black_loading_on_show(&mut t);
             t.fade_complete = byte;
             gui_fade_to_black_loading_on_show(&mut t);
             assert_eq!(t.fade_complete, byte);
@@ -1092,14 +1083,6 @@ mod tests {
                 "shown by `ShowScene`, on no stack"
             );
         }
-    }
-
-    /// `GameModePartyPicker::Enter` 0x0076CF40 shows the cover again after an earlier one was hidden (the opening's end,
-    /// 0x0076C720): it is not up, so its OnShow runs and the byte the last FadeComplete set is cleared before the wait.
-    #[test]
-    fn a_cover_shown_again_after_it_was_hidden_clears_its_byte() {
-        let mut t = Tree::default();
-        gui_fade_to_black_loading_on_show(&mut t);
         assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
         t.full_screens.close(Screen::FadeToBlackLoading);
         gui_fade_to_black_loading_on_show(&mut t);
@@ -1164,31 +1147,15 @@ mod tests {
         assert_eq!(t.picker_phase.update(0.25, t.fade_complete), PickerStep::Open);
     }
 
-    /// `GameModePartyPicker::Enter` 0x0076CF40: the entry under the cursor (+0x9C) is cleared (0x0076D028) and every chosen
-    /// slot (+0x124) set to -1 (0x0076D0B1): a picker made anew holds no choice and nothing under the pointer.
+    /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not taken. It
+    /// only sets the byte (0x007281B2), never toggles or clears it, and touches nothing else of the scene: a second
+    /// FadeComplete leaves it set, no screen is shown and the picker's phase stays as it was.
     #[test]
-    fn game_mode_party_picker_enter_0x0076cf40_starts_with_no_choice_and_nothing_under_the_pointer() {
-        let view = PickerView::default();
-        assert!(view.chosen.is_empty());
-        assert!(view.over.is_none());
-    }
-
-    /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not taken.
-    #[test]
-    fn fade_complete_0x007281b0_sets_the_covers_byte() {
-        let mut t = Tree::default();
-        assert!(!fade_message("GUIFadeToBlackLoading.Other", &mut t));
-        assert!(!t.fade_complete);
-        assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
-        assert!(t.fade_complete);
-    }
-
-    /// 0x007281B2: the handler only sets the byte, never toggles or clears it, and touches nothing else of the scene: a
-    /// second FadeComplete leaves it set, no screen is shown and the picker's phase stays as it was.
-    #[test]
-    fn a_second_fade_complete_leaves_the_byte_set_and_nothing_else_changed() {
+    fn fade_complete_0x007281b0_sets_the_covers_byte_and_nothing_else() {
         let mut t = Tree::default();
         t.picker_phase.closing = true;
+        assert!(!fade_message("GUIFadeToBlackLoading.Other", &mut t));
+        assert!(!t.fade_complete);
         assert!(fade_message("GUIFadeToBlackLoading.FadeCompleteMessage", &mut t));
         assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
         assert!(t.fade_complete);
@@ -1403,110 +1370,110 @@ mod tests {
         }
     }
 
-    /// 0x007659AB-0x007659C7: the target is the final place (+0x70) less `GetXAxis` of the orientation (+0x90); unturned, that
-    /// is one metre down x, and the camera ends there.
+    /// The two pans, each with its sign along the camera's right: the left's `SUBPS` (0x007659C7) takes the x axis away, the
+    /// right's `ADDPS` (0x00765A17) adds it.
+    const PANS: [(StagePan, f32); 2] = [(StagePan::Left, -1.0), (StagePan::Right, 1.0)];
+
+    /// 0x007659AB-0x007659C7 (left) and 0x007659ED-0x00765A17 (right): the target is the final place (+0x70) less or plus
+    /// `GetXAxis` (0x004CBCE0) of the orientation (+0x90), the camera's own right and not the world's: unturned, one metre
+    /// down or up x, and the camera ends there; turned a quarter about z, the camera's right is +y.
     #[test]
-    fn pan_left_0x00765990_goes_to_the_place_less_the_x_axis() {
-        let mut rig = rig_at([1.0, 2.0, 3.0, 0.0], Quat::IDENTITY);
-        handle_message_pan_camera_left_message(&mut rig);
-        assert_eq!(pan_target(&rig), [0.0, 2.0, 3.0, 0.0]);
-        run_out(&mut rig);
-        assert_eq!(rig.place, [0.0, 2.0, 3.0, 0.0]);
+    fn pan_goes_to_the_place_less_or_plus_the_cameras_x_axis() {
+        for (pan, sign) in PANS {
+            let mut rig = rig_at([1.0, 2.0, 3.0, 0.0], Quat::IDENTITY);
+            pan.apply(&mut rig);
+            assert_eq!(pan_target(&rig), [1.0 + sign, 2.0, 3.0, 0.0], "{pan:?}");
+            run_out(&mut rig);
+            assert_eq!(rig.place, [1.0 + sign, 2.0, 3.0, 0.0], "{pan:?}");
+
+            let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+            let mut rig = rig_at([5.0, 5.0, 1.0, 0.0], turned);
+            pan.apply(&mut rig);
+            let right = turned.x_axis();
+            assert!((right.y - 1.0).abs() < 1e-6 && right.x.abs() < 1e-6, "{right:?}");
+            let target = [5.0 + sign * right.x, 5.0 + sign * right.y, 1.0 + sign * right.z, 0.0];
+            assert_eq!(pan_target(&rig), target, "{pan:?}");
+        }
     }
 
-    /// `SetPosition` (0x007659CF) with 1.0 seconds (`FLD1` 0x007659B0) and ease 3 (`PUSH 3` 0x007659B9): a blend, not a jump;
-    /// half way through its second the ease has covered more than half the way (2 (table(0.75) - 0.5), about 0.71), and it
-    /// ends on the target after the second.
+    /// `SetPosition` (0x007659CF, 0x00765A1F) with 1.0 seconds (`FLD1` 0x007659B0, 0x00765A00) and ease 3 (`PUSH 3` 0x007659B9,
+    /// 0x00765A09): a blend, not a jump; half way through its second the ease has covered more than half the way (2
+    /// (table(0.75) - 0.5), about 0.71), and it ends on the target after the second. Only the place is set: the
+    /// orientation and the field of view stay through the pan.
     #[test]
-    fn pan_left_0x00765990_blends_over_a_second_by_ease_3() {
-        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
-        handle_message_pan_camera_left_message(&mut rig);
-        let Some(Data::Position {
-            duration, ease, start, ..
-        }) = rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data)
-        else {
-            panic!("no position blend")
-        };
-        assert_eq!((duration, ease, start), (PICKER_PAN_SECONDS, PICKER_PAN_EASE, [0.0; 4]));
-        assert_eq!(rig.place, [0.0; 4], "nothing moves before the rig updates");
-        for _ in 0..5 {
-            rig.update_blends(0.1);
+    fn pan_blends_over_a_second_by_ease_3_and_moves_only_the_place() {
+        for (pan, sign) in PANS {
+            let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
+            pan.apply(&mut rig);
+            let Some(Data::Position {
+                duration, ease, start, ..
+            }) = rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data)
+            else {
+                panic!("no position blend")
+            };
+            assert_eq!((duration, ease, start), (PICKER_PAN_SECONDS, PICKER_PAN_EASE, [0.0; 4]));
+            assert_eq!(rig.place, [0.0; 4], "nothing moves before the rig updates");
+            for _ in 0..5 {
+                rig.update_blends(0.1);
+            }
+            let travelled = sign * rig.place[0];
+            assert!(travelled > 0.65 && travelled < 0.76, "{pan:?}: {travelled}");
+            assert!(rig.is_position_blending());
+            for _ in 0..6 {
+                rig.update_blends(0.1);
+            }
+            assert_eq!(rig.place, [sign, 0.0, 0.0, 0.0]);
+            assert!(!rig.is_position_blending());
+
+            let mut rig = rig_at([0.0; 4], Quat::from_rotation_z(0.3));
+            let (orientation, fov) = (rig.orientation, rig.fov);
+            pan.apply(&mut rig);
+            run_out(&mut rig);
+            assert_eq!((rig.orientation, rig.fov), (orientation, fov));
+            assert_ne!(rig.place, [0.0; 4]);
         }
-        let travelled = -rig.place[0];
-        assert!(travelled > 0.65 && travelled < 0.76, "{travelled}");
-        assert!(rig.is_position_blending());
-        for _ in 0..6 {
-            rig.update_blends(0.1);
-        }
-        assert_eq!(rig.place, [-1.0, 0.0, 0.0, 0.0]);
-        assert!(!rig.is_position_blending());
     }
 
     /// The target is taken from the final place when the message comes: a second pan half way through the first goes one
     /// metre on from where the camera has come to, and replaces the first blend (one position blend in the list).
     #[test]
-    fn pan_left_0x00765990_during_a_pan_goes_on_from_where_the_camera_is() {
-        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
-        handle_message_pan_camera_left_message(&mut rig);
-        for _ in 0..5 {
-            rig.update_blends(0.1);
+    fn pan_during_a_pan_goes_on_from_where_the_camera_is() {
+        for (pan, sign) in PANS {
+            let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
+            pan.apply(&mut rig);
+            for _ in 0..5 {
+                rig.update_blends(0.1);
+            }
+            let midway = rig.place;
+            assert!(sign * midway[0] > 0.0 && sign * midway[0] < 1.0, "{midway:?}");
+            pan.apply(&mut rig);
+            assert_eq!(pan_target(&rig), [midway[0] + sign, 0.0, 0.0, 0.0]);
+            let blends = rig.behaviours().iter().filter(|b| b.kind == POSITION_BLEND).count();
+            assert_eq!(blends, 1);
+            run_out(&mut rig);
+            assert_eq!(rig.place, [midway[0] + sign, 0.0, 0.0, 0.0]);
         }
-        let midway = rig.place;
-        assert!(midway[0] > -1.0 && midway[0] < 0.0, "{midway:?}");
-        handle_message_pan_camera_left_message(&mut rig);
-        assert_eq!(pan_target(&rig), [midway[0] - 1.0, 0.0, 0.0, 0.0]);
-        let blends = rig.behaviours().iter().filter(|b| b.kind == POSITION_BLEND).count();
-        assert_eq!(blends, 1);
-        run_out(&mut rig);
-        assert_eq!(rig.place, [midway[0] - 1.0, 0.0, 0.0, 0.0]);
     }
 
-    /// The axis is the orientation's (`GetXAxis` 0x004CBCE0), not the world's: turned a quarter about z, the camera's right is
-    /// +y, so the left pan goes down y and leaves x.
+    /// `MOV AL, 0x1` (0x007659D5, 0x00765A25): handled, whatever the rig; the movie's message is kept for the game's one
+    /// rig, on which it pans the camera.
     #[test]
-    fn pan_left_0x00765990_follows_the_cameras_own_right() {
-        let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let mut rig = rig_at([5.0, 5.0, 1.0, 0.0], turned);
-        handle_message_pan_camera_left_message(&mut rig);
-        let right = turned.x_axis();
-        assert!((right.y - 1.0).abs() < 1e-6 && right.x.abs() < 1e-6, "{right:?}");
-        assert_eq!(pan_target(&rig), [5.0 - right.x, 5.0 - right.y, 1.0 - right.z, 0.0]);
-    }
-
-    /// Only the place is set (`SetPosition` alone, 0x007659CF): the orientation and the field of view stay through the pan.
-    #[test]
-    fn pan_left_0x00765990_moves_only_the_place() {
-        let turned = Quat::from_rotation_z(0.3);
-        let mut rig = rig_at([0.0; 4], turned);
-        let (orientation, fov) = (rig.orientation, rig.fov);
-        handle_message_pan_camera_left_message(&mut rig);
-        run_out(&mut rig);
-        assert_eq!((rig.orientation, rig.fov), (orientation, fov));
-        assert_ne!(rig.place, [0.0; 4]);
-    }
-
-    /// `MOV AL, 0x1` (0x007659D5): handled, whatever the rig; the movie's message is kept for the game's one rig, on
-    /// which it pans the camera.
-    #[test]
-    fn pan_left_0x00765990_is_always_handled_on_the_games_rig() {
-        assert!(handle_message_pan_camera_left_message(&mut CameraRig::default()));
-        let mut world = World::default();
-        let mut t = Tree {
-            picker: Some(PickerView::default()),
-            ..Default::default()
-        };
-        let mut log = Vec::new();
-        assert!(message(
-            "GameModeController.PanCameraLeftMessage",
-            &mut t,
-            &mut world,
-            &mut log
-        ));
-        let pans = std::mem::take(&mut t.picker.as_mut().unwrap().pans);
-        assert_eq!(pans, [StagePan::Left]);
-        let mut rig = rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY);
-        assert!(pans[0].apply(&mut rig));
-        assert_eq!(pan_target(&rig), [1.0, 0.0, 0.0, 0.0]);
+    fn pan_is_always_handled_on_the_games_rig() {
+        for (pan, sign) in PANS {
+            assert!(pan.apply(&mut CameraRig::default()));
+            let mut world = World::default();
+            let mut t = Tree {
+                picker: Some(PickerView::default()),
+                ..Default::default()
+            };
+            let message_name = format!("GameModeController.PanCamera{pan:?}Message");
+            assert!(message(&message_name, &mut t, &mut world, &mut Vec::new()));
+            let pans = std::mem::take(&mut t.picker.as_mut().unwrap().pans);
+            assert_eq!(pans, [pan]);
+            let mut rig = rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY);
+            assert!(pans[0].apply(&mut rig));
+            assert_eq!(pan_target(&rig), [2.0 + sign, 0.0, 0.0, 0.0]);
+        }
     }
 
     /// The right twin (0x007659E0, `ADDPS` at 0x00765A17) adds the axis: the two pans go opposite ways, the same length and
@@ -1521,102 +1488,6 @@ mod tests {
         assert_eq!(pan_target(&rig), [3.0, 4.0, 5.0, 0.0]);
         run_out(&mut rig);
         assert_eq!(rig.place, [3.0, 4.0, 5.0, 0.0]);
-    }
-
-    /// 0x007659ED-0x00765A17: the target is the final place (+0x70) plus `GetXAxis` of the orientation (+0x90), the camera's
-    /// own right: unturned, one metre up x; turned a quarter about z, one metre up y with x left.
-    #[test]
-    fn pan_right_0x007659e0_goes_to_the_place_plus_the_cameras_x_axis() {
-        let mut rig = rig_at([1.0, 2.0, 3.0, 0.0], Quat::IDENTITY);
-        handle_message_pan_camera_right_message(&mut rig);
-        assert_eq!(pan_target(&rig), [2.0, 2.0, 3.0, 0.0]);
-        run_out(&mut rig);
-        assert_eq!(rig.place, [2.0, 2.0, 3.0, 0.0]);
-
-        let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let mut rig = rig_at([5.0, 5.0, 1.0, 0.0], turned);
-        handle_message_pan_camera_right_message(&mut rig);
-        let right = turned.x_axis();
-        assert!((right.y - 1.0).abs() < 1e-6 && right.x.abs() < 1e-6, "{right:?}");
-        assert_eq!(pan_target(&rig), [5.0 + right.x, 5.0 + right.y, 1.0 + right.z, 0.0]);
-    }
-
-    /// `SetPosition` (0x00765A1F) with 1.0 seconds (`FLD1` 0x00765A00) and ease 3 (`PUSH 0x3` 0x00765A09): nothing moves at
-    /// the call, half way the ease has covered more than half, and after the second the camera is on the target, the
-    /// orientation and field of view untouched.
-    #[test]
-    fn pan_right_0x007659e0_blends_over_a_second_by_ease_3() {
-        let turned = Quat::from_rotation_z(0.3);
-        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
-        handle_message_pan_camera_right_message(&mut rig);
-        let Some(Data::Position {
-            duration, ease, start, ..
-        }) = rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data)
-        else {
-            panic!("no position blend")
-        };
-        assert_eq!((duration, ease, start), (PICKER_PAN_SECONDS, PICKER_PAN_EASE, [0.0; 4]));
-        assert_eq!(rig.place, [0.0; 4], "nothing moves before the rig updates");
-        for _ in 0..5 {
-            rig.update_blends(0.1);
-        }
-        let travelled = rig.place[0];
-        assert!(travelled > 0.65 && travelled < 0.76, "{travelled}");
-        assert!(rig.is_position_blending());
-        for _ in 0..6 {
-            rig.update_blends(0.1);
-        }
-        assert_eq!(rig.place, [1.0, 0.0, 0.0, 0.0]);
-        assert!(!rig.is_position_blending());
-
-        let mut rig = rig_at([0.0; 4], turned);
-        let (orientation, fov) = (rig.orientation, rig.fov);
-        handle_message_pan_camera_right_message(&mut rig);
-        run_out(&mut rig);
-        assert_eq!((rig.orientation, rig.fov), (orientation, fov));
-    }
-
-    /// The target is read from the place at the call: a second right pan half way through the first goes one metre on
-    /// from where the camera has come to, and replaces the first blend.
-    #[test]
-    fn pan_right_0x007659e0_during_a_pan_goes_on_from_where_the_camera_is() {
-        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
-        handle_message_pan_camera_right_message(&mut rig);
-        for _ in 0..5 {
-            rig.update_blends(0.1);
-        }
-        let midway = rig.place;
-        assert!(midway[0] > 0.0 && midway[0] < 1.0, "{midway:?}");
-        handle_message_pan_camera_right_message(&mut rig);
-        assert_eq!(pan_target(&rig), [midway[0] + 1.0, 0.0, 0.0, 0.0]);
-        let blends = rig.behaviours().iter().filter(|b| b.kind == POSITION_BLEND).count();
-        assert_eq!(blends, 1);
-        run_out(&mut rig);
-        assert_eq!(rig.place, [midway[0] + 1.0, 0.0, 0.0, 0.0]);
-    }
-
-    /// `MOV AL, 0x1` (0x00765A25): handled, whatever the rig; the movie's message is kept for the game's one rig, on
-    /// which it pans the camera.
-    #[test]
-    fn pan_right_0x007659e0_is_always_handled_on_the_games_rig() {
-        assert!(handle_message_pan_camera_right_message(&mut CameraRig::default()));
-        let mut world = World::default();
-        let mut t = Tree {
-            picker: Some(PickerView::default()),
-            ..Default::default()
-        };
-        let mut log = Vec::new();
-        assert!(message(
-            "GameModeController.PanCameraRightMessage",
-            &mut t,
-            &mut world,
-            &mut log
-        ));
-        let pans = std::mem::take(&mut t.picker.as_mut().unwrap().pans);
-        assert_eq!(pans, [StagePan::Right]);
-        let mut rig = rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY);
-        assert!(pans[0].apply(&mut rig));
-        assert_eq!(pan_target(&rig), [3.0, 0.0, 0.0, 0.0]);
     }
 
     fn close(a: Vec3, b: Vec3) -> bool {
@@ -1839,29 +1710,17 @@ mod tests {
     }
 
     /// 0x007679B0 to 0x007679E8: the rows walked by index, the first whose Tag is the creature's taken (the second
-    /// `alistair` row is never reached).
+    /// `alistair` row is never reached). `std::operator==` (0x004C0DE0 at 0x007679CD) compares the wide strings exactly: a
+    /// tag differing only in case is no match. EBP zeroed at 0x00767987 and set only on a match (0x007679E8): no row with
+    /// the tag, row 0's values; a row without a Tag string is no match either.
     #[test]
-    fn read_entry_rows_0x00767830_takes_the_first_row_with_the_creatures_tag() {
+    fn read_entry_rows_0x00767830_takes_the_first_row_with_the_creatures_tag_else_row_0() {
         let rows = picker_rows();
         assert_eq!(read(Some("alistair"), &rows), entry([673, 675, 47, 54]));
         assert_eq!(read(Some("morrigan"), &rows), entry([10, 11, 12, 13]));
-    }
-
-    /// `std::operator==` (0x004C0DE0 at 0x007679CD) compares the wide strings exactly: a tag differing only in case is no
-    /// match, and the entry falls to row 0.
-    #[test]
-    fn read_entry_rows_0x00767830_matches_the_tag_in_its_case() {
-        let rows = picker_rows();
         assert_eq!(read(Some("Alistair"), &rows), entry([1, 1, 0, 0]));
         assert_eq!(read(Some("MORRIGAN"), &rows), entry([1, 1, 0, 0]));
-    }
-
-    /// EBP zeroed at 0x00767987 and set only on a match (0x007679E8): no row with the tag, row 0's values.
-    #[test]
-    fn read_entry_rows_0x00767830_falls_to_row_0_where_no_tag_matches() {
-        let rows = picker_rows();
         assert_eq!(read(Some("leliana"), &rows), entry([1, 1, 0, 0]));
-        // A row without a Tag string is no match either.
         let rows: Rows = vec![
             (Some("player"), [Some(5), Some(6), Some(7), Some(8)]),
             (None, [Some(1), Some(2), Some(3), Some(4)]),
@@ -1882,7 +1741,8 @@ mod tests {
     }
 
     /// 0x007679EF to 0x00767A57: each column into its own field, the hashes the exe pushes, AddAnimation +0x14,
-    /// RemoveAnimation +0x18, AddSound +0x1C, RemoveSound +0x20.
+    /// RemoveAnimation +0x18, AddSound +0x1C, RemoveSound +0x20. The four reads share one slot ([ESP+0x14]): a failed read
+    /// writes nothing, so its field takes the value the read before it left.
     #[test]
     fn read_entry_rows_0x00767830_reads_each_column_into_its_field() {
         assert_eq!(
@@ -1896,17 +1756,7 @@ mod tests {
             (0x88578372, 0xA1A48550, 0xFCA8F41D, 0x50853E6B, 0xFD7493A7)
         );
         let rows: Rows = vec![(Some("x"), [Some(101), Some(202), Some(303), Some(404)])];
-        let got = read(Some("x"), &rows);
-        assert_eq!(
-            (got.add_animation, got.remove_animation, got.add_sound, got.remove_sound),
-            (101, 202, 303, 404)
-        );
-    }
-
-    /// The four reads share one slot ([ESP+0x14]): a failed read writes nothing, so its field takes the value the read before
-    /// it left.
-    #[test]
-    fn read_entry_rows_0x00767830_a_failed_read_keeps_the_last_value() {
+        assert_eq!(read(Some("x"), &rows), entry([101, 202, 303, 404]));
         let rows: Rows = vec![(Some("x"), [Some(673), None, Some(47), None])];
         assert_eq!(read(Some("x"), &rows), entry([673, 673, 47, 47]));
     }
@@ -1994,6 +1844,11 @@ mod tests {
     /// The place of each answer, by its x (the marks of the tests are put at x and face y = x).
     fn xs(placed: &[(Vec3, Vec3)]) -> Vec<f32> {
         placed.iter().map(|p| p.0.x).collect()
+    }
+
+    /// The x of each mark of a list.
+    fn mark_xs(list: &[StageMark]) -> Vec<f32> {
+        list.iter().map(|m| m.place.x).collect()
     }
 
     /// The sort at 0x0076AEF2 by key first, entries of one key in their order; the places are answered in that order.
@@ -2124,22 +1979,10 @@ mod tests {
             mark("stage_light", 6.0),
             mark("char", 7.0),
         ]);
-        assert_eq!(
-            xs(&marks.tall.iter().map(|m| (m.place, m.facing)).collect::<Vec<_>>()),
-            [1.0]
-        );
-        assert_eq!(
-            xs(&marks.med.iter().map(|m| (m.place, m.facing)).collect::<Vec<_>>()),
-            [2.0, 5.0]
-        );
-        assert_eq!(
-            xs(&marks.short.iter().map(|m| (m.place, m.facing)).collect::<Vec<_>>()),
-            [3.0]
-        );
-        assert_eq!(
-            xs(&marks.named.iter().map(|m| (m.place, m.facing)).collect::<Vec<_>>()),
-            [4.0]
-        );
+        assert_eq!(mark_xs(&marks.tall), [1.0]);
+        assert_eq!(mark_xs(&marks.med), [2.0, 5.0]);
+        assert_eq!(mark_xs(&marks.short), [3.0]);
+        assert_eq!(mark_xs(&marks.named), [4.0]);
     }
 
     /// When the stage's marks are gathered, the picker shall put each stature list's marks in the order of their tags,
@@ -2155,9 +1998,8 @@ mod tests {
             mark("char_zevran", 9.0),
             mark("char_alistair", 8.0),
         ]);
-        let xs_of = |list: &[StageMark]| xs(&list.iter().map(|m| (m.place, m.facing)).collect::<Vec<_>>());
-        assert_eq!(xs_of(&marks.med), [1.0, 2.0, 3.0]);
-        assert_eq!(xs_of(&marks.named), [9.0, 8.0]);
+        assert_eq!(mark_xs(&marks.med), [1.0, 2.0, 3.0]);
+        assert_eq!(mark_xs(&marks.named), [9.0, 8.0]);
     }
 
     /// The two together, as the stage runs them: `char_player` is the hero's mark (its tag past `char_`), and the followers
@@ -2206,18 +2048,6 @@ mod tests {
         assert!(previous.is_none());
     }
 
-    /// 0x0067B1B7-0x0067B1BD: the area made current puts its own list (+0x5F4) in g_frameBufferEffects, the list in force
-    /// before replaced, not merged: none of the area played's effects stays while the stage is current.
-    #[test]
-    fn the_stage_s_list_replaces_the_list_in_force() {
-        let stage: Frame = (vec!["da_hsvmatrix"], Some("cc_stage"));
-        let mut frame: Frame = (vec!["da_bloom", "da_fade"], Some("cc_camp"));
-        let mut previous = None;
-        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-        assert_eq!(frame.0, ["da_hsvmatrix"]);
-        assert_eq!(frame.1, Some("cc_stage"));
-    }
-
     /// 0x0067B1CB: a stage with an empty curve name, made current over an area with one, clears the area's slot
     /// (ClearAreaColorCurve 0x00458A10): the default is drawn, not the curve of the area played.
     #[test]
@@ -2234,19 +2064,9 @@ mod tests {
         );
     }
 
-    /// 0x00707040 keeps the controlled creature's area at the stage's +0x6E8 (the store at 0x0070705C) before
-    /// `SetSceneActive` makes the stage current: what is kept at the opening is what the frame had in force, whole.
-    #[test]
-    fn activate_saving_previous_0x00707040_keeps_the_area_played_at_the_opening() {
-        let stage: Frame = (vec!["da_hsvmatrix"], None);
-        let mut frame: Frame = (vec!["da_bloom", "da_dof"], Some("cc_camp"));
-        let mut previous = None;
-        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-        assert_eq!(previous, Some((vec!["da_bloom", "da_dof"], Some("cc_camp"))));
-    }
-
-    /// `SetCurrentFrameEffects` 0x0067B1B0, as 0x00707040's `SetSceneActive(true)` reaches it: the stage's list (+0x5F4) and,
-    /// where the stage has a curve (+0x6CC not 0), that curve (0x0067B1DA), not the default's and not the area played's.
+    /// `SetCurrentFrameEffects` 0x0067B1B0, as 0x00707040's `SetSceneActive(true)` reaches it: the stage's list (+0x5F4), put
+    /// in force in place of the list in force before, not merged with it (0x0067B1B7-0x0067B1BD), and, where the stage has a
+    /// curve (+0x6CC not 0), that curve (0x0067B1DA), not the default's and not the area played's.
     #[test]
     fn activate_saving_previous_0x00707040_puts_the_stages_list_and_its_own_curve_in_force() {
         let stage: Frame = (vec!["da_hsvmatrix"], Some("cc_stage"));
@@ -2256,8 +2076,10 @@ mod tests {
         assert_eq!(frame, stage);
     }
 
-    /// The area kept at +0x6E8 is the one played: while the stage stays current, frame after frame, it is not replaced by the
-    /// stage, the frame keeps the stage's, and the close (`RestorePreviousActive` 0x00707020) still gives the area played back.
+    /// The area kept at +0x6E8 is the one played, and what is kept at the opening is what the frame had in force, whole
+    /// (the store at 0x0070705C, before `SetSceneActive`): while the stage stays current, frame after frame, it is not
+    /// replaced by the stage, the frame keeps the stage's, and the close (`RestorePreviousActive` 0x00707020) still gives the
+    /// area played back.
     #[test]
     fn activate_saving_previous_0x00707040_never_keeps_the_stage_itself() {
         let stage: Frame = (vec!["da_hsvmatrix"], None);
@@ -2407,47 +2229,60 @@ mod tests {
         assert!(!entry_of(&b, hero).hero);
     }
 
-    /// 0x0076C2EE, 0x0076C2F6, 0x0076C2FE and 0x0076C314: with no row of its tag the entry keeps key 0x7FFFFFFF, stature 1,
-    /// the empty blend tree and VFX 0, not row 0's.
-    #[test]
-    fn build_entries_0x0076c170_an_entry_with_no_row_keeps_the_defaults() {
+    /// The entry the world's creature `tag` gets from `rows`.
+    fn entry_from_rows(tag: &str, rows: &StageRows) -> PickerStageEntry {
         let mut w = World::default();
-        let a = member(&mut w, "alistair", crate::game::party::membership::ACTIVE);
-        let rows: StageRows = vec![(Some("player"), [Some(0), Some(2), Some(3042)], Some("pp_player"))];
-        let e = entry_of(&built(&w, &rows), a);
-        assert_eq!(e.key, crate::game::party::picker_stage::STAGE_NO_ROW_KEY);
-        assert_eq!(e.stature, STAGE_DEFAULT_STATURE);
-        assert_eq!(e.blend_tree, "");
-        assert_eq!(e.vfx, 0);
+        let a = member(&mut w, tag, crate::game::party::membership::ACTIVE);
+        entry_of(&built(&w, rows), a)
     }
 
-    /// 0x0076C381 to 0x0076C3CF: the first row by index whose Tag is the creature's gives its ID, Stature, BlendTree and VFX;
-    /// a later row of the same tag is never read.
+    /// The row a pool creature's entry takes its key, stature, blend tree and effect row from, cases by the exe's
+    /// addresses.
     #[test]
-    fn build_entries_0x0076c170_the_first_matching_row_gives_all_four() {
-        let mut w = World::default();
-        let a = member(&mut w, "morrigan", crate::game::party::membership::ACTIVE);
-        let rows: StageRows = vec![
-            (Some("alistair"), [Some(1), Some(0), Some(0)], Some("pp_alistair")),
-            (Some("morrigan"), [Some(4), Some(2), Some(3042)], Some("pp_morrigan")),
-            (Some("morrigan"), [Some(8), Some(0), Some(7)], Some("pp_other")),
+    fn build_entries_0x0076c170_reads_the_row_of_the_creatures_tag() {
+        use crate::game::party::picker_stage::STAGE_NO_ROW_KEY;
+        let none = (STAGE_NO_ROW_KEY, STAGE_DEFAULT_STATURE, "", 0);
+        let cases: [(&str, &str, StageRows, (i32, i32, &str, i32)); 4] = [
+            (
+                // 0x0076C2EE, 0x0076C2F6, 0x0076C2FE and 0x0076C314: with no row of its tag the entry keeps key 0x7FFFFFFF,
+                // stature 1, the empty blend tree and VFX 0, not row 0's.
+                "no row of its tag keeps the defaults",
+                "alistair",
+                vec![(Some("player"), [Some(0), Some(2), Some(3042)], Some("pp_player"))],
+                none,
+            ),
+            (
+                // 0x0076C381 to 0x0076C3CF: the first row by index whose Tag is the creature's gives its ID, Stature,
+                // BlendTree and VFX; a later row of the same tag is never read.
+                "the first matching row gives all four",
+                "morrigan",
+                vec![
+                    (Some("alistair"), [Some(1), Some(0), Some(0)], Some("pp_alistair")),
+                    (Some("morrigan"), [Some(4), Some(2), Some(3042)], Some("pp_morrigan")),
+                    (Some("morrigan"), [Some(8), Some(0), Some(7)], Some("pp_other")),
+                ],
+                (4, 2, "pp_morrigan", 3042),
+            ),
+            (
+                // `std::operator==` (0x004C0DE0 at 0x0076C355): the tags are compared as wide strings, in their case.
+                "the tag is matched in its case",
+                "alistair",
+                vec![(Some("Alistair"), [Some(3), Some(2), Some(5)], Some("pp_alistair"))],
+                none,
+            ),
+            (
+                // 0x0076C381 to 0x0076C3CF: each read writes its own field, so a read that writes nothing leaves that
+                // field's default.
+                "a failed read keeps the field's default",
+                "alistair",
+                vec![(Some("alistair"), [Some(4), None, None], None)],
+                (4, STAGE_DEFAULT_STATURE, "", 0),
+            ),
         ];
-        let e = entry_of(&built(&w, &rows), a);
-        assert_eq!(
-            (e.key, e.stature, e.blend_tree.as_str(), e.vfx),
-            (4, 2, "pp_morrigan", 3042)
-        );
-    }
-
-    /// `std::operator==` (0x004C0DE0 at 0x0076C355): the tags are compared as wide strings, in their case.
-    #[test]
-    fn build_entries_0x0076c170_matches_the_tag_in_its_case() {
-        let mut w = World::default();
-        let a = member(&mut w, "alistair", crate::game::party::membership::ACTIVE);
-        let rows: StageRows = vec![(Some("Alistair"), [Some(3), Some(2), Some(5)], Some("pp_alistair"))];
-        let e = entry_of(&built(&w, &rows), a);
-        assert_eq!(e.key, crate::game::party::picker_stage::STAGE_NO_ROW_KEY);
-        assert_eq!(e.blend_tree, "");
+        for (case, tag, rows, expected) in cases {
+            let e = entry_from_rows(tag, &rows);
+            assert_eq!((e.key, e.stature, e.blend_tree.as_str(), e.vfx), expected, "{case}");
+        }
     }
 
     /// 0x0076C326: each row's Tag is read into a string made empty for it, so a row whose read writes nothing is the empty
@@ -2465,19 +2300,6 @@ mod tests {
         let b = built(&w, &rows);
         assert_eq!(entry_of(&b, a).key, 1);
         assert_eq!(entry_of(&b, untagged).key, 6);
-    }
-
-    /// 0x0076C381 to 0x0076C3CF: each read writes its own field, so a read that writes nothing leaves that field's default.
-    #[test]
-    fn build_entries_0x0076c170_a_failed_read_keeps_the_fields_default() {
-        let mut w = World::default();
-        let a = member(&mut w, "alistair", crate::game::party::membership::ACTIVE);
-        let rows: StageRows = vec![(Some("alistair"), [Some(4), None, None], None)];
-        let e = entry_of(&built(&w, &rows), a);
-        assert_eq!(
-            (e.key, e.stature, e.blend_tree.as_str(), e.vfx),
-            (4, STAGE_DEFAULT_STATURE, "", 0)
-        );
     }
 
     /// The slots and locks `build_entries` leaves are `picker_start`'s (0x0076C479 to 0x0076C5DE) over the same entries.
