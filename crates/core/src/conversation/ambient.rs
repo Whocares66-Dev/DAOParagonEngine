@@ -56,6 +56,18 @@ pub struct ActiveBark<'a> {
     pub started: f64,
 }
 
+/// The entries as `Clear` and `Arm` compare them ([`AmbientDialogs::compared`]'s, in the map's order).
+fn active_barks(compared: &[(u32, Vec<u32>, f64)]) -> Vec<ActiveBark<'_>> {
+    compared
+        .iter()
+        .map(|(owner, participants, started)| ActiveBark {
+            owner: *owner,
+            participants,
+            started: *started,
+        })
+        .collect()
+}
+
 /// Whether `Clear(id, 0, 0)` (0x006FF8E0) and `Arm` take an entry for `id`: it is keyed by `id` (its owner), or its
 /// conversation has `id` as a participant.
 pub fn bark_of(owner: u32, participants: &[u32], id: u32) -> bool {
@@ -302,14 +314,6 @@ impl BarkEntry {
             .unwrap_or(u32::MAX)
     }
 
-    /// The text strref of the line last armed, the one shown.
-    pub fn shown_text(&self) -> u32 {
-        match (&self.conversation, self.line) {
-            (Some(c), Some(line)) => c.file().text(line),
-            _ => u32::MAX,
-        }
-    }
-
     /// Its conversation's participants (`HasParticipant` 0x007F0930), none while it is out.
     fn participants(&self) -> Vec<u32> {
         self.conversation
@@ -529,14 +533,7 @@ impl AmbientDialogs {
         };
         let in_dialogue = speaker_in_dialogue(talk.world, speaker);
         let compared = self.compared();
-        let active: Vec<ActiveBark> = compared
-            .iter()
-            .map(|(owner, participants, started)| ActiveBark {
-                owner: *owner,
-                participants,
-                started: *started,
-            })
-            .collect();
+        let active = active_barks(&compared);
         let near = near_hero(talk.world, speaker);
         let (request, stopped) = arm_ambient_dialog(in_dialogue, speaker, owner, started, &active, near);
         for i in stopped {
@@ -598,14 +595,7 @@ impl AmbientDialogs {
     /// `Clear(id, all, cancelFade)` (0x006FF8E0): the entries it takes ([`BarkClear::ended`]) ended in the map's order.
     pub fn clear(&mut self, talk: &mut Talk<'_>, clear: BarkClear) {
         let compared = self.compared();
-        let active: Vec<ActiveBark> = compared
-            .iter()
-            .map(|(owner, participants, started)| ActiveBark {
-                owner: *owner,
-                participants,
-                started: *started,
-            })
-            .collect();
+        let active = active_barks(&compared);
         let owners: Vec<u32> = clear
             .ended(&active, &self.buckets)
             .into_iter()
