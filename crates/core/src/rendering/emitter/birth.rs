@@ -36,9 +36,7 @@ pub fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec
         let p = get_random_point_in_shape(&inside, || random.raw(), crate::rendering::geodesic::random_direction);
         return (p, Vec3::ZERO);
     }
-    let (p, n) =
-        get_random_point_and_normal_in_shape(&inside, || random.raw(), crate::rendering::geodesic::random_direction);
-    (p, n)
+    get_random_point_and_normal_in_shape(&inside, || random.raw(), crate::rendering::geodesic::random_direction)
 }
 
 /// The sphere's yaw span in degrees (the double at 0x00AF2658).
@@ -214,7 +212,7 @@ fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: imp
     // Three zero draws give an infinite reciprocal and NaN weights, as the exe's (0x0053F765-0x0053F781).
     let inverse = 1.0 / (r2 + r1 + r3);
     let (r1, r2, r3) = (r1 * inverse, r2 * inverse, r3 * inverse);
-    let [a, b, c] = tri.map(|i| points.get(usize::from(i)).map_or(Vec3::ZERO, |p| Vec3::from_array(*p)));
+    let [a, b, c] = tri.map(|i| point(v, i));
     // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum of the unit
     // normals of the triangles at each vertex, (1, 0, 0) for a degenerate one). Vanilla's mesh volumes all leave
     // NormalsAsDirection off, so only a mod's take this.
@@ -222,24 +220,25 @@ fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: imp
     (a * r1 + b * r2 + c * r3, as_direction(na * r1 + nb * r2 + nc * r3))
 }
 
+/// A mesh volume's point `i`, the origin past its last.
+fn point(v: &SpawnVolume, i: u16) -> Vec3 {
+    v.points
+        .get(usize::from(i))
+        .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
+}
+
 /// A mesh volume's vertex normal, as the blueprint's post-load fills them (0x00561E30).
 fn vertex_normal(v: &SpawnVolume, vertex: usize) -> Vec3 {
-    let point = |i: u16| {
-        v.points
-            .get(usize::from(i))
-            .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
-    };
     // Each triangle's normal is made unit by `Vector3::Normalized` (0x00451A30, the call at 0x005620EE), and their sum
     // by it again (0x005621E8): a triangle with no area gives (1, 0, 0), as a vertex with no normal does.
-    let [first, second, third] = [0, 1, 2usize];
     v.indices
         .as_chunks::<3>()
         .0
         .iter()
         .filter(|t| t.iter().any(|&i| usize::from(i) == vertex))
-        .map(|t| {
-            (point(t[second]) - point(t[first]))
-                .cross(point(t[third]) - point(t[first]))
+        .map(|&[a, b, c]| {
+            (point(v, b) - point(v, a))
+                .cross(point(v, c) - point(v, a))
                 .normalized()
         })
         .fold(Vec3::ZERO, |sum, normal| sum + normal)
@@ -340,6 +339,11 @@ pub fn birth(
     )
 }
 
+/// A value drawn about `base`: `s * range + base`, `s` a signed draw.
+fn drawn(random: &mut Lcg, range: f32, base: f32) -> f32 {
+    random.signed_unit() * range + base
+}
+
 /// A ribbon's joint (`ObjectNodeEmitterSpriteLinked::SpawnParticle` 0x00584A90): its life the blueprint's Life alone
 /// (its inverse unguarded), age 0; two draws, its spin `s * range + spin` and its size `s * ScaleRange + 1`; then its
 /// place and velocity ([`object_node_emitter_birth`]) with no direction given: an owner's shape gives its point, never
@@ -355,7 +359,6 @@ fn object_node_emitter_sprite_linked_spawn_particle(
     inherited: Vec3,
     random: &mut Lcg,
 ) -> Particle {
-    let drawn = |random: &mut Lcg, range: f32, base: f32| random.signed_unit() * range + base;
     let spin = drawn(random, live.spin_range, live.spin);
     let size = drawn(random, live.scale_range, 1.0);
     let at = placed.map_or(at, |(p, _)| p);
@@ -391,7 +394,6 @@ fn object_node_emitter_sprite_spawn_particle(
     eye: &Eye,
     random: &mut Lcg,
 ) -> Particle {
-    let drawn = |random: &mut Lcg, range: f32, base: f32| random.signed_unit() * range + base;
     let mut life = drawn(random, live.life_range, live.life);
     if life <= 0.0 {
         life = live.life;
