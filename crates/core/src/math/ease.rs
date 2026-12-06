@@ -57,9 +57,10 @@ mod tests {
             (1.0, 0.0, 0.5, 0.5, false),
         ] {
             let got = sine_ease(from, to, t);
-            match exact {
-                true => assert_eq!(got, want, "{from} {to} {t}"),
-                false => assert!((got - want).abs() < 1e-6, "{from} {to} {t}: {got}"),
+            if exact {
+                assert_eq!(got, want, "{from} {to} {t}");
+            } else {
+                assert!((got - want).abs() < 1e-6, "{from} {to} {t}: {got}");
             }
         }
     }
