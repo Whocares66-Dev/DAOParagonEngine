@@ -724,9 +724,10 @@ fn destroying_the_party_deletes_the_pool_then_the_party() {
     let outside = pooled(&mut w, None);
     let theirs = aoe_of(&mut w, outside);
     let nobodys = aoe_of(&mut w, OBJECT_INVALID);
-    w.destroyed.clear();
+    w.forget_despawned();
     destroy_party(&mut w);
-    let at = |id: u32| w.destroyed.iter().position(|&d| d == id);
+    let despawned = w.despawned();
+    let at = |id: u32| despawned.iter().position(|&d| d == id);
     for m in members.iter().copied().chain([hero]) {
         assert!(w.get(m).is_none() && at(m) < at(party), "{m}: deleted before the party");
     }
@@ -761,10 +762,10 @@ fn destroying_the_party_deletes_the_pool_then_the_party() {
     let aoe = aoe_of(&mut w, f);
     let party = w.party();
     w.destroy(party);
-    w.destroyed.clear();
+    w.forget_despawned();
     destroy_party(&mut w);
     assert!([hero, f, aoe].iter().all(|&o| w.get(o).is_some()));
-    assert!(w.destroyed.is_empty());
+    assert!(w.despawned().is_empty());
 }
 
 /// script.ldf's EVENT_TYPE_ENTER and EVENT_TYPE_DEATH.

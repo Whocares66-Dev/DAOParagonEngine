@@ -46,7 +46,7 @@ fn the_model_load_gives_the_statue_byte_to_set_is_statue() {
         model_callback(&mut w, c, MODEL_LOADED);
         assert_eq!(w.orders(c).unwrap().commands.len(), row.commands_left, "{}", row.case);
         assert_eq!(w.creature_data(c).combat.weapons_drawn(), row.drawn, "{}", row.case);
-        assert_eq!(w.statues, [(c, row.statue != 0)], "{}", row.case);
+        assert_eq!(statues_told(&w), [(c, row.statue != 0)], "{}", row.case);
     }
 }
 
@@ -133,7 +133,7 @@ fn a_model_callback_does_its_modes_steps_alone() {
         model_callback(&mut w, o, row.mode);
         let x = w.creature(o);
         assert_eq!(x.is_some_and(|c| c.combat.weapons_drawn()), row.drawn, "{}", row.case);
-        assert_eq!(!w.statues.is_empty(), row.statue_filed, "{}", row.case);
+        assert_eq!(!statues_told(&w).is_empty(), row.statue_filed, "{}", row.case);
         assert_eq!(
             x.is_some_and(|c| c.timers.stealth_dirty),
             row.stealth_due,
@@ -146,7 +146,7 @@ fn a_model_callback_does_its_modes_steps_alone() {
     for mode in [MODEL_LOADED, MODEL_LEVEL_SWAPPED] {
         model_callback(&mut w, none, mode);
     }
-    assert!(w.statues.is_empty(), "no object: nothing");
+    assert!(statues_told(&w).is_empty(), "no object: nothing");
 }
 
 /// When a creature's load ends, the creature shall immediately set its controller's interaction count to 0 (excluded

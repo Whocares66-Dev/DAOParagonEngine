@@ -184,21 +184,16 @@ pub(crate) fn mark_gone(
 }
 
 /// The drawings of objects despawned this frame ([`Gone`]) let go at its end, every system of the frame having seen them
-/// (the visual effects' stops find the destroyed owner's drawing) and none of a later frame seeing them. The rules' list
-/// of the objects destroyed (`WorldState::destroyed`) said which before the relationship; the drawings now learn it from
-/// the despawn itself, and the list, which nothing else in the app reads, is emptied here as before.
+/// (the visual effects' stops find the destroyed owner's drawing) and none of a later frame seeing them. The drawings
+/// learn which from the despawn itself ([`mark_gone`]), the rules' one telling of an object destroyed.
 ///
 /// The hero's walked entity ([`crate::world::level::hero::Player`]) is not let go, only unmarked: a hero destroyed is made
 /// again at once (`ResetForCharGen` 0x0069E120, `CreateHeroFromChargen` 0x0069DF10: the old deleted and a new one made),
 /// and the walked entity draws the new one (`redraw_hero` makes it the new hero's drawing).
 pub(crate) fn despawn_gone(
     mut commands: Commands,
-    mut state: crate::scripting::rules::StateMut,
     gone: Query<(Entity, Has<crate::world::level::hero::Player>), With<Gone>>,
 ) {
-    if !state.destroyed.is_empty() {
-        state.destroyed.clear();
-    }
     for (entity, walked) in &gone {
         if walked {
             commands.entity(entity).remove::<Gone>();
@@ -318,7 +313,6 @@ mod tests {
         assert!(app.world().get_entity(kept_e).is_ok());
         assert!(app.world().get_entity(hero_e).is_ok());
         assert_eq!(found(&mut app, kept), Some(kept_e));
-        assert!(rules::rules(app.world()).destroyed.is_empty());
     }
 
     /// What a system after the destroy found of the destroyed object's drawing, frame by frame.

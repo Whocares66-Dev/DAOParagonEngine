@@ -8,6 +8,7 @@ use crate::scripting::performer::stops::hard_stop;
 use crate::scripting::{Draws, creature_clock, rules};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
+use paragon_core::animation::play::AdditivePlay;
 use paragon_core::game::performing::EVADE_V1;
 use paragon_core::world::state::object_table::ObjectId;
 
@@ -42,10 +43,10 @@ pub(in crate::scripting) fn play_overlay_animation(
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
 /// face bones it moves): played once on a node of its own (the transitions leave it be), weighed in
-/// and out over the base clips.
+/// and out over the base clips. The asks are the rules' [`AdditivePlay`]s, read in the frame they are told, in their order.
 ///
-/// Exclusive: the asks are taken from core's world, and each creature's combat state and drawn weapons read there (the
-/// unequip's end asks them), before the clips are played; nothing here changes either.
+/// Exclusive: each creature's combat state and drawn weapons are read in core's world (the unequip's end asks them),
+/// before the clips are played; nothing here changes either.
 pub(in crate::scripting) fn additive_animations(
     world: &mut World,
     creatures: &mut SystemState<(
@@ -62,6 +63,7 @@ pub(in crate::scripting) fn additive_animations(
         >,
         Query<'static, 'static, &'static ObjectId>,
         crate::creature::clipset::Rows<'static, 'static>,
+        MessageReader<'static, 'static, AdditivePlay>,
     )>,
 ) {
     if !rules::has_rules(world) {
@@ -70,17 +72,17 @@ pub(in crate::scripting) fn additive_animations(
     let install = world
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());
-    let Ok(ids) = creatures.get_mut(world).map(|(creatures, objects, _)| {
-        creatures
+    let Ok((ids, asked)) = creatures.get_mut(world).map(|(creatures, objects, _, mut told)| {
+        let ids = creatures
             .iter()
             .filter_map(|(_, draws, ..)| objects.get(draws.0).ok().map(|id| id.0))
-            .collect::<Vec<u32>>()
+            .collect::<Vec<u32>>();
+        // Read every frame, nearly always none.
+        (ids, told.read().copied().collect::<Vec<AdditivePlay>>())
     }) else {
         return;
     };
     let now = creature_clock(rules::rules(world));
-    // Taken every frame, nearly always empty.
-    let asked = std::mem::take(&mut rules::rules_mut(world).additive_animations);
     // Each creature's combat state and whether its weapons are drawn, as its unequip's end reads them.
     let combat: bevy::platform::collections::HashMap<u32, _> = {
         let w = rules::rules(world);
@@ -93,7 +95,7 @@ pub(in crate::scripting) fn additive_animations(
     };
     // The animation table's states decide a request; with no install there is no table to read them from.
     let data = install.as_deref().map(|install| InstallData::new(install, None));
-    let Ok((mut creatures, objects, bodies)) = creatures.get_mut(world) else {
+    let Ok((mut creatures, objects, bodies, _)) = creatures.get_mut(world) else {
         return;
     };
     for (entity, draws, mut performer, mut player, mut set) in &mut creatures {
@@ -104,7 +106,7 @@ pub(in crate::scripting) fn additive_animations(
         let playing = bodies
             .of(entity)
             .map(paragon_core::animation::playing::PlayingRows::current);
-        for (_, row, force) in asked.iter().filter(|(o, ..)| *o == object) {
+        for &AdditivePlay { row, force, .. } in asked.iter().filter(|a| a.creature == object) {
             let Some(data) = data.as_ref() else { continue };
             // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x00659387).
             if !playing.is_some_and(|playing| {
@@ -112,11 +114,11 @@ pub(in crate::scripting) fn additive_animations(
             }) {
                 continue;
             }
-            if let Some(&(node, length)) = performer.clips.get(row) {
+            if let Some(&(node, length)) = performer.clips.get(&row) {
                 // CCObject::PlayOverlayAnimation (0x00696B50): an override or additive clip, and, unforced, one whose weight
                 // is 0 (a clip not playing has none).
                 let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0);
-                if !paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), *force, weighted) {
+                if !paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), force, weighted) {
                     continue;
                 }
                 if let Some((old, ..)) = performer.flinch.take() {

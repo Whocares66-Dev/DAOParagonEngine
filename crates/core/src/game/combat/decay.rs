@@ -424,7 +424,7 @@ mod tests {
         );
         run(&mut w, 1.0, 2);
         assert!(w.get(c).is_none());
-        assert!(w.destroyed.contains(&c));
+        assert!(w.despawned().contains(&c));
     }
 
     #[test]

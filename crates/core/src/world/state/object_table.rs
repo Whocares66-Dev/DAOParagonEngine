@@ -406,8 +406,9 @@ impl World {
     /// yet due reaches the object rebuilt under the same id, and one that falls due while the object is absent is
     /// dropped. A creator is never resolved, only passed through. The perception lists keep the dead ids until the
     /// perceiver's next update drops them by lookup (perception.rs). What the host keeps by object id (the
-    /// not-yet-delivered CREATURE_SPAWN_DEAD, path blockers, the additive animations, the walkers' motion) is
-    /// dropped here, and the melee rings: released as the attacker's command ends (0x006A3610, 0x007CC060). A destroyed creature's
+    /// not-yet-delivered CREATURE_SPAWN_DEAD, path blockers, the walkers' motion) is dropped here; what the rules told the
+    /// host for an object's body (its additive animations, its release's play) finds no drawing of the object once its
+    /// entity is gone. And the melee rings: released as the attacker's command ends (0x006A3610, 0x007CC060). A destroyed creature's
     /// command ends before it goes: `CCCreature::~CCCreature` (0x006BAFE0) and event 0xB's handler (`CCObject::EventHandler`
     /// 0x00698A50, slot 0xFC) both run `CCCreature::RemoveFromArea` (0x006B6E60), which calls `ClearAllCommands(1, 0)`
     /// (0x0073C930), whose `ClearCurrentCommand` (0x0073C730) ends the current command through `Commands::End`: `EndShared`
@@ -419,15 +420,13 @@ impl World {
             self.destroy(*id);
         }
         self.spawn_dead_pending.retain(|o| !gone.contains(o));
-        self.release_shown.retain(|(o, _, _)| !gone.contains(o));
         self.forget_path_blockers(&gone);
-        self.additive_animations.retain(|(o, ..)| !gone.contains(o));
         self.party_state_mut().motion.retain(|o, _| !gone.contains(o));
         self.party_state_mut().membership.forget_unloaded(&gone);
     }
 
-    /// Removes an object, and says so in `destroyed`. An item leaves whoever holds it (items.rs);
-    /// the items an object holds go with it.
+    /// Removes an object: its entity is despawned, which is how the host learns of it (the despawn of its
+    /// [`ObjectId`]). An item leaves whoever holds it (items.rs); the items an object holds go with it.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
         // A creature destroyed in an area is taken out of it first (`~CCCreature` 0x006BAFE0 calls `RemoveFromArea` 0x006B6E60 where
         // `CCObject::GetArea` 0x00695CD0 finds one): its regions left with EXIT to each (0x006AE100 with an empty
@@ -496,7 +495,6 @@ impl World {
         let item = self.remove_part::<crate::game::items::ItemData>(id);
         let creature = self.remove_part::<crate::game::combat::CreatureData>(id);
         let o = self.despawn_object(id)?;
-        self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
         let clear = crate::conversation::ambient::BarkClear::of(id, true);
         if !self.bark_clears.contains(&clear) {
@@ -630,10 +628,11 @@ mod tests {
             cc_item(&mut w, "b", OBJECT_INVALID),
         );
         set_runes(&mut w, sword, vec![b, a]);
-        w.destroyed.clear();
+        w.forget_despawned();
         w.destroy(sword);
         assert!(w.get(a).is_none() && w.get(b).is_none());
-        let at = |id: u32| w.destroyed.iter().position(|&d| d == id).unwrap();
+        let despawned = w.despawned();
+        let at = |id: u32| despawned.iter().position(|&d| d == id).unwrap();
         assert!(at(b) < at(a));
     }
 
@@ -646,11 +645,11 @@ mod tests {
         let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
         let other = cc_item(&mut w, "other", OBJECT_INVALID);
         set_runes(&mut w, sword, vec![OBJECT_INVALID, rune]);
-        w.destroyed.clear();
+        w.forget_despawned();
         w.destroy(sword);
         assert!(w.get(rune).is_none());
         assert!(w.get(other).is_some());
-        let mut gone = w.destroyed.clone();
+        let mut gone = w.despawned();
         gone.sort_unstable();
         let mut want = vec![sword, rune];
         want.sort_unstable();
@@ -666,10 +665,10 @@ mod tests {
         let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
         w.destroy(gone);
         set_runes(&mut w, sword, vec![gone, rune]);
-        w.destroyed.clear();
+        w.forget_despawned();
         assert!(w.destroy(sword).is_some());
         assert!(w.get(rune).is_none());
-        assert!(!w.destroyed.contains(&gone));
+        assert!(!w.despawned().contains(&gone));
     }
 
     /// `~CCItem` 0x00755F60: the item leaves the module's tag index (0x00600270, CALL 0x00755FEB): its tag finds nothing.
@@ -699,10 +698,10 @@ mod tests {
     fn cc_item_destructor_0x00755f60_the_item_is_gone_and_reported() {
         let mut w = World::default();
         let item = cc_item(&mut w, "x", OBJECT_INVALID);
-        w.destroyed.clear();
+        w.forget_despawned();
         assert!(w.destroy(item).is_some());
         assert!(w.get(item).is_none());
-        assert_eq!(w.destroyed, [item]);
+        assert_eq!(w.despawned(), [item]);
     }
 
     /// `~CCItem` 0x00755F60: a held item destroyed leaves its holder (the possessor link +0x4E8 `CCItem::GetArea`

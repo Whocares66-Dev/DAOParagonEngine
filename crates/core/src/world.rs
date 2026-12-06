@@ -99,13 +99,6 @@ pub struct WorldState {
     visible_order: Vec<u32>,
     /// The clip events raised and not yet handed out (`Animation::AnimationManager`'s list; animation/clip_events.rs).
     pub clip_events: crate::animation::clip_events::ClipEvents,
-    /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::world::creature::room_visibility::suspend_for_cutscene`]), since the
-    /// host last took them: it wakes their update throttles (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
-    pub shown_on: Vec<u32>,
-    /// The creatures whose visible byte changed ([`crate::world::objects::scene::set_visible`], `CCCreature::SetVisible` 0x006AA890), in order,
-    /// with what it changed to, since the host last took them: it stores their update throttles' wake-up value for a show and 0
-    /// for a hide (+0xD00, [`crate::game::creature_throttle::UpdateThrottle`]).
-    pub visible_changed: Vec<(u32, bool)>,
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
     /// How deep plot scripts are asking one another (world/plots/flags.rs).
@@ -115,11 +108,6 @@ pub struct WorldState {
     /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
     /// ([`crate::ai::pathfinding::area_grids`]).
     pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
-    /// The objects destroyed since the host last took them, so it removes what shows them.
-    pub destroyed: Vec<u32>,
-    /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
-    /// the object, the anim_base row and bForce, for the host to play and clear.
-    pub additive_animations: Vec<(u32, i32, bool)>,
     /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
     /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
     /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::world::objects::scene::set_visible`]), one activated or whose
@@ -169,10 +157,6 @@ pub struct WorldState {
     /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the script's
     /// call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
     pub combat_body: Vec<(u32, crate::game::combat::combat_state::BodyChange)>,
-    /// What each release made (`scene_objects::release_look_at`, run inside the call that lets the creature go) asks the creature's
-    /// model to play, with its current row before the release where the caller knows it: for the host to play on the
-    /// creature's entity, as the death's notice is told.
-    pub release_shown: Vec<(u32, crate::conversation::scene_objects::ReleaseShown, Option<i32>)>,
     /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
     /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
     /// read at the call: the world pass runs them whole before its levels' walk ([`crate::world_update::take_owed`](crate::frame::take_owed)).
@@ -199,10 +183,6 @@ pub struct WorldState {
     /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
     /// alone from here (`Functions::add_item`); 0 outside an add.
     pub(crate) inventory_flags: u32,
-    /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
-    /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
-    /// ([`crate::world::creature::setters::set_is_statue`]).
-    pub statues: Vec<(u32, bool)>,
     /// The script machine the world's own calls run events with ([`crate::scripting::delivery::ScriptHost`]); none in a
     /// world that has no scripts.
     pub(crate) script_host: Option<crate::scripting::delivery::InstalledScriptHost>,
@@ -271,15 +251,11 @@ impl Default for WorldState {
             dialog_deactivated: Vec::new(),
             visible_order: Vec::new(),
             clip_events: Default::default(),
-            shown_on: Vec::new(),
-            visible_changed: Vec::new(),
             effects_requests: Vec::new(),
             loading_mode: Default::default(),
             cutscenes_asked: Vec::new(),
             hostile: HashMap::new(),
             walk_grids: Default::default(),
-            destroyed: Vec::new(),
-            additive_animations: Vec::new(),
             effect_events: Default::default(),
             property_definitions: crate::world::properties::definitions::without_tables(),
             property_tables_read: false,
@@ -293,7 +269,6 @@ impl Default for WorldState {
             sync_requests: Vec::new(),
             spawn_dead_pending: Vec::new(),
             combat_body: Vec::new(),
-            release_shown: Vec::new(),
             owed_updates: Vec::new(),
             bark_clears: Vec::new(),
             vfx_removals: Vec::new(),
@@ -303,7 +278,6 @@ impl Default for WorldState {
             area_lists: HashMap::new(),
             packages: Vec::new(),
             inventory_flags: 0,
-            statues: Vec::new(),
             script_host: None,
             delivered_now: crate::scripting::events::Dispatched::default(),
             notes: Vec::new(),

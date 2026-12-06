@@ -598,14 +598,19 @@ fn update_with(
 }
 
 /// A creature let go has its walker turned as it was left, and its animation back: a line cut's actor its pause; a creature
-/// released (`World::release_shown`, each release made inside the call that let it go: a script cut's end, a conversation's
-/// participants) what its release asked ([`release_rows`]): its current row applied again at once
+/// released (a [`ReleasePlay`](paragon_core::conversation::scene_objects::ReleasePlay) told, each release made inside the
+/// call that let it go: a script cut's end, a conversation's participants) what its release asked ([`release_rows`]): its
+/// current row applied again at once
 /// (`AnimBase::ReapplyCurrentAnimation` 0x00A5FDA0: `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set
 /// at once; looping, its last argument 1), then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
+///
+/// The system runs at the three places of the frame that make releases (the plugin's registrations), and each release is
+/// played once, at the first of them after it is made: the releases told are taken from their buffer, not read by a
+/// reader of each place's own, which would play each at every place.
 pub(crate) fn settle(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    mut state: seam::StateMut,
+    mut told: ResMut<Messages<paragon_core::conversation::scene_objects::ReleasePlay>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut released: Query<(
@@ -628,9 +633,9 @@ pub(crate) fn settle(
 ) {
     let mut shown: HashMap<u32, (paragon_core::conversation::scene_objects::ReleaseShown, Option<i32>)> =
         HashMap::default();
-    // Taken three times a frame, nearly always empty.
-    for (object, s, before) in std::mem::take(&mut state.release_shown) {
-        shown.insert(object, (s, before));
+    // Taken three times a frame, nearly always none.
+    for release in told.drain() {
+        shown.insert(release.creature, (release.shown, release.current));
     }
     for (entity, at, player, transitions, performer, walker, object, cut_let_go, figure) in &mut released {
         let release = object
@@ -868,5 +873,79 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    /// The walker's speed after the first of two settles in a frame, each frame.
+    #[derive(Resource, Default)]
+    struct Speeds(Vec<f32>);
+
+    /// When a creature is released from a scene in a frame, the frame's first settle after the release shall give it back
+    /// its walker in that frame, and the release shall be carried out once: a later settle of the frame, or the next frame's,
+    /// finds nothing more of it. [`ReleaseLookAt` 0x007F2800, its clip played inside the call; `GameModeController::Update`
+    /// 0x00641F90 makes releases at three places of the frame]
+    #[test]
+    fn a_release_is_settled_in_the_frame_it_is_made_and_once() {
+        use crate::world::level::Walker;
+        use paragon_core::conversation::scene_objects::{ReleasePlay, ReleaseShown};
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        /// The frame whose rules release the creature.
+        const RELEASE_FRAME: u32 = 2;
+        /// The speed the creature walks at between settles, which a settle of its release stops.
+        const WALKING: f32 = 1.0;
+        let mut app = App::new();
+        seam::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.insert_resource(crate::world::level::Install(install))
+            .init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<crate::audio::creature_sound::ClipNames>()
+            .init_resource::<crate::creature::anim::ClipCache>()
+            .init_resource::<Speeds>();
+        let id = {
+            let w = seam::rules_mut(app.world_mut());
+            let area = w.add(
+                paragon_core::world::state::object::ObjectType::Area,
+                "a",
+                "a",
+                w.module(),
+                paragon_core::math::Vec3::ZERO,
+            );
+            w.add(
+                paragon_core::world::state::object::ObjectType::Creature,
+                "c",
+                "c",
+                area,
+                paragon_core::math::Vec3::ZERO,
+            )
+        };
+        let drawing =
+            crate::scripting::objects::spawn_drawing(app.world_mut(), id, (Transform::IDENTITY, Walker::default()));
+        app.world_mut().get_mut::<Walker>(drawing).unwrap().speed = WALKING;
+        let release = move |world: &mut World, mut frame: Local<u32>| {
+            *frame += 1;
+            if *frame == RELEASE_FRAME {
+                seam::rules_mut(world).tell(ReleasePlay {
+                    creature: id,
+                    shown: ReleaseShown {
+                        pause: true,
+                        replay: None,
+                    },
+                    current: None,
+                });
+            }
+        };
+        let walk_again = |mut walkers: Query<&mut Walker>, mut speeds: ResMut<Speeds>| {
+            for mut walker in &mut walkers {
+                speeds.0.push(walker.speed);
+                walker.speed = WALKING;
+            }
+        };
+        app.add_systems(Update, (release, settle, walk_again, settle).chain());
+        for _ in 0..=RELEASE_FRAME {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Speeds>().0, [WALKING, 0.0, WALKING]);
+        assert_eq!(app.world().get::<Walker>(drawing).unwrap().speed, WALKING, "not settled again");
     }
 }

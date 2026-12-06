@@ -194,26 +194,25 @@ pub(in crate::scripting) fn saved_animations(
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Statue;
 
-/// The statue changes `SetIsStatue` (0x0069F4A0) queued (`paragon_core::world::World::statues`): a new statue's next animation
-/// (`GetNextAnimation` 0x00695700, AnimBase +0x140, nothing for 0) played again from its start, as slot 0xB0's
-/// `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1 does ([`PlayRow`]'s fifth of the clip), and the creature marked [`Statue`] for
-/// [`freeze_statues`]; a creature made one again unpaused (slot 0x4C at 0x0069F515) at speed 1 (slot 0x58 at 0x0069F524).
+/// The statue changes each `SetIsStatue` (0x0069F4A0) told ([`StatueChange`](paragon_core::world::creature::setters::StatueChange)),
+/// in the order of the calls: a new statue's next animation (`GetNextAnimation` 0x00695700, AnimBase +0x140, nothing for 0)
+/// played again from its start, as slot 0xB0's `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1 does ([`PlayRow`]'s fifth of the
+/// clip), and the creature marked [`Statue`] for [`freeze_statues`]; a creature made one again unpaused (slot 0x4C at
+/// 0x0069F515) at speed 1 (slot 0x58 at 0x0069F524).
 pub(in crate::scripting) fn statues(
-    mut state: rules::StateMut,
+    mut told: MessageReader<paragon_core::world::creature::setters::StatueChange>,
     mut commands: Commands,
     mut rows: MessageWriter<PlayRow>,
     mut creatures: Query<(Entity, &ClipSet, &mut AnimationPlayer)>,
     bodies: crate::creature::clipset::Rows,
     objects: crate::scripting::ObjectDrawings,
 ) {
-    if state.statues.is_empty() {
-        return;
-    }
-    for (object, statue) in std::mem::take(&mut state.statues) {
+    for change in told.read() {
+        let object = change.creature;
         let Some((entity, _, mut player)) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok()) else {
             continue;
         };
-        if statue {
+        if change.statue {
             let row = bodies
                 .of(entity)
                 .map_or(crate::creature::clipset::MOVEMENT_ANIMATION, PlayingRows::next);
@@ -696,6 +695,8 @@ mod tests {
     use paragon_core::game::commands::{CommandData, WAIT};
     use paragon_core::math::Vec3;
     use paragon_core::world::state::object::ObjectType;
+    use crate::scripting::performer::tests_support::creature;
+    use paragon_core::world::creature::setters::set_is_statue;
 
     /// When a creature's command ends, its next twitch pass (`UpdateIdleTwitch` 0x006AB6E0, at its turn) shall take the roll
     /// of its countdown that the end owes it (`EndShared` 0x00746900 calls `ResetTwitchCountdown` 0x006A59D0), once: the pass
@@ -736,5 +737,37 @@ mod tests {
             !rules::rules(app.world()).twitch_reset_due(id),
             "taken at the creature's twitch pass"
         );
+    }
+
+    /// The statue byte a test's script sets in the next frame.
+    #[derive(Resource, Default)]
+    struct Asked(Option<bool>);
+
+    /// When a script makes a creature a statue in a frame, its drawing shall be marked a statue by that frame's end; made a
+    /// creature again in a later frame, it shall be unmarked by that frame's end. [`CCCreature::SetIsStatue` 0x0069F4A0: the
+    /// clips paused at 0x0069F4C9, unpaused at 0x0069F515, inside the call]
+    #[test]
+    fn a_statue_change_reaches_the_body_in_the_frame_it_is_made() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        let (entity, id) = creature(&mut app);
+        let ask = move |world: &mut World| {
+            if let Some(statue) = world.resource_mut::<Asked>().0.take() {
+                set_is_statue(rules::rules_mut(world), id, statue);
+            }
+        };
+        app.add_message::<PlayRow>()
+            .init_resource::<Asked>()
+            .add_systems(Update, (ask, statues, freeze_statues).chain());
+        app.update();
+        assert!(app.world().get::<Statue>(entity).is_none(), "nothing asked");
+        app.world_mut().resource_mut::<Asked>().0 = Some(true);
+        app.update();
+        assert!(app.world().get::<Statue>(entity).is_some(), "made a statue");
+        app.update();
+        assert!(app.world().get::<Statue>(entity).is_some(), "still a statue, nothing asked again");
+        app.world_mut().resource_mut::<Asked>().0 = Some(false);
+        app.update();
+        assert!(app.world().get::<Statue>(entity).is_none(), "a creature again");
     }
 }

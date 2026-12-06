@@ -212,7 +212,11 @@ fn a_released_participant_is_released_inside_the_call() {
         w.take_raised_now().iter().any(|(_, e)| e.kind == AMBIENT_CONTINUE),
         "delivered inside the release"
     );
-    assert_eq!(w.release_shown.len(), 1, "its animation handed to the host");
+    assert_eq!(
+        w.told::<crate::conversation::scene_objects::ReleasePlay>().len(),
+        1,
+        "its animation handed to the host"
+    );
     assert!(w.spawn_dead_pending.is_empty(), "no spawn-dead read left for later");
     assert_eq!(w.creature_data(c).cut_worn, None);
 }
@@ -549,7 +553,7 @@ fn a_release_gives_back_the_kept_levels_first() {
         None
     );
     assert_eq!(w.model_state(door).unwrap().unavailable_levels, 0b0100);
-    assert!(w.release_shown.is_empty());
+    assert!(w.told::<crate::conversation::scene_objects::ReleasePlay>().is_empty());
 }
 
 /// When an object is released, ReleaseLookAt shall immediately set its timer to the world clock, so that its next update

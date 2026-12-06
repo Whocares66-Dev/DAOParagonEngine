@@ -56,6 +56,10 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::world::state::movement_controller::MovementPathSetUp>();
     // The uses that failed, whose conjure visuals the tables' side takes off.
     v.each::<crate::game::cast::use_ability::FailedUse>();
+    // What a creature's statue byte, a script's additive animation and a release from a scene ask its body to play.
+    v.each::<crate::world::creature::setters::StatueChange>();
+    v.each::<crate::animation::play::AdditivePlay>();
+    v.each::<crate::conversation::scene_objects::ReleasePlay>();
 }
 
 /// Each type registered with `ecs`'s message registry where it has no buffer yet (an app's `add_message` may have made
@@ -76,7 +80,29 @@ pub(crate) fn register(ecs: &mut bevy_ecs::world::World) {
         hear::<crate::game::effects::death::DeathNotice>(ecs);
         hear::<crate::game::effects::death::DeathRestart>(ecs);
         hear::<crate::game::effects::death::PhysicsReleased>(ecs);
+        hear_despawns(ecs);
     }
+}
+
+/// An observer of the despawn of each object's entity in `ecs` that records the object's id ([`World::despawned`]), once:
+/// an object destroyed is told to the host by its entity's despawn alone.
+#[cfg(test)]
+fn hear_despawns(ecs: &mut bevy_ecs::world::World) {
+    use crate::world::state::object_table::ObjectId;
+    use bevy_ecs::lifecycle::Despawn;
+    use bevy_ecs::observer::On;
+    use bevy_ecs::system::{Query, ResMut};
+    if ecs.contains_resource::<Heard<Despawn<ObjectId>>>() {
+        return;
+    }
+    ecs.insert_resource(Heard::<Despawn<ObjectId>>(Vec::new(), std::marker::PhantomData));
+    ecs.add_observer(
+        |despawn: On<Despawn<ObjectId>>, ids: Query<&ObjectId>, mut heard: ResMut<Heard<Despawn<ObjectId>>>| {
+            if let Ok(id) = ids.get(despawn.entity) {
+                heard.0.push(id.0);
+            }
+        },
+    );
 }
 
 /// The objects an entity event of type `E` was told on, by id, in order: what a test's world heard ([`World::told_on`]).
@@ -176,6 +202,19 @@ impl World {
     #[cfg(test)]
     pub(crate) fn forget_told_on<E: Send + Sync + 'static>(&mut self) {
         self.0.resource_mut::<Heard<E>>().0.clear();
+    }
+
+    /// The objects whose entities were despawned in this test's world since its making or the last
+    /// [`World::forget_despawned`], by id, in order: the objects destroyed, as the host learns of them.
+    #[cfg(test)]
+    pub(crate) fn despawned(&self) -> Vec<u32> {
+        self.told_on::<bevy_ecs::lifecycle::Despawn<crate::world::state::object_table::ObjectId>>()
+    }
+
+    /// What [`World::despawned`] answers emptied.
+    #[cfg(test)]
+    pub(crate) fn forget_despawned(&mut self) {
+        self.forget_told_on::<bevy_ecs::lifecycle::Despawn<crate::world::state::object_table::ObjectId>>();
     }
 }
 

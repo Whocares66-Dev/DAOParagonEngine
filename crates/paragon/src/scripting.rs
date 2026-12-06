@@ -679,6 +679,10 @@ impl Plugin for ScriptPlugin {
             .add_message::<paragon_core::world::state::movement_controller::PathCleared>()
             .add_message::<paragon_core::world::state::movement_controller::HardStopped>()
             .add_message::<paragon_core::world::state::movement_controller::MovementPathSetUp>()
+            // A statue's change, a script's additive animation and a release from a scene, each read where it was taken.
+            .add_message::<paragon_core::world::creature::setters::StatueChange>()
+            .add_message::<paragon_core::animation::play::AdditivePlay>()
+            .add_message::<paragon_core::conversation::scene_objects::ReleasePlay>()
             .add_systems(
                 Update,
                 (

@@ -283,7 +283,8 @@ pub fn enters_dialogue(world: &mut crate::world::World, scripts: &mut dyn crate:
 /// back where the bind took it, its looks built again from what it has equipped (RebuildAppearanceFromEquipment, at
 /// 0x007F2881: the cut's worn-set dropped), and the rest of the release, core's `release_look_at` through `scripts` (the
 /// placement, AMBIENT_CONTINUE or the pause, CREATURE_SPAWN_DEAD, the effect's animation replayed). Answers each release's
-/// result; what it plays is in `World::release_shown`, which cutscene.rs `settle` plays.
+/// result; what it plays is told to the host ([`crate::conversation::scene_objects::ReleasePlay`]), which cutscene.rs
+/// `settle` plays.
 pub fn release_effects(
     world: &mut crate::world::World,
     scripts: &mut dyn crate::conversation::Scripts,

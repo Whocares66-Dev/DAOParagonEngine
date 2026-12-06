@@ -40,10 +40,11 @@ use crate::world::level::creature_spawn::DrawnAs;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::get_microseconds;
-use paragon_core::game::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
+use paragon_core::game::creature_throttle::{ThrottleStore, UpdateThrottle, byte_0xcfc_set};
 use paragon_core::game::party::membership::members;
 use paragon_core::world::state::object::ObjectType;
-use std::collections::HashSet;
+use paragon_core::world::state::object_table::ObjectId;
+use std::collections::{HashMap, HashSet};
 
 pub struct UpdateGatePlugin;
 
@@ -125,33 +126,44 @@ impl UpdateGate {
         self.throttle.wake();
     }
 
-    /// `CCCreature::SetVisible`'s store (0x006AA890): the wake-up value for a show, 0.0 for a hide.
-    pub fn set_visible(&mut self, shown: bool) {
-        self.throttle.set_visible(shown);
+    /// The rules' last store into the accumulator taken in: `CCCreature::SetVisible`'s (0x006AA890, the wake-up value for a
+    /// show, 0.0 for a hide) or `CCCreature::SetShownInRoom`'s (0x006A0EA0, the wake-up value).
+    pub fn take_store(&mut self, store: ThrottleStore) {
+        self.throttle.take_store(store);
     }
 }
 
 /// Exclusive, in the client pass: each creature's update past its throttle (core's `client_update`) runs over the whole
 /// world, between the gate's reads and writes of the creature. What the gate reads of the drawing is read first, for every
-/// creature; each creature's gate is then written and its update run, in the creatures' order; the frame's lists last.
-pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
+/// creature, with the stores the rules made into the creatures' accumulators since its last pass ([`ThrottleStore`] changed
+/// since then: the later of two stores is the one the accumulator holds); each creature's gate is then written and its
+/// update run, in the creatures' order; the frame's lists last.
+pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores: &mut SystemState<Stores>) {
     // Nothing is taken from the world where the frame's resources are missing, as when the system did not run.
     if !rules::has_rules(world) || frame.get_mut(world).is_err() {
         return;
     }
+    // `CCCreature::SetVisible` (0x006AA890) and `SetShownInRoom` (0x006A0EA0) store the throttle's accumulator inside the
+    // rule's call: each store made since the last pass, the last of each creature's.
+    let stored: HashMap<u32, ThrottleStore> = stores
+        .get(world)
+        .map(|stores| {
+            stores
+                .iter()
+                .filter(|(_, store)| store.is_changed())
+                .map(|(id, store)| (id.0, *store))
+                .collect()
+        })
+        .unwrap_or_default();
     let install = world
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-    let w = rules::rules_mut(world);
+    let w = rules::rules(world);
     let held = w.world_held();
     let world_timer = w.world_timer();
-    // A cut's suspension or release turned these on (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
-    let turned_on = std::mem::take(&mut w.shown_on);
-    // `CCCreature::SetVisible` (0x006AA890) stores the throttle's accumulator on every change of the visible byte.
-    let visible_changed = std::mem::take(&mut w.visible_changed);
     let party: HashSet<u32> = members(w).into_iter().collect();
     let (dt, creatures) = {
         let Ok(mut f) = frame.get_mut(world) else { return };
@@ -202,11 +214,8 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
         let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity) else {
             continue;
         };
-        if turned_on.contains(&object) {
-            gate.wake();
-        }
-        for &(_, shown) in visible_changed.iter().filter(|(id, _)| *id == object) {
-            gate.set_visible(shown); // the store, 0x006AA8BC
+        if let Some(&store) = stored.get(&object) {
+            gate.take_store(store); // SetVisible's store at 0x006AA8BC, SetShownInRoom's at 0x006A0EC0
         }
         let was_listed = gate.listed;
         gate.dt = gate.throttle.frame_dt(
@@ -247,6 +256,10 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
     w.slice_mut().set_client_pass(pass);
 }
 
+/// The stores the rules made into the creatures' accumulators ([`ThrottleStore`]), each with the id of the object whose entity
+/// holds it: the gate's own reading, whose changes are those since its last pass.
+pub(crate) type Stores = Query<'static, 'static, (&'static ObjectId, Ref<'static, ThrottleStore>)>;
+
 /// What the gate reads of the app: its own timer, and each creature's gate, drawing and the id of the object it draws.
 #[derive(SystemParam)]
 pub(crate) struct GateFrame<'w, 's> {
@@ -277,4 +290,45 @@ struct Seen {
     gated: bool,
     flagged: bool,
     lod: i32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::world::creature::room_visibility::set_shown_in_room;
+
+    /// When a rule stores a creature's throttle's wake-up value in a frame (a cut turning its room flag on:
+    /// `CCCreature::SetShownInRoom` 0x006A0EA0 at 0x006A0EC0), the gate shall run that creature's update in that frame's
+    /// pass, and throttle it again in the next: the store is taken in once, in the frame it was made.
+    #[test]
+    fn a_store_made_in_a_frame_wakes_the_throttle_in_that_frames_pass() {
+        /// The frame whose rules turn the creature's room flag on, after the list's own wake (the second) has run out.
+        const STORE_FRAME: u32 = 4;
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ClientAiMaster>();
+        let id = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+            let c = w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
+            // Its flag is the cut's alone: the client update does not make it from the room.
+            w.model_state_mut(c).unwrap().shown_automatic = false;
+            c
+        };
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+        let turn_on = move |world: &mut World, mut frame: Local<u32>| {
+            *frame += 1;
+            if *frame == STORE_FRAME {
+                set_shown_in_room(rules::rules_mut(world), id, true);
+            }
+        };
+        app.add_systems(Update, (turn_on, gate).chain());
+        let mut ran = Vec::new();
+        for _ in 0..=STORE_FRAME {
+            app.update();
+            ran.push(app.world().get::<UpdateGate>(drawing).is_some_and(|g| g.dt.is_some()));
+        }
+        // The first frame gives the drawing its gate; the second runs it as it comes on the list; the third is throttled.
+        assert_eq!(ran, [false, true, false, true, false]);
+    }
 }

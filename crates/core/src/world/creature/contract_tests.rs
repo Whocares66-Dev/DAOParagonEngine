@@ -177,6 +177,30 @@ pub(super) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     c
 }
 
+/// The objects whose throttle the rules stored the wake-up value in since the last look, in id order, every store taken
+/// ([`crate::game::creature_throttle::ThrottleStore`]).
+pub(super) fn throttles_woken(w: &mut World) -> Vec<u32> {
+    use crate::game::creature_throttle::ThrottleStore;
+    w.ids()
+        .into_iter()
+        .filter(|&o| w.remove_part::<ThrottleStore>(o).is_some_and(|s| s.wake))
+        .collect()
+}
+
+/// What the rules last stored in `c`'s throttle since the last look, taken: true the wake-up value, false a hide's 0.0.
+pub(super) fn throttle_stored(w: &mut World, c: u32) -> Option<bool> {
+    w.remove_part::<crate::game::creature_throttle::ThrottleStore>(c)
+        .map(|s| s.wake)
+}
+
+/// The statue changes the host was told, kept, in the order told: (creature, made a statue).
+pub(super) fn statues_told(w: &World) -> Vec<(u32, bool)> {
+    w.told::<crate::world::creature::setters::StatueChange>()
+        .into_iter()
+        .map(|s| (s.creature, s.statue))
+        .collect()
+}
+
 /// A creature as its template's load leaves it: of `group` at `at` in `area`, inactive, none of its properties written.
 pub(super) fn template_creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     crate::test_support::creature(w, area, group, at)

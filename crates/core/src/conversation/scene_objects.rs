@@ -120,9 +120,8 @@ pub struct ReleaseShown {
 ///   the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
 /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
 ///
-/// What it plays is handed to the host in `World::release_shown`, with `current`, the creature's row before the release
-/// where the caller knows it (the row `ReapplyCurrentAnimation` 0x00A5FDA0 applies again when the pause was not made
-/// current).
+/// What it plays is told to the host, a [`ReleasePlay`] with `current`, the creature's row before the release where the
+/// caller knows it (the row `ReapplyCurrentAnimation` 0x00A5FDA0 applies again when the pause was not made current).
 pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
     // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
     game.world.restore_lod_state(creature);
@@ -188,6 +187,22 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     if let Some(row) = shown.replay {
         sync_align::after_play(game.world, creature, row, true);
     }
-    game.world.release_shown.push((creature, shown, current));
+    game.world.tell(ReleasePlay {
+        creature,
+        shown,
+        current,
+    });
     Some(shown)
+}
+
+/// What a release of a creature from a scene ([`release_look_at`], inside the call that lets it go) asks its model to play,
+/// told to the host ([`crate::world::World::tell`]) for its body, in the order of the releases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct ReleasePlay {
+    /// The creature let go.
+    pub creature: u32,
+    /// What the release plays on it.
+    pub shown: ReleaseShown,
+    /// Its row before the release, where the caller knows it.
+    pub current: Option<i32>,
 }

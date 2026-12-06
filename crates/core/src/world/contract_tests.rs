@@ -1208,9 +1208,12 @@ pub(super) fn visuals_stopped(w: &mut World) -> Vec<(u32, bool)> {
         .collect()
 }
 
-/// The objects the host was told are destroyed since the last look, taken, in the order destroyed.
+/// The objects the host was told are destroyed since the last look, taken, in the order destroyed: their entities'
+/// despawns.
 pub(super) fn destroyed_told(w: &mut World) -> Vec<u32> {
-    std::mem::take(&mut w.destroyed)
+    let despawned = w.despawned();
+    w.forget_despawned();
+    despawned
 }
 
 /// The clips the host was handed to play for an activation, since the last look, taken: (object, animation).

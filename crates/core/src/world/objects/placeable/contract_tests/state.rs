@@ -378,7 +378,7 @@ fn a_conversations_release_snaps_a_placeable_to_the_state_it_holds() {
         "the labels made again"
     );
     assert_eq!(destroy_due(&w, doomed), Some(7.0));
-    assert!(w.release_shown.is_empty());
+    assert!(w.told::<crate::conversation::scene_objects::ReleasePlay>().is_empty());
 }
 
 /// When a placeable's model arrives, the placeable shall immediately, in this order: play its stored state's idle,

@@ -344,9 +344,9 @@ fn a_cuts_resume_shows_its_area_again() {
     );
 }
 
-/// When a cut's suspend or resume turns a creature's room flag on, the creature shall immediately file it once for the
-/// host to wake its throttle; one already on, turned off, or a placeable is not filed. [SuspendForCutscene 0x0067C980,
-/// ResumeAfterCutscene 0x0067CAD0, through CCCreature::SetShownInRoom 0x006A0EA0: 0x006A0EC0]
+/// When a cut's suspend or resume turns a creature's room flag on, the creature shall immediately store its throttle's
+/// wake-up value for the host's gate; one already on, turned off, or a placeable stores none. [SuspendForCutscene
+/// 0x0067C980, ResumeAfterCutscene 0x0067CAD0, through CCCreature::SetShownInRoom 0x006A0EA0: 0x006A0EC0]
 #[test]
 fn a_cut_files_the_creatures_it_turns_on() {
     let (mut w, area) = world();
@@ -356,11 +356,10 @@ fn a_cut_files_the_creatures_it_turns_on() {
     let p = placeable(&mut w, area, Vec3::ZERO);
     set_shown_in_room(&mut w, hero, true);
     set_shown_in_room(&mut w, on, true);
-    w.shown_on.clear();
+    throttles_woken(&mut w);
     suspend_for_cutscene(&mut w, area, true);
-    assert_eq!(w.shown_on, [off], "the suspend: the one turned on");
-    w.shown_on.clear();
+    assert_eq!(throttles_woken(&mut w), [off], "the suspend: the one turned on");
     resume_after_cutscene(&mut w, area);
-    assert_eq!(w.shown_on, [hero], "the resume: the member it turned on");
+    assert_eq!(throttles_woken(&mut w), [hero], "the resume: the member it turned on");
     assert!(w.model_state(p).unwrap().shown_in_room);
 }

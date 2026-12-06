@@ -92,7 +92,7 @@ fn each_statue_change_is_queued_for_the_host_in_order() {
         let it = creature(&mut w, area, 0, Vec3::ZERO);
         statue(&mut w, it, c.values);
         let changes: Vec<(u32, bool)> = c.changes.iter().map(|&s| (it, s)).collect();
-        assert_eq!(w.statues, changes, "{}", c.name);
+        assert_eq!(statues_told(&w), changes, "{}", c.name);
     }
 }
 
@@ -161,5 +161,5 @@ fn a_statue_of_no_creature_changes_nothing() {
     statue(&mut w, p, &[1, 0]);
     assert_eq!(commands_of(&w, p), (None, vec![PLAY_ANIMATION]));
     assert!(w.creature(p).is_none_or(|c| !c.statue.is_statue));
-    assert!(w.statues.is_empty() && crate::test_support::switches_written(&w).is_empty());
+    assert!(statues_told(&w).is_empty() && crate::test_support::switches_written(&w).is_empty());
 }

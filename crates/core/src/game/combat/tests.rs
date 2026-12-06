@@ -399,8 +399,8 @@ fn appearance_gender_race_gore_and_death_effect() {
     let c = creature(&mut w);
     // PlayAdditiveAnimation(oTarget, 103, FALSE), as effect_damage_h calls it on a hit.
     assert!(call(&mut w, c, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(0)]).is_empty());
-    assert_eq!(w.additive_animations, [(c, 103, false)]);
-    w.additive_animations.clear();
+    assert_eq!(crate::animation::play::additive_plays_told(&w), [(c, 103, false)]);
+    w.forget_told::<crate::animation::play::AdditivePlay>();
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
@@ -2526,7 +2526,7 @@ fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
     let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(1)]);
     call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(0x7F00_0001), I(103), I(1)]);
-    assert_eq!(w.additive_animations, [(c, 103, true)]);
+    assert_eq!(crate::animation::play::additive_plays_told(&w), [(c, 103, true)]);
 }
 
 /// `GetObjectById` (0x005D5BE0) finds any object, not a creature alone: a placeable is asked too.
@@ -2540,7 +2540,7 @@ fn play_overlay_animation_0x00659300_asks_any_object_found() {
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(p), I(7), I(0)]);
     call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(OBJECT_INVALID), I(7), I(0)]);
-    assert_eq!(w.additive_animations, [(p, 7, false)]);
+    assert_eq!(crate::animation::play::additive_plays_told(&w), [(p, 7, false)]);
 }
 
 /// The force int is a flag (`CMP [ESP+8],0 / SETNZ`, 0x0065938C-0x0065939C): 0 unforced, any other value forced.
@@ -2555,7 +2555,10 @@ fn play_overlay_animation_0x00659300_force_is_any_nonzero_int() {
     for force in [0, 1, 2, -1] {
         call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(force)]);
     }
-    let forced: Vec<bool> = w.additive_animations.iter().map(|r| r.2).collect();
+    let forced: Vec<bool> = crate::animation::play::additive_plays_told(&w)
+        .iter()
+        .map(|r| r.2)
+        .collect();
     assert_eq!(forced, [false, true, true, true]);
 }
 
@@ -2570,7 +2573,7 @@ fn play_overlay_animation_0x00659300_pops_three_in_order_and_pushes_nothing() {
     let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     assert!(call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(55), I(0)]).is_empty());
     assert!(call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(0x7F00_0001), I(55), I(1)]).is_empty());
-    assert_eq!(w.additive_animations, [(c, 55, false)]);
+    assert_eq!(crate::animation::play::additive_plays_told(&w), [(c, 55, false)]);
 }
 
 /// A world whose properties.gda rows hold Mana/Stamina (8) as a depletable, Min 0 and Max 999, or none where `with_mana` is

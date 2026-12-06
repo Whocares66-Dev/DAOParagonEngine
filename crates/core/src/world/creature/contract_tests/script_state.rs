@@ -633,21 +633,24 @@ fn a_failed_pop_fails_the_script_and_stores_nothing() {
     }
 }
 
-/// When the host shows or hides a creature, the creature shall immediately file the change for its throttle, in the
-/// order made; a set to the state it holds shall file nothing. [CCCreature::SetVisible 0x006AA890: the return at its
-/// head, -1.0 on a show at 0x006AA8B4, 0.0 on a hide at 0x006AA8AA]
+/// When the host shows or hides a creature, the creature shall immediately store its throttle's wake-up value for a show
+/// and 0 for a hide, a later store in place of an earlier; a set to the state it holds shall store nothing.
+/// [CCCreature::SetVisible 0x006AA890: the return at its head, -1.0 on a show at 0x006AA8B4, 0.0 on a hide at 0x006AA8AA,
+/// the one accumulator +0xD00 stored at 0x006AA8BC]
 #[test]
-fn a_change_of_visibility_is_filed_for_the_throttle() {
+fn a_change_of_visibility_is_stored_for_the_throttle() {
     use crate::world::objects::scene::set_visible;
     let (mut w, area) = world();
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
     set_visible(&mut w, c, true, 0.0, 0.0);
-    w.visible_changed.clear();
+    throttle_stored(&mut w, c);
     set_visible(&mut w, c, true, 0.0, 0.0);
-    assert!(w.visible_changed.is_empty(), "shown already: nothing");
+    assert_eq!(throttle_stored(&mut w, c), None, "shown already: nothing");
     set_visible(&mut w, c, false, 0.0, 0.0);
     set_visible(&mut w, c, true, 0.0, 0.0);
-    assert_eq!(w.visible_changed, [(c, false), (c, true)]);
+    assert_eq!(throttle_stored(&mut w, c), Some(true), "a hide, a show: the show's");
+    set_visible(&mut w, c, false, 0.0, 0.0);
+    assert_eq!(throttle_stored(&mut w, c), Some(false), "a hide: 0.0");
 }
 
 /// After a script enables a party creature's stealth, the creature shall give its hand item the stealth effect at the

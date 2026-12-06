@@ -507,9 +507,7 @@ fn suspend_area(world: &mut paragon_core::world::World, playing: &Playing) {
         paragon_core::world::creature::room_visibility::suspend_for_cutscene(world, area, true);
     }
     for object in playing.bound_objects() {
-        if paragon_core::world::creature::room_visibility::set_shown_in_room(world, object, true) {
-            world.shown_on.push(object);
-        }
+        paragon_core::world::creature::room_visibility::set_shown_in_room(world, object, true);
     }
 }
 
@@ -644,6 +642,17 @@ mod tests {
             bound.push((entity, object));
         }
         (playing, bound)
+    }
+
+    /// The objects whose throttle the rules stored the wake-up value in since the last look, in id order, every store taken
+    /// ([`paragon_core::game::creature_throttle::ThrottleStore`]).
+    fn woken(world: &mut paragon_core::world::World) -> Vec<u32> {
+        use paragon_core::game::creature_throttle::ThrottleStore;
+        world
+            .ids()
+            .into_iter()
+            .filter(|&o| world.remove_part::<ThrottleStore>(o).is_some_and(|s| s.wake))
+            .collect()
     }
 
     fn area_of(world: &mut paragon_core::world::World, tag: &str) -> u32 {
@@ -796,12 +805,12 @@ mod tests {
             m.shown_in_room = false;
             m.shown_automatic = false;
         }
-        world.shown_on.clear();
+        woken(&mut world);
         let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
         release_now(&mut ecs, playing, &mut world, None);
         let x = world.model_state(here).unwrap();
         assert!(x.shown_in_room && x.shown_automatic);
-        assert!(world.shown_on.contains(&here));
+        assert!(woken(&mut world).contains(&here));
         let y = world.model_state(away).unwrap();
         assert!(!y.shown_in_room && !y.shown_automatic);
     }
@@ -954,11 +963,11 @@ mod tests {
         for o in [here, away] {
             world.model_state_mut(o).unwrap().shown_in_room = false;
         }
-        world.shown_on.clear();
+        woken(&mut world);
         let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
         suspend_area(&mut world, &playing);
         assert!(world.model_state(here).unwrap().shown_in_room);
-        assert!(world.shown_on.contains(&here));
+        assert!(woken(&mut world).contains(&here));
         assert!(
             !world.model_state(away).unwrap().shown_in_room,
             "another area's object is not the suspend's"
@@ -1002,7 +1011,7 @@ mod tests {
         );
         world.model_state_mut(hidden).unwrap().shown_in_room = false;
         world.model_state_mut(shown).unwrap().shown_in_room = true;
-        world.shown_on.clear();
+        woken(&mut world);
         let cut = Cutscene {
             actors: vec![blank_actor(), blank_actor()],
             ..blank_cut()
@@ -1013,7 +1022,7 @@ mod tests {
         suspend_area(&mut world, &playing);
         assert!(world.model_state(hidden).unwrap().shown_in_room);
         assert!(world.model_state(shown).unwrap().shown_in_room);
-        assert_eq!(world.shown_on, vec![hidden]);
+        assert_eq!(woken(&mut world), vec![hidden]);
     }
 
     /// `Actor::Reset` (0x007D8920) at the teardown (0x007E10A0) on every actor, its look-at part told whether the cut's conversation lists the

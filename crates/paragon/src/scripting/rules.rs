@@ -176,7 +176,7 @@ pub(crate) fn has_rules(world: &World) -> bool {
 /// object table, the objects and the components that have left them (the effects, the place, the activity, the orders,
 /// the script state, the model state, the holdings, the standing, the abilities, the properties, the sub-action progress,
 /// the loaded shots, the movement records, a walked trigger's outline, the animation and scene records, the declared
-/// variables); none before the rules' world is registered.
+/// variables, a creature's throttle store); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
@@ -225,6 +225,7 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::animation::play::Requests>(),
         world.component_id::<paragon_core::rendering::model_lod_level::ModelLevel>(),
         world.component_id::<paragon_core::world::creature::minimap::MapIcon>(),
+        world.component_id::<paragon_core::game::creature_throttle::ThrottleStore>(),
         world.component_id::<paragon_core::conversation::dialog_participant::Frozen>(),
         world.component_id::<paragon_core::conversation::dialog_participant::SceneBound>(),
         world.component_id::<paragon_core::gui::Interface>(),

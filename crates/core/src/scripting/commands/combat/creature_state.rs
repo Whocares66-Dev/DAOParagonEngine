@@ -143,7 +143,11 @@ impl Functions<'_> {
         let row = m.pop_int()?;
         let force = m.pop_int()? != 0; // 0x00659358
         if self.game.world.get(o).is_some() {
-            self.game.world.additive_animations.push((o, row, force));
+            self.game.world.tell(crate::animation::play::AdditivePlay {
+                creature: o,
+                row,
+                force,
+            });
         }
         Ok(())
     }

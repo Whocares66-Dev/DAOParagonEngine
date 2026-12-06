@@ -49,6 +49,25 @@ pub struct UpdateThrottle {
     accumulated: f32,
 }
 
+/// What the rules last stored in a creature's accumulator (+0xD00) outside its gate, a component of the creature's entity:
+/// the wake-up value (-1.0) that `CCCreature::SetVisible` (0x006AA890) stores on a show (`FLD` 0x006AA8B4) and
+/// `CCCreature::SetShownInRoom` (0x006A0EA0) on a turn on (0x006A0EC0), or the 0.0 `SetVisible` stores on a hide (`FLDZ`
+/// 0x006AA8AA). Each store is written whatever the component held ([`store`]), so it is marked changed even where it repeats
+/// the last: it puts back what the accumulator has gathered since. The accumulator is the host's, which runs the gate: it
+/// takes in the store of each creature whose component changed since its last pass ([`UpdateThrottle::take_store`]), before
+/// that pass's gate, so the later of two stores between passes is the one the accumulator holds, as the exe's one field does.
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThrottleStore {
+    /// The wake-up value stored; else a hide's 0.0.
+    pub wake: bool,
+}
+
+/// A store into the accumulator of the creature of id `creature` ([`ThrottleStore`]): the wake-up value where `wake`, else
+/// 0.0. Nothing for an id with no object.
+pub fn store(world: &mut crate::world::World, creature: u32, wake: bool) {
+    world.insert_part(creature, ThrottleStore { wake });
+}
+
 impl Default for UpdateThrottle {
     /// The constructor's 0.
     fn default() -> Self {
@@ -66,6 +85,11 @@ impl UpdateThrottle {
     /// show (`FLD` 0x006AA8B4) and as 0.0 on a hide (`FLDZ` 0x006AA8AA, the time gathered so far dropped), at 0x006AA8BC.
     pub fn set_visible(&mut self, shown: bool) {
         self.accumulated = if shown { WAKE } else { 0.0 };
+    }
+
+    /// The rules' last store into the accumulator taken in ([`ThrottleStore`]): the wake-up value, or a hide's 0.0.
+    pub fn take_store(&mut self, store: ThrottleStore) {
+        self.set_visible(store.wake);
     }
 
     /// One frame of `ThrottleUpdate` for a frame of `dt` seconds: the time the update runs with, or `None` when it is throttled.

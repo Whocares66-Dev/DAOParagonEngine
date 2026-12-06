@@ -57,8 +57,8 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 
 /// `CCCreature::SetShownInRoom` (0x006A0EA0, vtable +0x134): the flag (+0x23C) is written when it changes
 /// (`CCObject::SetShownInRoom` 0x0069B640, which applies it to the effect visuals' emit bit, `ApplyShownInRoomFlag` 0x0069A7A0),
-/// and a creature turned on stores the throttle's wake-up value (+0xD00, 0x00AE2E00 = -1.0). Answers whether it was turned on, for
-/// the host to wake the throttle ([`crate::game::creature_throttle::UpdateThrottle::wake`]).
+/// and a creature turned on stores the throttle's wake-up value (+0xD00, 0x00AE2E00 = -1.0, at 0x006A0EC0:
+/// [`crate::game::creature_throttle::store`], which the host's gate takes in). Answers whether it was turned on.
 ///
 /// The same slot of a placeable is `CCPlaceable::SetShownInRoom` (0x0074BDC0): the byte is written (0x0074BDC4) and applied
 /// (`ApplyShownInRoomFlag`, CALL at 0x0074BDCA) with no test of the old value, which ends as the guarded write does, the apply
@@ -69,13 +69,18 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 /// [`crate::world::objects::placeables::placeable_ai_update`]), over what a cut wrote.
 pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
     let is_creature = world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature);
-    match world.model_state_mut(creature) {
+    let changed = match world.model_state_mut(creature) {
         Some(m) if m.shown_in_room != shown => {
             m.shown_in_room = shown;
-            shown && is_creature
+            true
         }
         _ => false,
+    };
+    let turned_on = changed && shown && is_creature;
+    if turned_on {
+        crate::game::creature_throttle::store(world, creature, true); // 0x006A0EC0
     }
+    turned_on
 }
 
 /// The client update's own call of it (`CCCreature::RefreshIsInParty` 0x006BD4D0, 0x006BD591-0x006BD5D0, after the corpse decay):
@@ -99,7 +104,7 @@ pub fn refresh_shown_in_room(world: &mut crate::world::World, creature: u32, dar
 /// part over the area's object list (+0x694, [`crate::world::World`]'s objects of `area`): a party member's flag is turned off
 /// (slot 0x134, [`set_shown_in_room`]) and its +0x23D cleared, so the creature update stops making it from its room; every other
 /// object takes `emit` (the cut player passes 1). The rooms, the area's update and +0x608 are the host's (world/rooms.rs).
-/// The objects turned on are filed in `World::shown_on`, for the host to wake their throttles.
+/// A creature turned on stores its throttle's wake-up value ([`set_shown_in_room`]).
 pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bool) {
     for id in world.ids() {
         if !world
@@ -110,9 +115,7 @@ pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bo
             continue;
         }
         let party = crate::game::party::membership::in_party(world, id);
-        if set_shown_in_room(world, id, if party { false } else { emit }) {
-            world.shown_on.push(id);
-        }
+        set_shown_in_room(world, id, if party { false } else { emit });
         if party && let Some(m) = world.model_state_mut(id) {
             m.shown_automatic = false;
         }
@@ -121,7 +124,7 @@ pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bo
 
 /// `CCArea::ResumeAfterCutscene` (0x0067CAD0, `CutscenePlayer` teardown 0x007E1784), the part over the area's object list: every
 /// object is shown and takes its automatic showing back (+0x23D set), so the creature update makes the flag from its room again.
-/// The objects turned on are filed as [`suspend_for_cutscene`] files them.
+/// A creature turned on stores its throttle's wake-up value, as in [`suspend_for_cutscene`].
 pub fn resume_after_cutscene(world: &mut crate::world::World, area: u32) {
     for id in world.ids() {
         if !world
@@ -131,9 +134,7 @@ pub fn resume_after_cutscene(world: &mut crate::world::World, area: u32) {
         {
             continue;
         }
-        if set_shown_in_room(world, id, true) {
-            world.shown_on.push(id);
-        }
+        set_shown_in_room(world, id, true);
         if let Some(m) = world.model_state_mut(id) {
             m.shown_automatic = true;
         }

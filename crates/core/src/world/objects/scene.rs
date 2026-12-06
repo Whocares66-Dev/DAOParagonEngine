@@ -211,7 +211,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// What `CCCreature::SetVisible` (0x006AA890) does after the object's own `SetVisible` (0x0069A950), for a change of the visible
 /// byte (the early return for an argument equal to it is [`set_visible`]'s): the update throttle's accumulator (+0xD00) stored,
 /// the wake-up value -1.0 on a show (`FLD` 0x006AA8B4) and 0.0 on a hide (`FLDZ` 0x006AA8AA), stored at 0x006AA8BC, the host's to apply as it holds the
-/// throttle ([`crate::world::WorldState::visible_changed`]; the byte +0xCFC a hide clears, 0x006AA8AC, is made again by the host's pass each
+/// throttle ([`crate::game::creature_throttle::ThrottleStore`]; the byte +0xCFC a hide clears, 0x006AA8AC, is made again by the host's pass each
 /// frame before the throttle reads it, as `UpdateByte0xCFC` does), then slot 0x154, `UpdateAILevel` (the call at 0x006AA8CA, the level
 /// that depends on being shown, [`update_ai_level`]). `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE) is the
 /// host's: the capsule is posed from the creature's state each frame (input/controls.rs). `SetEquippedItemsEffectsActive`
@@ -220,7 +220,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// 0x006AA8DD) applies the physics controller's flag with the new visible byte. Last, the argument is stored in the byte
 /// +0xAA4 (0x006AA8E2, the movement controller's +0x74: [`controller_drawn`]).
 fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
-    world.visible_changed.push((o, shown));
+    crate::game::creature_throttle::store(world, o, shown); // the store at 0x006AA8BC
     update_ai_level(world, o);
     crate::game::effects::suspend::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
     crate::ai::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
@@ -559,6 +559,11 @@ mod tests {
         assert!(w.effects_requests.is_empty());
     }
 
+    /// What the rules stored in `o`'s throttle since the last look, taken ([`crate::game::creature_throttle::ThrottleStore`]).
+    fn stored(w: &mut World, o: u32) -> Option<crate::game::creature_throttle::ThrottleStore> {
+        w.remove_part::<crate::game::creature_throttle::ThrottleStore>(o)
+    }
+
     /// A creature of the hero's area, shown as it starts, in a mode whose changes fade.
     fn creature_in_explore() -> (World, u32) {
         let mut w = World::default();
@@ -578,13 +583,13 @@ mod tests {
         w.holdings_mut(c).unwrap().equipped.insert(3, item);
         assert!(controller_drawn(&w, c), "fixture: a creature starts shown");
         set_visible(&mut w, c, true, 0.0, 0.0);
-        assert!(w.visible_changed.is_empty() && w.effects_requests.is_empty());
+        assert!(stored(&mut w, c).is_none() && w.effects_requests.is_empty());
         assert!(controller_drawn(&w, c));
         set_visible(&mut w, c, false, 0.0, 0.0);
-        w.visible_changed.clear();
+        stored(&mut w, c);
         w.effects_requests.clear();
         set_visible(&mut w, c, false, 0.0, 0.0);
-        assert!(w.visible_changed.is_empty() && w.effects_requests.is_empty());
+        assert!(stored(&mut w, c).is_none() && w.effects_requests.is_empty());
         assert!(!controller_drawn(&w, c));
     }
 
