@@ -826,6 +826,24 @@ mod tests {
         );
     }
 
+    /// 0x007D2653..0x007D2745: transition 0 is `Bezier::ValueAt` (0x007CCEF0) through the start vertex, its two absolute
+    /// controls and the end vertex; a Bezier whose controls lie on the straight line is the straight line.
+    #[test]
+    fn value_at_0x007d2440_transition_0_is_the_bezier_through_its_controls() {
+        let mut start = vertex(0.0, 0.0, 0);
+        start.control1 = [1.0, 10.0];
+        start.control2 = [2.0, 20.0];
+        let line = curve(0.0, vec![start, vertex(3.0, 30.0, 1)]);
+        assert!((value_at(&line, 1.5) - 15.0).abs() < 1e-2);
+        // On a later segment the controls are read from that segment's start vertex: even control times give s = 0.5 at
+        // the segment's middle, values 0, 0, 0, 1 give s³.
+        let mut second = vertex(1.0, 0.0, 0);
+        second.control1 = [4.0 / 3.0, 0.0];
+        second.control2 = [5.0 / 3.0, 0.0];
+        let later = curve(0.0, vec![vertex(0.0, 0.0, 1), second, vertex(2.0, 1.0, 1)]);
+        assert!((value_at(&later, 1.5) - 0.125).abs() < 1e-3);
+    }
+
     /// 0x007D2514..0x007D256F: strictly within 1e-4 of an inner vertex (the double at 0x00B10B98), that vertex's own
     /// value, on either side and whatever the transition into it; further off, the segment's transition.
     #[test]

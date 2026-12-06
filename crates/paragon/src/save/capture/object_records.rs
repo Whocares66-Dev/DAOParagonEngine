@@ -1041,6 +1041,7 @@ mod tests {
         /// Fixture: the appearance the decayed bag keeps.
         const KEPT: i32 = 3;
         let (mut world, bag) = placeable_world("gen_ip_bodybag");
+        world.place_mut(bag).expect("the bag's place").position = paragon_core::math::Vec3::new(1.0, 2.0, 0.0);
         if let Some(h) = world.placeable_mut(bag) {
             h.container.body_bag_appearance = KEPT;
         }

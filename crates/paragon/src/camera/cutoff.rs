@@ -451,6 +451,17 @@ mod tests {
         assert_eq!(cutoff.height, CUTOFF_DEFAULT);
     }
 
+    /// The function only reads: asked again, the answer is the same.
+    #[test]
+    fn asking_whether_a_level_is_of_rooms_changes_nothing() {
+        for chunked in [false, true] {
+            let cutoff = Cutoff::of(Some(&layout(chunked)));
+            let first = cutoff.rooms();
+            assert_eq!(cutoff.rooms(), first);
+            assert_eq!(cutoff.rooms(), !chunked);
+        }
+    }
+
     /// `SyncZoomToScene` 0x0076FD70 (0x0076FD85, `GetRoofCutoffHeight` 0x0076FD30): in a level of rooms the height is
     /// EnvAreaCutoffHeight's of 3, 4 and 5.5 m; a chunked level has 5.5 m.
     #[test]
@@ -657,5 +668,20 @@ mod tests {
         fade(&mut world);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
         assert_eq!(drawn(&world, roof), (0.5, Draw::opaque().faded(FadeMode::Cutoff)));
+    }
+
+    /// 0x0055B460 writes nothing: the byte answers the same however often the cutoff asks, set or clear.
+    #[test]
+    fn asking_for_the_cut_away_byte_leaves_it_as_it_was() {
+        let mut world = world();
+        let roof = mesh(&mut world);
+        world.entity_mut(roof).insert(CutAway);
+        let wall = mesh(&mut world);
+        fade(&mut world);
+        fade(&mut world);
+        assert!(world.get::<CutAway>(roof).is_some());
+        assert!(world.get::<CutAway>(wall).is_none());
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
     }
 }

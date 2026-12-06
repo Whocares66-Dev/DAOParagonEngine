@@ -462,4 +462,47 @@ mod tests {
         assert!(hit.is_some(), "the line crosses the side y = z");
         assert_eq!(hit, edge_crossing(from, to, &flipped));
     }
+
+    /// 0x006960C0 sums the controller's slots 0x30 and 0x34 (focus and pivot offset): the line starts at the pivot when
+    /// there is a controller; without one (the free camera) it starts a metre ahead of the eye.
+    #[test]
+    fn the_arrow_starts_from_the_controllers_pivot() {
+        let mut camera = Camera::default();
+        #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
+        let clip_from_view = Mat4::perspective_infinite_reverse_rh(1.0, 4.0 / 3.0, 0.1);
+        camera.computed.clip_from_view = clip_from_view;
+        // The eye at the origin looking down -z, the level's axes Bevy's, and one side of the view: x = 1, its inside
+        // toward -x.
+        let view = |pivot| View {
+            camera: camera.clone(),
+            eye: GlobalTransform::IDENTITY,
+            planes: vec![(paragon_core::math::Vec3::new(-1.0, 0.0, 0.0), 1.0)],
+            size: Vec2::new(800.0, 600.0),
+            back_buffer: Vec2::new(800.0, 600.0),
+            level: bevy::math::Affine3A::IDENTITY,
+            stage: None,
+            pivot,
+        };
+        let pixel = |v: &View, at: Vec3| {
+            let (p, _) = v.pixel(at).expect("the point projects");
+            (p.x as i32, p.y as i32)
+        };
+        let target = Vec3::new(3.0, 0.0, -10.0);
+        // From the pivot (0, 0, -10) the line to the place crosses the side at (1, 0, -10).
+        let pivoted = view(Some(Vec3::new(0.0, 0.0, -10.0)));
+        assert_eq!(
+            pivoted.get_offscreen_indicator_position(target),
+            pixel(&pivoted, Vec3::new(1.0, 0.0, -10.0))
+        );
+        // With no controller, from (0, 0, -1), a metre down the look: it crosses at (1, 0, -4), another pixel.
+        let free = view(None);
+        assert_eq!(
+            free.get_offscreen_indicator_position(target),
+            pixel(&free, Vec3::new(1.0, 0.0, -4.0))
+        );
+        assert_ne!(
+            pixel(&free, Vec3::new(1.0, 0.0, -4.0)),
+            pixel(&free, Vec3::new(1.0, 0.0, -10.0))
+        );
+    }
 }

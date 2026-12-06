@@ -2481,15 +2481,31 @@ mod tests {
             tree.part(LodSlot::Leaf(1), 0.5).map(|(_, r)| r),
             Some(254.0 / ALPHA_REF_SCALE as f32)
         );
-        let (tree, _assets) = levels(LodValues {
-            frond: 1,
-            frond_alpha: 126.99,
-            ..LodValues::default()
-        });
-        assert_eq!(
-            tree.part(LodSlot::Frond, 0.5).map(|(_, r)| r),
-            Some(126.0 / ALPHA_REF_SCALE as f32)
-        );
+        let frond = |alpha: f32| {
+            let (tree, _assets) = levels(LodValues {
+                frond: 1,
+                frond_alpha: alpha,
+                ..LodValues::default()
+            });
+            tree.part(LodSlot::Frond, 0.5).map(|(_, r)| r)
+        };
+        assert_eq!(frond(126.5), Some(126.0 / ALPHA_REF_SCALE as f32));
+        assert_eq!(frond(126.99), Some(126.0 / ALPHA_REF_SCALE as f32));
+        // The frond slot for every byte: a byte whose stored float falls short of it gives the byte below; the
+        // truncation is the rule either way.
+        for byte in 0..=255u32 {
+            let stored = (f64::from(byte) / ALPHA_REF_SCALE) as f32;
+            let want = if f64::from(stored) * ALPHA_REF_SCALE < f64::from(byte) {
+                byte - 1
+            } else {
+                byte
+            };
+            assert_eq!(
+                frond(byte as f32),
+                Some(want as f32 / ALPHA_REF_SCALE as f32),
+                "alpha {byte}"
+            );
+        }
     }
 
     /// GetKindLod (0x00530C20) for the branches and fronds: a level past the last is the last (count - 1, 0x00530CAC;

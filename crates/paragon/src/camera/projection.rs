@@ -219,6 +219,13 @@ mod tests {
     const BUILT_NEAR: f32 = 0.5;
     const BUILT_FAR: f32 = 128.5;
 
+    /// The area camera's far plane is the one its creation sets (0x0040AE60: the float at 0x00ADEEAC through
+    /// `SceneCamera::SetNearFar` 0x00537780): 4000.
+    #[test]
+    fn the_area_cameras_far_plane_is_4000() {
+        assert_eq!(AREA_FAR, 4000.0);
+    }
+
     /// Before any other is stored, the scene clip is the creation's (0x0040AE60): the area's near and far planes.
     #[test]
     fn the_scene_clip_is_the_areas_until_another_is_stored() {
@@ -407,7 +414,9 @@ mod tests {
 
     /// `UnprojectScreenPoint` (0x00A263C5 to 0x00A263E7, 0x00A26438 to 0x00A2645A): a point's x is the pixel's x times the
     /// distance times the tangent, times the aspect (+0x144) and the aspect-correction factor (`GetAspectCorrection`
-    /// 0x00A25AA0): the factor widens x and touches neither y nor z.
+    /// 0x00A25AA0): the factor widens x and touches neither y nor z. `GetAspectCorrection` (JZ at 0x00A25AA8, FLD1 at
+    /// 0x00A25AC3): a camera with the flag clear has a factor of exactly 1, so its projection is that of its aspect alone,
+    /// whatever the driver holds (the factor 1.0 here).
     #[test]
     fn unproject_scales_x_by_the_aspect_and_the_correction_factor() {
         let aspect = SCREEN.x / SCREEN.y;
@@ -707,6 +716,29 @@ mod tests {
         set_near_far(&mut app, 0.25, 4000.0);
         app.update();
         assert_eq!(planes(&app, camera), (0.25, 4000.0));
+    }
+
+    /// 0x00465750 is a load and a return: reading the near plane (`ICameraInternal::GetNear`, FLD [ECX+0x130], through
+    /// `SceneClip`) does not mark the projection dirty (+0x30), so a projection changed since is not rebuilt, and the far
+    /// plane stays as set.
+    #[test]
+    fn get_near_changes_nothing() {
+        let (mut app, camera) = clip_app();
+        set_near_far(&mut app, 0.5, 300.0);
+        app.update();
+        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera)
+            && let Projection::Perspective(p) = projection.as_mut()
+        {
+            p.near = 2.0;
+            p.far = 3.0;
+        }
+        assert_eq!(app.world().resource::<SceneClip>().near, 0.5);
+        app.update();
+        assert_eq!(planes(&app, camera), (2.0, 3.0));
+        assert_eq!(
+            *app.world().resource::<SceneClip>(),
+            SceneClip { near: 0.5, far: 300.0 }
+        );
     }
 
     /// `SceneCamera::SetNearFar` (0x00537780) forwards both planes to the inner camera's `SetNearFar` (slot +0x18,

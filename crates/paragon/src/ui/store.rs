@@ -162,6 +162,36 @@ mod tests {
         assert_eq!(invoke.argument.as_deref(), Some(""));
     }
 
+    /// `ItemMove::ItemMove` 0x007617F0 clears the success byte (+0, 0x0076181B): a move that stops at the default is
+    /// answered not done.
+    #[test]
+    fn a_default_item_move_is_not_done() {
+        assert!(!paragon_core::game::items::GuiItemMove::default().done);
+    }
+
+    /// `ItemMove::ItemMove` 0x007617F0 leaves the moved items empty (+0x20, 0x0076183D) and the merge byte 0 (+0x30,
+    /// 0x00761849): a move that stops at the default moves nothing, so the screen gets no click and no full overlay.
+    /// The drop of an id that is no item (`GetItemById` answering 0, 0x006A732A) stops there, for an id naming no object
+    /// and for an object of another kind alike.
+    #[test]
+    fn a_move_that_stops_at_the_default_moves_nothing() {
+        use paragon_core::game::items::{GuiItemMove, drop_item_gui};
+        use paragon_core::math::Vec3 as CoreVec3;
+        use paragon_core::world::state::object::ObjectType;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), CoreVec3::ZERO);
+        let placeable = w.add(ObjectType::Placeable, "p", "p", area, CoreVec3::ZERO);
+        let mut f = paragon_core::scripting::delivery::functions(&mut w);
+        let none = GuiItemMove::default();
+        assert_eq!(
+            drop_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000),
+            none,
+            "an absent id"
+        );
+        assert_eq!(drop_item_gui(&mut f.game, 0x7FFF_0001, placeable), none, "a placeable");
+        assert_eq!((none.sound_row, none.flash_full), (None, false));
+    }
+
     /// Items of ids 1, 2, 3 made by `with` from the location's order of `fields`.
     fn items<T: Copy>(fields: [T; 3], with: impl Fn(u32, T) -> ItemView) -> Vec<ItemView> {
         (1..).zip(fields).map(|(id, f)| with(id, f)).collect()
@@ -194,7 +224,7 @@ mod tests {
     /// by the rule it holds to.
     #[test]
     fn set_item_list_filter_0x00729a00() {
-        let rows: [(&str, &[i32], ItemFilter, &[u32]); 4] = [
+        let rows: [(&str, &[i32], ItemFilter, &[u32]); 5] = [
             // 0x00729A1A..0x00729A27: the key is the backpack view's filter; its list holds only what that filter
             // accepts.
             ("the key filters the backpack", &[2], ItemFilter::Armour, &[2]),
@@ -211,6 +241,8 @@ mod tests {
             ("an unknown key lists everything", &[2, 42], ItemFilter::All, &[1, 2, 3]),
             // The filter is set, not combined: the last tab chosen is the one shown.
             ("a key replaces the earlier key", &[1, 2], ItemFilter::Armour, &[2]),
+            // 0x00729A63: handled on every path, key 0 among them.
+            ("key 0 is handled too", &[1, 0, 42], ItemFilter::All, &[1, 2, 3]),
         ];
         for (rule, keys, filter, ids) in rows {
             let mut t = Tree::default();
@@ -241,6 +273,8 @@ mod tests {
     fn set_backpack_sort_sets_the_partys_backpack_sort() {
         assert_eq!(sorted(&[]).1.party_state().backpack_sort, 0);
         assert_eq!(sorted(&[1]).1.party_state().backpack_sort, 1);
+        // Sort 0 is handled as any other (0x00729AB9) and set back.
+        assert_eq!(sorted(&[1, 0]).1.party_state().backpack_sort, 0);
     }
 
     /// 0x00729AAB: the backpack view is rebuilt in the sort just set (1, by name).
@@ -318,5 +352,8 @@ mod tests {
             );
             assert_eq!(invoke.argument, None);
         }
+        // 0x0060B9B0: the message sent again on the same tree, the popup layer now up, is handled again.
+        let mut t = split(false);
+        assert!(handle_message_show_item_split_dialog_message(&mut t));
     }
 }
