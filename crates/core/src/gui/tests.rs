@@ -4594,7 +4594,9 @@ fn floaty_icon_call(creature: Op, icon: Op) -> Vec<Op> {
 }
 
 /// SHOWFLOATYICON 0x00662DB0: a creature's icon asked of the layer with the name as given (ShowFloatyIcon 0x0063FCF0,
-/// called at 0x00662E64), case and spaces kept.
+/// called at 0x00662E64), case and spaces kept. It pops the object first (0x00662E02) and the name second (0x00662E26):
+/// the arguments swapped fail at the object's pop. It passes an empty name to the layer as any other (no test of the name
+/// before 0x00662E64): the layer's call is what removes the creature's icon.
 #[test]
 fn show_floaty_icon_0x00662db0_asks_the_layer_for_a_creature_s_icon_as_named() {
     use crate::gui::FloatyRequest;
@@ -4611,27 +4613,6 @@ fn show_floaty_icon_0x00662db0_asks_the_layer_for_a_creature_s_icon_as_named() {
         floaty_icon_call(Op::Const(Value::Object(hero)), s("Merchant")),
     )
     .unwrap();
-    assert_eq!(
-        world.interface().floaties,
-        [
-            FloatyRequest::Icon {
-                creature: foe,
-                icon: " Plot Giver ".into(),
-            },
-            FloatyRequest::Icon {
-                creature: hero,
-                icon: "Merchant".into(),
-            },
-        ]
-    );
-}
-
-/// SHOWFLOATYICON 0x00662DB0 pops the object first (0x00662E02) and the name second (0x00662E26): the arguments swapped
-/// fail at the object's pop.
-#[test]
-fn show_floaty_icon_0x00662db0_pops_the_object_then_the_name() {
-    let mut world = World::default();
-    let hero = world.hero();
     assert!(
         run_status(
             &mut world,
@@ -4639,15 +4620,16 @@ fn show_floaty_icon_0x00662db0_pops_the_object_then_the_name() {
         )
         .is_err()
     );
-    assert!(world.interface().floaties.is_empty());
-    run_status(
-        &mut world,
-        floaty_icon_call(Op::Const(Value::Object(hero)), s("PlotGiver")),
-    )
-    .unwrap();
-    assert_eq!(world.interface().floaties.len(), 1);
+    run_status(&mut world, floaty_icon_call(Op::Const(Value::Object(hero)), s(""))).unwrap();
+    let icon = |creature, icon: &str| FloatyRequest::Icon {
+        creature,
+        icon: icon.into(),
+    };
+    assert_eq!(
+        world.interface().floaties,
+        [icon(foe, " Plot Giver "), icon(hero, "Merchant"), icon(hero, "")]
+    );
 }
-
 /// SHOWFLOATYICON 0x00662DB0: an object that is not a creature (GetCreatureById null, the JZ at 0x00662E55) asks
 /// nothing: a placeable, a store, an unknown id, the invalid object.
 #[test]
@@ -4665,27 +4647,13 @@ fn show_floaty_icon_0x00662db0_a_non_creature_asks_nothing() {
     assert!(world.interface().floaties.is_empty());
 }
 
-/// SHOWFLOATYICON 0x00662DB0 passes an empty name to the layer as any other (no test of the name before 0x00662E64): the
-/// layer's call is what removes the creature's icon.
+/// SHOWFLOATYICON 0x00662DB0: a first cell that is no object fails the command (-639, 0x00662E18), nothing asked; a
+/// second cell that is no string fails it too (-639, 0x00662E3C), nothing asked even for a creature.
 #[test]
-fn show_floaty_icon_0x00662db0_passes_an_empty_name_to_the_layer() {
-    use crate::gui::FloatyRequest;
+fn show_floaty_icon_0x00662db0_a_cell_of_the_wrong_kind_fails() {
     let mut world = World::default();
     let hero = world.hero();
-    run_status(&mut world, floaty_icon_call(Op::Const(Value::Object(hero)), s(""))).unwrap();
-    assert_eq!(
-        world.interface().floaties,
-        [FloatyRequest::Icon {
-            creature: hero,
-            icon: String::new(),
-        }]
-    );
-}
-
-/// SHOWFLOATYICON 0x00662DB0: a first cell that is no object fails the command (-639, 0x00662E18), nothing asked.
-#[test]
-fn show_floaty_icon_0x00662db0_a_first_cell_that_is_no_object_fails() {
-    let mut world = World::default();
+    let object = Op::Const(Value::Object(hero));
     assert!(run_status(&mut world, floaty_icon_call(int(1), s("PlotGiver"))).is_err());
     assert!(
         run_status(
@@ -4694,26 +4662,10 @@ fn show_floaty_icon_0x00662db0_a_first_cell_that_is_no_object_fails() {
         )
         .is_err()
     );
+    assert!(run_status(&mut world, floaty_icon_call(object.clone(), int(3))).is_err());
+    assert!(run_status(&mut world, floaty_icon_call(object.clone(), object)).is_err());
     assert!(world.interface().floaties.is_empty());
 }
-
-/// SHOWFLOATYICON 0x00662DB0: a second cell that is no string fails the command (-639, 0x00662E3C), nothing asked even
-/// for a creature.
-#[test]
-fn show_floaty_icon_0x00662db0_a_second_cell_that_is_no_string_fails() {
-    let mut world = World::default();
-    let hero = world.hero();
-    assert!(run_status(&mut world, floaty_icon_call(Op::Const(Value::Object(hero)), int(3))).is_err());
-    assert!(
-        run_status(
-            &mut world,
-            floaty_icon_call(Op::Const(Value::Object(hero)), Op::Const(Value::Object(hero)))
-        )
-        .is_err()
-    );
-    assert!(world.interface().floaties.is_empty());
-}
-
 /// SHOWFLOATYICON 0x00662DB0 answers a status alone (`XOR EAX,EAX` at 0x00662E76): nothing pushed, the cells under its
 /// arguments untouched, whether it asks or not.
 #[test]
@@ -4748,9 +4700,11 @@ fn scoreboard_entry_call(name: &str, ints: [i32; 5]) -> Vec<Op> {
 
 /// ADDGENERALSCOREBOARDENTRY 0x00663210 pops the name (0x00663259), then the victories, the defeats and the fatalities
 /// (0x0066328C, 0x006632A4, 0x006632BC), and hands them in that order to ForScript_AddGeneralScoreboardEntry
-/// (0x0072D860, the pushes at 0x00663323 to 0x00663338): each lands in its own field, as given.
+/// (0x0072D860, the pushes at 0x00663323 to 0x00663338): each lands in its own field, as given. The fourth int is the
+/// qualified flag and the fifth the dead flag, each any non-zero (`SETNZ DL` at 0x00663320 over the fourth, `SETNZ CL` at
+/// 0x00663319 over the fifth).
 #[test]
-fn add_general_scoreboard_entry_0x00663210_adds_the_name_and_three_counts_in_pop_order() {
+fn add_general_scoreboard_entry_0x00663210_adds_the_name_counts_and_flags_in_pop_order() {
     let mut world = World::default();
     run_status(
         &mut world,
@@ -4768,12 +4722,6 @@ fn add_general_scoreboard_entry_0x00663210_adds_the_name_and_three_counts_in_pop
             dead: false,
         }]
     );
-}
-
-/// ADDGENERALSCOREBOARDENTRY 0x00663210: the fourth int is the qualified flag and the fifth the dead flag, each any
-/// non-zero (`SETNZ DL` at 0x00663320 over the fourth, `SETNZ CL` at 0x00663319 over the fifth).
-#[test]
-fn add_general_scoreboard_entry_0x00663210_takes_any_non_zero_as_qualified_and_as_dead() {
     let mut world = World::default();
     for (q, x) in [(1, 0), (0, 1), (-1, 0), (0, 256), (0, 0), (5, -7)] {
         run_status(&mut world, scoreboard_entry_call("a", [0, 0, 0, q, x])).unwrap();
@@ -4796,10 +4744,10 @@ fn add_general_scoreboard_entry_0x00663210_takes_any_non_zero_as_qualified_and_a
         ]
     );
 }
-
 /// ADDGENERALSCOREBOARDENTRY 0x00663210: ForScript_AddGeneralScoreboardEntry (0x0072D860) makes a new entry each call
 /// and pushes it at the list's end (`push_back` 0x006F1340 at 0x0072D947) with no search and no cap: a name given twice
-/// is two entries, the earlier ones as they were.
+/// is two entries, the earlier ones as they were. There is no compare before the `push_back`: every call adds one entry
+/// however long the list is, the entries in call order.
 #[test]
 fn add_general_scoreboard_entry_0x00663210_appends_without_merging_or_cap() {
     let mut world = World::default();
@@ -4810,19 +4758,6 @@ fn add_general_scoreboard_entry_0x00663210_appends_without_merging_or_cap() {
     let names: Vec<&str> = board.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["first", "second", "first"]);
     assert_eq!((board[0].victories, board[2].victories), (1, 9));
-    for i in 0..200 {
-        run_status(&mut world, scoreboard_entry_call("more", [i, 0, 0, 0, 0])).unwrap();
-    }
-    let board = &world.interface().general_scoreboard;
-    assert_eq!(board.len(), 203);
-    assert_eq!(board[202].victories, 199);
-    assert_eq!(board[1].name, "second");
-}
-
-/// ForScript_AddGeneralScoreboardEntry (0x0072D860) has no compare before its `push_back` (0x006F1340 at 0x0072D947):
-/// every call adds one entry however long the list is, the entries in call order.
-#[test]
-fn for_script_add_general_scoreboard_entry_0x0072d860_has_no_cap() {
     let mut world = World::default();
     for i in 0..1000 {
         run_status(&mut world, scoreboard_entry_call("x", [i, -i, 0, 0, 0])).unwrap();
@@ -4836,25 +4771,17 @@ fn for_script_add_general_scoreboard_entry_0x0072d860_has_no_cap() {
             .all(|(i, e)| e.victories == i as i32 && e.defeats == -(i as i32))
     );
 }
-
 /// ADDGENERALSCOREBOARDENTRY 0x00663210: a first cell that is no string fails the command (-639, `JNZ` at 0x00663260 not
-/// taken, 0x00663273) and nothing is added.
+/// taken, 0x00663273) and nothing is added. A cell that is no int at any of the five int pops fails it too (-639, the
+/// `JZ`s to 0x00663262 at 0x00663293, 0x006632AB, 0x006632C3, 0x006632DB and 0x006632F3), the cells before it of their
+/// kind or not.
 #[test]
-fn add_general_scoreboard_entry_0x00663210_a_first_cell_that_is_no_string_fails() {
+fn add_general_scoreboard_entry_0x00663210_a_cell_of_the_wrong_kind_fails_and_adds_nothing() {
     let mut world = World::default();
     for first in [int(1), Op::Const(Value::Float(1.0)), Op::Const(Value::Object(1))] {
         let call = scoreboard_call([first, int(1), int(2), int(3), int(0), int(0)]);
         assert!(run_status(&mut world, call).is_err());
     }
-    assert!(world.interface().general_scoreboard.is_empty());
-}
-
-/// ADDGENERALSCOREBOARDENTRY 0x00663210: a cell that is no int at any of the five int pops fails the command (-639, the
-/// `JZ`s to 0x00663262 at 0x00663293, 0x006632AB, 0x006632C3, 0x006632DB and 0x006632F3) and nothing is added, the
-/// cells before it of their kind or not.
-#[test]
-fn add_general_scoreboard_entry_0x00663210_a_cell_that_is_no_int_fails_at_each_of_the_five() {
-    let mut world = World::default();
     for bad in 1..6 {
         for wrong in [s("x"), Op::Const(Value::Float(2.0))] {
             let mut cells = [s("name"), int(1), int(2), int(3), int(1), int(1)];
@@ -4864,7 +4791,6 @@ fn add_general_scoreboard_entry_0x00663210_a_cell_that_is_no_int_fails_at_each_o
     }
     assert!(world.interface().general_scoreboard.is_empty());
 }
-
 /// ADDGENERALSCOREBOARDENTRY 0x00663210 answers a status alone (`XOR EAX,EAX` at 0x00663351, no StackPush call): the
 /// six cells are gone and what lay under them is left.
 #[test]
@@ -4902,7 +4828,8 @@ fn championship_set(world: &World) -> Vec<(usize, BracketEntry)> {
 /// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380 pops the id (0x006633C1), the name (0x006633E6), the winner flag
 /// (0x00663419) and the is-player flag (0x00663435) and hands them in that order to
 /// ForScript_SetChampionshipScoreboardEntry (0x0072C210, the pushes at 0x0066346B to 0x00663476), which writes the
-/// slot's three attributes (0x0072C25B, 0x0072C292, 0x0072C2C9).
+/// slot's three attributes (0x0072C25B, 0x0072C292, 0x0072C2C9). Each flag is any non-zero (`SETNZ DL` at 0x00663468 over
+/// the winner int, `SETNZ CL` at 0x00663460 over the is-player int).
 #[test]
 fn set_championship_scoreboard_entry_0x00663380_writes_the_slots_name_and_flags_in_pop_order() {
     let mut world = World::default();
@@ -4927,12 +4854,6 @@ fn set_championship_scoreboard_entry_0x00663380_writes_the_slots_name_and_flags_
             .iter()
             .all(|e| *e == BracketEntry::default())
     );
-}
-
-/// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380: each flag is any non-zero (`SETNZ DL` at 0x00663468 over the winner int,
-/// `SETNZ CL` at 0x00663460 over the is-player int).
-#[test]
-fn set_championship_scoreboard_entry_0x00663380_takes_any_non_zero_as_a_flag() {
     let mut world = World::default();
     let cases = [(1, 0), (0, 1), (-1, 0), (0, 256), (0, 0), (5, -7)];
     for (id, (winner, is_player)) in (0..).zip(cases) {
@@ -4954,7 +4875,6 @@ fn set_championship_scoreboard_entry_0x00663380_takes_any_non_zero_as_a_flag() {
         ]
     );
 }
-
 /// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380: ForScript_SetChampionshipScoreboardEntry compares the id unsigned with
 /// 0x1F (`CMP EDI,0x1F / JNC` at 0x0072C215): 0 and 30 are slots, 31, a larger id and a negative one write nothing, and
 /// the command still answers 0 (0x0066348B).
