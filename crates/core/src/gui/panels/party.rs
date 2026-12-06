@@ -1,5 +1,5 @@
-//! The party picker's screen (#147): what it shows (`PartyPicker.*`) and when the mode controller takes its request. Moved from the
-//! app's ui/party.rs (#392); the open and close rules are [`crate::game_modes::screens`].
+//! The party picker's screen (#147): what it shows (`PartyPicker.*`) and when the mode controller takes its request.
+//! Moved from the app's ui/party.rs (#392); the open and close rules are [`crate::game_modes::screens`].
 
 use crate::camera::camera_rig::CameraRig;
 use crate::gui::full_screen::Screen;
@@ -53,14 +53,14 @@ const PICKER_PAN_SECONDS: f32 = 1.0;
 const PICKER_PAN_EASE: u32 = 3;
 
 /// `GameModePartyPicker::HandleMessage_PanCameraLeftMessage` (0x00765990): the rig's final place (+0x70) less its
-/// orientation's x axis (`Quaternion::GetXAxis` 0x004CBCE0 of +0x90, the camera's right, one metre for a unit quaternion) is
-/// where the camera goes, over [`PICKER_PAN_SECONDS`] by ease [`PICKER_PAN_EASE`] (`CameraRig::SetPosition` 0x006C45F0). The
-/// target is taken from the place now, so a pan under way is replaced by one from where it has come to. Always handled
-/// (`MOV AL, 0x1` at 0x007659D5).
+/// orientation's x axis (`Quaternion::GetXAxis` 0x004CBCE0 of +0x90, the camera's right, one metre for a unit
+/// quaternion) is where the camera goes, over [`PICKER_PAN_SECONDS`] by ease [`PICKER_PAN_EASE`]
+/// (`CameraRig::SetPosition` 0x006C45F0). The target is taken from the place now, so a pan under way is replaced by one
+/// from where it has come to. Always handled (`MOV AL, 0x1` at 0x007659D5).
 ///
-/// Left: the target's fourth lane. The exe's `SUBPS` (0x007659C7) takes the fourth float of `GetXAxis`'s buffer from it, a
-/// stack slot that function never writes (it stores three floats); the place's own fourth lane is kept here. Nothing reads
-/// it: `SetPosition`'s distance and the camera use x, y and z.
+/// Left: the target's fourth lane. The exe's `SUBPS` (0x007659C7) takes the fourth float of `GetXAxis`'s buffer from
+/// it, a stack slot that function never writes (it stores three floats); the place's own fourth lane is kept here.
+/// Nothing reads it: `SetPosition`'s distance and the camera use x, y and z.
 pub fn handle_message_pan_camera_left_message(rig: &mut CameraRig) -> bool {
     let right = rig.orientation.x_axis();
     let [x, y, z, w] = rig.place;
@@ -93,8 +93,8 @@ const STAGE_DISTANCE_NARROW: f32 = 7.75;
 const STAGE_DISTANCE_WIDE: f32 = 7.0;
 /// The aspect from which the wide distance is taken: the double 1.6 at 0x00B010F0 (the `FCOMP` at 0x00767443).
 const STAGE_WIDE_ASPECT: f64 = 1.600000023841858;
-/// The stage camera's step along the hero's right, (F.y, -F.x, 0): `s_sideOffset` (0x00C0D70C, loaded at 0x007674AD), so it
-/// stands half a metre to the hero's left.
+/// The stage camera's step along the hero's right, (F.y, -F.x, 0): `s_sideOffset` (0x00C0D70C, loaded at 0x007674AD),
+/// so it stands half a metre to the hero's left.
 const STAGE_SIDE_OFFSET: f32 = -0.5;
 /// The stage camera's height over the hero's clone: `s_heightOffset` (0x00C0D714, loaded at 0x0076749F).
 const STAGE_HEIGHT_OFFSET: f32 = 2.5;
@@ -159,24 +159,25 @@ pub struct EntryRow {
     pub remove_sound: i32,
 }
 
-/// `GameModePartyPicker::ReadEntryRows` (0x00767830), for one entry: the row of the picker table (the module's, `GetPartyPicker`
-/// 0x0062EE20, found by name) whose Tag ([`ENTRY_TAG_COLUMN`]) is the entry creature's tag (+0xB8; empty where the entry's id
-/// is no creature, 0x00767990), compared as wide strings, so in its case (`std::operator==` 0x004C0DE0). The rows are walked
-/// by index from 0 to the table's row count (slot +0x14; `tags`, each row's Tag string as slot +0x40 writes it, none where
-/// it writes nothing) and the first equal one is taken; with none equal, row 0 (EBP left at 0, 0x00767987). The string the
-/// rows are read into is one for the entry, made empty (0x0076795B): a row whose read writes nothing is compared as the
-/// string the row before it left. The four columns are then read from that row by index (`int`, the table's slot +0x48 of
-/// row index and column hash, none where it writes nothing). A read that writes nothing leaves the one stack slot all four
-/// share ([ESP+0x14], 0x007679EF to 0x00767A4F) as the read before it left it, and the entry takes that.
+/// `GameModePartyPicker::ReadEntryRows` (0x00767830), for one entry: the row of the picker table (the module's,
+/// `GetPartyPicker` 0x0062EE20, found by name) whose Tag ([`ENTRY_TAG_COLUMN`]) is the entry creature's tag (+0xB8;
+/// empty where the entry's id is no creature, 0x00767990), compared as wide strings, so in its case (`std::operator==`
+/// 0x004C0DE0). The rows are walked by index from 0 to the table's row count (slot +0x14; `tags`, each row's Tag string
+/// as slot +0x40 writes it, none where it writes nothing) and the first equal one is taken; with none equal, row 0 (EBP
+/// left at 0, 0x00767987). The string the rows are read into is one for the entry, made empty (0x0076795B): a row whose
+/// read writes nothing is compared as the string the row before it left. The four columns are then read from that row
+/// by index (`int`, the table's slot +0x48 of row index and column hash, none where it writes nothing). A read that
+/// writes nothing leaves the one stack slot all four share ([ESP+0x14], 0x007679EF to 0x00767A4F) as the read before it
+/// left it, and the entry takes that.
 ///
 /// The table is the one of the module's name (`table`, the world's `party_picker_table`), which `find` answers as its
 /// `tags` and `int` (`GdaStore::FindTableByName` 0x004E0590 at 0x007678D5). The exe does this for every entry of the
-/// picker's list (+0x8C, 0x34 each) in one call, and for none where no table has the name (0x007678DE): none here, and the
-/// caller, which asks for each entry it poses, leaves the entry as it is.
+/// picker's list (+0x8C, 0x34 each) in one call, and for none where no table has the name (0x007678DE): none here, and
+/// the caller, which asks for each entry it poses, leaves the entry as it is.
 ///
-/// Left: a first read that writes nothing. The slot is not set before it, so it holds the previous entry's last column or,
-/// for the first entry, whatever the stack had; here it starts at 0. Every row of partypicker.gda has the four columns as
-/// ints, and no shipped module names another table (dev/ledger_notes.csv, 0x00767830).
+/// Left: a first read that writes nothing. The slot is not set before it, so it holds the previous entry's last column
+/// or, for the first entry, whatever the stack had; here it starts at 0. Every row of partypicker.gda has the four
+/// columns as ints, and no shipped module names another table (dev/ledger_notes.csv, 0x00767830).
 pub fn read_entry_rows<T, I>(
     table: &str,
     tag: Option<&str>,
@@ -225,10 +226,10 @@ pub const STAGE_VFX_COLUMN: u32 = 0x9512_145E;
 pub const STAGE_DEFAULT_STATURE: i32 = 1;
 
 /// A stage entry as `GameModePartyPicker::BuildEntries` (0x0076C170) makes it (`PartyPickerEntry::PartyPickerEntry`
-/// 0x00765390): the pool creature (+0x0), whether it is the party's leader (the hero byte +0x10), its sort key (+0xC), its
-/// stature (+0x28), the blend tree its clone is given (`ApplyAnimationTree` at 0x0076C3FB) and its effect row (+0x2C, 0 for
-/// none). Its state (+0x8, the follower state as built) is [`crate::game_modes::screens::picker_state`]'s, its slot (+0x24) its place in
-/// the chosen.
+/// 0x00765390): the pool creature (+0x0), whether it is the party's leader (the hero byte +0x10), its sort key (+0xC),
+/// its stature (+0x28), the blend tree its clone is given (`ApplyAnimationTree` at 0x0076C3FB) and its effect row
+/// (+0x2C, 0 for none). Its state (+0x8, the follower state as built) is
+/// [`crate::game_modes::screens::picker_state`]'s, its slot (+0x24) its place in the chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerStageEntry {
     pub creature: u32,
@@ -239,10 +240,10 @@ pub struct PickerStageEntry {
     pub vfx: i32,
 }
 
-/// One hit of the stage's ray as `World::Raycast` (0x006497A0) writes it into `PickEntryUnderCursor`'s buffer: the shape's
-/// owner (the record's +0x14, none for -1) and the shape's groups (+0x24). The ray's mask is Creatures (`PUSH 0x2` at
-/// 0x007676A6) with the selection group ORed in (`PUSH 0x1` at 0x007676A4), all of them object groups, so the classifier
-/// (0x00648B70, [`crate::input::pick::classify`]) kinds a hit 2 exactly when its shape has an owner.
+/// One hit of the stage's ray as `World::Raycast` (0x006497A0) writes it into `PickEntryUnderCursor`'s buffer: the
+/// shape's owner (the record's +0x14, none for -1) and the shape's groups (+0x24). The ray's mask is Creatures (`PUSH
+/// 0x2` at 0x007676A6) with the selection group ORed in (`PUSH 0x1` at 0x007676A4), all of them object groups, so the
+/// classifier (0x00648B70, [`crate::input::pick::classify`]) kinds a hit 2 exactly when its shape has an owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageHit {
     pub owner: Option<u32>,
@@ -256,15 +257,16 @@ impl StageHit {
     }
 }
 
-/// `GameModePartyPicker::PickEntryUnderCursor` (0x007675B0): the entry whose clone the pointer's ray through the stage's
-/// camera meets, `hits` nearest the camera first (`_qsort` with `World::CompareHitsByCameraDistance` 0x0070B1A0), each
-/// owner the entry's creature its clone stands for (the entry's +0x4, the clone, read by `Attribute::Get` at 0x007677CB).
+/// `GameModePartyPicker::PickEntryUnderCursor` (0x007675B0): the entry whose clone the pointer's ray through the
+/// stage's camera meets, `hits` nearest the camera first (`_qsort` with `World::CompareHitsByCameraDistance`
+/// 0x0070B1A0), each owner the entry's creature its clone stands for (the entry's +0x4, the clone, read by
+/// `Attribute::Get` at 0x007677CB).
 ///
 /// The walk (0x00767700..0x00767724): the first hit that is not a selection actor's ends it and names the creature, its
-/// owner (none for an ownerless shape); selection hits before it are passed over, the first of them kept. A creature's body
-/// is so taken over any selection volume in front of it; with no body met (or an ownerless one), the first selection hit
-/// is (0x0076772D..0x0076774F). Then the first entry with that creature (0x00767760..0x007677DC); none for no creature
-/// or one no entry has.
+/// owner (none for an ownerless shape); selection hits before it are passed over, the first of them kept. A creature's
+/// body is so taken over any selection volume in front of it; with no body met (or an ownerless one), the first
+/// selection hit is (0x0076772D..0x0076774F). Then the first entry with that creature (0x00767760..0x007677DC); none
+/// for no creature or one no entry has.
 pub fn pick_entry_under_cursor(hits: &[StageHit], entries: &[PickerStageEntry]) -> Option<usize> {
     let mut first_selection = None;
     let mut ended = None;
@@ -279,8 +281,8 @@ pub fn pick_entry_under_cursor(hits: &[StageHit], entries: &[PickerStageEntry]) 
     entries.iter().position(|e| e.creature == creature)
 }
 
-/// What `BuildEntries` (0x0076C170) leaves on the mode: its entries (+0x88, in the pool's order), the four slots (+0x124) in
-/// order and the locked list (+0x190).
+/// What `BuildEntries` (0x0076C170) leaves on the mode: its entries (+0x88, in the pool's order), the four slots
+/// (+0x124) in order and the locked list (+0x190).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuiltEntries {
     pub entries: Vec<PickerStageEntry>,
@@ -288,22 +290,24 @@ pub struct BuiltEntries {
     pub locked: Vec<u32>,
 }
 
-/// `GameModePartyPicker::BuildEntries` (0x0076C170): nothing where no table has the module's picker table's name (`table`,
-/// the world's `party_picker_table`, `CCModule::GetPartyPicker` 0x0062EE20, `GdaStore::FindTableByName` 0x004E0590, the `JZ`
-/// at 0x0076C235). Else an entry for each creature of the party's pool in its order but a summoned one
-/// ([`crate::game_modes::screens::picker_pool`], the `IsSummonedCreature` byte +0x610 at 0x0076C2A9), the leader's marked the hero's
-/// (`GetPartyLeader` +0x1E8 compared at 0x0076C2DC). Its key starts at [`crate::game::party::picker_stage::STAGE_NO_ROW_KEY`], its stature at
-/// [`STAGE_DEFAULT_STATURE`], its blend tree empty and its effect row 0; the table's rows are walked by index (`find`'s tags,
-/// each row's Tag string as slot +0x40 writes it, none where it writes nothing) and the first whose Tag is the creature's
-/// (+0xB8) as a wide string, so in its case (`std::operator==` 0x004C0DE0), gives the four (the ints by slot +0x48, the
-/// blend tree by slot +0x40, `find`'s `int` and `text` of row index and column hash). Each row's Tag is read into a string
-/// made empty for it (0x0076C326), so a row whose read writes nothing is compared as the empty string; a read that writes
-/// nothing leaves its field as it was. The slots and the locks are then [`crate::game_modes::screens::picker_start`]'s (0x0076C479 to
-/// 0x0076C5DE).
+/// `GameModePartyPicker::BuildEntries` (0x0076C170): nothing where no table has the module's picker table's name
+/// (`table`, the world's `party_picker_table`, `CCModule::GetPartyPicker` 0x0062EE20, `GdaStore::FindTableByName`
+/// 0x004E0590, the `JZ` at 0x0076C235). Else an entry for each creature of the party's pool in its order but a summoned
+/// one ([`crate::game_modes::screens::picker_pool`], the `IsSummonedCreature` byte +0x610 at 0x0076C2A9), the leader's
+/// marked the hero's (`GetPartyLeader` +0x1E8 compared at 0x0076C2DC). Its key starts at
+/// [`crate::game::party::picker_stage::STAGE_NO_ROW_KEY`], its stature at
+/// [`STAGE_DEFAULT_STATURE`], its blend tree empty and its effect row 0; the table's rows are walked by index (`find`'s
+/// tags, each row's Tag string as slot +0x40 writes it, none where it writes nothing) and the first whose Tag is the
+/// creature's (+0xB8) as a wide string, so in its case (`std::operator==` 0x004C0DE0), gives the four (the ints by slot
+/// +0x48, the blend tree by slot +0x40, `find`'s `int` and `text` of row index and column hash). Each row's Tag is read
+/// into a string made empty for it (0x0076C326), so a row whose read writes nothing is compared as the empty string; a
+/// read that writes nothing leaves its field as it was. The slots and the locks are then
+/// [`crate::game_modes::screens::picker_start`]'s (0x0076C479 to 0x0076C5DE).
 ///
-/// Left: the clone each entry is given (`CreateStageClone` 0x007662A0 at 0x0076C3E9, [`create_stage_clone`]) and its blend
-/// tree (`ApplyAnimationTree` 0x006B5B30), which the host makes from the entry; and `RefreshCreatureAttributes` (0x0071E300
-/// at 0x0076C2BC), whose mirror Paragon reads from the properties as it asks ([`crate::world::properties::refresh_creature_attribute`]).
+/// Left: the clone each entry is given (`CreateStageClone` 0x007662A0 at 0x0076C3E9, [`create_stage_clone`]) and its
+/// blend tree (`ApplyAnimationTree` 0x006B5B30), which the host makes from the entry; and `RefreshCreatureAttributes`
+/// (0x0071E300 at 0x0076C2BC), whose mirror Paragon reads from the properties as it asks
+/// ([`crate::world::properties::refresh_creature_attribute`]).
 pub fn build_entries<I, S>(
     world: &World,
     table: &str,
@@ -352,8 +356,8 @@ where
     })
 }
 
-/// A mark of the stage area (a waypoint of `SharedCharacterStage`'s object list): its tag (+0xB8), its place (+0x120) and its
-/// orientation vector (+0x130).
+/// A mark of the stage area (a waypoint of `SharedCharacterStage`'s object list): its tag (+0xB8), its place (+0x120)
+/// and its orientation vector (+0x130).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageMark {
     pub tag: String,
@@ -361,9 +365,9 @@ pub struct StageMark {
     pub facing: Vec3,
 }
 
-/// The stage's marks as `GameModePartyPicker::GatherStageMarks` (0x0076CC90) files them: by the start of the tag, in any case
-/// (`EqualsNoCase(text, n)` 0x004C0B60 on the first n characters), `char_tall` to +0x108, else `char_med` to +0xF8, else
-/// `char_short` to +0xE8, else any other `char_` to the named list +0x118.
+/// The stage's marks as `GameModePartyPicker::GatherStageMarks` (0x0076CC90) files them: by the start of the tag, in
+/// any case (`EqualsNoCase(text, n)` 0x004C0B60 on the first n characters), `char_tall` to +0x108, else `char_med` to
+/// +0xF8, else `char_short` to +0xE8, else any other `char_` to the named list +0x118.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StageMarks {
     pub short: Vec<StageMark>,
@@ -384,10 +388,10 @@ fn starts_no_case(tag: &str, start: &str) -> bool {
 
 impl StageMarks {
     /// The filing of `GatherStageMarks` (0x0076CC90): each mark in the stage's order, to the first list its tag's start
-    /// names; a mark of none is left out. Then the three stature lists, short, medium and tall, are each put in the order
-    /// of their marks' tags (`std::_Sort` 0x0076AD50 by its `Pred`, the tags' own `<`, at 0x0076CE91, 0x0076CED3 and
-    /// 0x0076CF15), so the figures take the marks by tag whatever order the stage's file lists them in; the named list
-    /// keeps the stage's order. Two marks of one tag keep the stage's order (the sort of a list this short is an
+    /// names; a mark of none is left out. Then the three stature lists, short, medium and tall, are each put in the
+    /// order of their marks' tags (`std::_Sort` 0x0076AD50 by its `Pred`, the tags' own `<`, at 0x0076CE91, 0x0076CED3
+    /// and 0x0076CF15), so the figures take the marks by tag whatever order the stage's file lists them in; the named
+    /// list keeps the stage's order. Two marks of one tag keep the stage's order (the sort of a list this short is an
     /// insertion sort). The shipped stage (char_stage.are) has named marks only.
     pub fn gather(marks: impl IntoIterator<Item = StageMark>) -> Self {
         let mut lists = Self::default();
@@ -414,14 +418,14 @@ impl StageMarks {
 }
 
 /// The appearance slot `CreateStageClone` empties in the clone's copy of the source's appearance: the `PUSH 0x5` at
-/// 0x007663AE (`CAppearance::SetSlotBaseItem` 0x00747D10 with 0xFFFF, no base item) and at 0x007663BE (`SetSlotVariation`
-/// 0x00747D50 with 0xFF, no variation). Slot 5 is the head's ([`crate::animation::character::slot_of_inventory_slot`]): the
-/// clone wears no helmet.
+/// 0x007663AE (`CAppearance::SetSlotBaseItem` 0x00747D10 with 0xFFFF, no base item) and at 0x007663BE
+/// (`SetSlotVariation` 0x00747D50 with 0xFF, no variation). Slot 5 is the head's
+/// ([`crate::animation::character::slot_of_inventory_slot`]): the clone wears no helmet.
 const STAGE_CLONE_BARE_SLOT: u8 = 5;
 
 /// The look-at slot the stage's look target is put in on each clone: the `PUSH 0x2` at 0x0076646B, handed to
-/// `CCCreature::SetLookAtTarget` (0x0069EAA0) at 0x00766478. Slot 2 is the player-select slot, tried within the globals'
-/// player-select distance ([`crate::animation::look_at::Globals::slot_limits`]).
+/// `CCCreature::SetLookAtTarget` (0x0069EAA0) at 0x00766478. Slot 2 is the player-select slot, tried within the
+/// globals' player-select distance ([`crate::animation::look_at::Globals::slot_limits`]).
 const STAGE_CLONE_LOOK_SLOT: usize = 2;
 
 /// What `GameModePartyPicker::CreateStageClone` (0x007662A0) makes of a pool creature: the stage's own figure of it.
@@ -434,8 +438,8 @@ pub struct StageClone<T> {
 }
 
 /// A stage clone's look-at candidates ([`crate::animation::look_at::pick`]'s four slots) as `CreateStageClone` leaves
-/// them: the mode's look target (the object at the mode's +0xE0, which `GameModePartyPicker::Update` 0x0076C720 keeps at
-/// its camera rig's place, the `SetPosition` at 0x0076CC08) in slot [`STAGE_CLONE_LOOK_SLOT`] (`SetLookAtTarget` at
+/// them: the mode's look target (the object at the mode's +0xE0, which `GameModePartyPicker::Update` 0x0076C720 keeps
+/// at its camera rig's place, the `SetPosition` at 0x0076CC08) in slot [`STAGE_CLONE_LOOK_SLOT`] (`SetLookAtTarget` at
 /// 0x00766478), the others empty: nothing gives a clone an attack target or a conversation's partner.
 pub fn stage_clone_look_slots(look_target: Option<Vec3>) -> [Option<Vec3>; 4] {
     let mut slots = [None; 4];
@@ -443,33 +447,34 @@ pub fn stage_clone_look_slots(look_target: Option<Vec3>) -> [Option<Vec3>; 4] {
     slots
 }
 
-/// `GameModePartyPicker::CreateStageClone` (0x007662A0): the figure the picker's stage shows for a pool creature, a creature
-/// of its own made from the source's appearance (`CAppearance::CopyFrom` 0x0074A610 at 0x0076638E, loaded by
-/// `CCCreature::LoadAppearance` 0x006C1E00 with the source's player byte +0x7D4 set for the load, so the hero's clone has
-/// the hero's own head), not the source's model.
+/// `GameModePartyPicker::CreateStageClone` (0x007662A0): the figure the picker's stage shows for a pool creature, a
+/// creature of its own made from the source's appearance (`CAppearance::CopyFrom` 0x0074A610 at 0x0076638E, loaded by
+/// `CCCreature::LoadAppearance` 0x006C1E00 with the source's player byte +0x7D4 set for the load, so the hero's clone
+/// has the hero's own head), not the source's model.
 ///
-/// - `worn` is what the source wears, each item's inventory slot given by `inventory_slot`. The item drawn in appearance
-///   slot [`STAGE_CLONE_BARE_SLOT`] is taken off the copy (0x007663A9 to 0x007663C4), so the clone is bare-headed with the
-///   hair its helmet hides; every other item stays, the weapons too.
+/// - `worn` is what the source wears, each item's inventory slot given by `inventory_slot`. The item drawn in
+///   appearance slot [`STAGE_CLONE_BARE_SLOT`] is taken off the copy (0x007663A9 to 0x007663C4), so the clone is
+///   bare-headed with the hair its helmet hides; every other item stays, the weapons too.
 /// - `held` is the source's visual effects' rows where the source has a model, none where it has not (the tests at
 ///   0x007664B7 and 0x007664BB skip `CopyEquipmentToPaperCreature` 0x007B8950 unless both the source and the clone have
 ///   one; the clone's is made by the load above). The clone is given those `shown` marks for the paperdoll
-///   ([`crate::game::effects::paperdoll::paperdoll_effect_rows`]; `appearance` is the clone's appearance type, the source's, 0x0076633E).
+///   ([`crate::game::effects::paperdoll::paperdoll_effect_rows`]; `appearance` is the clone's appearance type, the
+///   source's, 0x0076633E).
 ///
 /// The clone's look-at is enabled (`LookAt::Enable` 0x006CAB00 at 0x0076645C) and aimed at the mode's look target
 /// ([`stage_clone_look_slots`]); the entry's update runs it (`PartyPickerEntry::Update` 0x00765880, `UpdateLookAt`).
-/// The clone's name and sound set are the source's (0x00766420, 0x00766488): the host asks the source for both. Its model
-/// loads level 0 alone (`CCObject::SetUnavailableLevels` 0x00695220 with 0xE, the `PUSH 0xE` at 0x00766358: bits 1 to 3 never load) and its fade is reset to opaque (`CCObject::ResetFade`
-/// 0x006951D0), as a figure just drawn is.
+/// The clone's name and sound set are the source's (0x00766420, 0x00766488): the host asks the source for both. Its
+/// model loads level 0 alone (`CCObject::SetUnavailableLevels` 0x00695220 with 0xE, the `PUSH 0xE` at 0x00766358: bits
+/// 1 to 3 never load) and its fade is reset to opaque (`CCObject::ResetFade` 0x006951D0), as a figure just drawn is.
 ///
 /// Left: the coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E): the host casts the stage's
-/// pick ([`pick_entry_under_cursor`]) at a selection capsule of its own over each clone. And the arm at 0x007664F9 for a source or a
-/// clone with no model, which copies the source's name into a string it then destroys. The clone's virtual calls
-/// (`CCCreature`'s vtable 0x00B10484): `SetModelLodLevel` 0x0069F180 with band 0 (slot +0x144 at 0x0076636D), the level
-/// the host draws it at; `SetHealth` 0x006AB5B0 with 1 (+0x12C at 0x0076643A) and `SetCurrentHealth` 0x006A7DD0 with 1, 1
-/// (+0x124 at 0x0076644A), a health of 1 for a creature with stats, where the host's clone is no object of the world and
-/// its look-at runs as a live owner's; and `CCObject::AddToScene` 0x00696F00 with the stage's scene (the mode's +0x84,
-/// slot +0x104 at 0x0076649E), where the host draws it.
+/// pick ([`pick_entry_under_cursor`]) at a selection capsule of its own over each clone. And the arm at 0x007664F9 for
+/// a source or a clone with no model, which copies the source's name into a string it then destroys. The clone's
+/// virtual calls (`CCCreature`'s vtable 0x00B10484): `SetModelLodLevel` 0x0069F180 with band 0 (slot +0x144 at
+/// 0x0076636D), the level the host draws it at; `SetHealth` 0x006AB5B0 with 1 (+0x12C at 0x0076643A) and
+/// `SetCurrentHealth` 0x006A7DD0 with 1, 1 (+0x124 at 0x0076644A), a health of 1 for a creature with stats, where the
+/// host's clone is no object of the world and its look-at runs as a live owner's; and `CCObject::AddToScene` 0x00696F00
+/// with the stage's scene (the mode's +0x84, slot +0x104 at 0x0076649E), where the host draws it.
 pub fn create_stage_clone<T>(
     worn: Vec<T>,
     inventory_slot: impl Fn(&T) -> i32,
@@ -489,9 +494,9 @@ pub fn create_stage_clone<T>(
     }
 }
 
-/// A stage entry as `SortAndPlaceEntries` (0x0076AE90) reads it: its creature (+0x0), its sort key (the `partypicker` row's
-/// ID, [`crate::game::party::picker_stage::STAGE_NO_ROW_KEY`] for none), the creature's tag (+0xB8; empty where the id is no creature) and its stature
-/// (+0x28: 0 short, 2 tall, anything else medium).
+/// A stage entry as `SortAndPlaceEntries` (0x0076AE90) reads it: its creature (+0x0), its sort key (the `partypicker`
+/// row's ID, [`crate::game::party::picker_stage::STAGE_NO_ROW_KEY`] for none), the creature's tag (+0xB8; empty where
+/// the id is no creature) and its stature (+0x28: 0 short, 2 tall, anything else medium).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageEntry {
     pub creature: u32,
@@ -500,17 +505,18 @@ pub struct StageEntry {
     pub stature: i64,
 }
 
-/// The stature of an entry that takes the short marks (`SUB EAX, 0x0` at 0x0076B145) and of one that takes the tall (`SUB EAX,
-/// 0x2` at 0x0076B14E); any other takes the medium.
+/// The stature of an entry that takes the short marks (`SUB EAX, 0x0` at 0x0076B145) and of one that takes the tall
+/// (`SUB EAX, 0x2` at 0x0076B14E); any other takes the medium.
 const STATURE_SHORT: i64 = 0;
 const STATURE_TALL: i64 = 2;
 
-/// `GameModePartyPicker::SortAndPlaceEntries` (0x0076AE90): the entries sorted by key ([`crate::game::party::picker_stage::order_stage_entries`], the sort
-/// at 0x0076AEF2), then each in that order given its place and orientation vector (`CCObject::SetPosition` 0x00695540 and
-/// `SetOrientation` 0x00694CE0), answered in the entries' new order. A mark of the named list whose tag less its first five
-/// characters (`Right(len - 5)` 0x004C31A0, the `char_`) is the creature's tag in any case (0x0076B05C) is the entry's, and
-/// stays free for another; else the next unused mark of its stature's list (each list its own count, 0x0076B293,
-/// 0x0076B1F5, 0x0076B157); else the origin and the zero vector (0x0076AF26 to 0x0076AF46).
+/// `GameModePartyPicker::SortAndPlaceEntries` (0x0076AE90): the entries sorted by key
+/// ([`crate::game::party::picker_stage::order_stage_entries`], the sort at 0x0076AEF2), then each in that order given
+/// its place and orientation vector (`CCObject::SetPosition` 0x00695540 and `SetOrientation` 0x00694CE0), answered in
+/// the entries' new order. A mark of the named list whose tag less its first five characters (`Right(len - 5)`
+/// 0x004C31A0, the `char_`) is the creature's tag in any case (0x0076B05C) is the entry's, and stays free for another;
+/// else the next unused mark of its stature's list (each list its own count, 0x0076B293, 0x0076B1F5, 0x0076B157); else
+/// the origin and the zero vector (0x0076AF26 to 0x0076AF46).
 pub fn sort_and_place_entries(entries: &mut [StageEntry], marks: &StageMarks) -> Vec<(Vec3, Vec3)> {
     // `order_stage_entries` keeps entries of one key in their order, as the exe's sort does for a pool's few.
     // Sorted by place in the list, keyed: the order the entries' places take.
@@ -567,15 +573,15 @@ impl PickerView {
     }
 }
 
-/// The picker's messages, each its handler's (ClearPartyPickerMessage's 0x00767230 among them). True where it was one; what
-/// the host's log is told goes to `log`.
+/// The picker's messages, each its handler's (ClearPartyPickerMessage's 0x00767230 among them). True where it was one;
+/// what the host's log is told goes to `log`.
 pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let name = name.strip_prefix("GameModeController.").unwrap_or(name);
     // The HUD's Change Party button (navbar's PartyPickerButton, enabled while `Party.PartyPickerGUIStatus` is 2) sends
-    // `GameModeController.ShowPartyPicker` (the string is in the install's navbar.gfx): the engine's ShowPartyPickerMessage (messages.csv;
-    // the explore mode's and GameModeGUI's handler 0x007183A0), the same message ShowPartyPickerGUI sends (0x006635E0), so the
-    // same request. The handler tests no status.
+    // `GameModeController.ShowPartyPicker` (the string is in the install's navbar.gfx): the engine's
+    // ShowPartyPickerMessage (messages.csv; the explore mode's and GameModeGUI's handler 0x007183A0), the same message
+    // ShowPartyPickerGUI sends (0x006635E0), so the same request. The handler tests no status.
     if matches!(name, "ShowPartyPicker" | "ShowPartyPickerMessage") {
         world.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
         return true;
@@ -615,8 +621,8 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
             return true;
         }
         "SelectPartyMemberUnderCursorMessage" => {
-            // The message comes as text with no pointer (the remote's or a script's), over no interface; the entry under
-            // the cursor is the one the update last picked (+0x9C).
+            // The message comes as text with no pointer (the remote's or a script's), over no interface; the entry
+            // under the cursor is the one the update last picked (+0x9C).
             if let Some(o) = picker.over.as_ref().map(|o| o.0)
                 && crate::game_modes::screens::handle_message_select_party_member_under_cursor_message(
                     world,
@@ -648,21 +654,22 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
     true
 }
 
-/// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown ([`gui_fade_to_black_loading_on_show`]), the
-/// closing flag set (+0xA1, 0x00765981) and its wait begun (+0xD4 = 0, 0x0076597B); the rest of the phase as it was. The mode
-/// finishes in the host's closing step. No test of the state: a second exit begins the wait again, the cover already up and its
-/// byte as it was.
+/// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown
+/// ([`gui_fade_to_black_loading_on_show`]), the closing flag set (+0xA1, 0x00765981) and its wait begun (+0xD4 = 0,
+/// 0x0076597B); the rest of the phase as it was. The mode finishes in the host's closing step. No test of the state: a
+/// second exit begins the wait again, the cover already up and its byte as it was.
 pub fn handle_message_exit_party_picker_message(t: &mut Tree) {
     gui_fade_to_black_loading_on_show(t);
     t.picker_phase.waited = 0.0;
     t.picker_phase.closing = true;
 }
 
-/// The cover scene 0x22 shown (`ShowScene` 0x0060AEB0) and its `GUIFadeToBlackLoading::OnShow` 0x007281C0: its fade-complete
-/// byte (+0xC0) cleared as it comes up (0x007281C0), then the scene's own show (`GUIScene::OnShow` 0x00A55820). `ShowScene`
-/// shows a scene only where it is not up already (+0xBC, 0x0060AFA3): a cover already up is left, its byte as it was.
-/// The picker's enter (CALL at 0x0076D156) and exit (0x00765975) call the GUI system's slot 0x34, `ShowScene`, not
-/// `ShowAndPushScene` (0x00610CE0): the cover is on no full-screen stack, so it asks for no GUI mode (#508).
+/// The cover scene 0x22 shown (`ShowScene` 0x0060AEB0) and its `GUIFadeToBlackLoading::OnShow` 0x007281C0: its
+/// fade-complete byte (+0xC0) cleared as it comes up (0x007281C0), then the scene's own show (`GUIScene::OnShow`
+/// 0x00A55820). `ShowScene` shows a scene only where it is not up already (+0xBC, 0x0060AFA3): a cover already up is
+/// left, its byte as it was. The picker's enter (CALL at 0x0076D156) and exit (0x00765975) call the GUI system's slot
+/// 0x34, `ShowScene`, not `ShowAndPushScene` (0x00610CE0): the cover is on no full-screen stack, so it asks for no GUI
+/// mode (#508).
 pub fn gui_fade_to_black_loading_on_show(t: &mut Tree) {
     if t.up(Screen::FadeToBlackLoading) {
         return;
@@ -671,9 +678,9 @@ pub fn gui_fade_to_black_loading_on_show(t: &mut Tree) {
     t.fade_complete = false;
 }
 
-/// The cover's message: `GUIFadeToBlackLoading.FadeComplete` (the movie's fscommand, load_fade.gfx's string; the message
-/// `FadeCompleteMessage`, handler 0x007281B0) sets the scene's byte at +0xC0. The movie is the sender: the string is in the install's
-/// load_fade.gfx.
+/// The cover's message: `GUIFadeToBlackLoading.FadeComplete` (the movie's fscommand, load_fade.gfx's string; the
+/// message `FadeCompleteMessage`, handler 0x007281B0) sets the scene's byte at +0xC0. The movie is the sender: the
+/// string is in the install's load_fade.gfx.
 pub fn fade_message(message: &str, t: &mut Tree) -> bool {
     let name = message.split_once(' ').map_or(message, |(n, _)| n);
     let name = name.strip_prefix("GUIFadeToBlackLoading.").unwrap_or(name);
@@ -684,34 +691,39 @@ pub fn fade_message(message: &str, t: &mut Tree) -> bool {
     false
 }
 
-/// The pause the scene's show finds, which it lifts (`GUIPartyPicker::OnShow` 0x0072B5B0); its `Close` (0x0072B550) puts it back.
+/// The pause the scene's show finds, which it lifts (`GUIPartyPicker::OnShow` 0x0072B5B0); its `Close` (0x0072B550)
+/// puts it back.
 pub fn kept_pause_lifted(world: &mut World) -> bool {
     let kept = world.paused();
     world.set_paused(false); // 0x0072B5E6
     kept
 }
 
-/// The stage made current while the picker is up and the area played made current again at its close: the frame-effect side
-/// of `CCArea::ActivateSavingPrevious` 0x00707040 (the controlled creature's area kept at +0x6E8, then `SetSceneActive`
-/// 0x0067C3B0 with true, whose `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's list and curve in force) and of
-/// `RestorePreviousActive` 0x00707020 (`SetSceneActive` on the kept area, so its list and curve again). `current` is what the
-/// frame has in force (the app's: the area's frame effects and its colour grade), `previous` the area kept, some while the
-/// stage is current. The stage is made current once per opening: the area kept is the one played, never the stage itself.
-/// `stage` is none until the stage's set is made (its layout read): nothing is made current before.
+/// The stage made current while the picker is up and the area played made current again at its close: the frame-effect
+/// side of `CCArea::ActivateSavingPrevious` 0x00707040 (the controlled creature's area kept at +0x6E8, then
+/// `SetSceneActive` 0x0067C3B0 with true, whose `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's list and curve in
+/// force) and of `RestorePreviousActive` 0x00707020 (`SetSceneActive` on the kept area, so its list and curve again).
+/// `current` is what the frame has in force (the app's: the area's frame effects and its colour grade), `previous` the
+/// area kept, some while the stage is current. The stage is made current once per opening: the area kept is the one
+/// played, never the stage itself. `stage` is none until the stage's set is made (its layout read): nothing is made
+/// current before.
 ///
-/// The rest of 0x00707040: the stage's byte +0x45C (the store at 0x0070707C, and `SetSceneActive`'s own at 0x0067C3DB) is
+/// The rest of 0x00707040: the stage's byte +0x45C (the store at 0x0070707C, and `SetSceneActive`'s own at 0x0067C3DB)
+/// is
 /// [`crate::world::area_list::ModuleLists::stage_area`], which the host sets while the stage is switched to.
 ///
-/// Left, both of the stage's rooms, which the host does not keep (its stage is a set drawn beside the area played, with no
-/// room darkness and no room of its own in the area's rules):
-/// - `SetFocusObject` (0x0067F5C0, the CALL at 0x0070708B) of the room at the origin (`RoomAt` 0x0067B3A0 of (0, 0, 0)): the
-///   scene's focus room (`ISceneInstance::SetFocusObject` 0x00537F70) and `SelectFrameBufferEffects` (0x0067E350), which
-///   takes that room's own list (`CRoom` +0x260) where it has entries and eases to it over 2 s, and otherwise the stage's
-///   list (+0x5F4): the one `SetSceneActive` put in force the call before, so nothing is eased (the compare at 0x0067E381)
-///   and the list in force is the one given here. No area's rooms' own lists are read yet (0x0067F5C0 has no port).
+/// Left, both of the stage's rooms, which the host does not keep (its stage is a set drawn beside the area played, with
+/// no room darkness and no room of its own in the area's rules):
+/// - `SetFocusObject` (0x0067F5C0, the CALL at 0x0070708B) of the room at the origin (`RoomAt` 0x0067B3A0 of (0, 0,
+///   0)): the scene's focus room (`ISceneInstance::SetFocusObject` 0x00537F70) and `SelectFrameBufferEffects`
+///   (0x0067E350), which takes that room's own list (`CRoom` +0x260) where it has entries and eases to it over 2 s, and
+///   otherwise the stage's list (+0x5F4): the one `SetSceneActive` put in force the call before, so nothing is eased
+///   (the compare at 0x0067E381) and the list in force is the one given here. No area's rooms' own lists are read yet
+///   (0x0067F5C0 has no port).
 /// - The loop over the stage's rooms (+0x658, 0x00707090 to 0x007070D9): each `CRoom::SetSeen` (0x005D2210, slot +0x58)
-///   in view and not at once, so each room's darkness fades from the level it had (1 from the constructor, 0x005D36DF) to
-///   none over [`crate::world::rooms::FADE_SECONDS`]. The set is drawn at no darkness, where that fade ends; the fade is not run.
+///   in view and not at once, so each room's darkness fades from the level it had (1 from the constructor, 0x005D36DF)
+///   to none over [`crate::world::rooms::FADE_SECONDS`]. The set is drawn at no darkness, where that fade ends; the
+///   fade is not run.
 pub fn make_stage_current<T: Clone>(up: bool, stage: Option<&T>, previous: &mut Option<T>, current: &mut T) {
     match (up, previous.take(), stage) {
         (true, None, Some(stage)) => *previous = Some(std::mem::replace(current, stage.clone())),
@@ -791,7 +803,8 @@ mod tests {
         );
     }
 
-    /// 0x00767726, 0x00767734..0x00767747: an ownerless hit ends the walk, and the first selection hit before it is taken.
+    /// 0x00767726, 0x00767734..0x00767747: an ownerless hit ends the walk, and the first selection hit before it is
+    /// taken.
     #[test]
     fn pick_entry_under_cursor_0x007675b0_an_ownerless_hit_falls_back_to_the_selection_before_it() {
         let entries = stage_entries(&[7, 8]);
@@ -862,15 +875,16 @@ mod tests {
     }
 
     /// Only slot 5 is written between the copy (0x0076638E) and the load (0x007663EC): the weapons, the chest, the
-    /// boots, the gloves and the cloak stay, in the source's order, and a bare-headed source's clone wears all it wears.
+    /// boots, the gloves and the cloak stay, in the source's order, and a bare-headed source's clone wears all it
+    /// wears.
     #[test]
     fn create_stage_clone_keeps_every_other_item_in_order() {
         assert_eq!(clone_of(&KIT, None, PLAIN_APPEARANCE).wears, vec![0, 1, 4, 6, 7, 8]);
         assert_eq!(clone_of(&[8, 0, 4], None, PLAIN_APPEARANCE).wears, vec![8, 0, 4]);
     }
 
-    /// A source with a model has `CopyEquipmentToPaperCreature` (0x007B8950) run on the clone (0x007664E0): the clone is
-    /// given the source's effects the table marks for the paperdoll, in the source's order.
+    /// A source with a model has `CopyEquipmentToPaperCreature` (0x007B8950) run on the clone (0x007664E0): the clone
+    /// is given the source's effects the table marks for the paperdoll, in the source's order.
     #[test]
     fn create_stage_clone_gives_the_sources_paperdoll_effects() {
         let held = [UNSHOWN_ROW, SHOWN_ROW, UNSHOWN_ROW, SHOWN_ROW];
@@ -906,8 +920,9 @@ mod tests {
         assert_eq!(clone_of(&[], Some(&held), PLAIN_APPEARANCE).effects, vec![SHOWN_ROW]);
     }
 
-    /// `GameModePartyPicker::Update` 0x0076C720 writes the movie's two mouse-over texts from the entry under the cursor: the
-    /// creature's name (0x0076C9C4) and the description (0x0076CAC3), string 0x4F7B7's text, the level and the class.
+    /// `GameModePartyPicker::Update` 0x0076C720 writes the movie's two mouse-over texts from the entry under the
+    /// cursor: the creature's name (0x0076C9C4) and the description (0x0076CAC3), string 0x4F7B7's text, the level and
+    /// the class.
     #[test]
     fn update_0x0076c720_an_entry_under_the_cursor_gives_its_name_and_description() {
         let description = crate::gui::mode_effects::PartyPickerPhase::mouse_over_description("Level", 9, "Rogue");
@@ -919,8 +934,8 @@ mod tests {
         assert_eq!(view.get(&["MouseOverDescription"]).as_deref(), Some("Level 9 Rogue"));
     }
 
-    /// The cursor off every entry: both texts are the empty string (0x00ADEF14 assigned at 0x0076C94B and 0x0076C96D), not
-    /// absent.
+    /// The cursor off every entry: both texts are the empty string (0x00ADEF14 assigned at 0x0076C94B and 0x0076C96D),
+    /// not absent.
     #[test]
     fn update_0x0076c720_no_entry_under_the_cursor_empties_both_texts() {
         let mut view = PickerView {
@@ -963,8 +978,9 @@ mod tests {
         assert_eq!(pick(eye, forward, stage_clone_look_slots(None), limits), None);
     }
 
-    /// `GameModePartyPicker::Leave` (0x0076BEC0) calls `CCArea::RestorePreviousActive` (0x00707020, CALL at 0x0076C064): the
-    /// area kept when the stage was made current is current again and no longer kept; a second close changes nothing.
+    /// `GameModePartyPicker::Leave` (0x0076BEC0) calls `CCArea::RestorePreviousActive` (0x00707020, CALL at
+    /// 0x0076C064): the area kept when the stage was made current is current again and no longer kept; a second close
+    /// changes nothing.
     #[test]
     fn game_mode_party_picker_leave_0x0076bec0_makes_the_area_played_current_again() {
         let (mut previous, mut current) = (None, "camp");
@@ -988,9 +1004,9 @@ mod tests {
         assert!(world.paused());
     }
 
-    /// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene shown and its byte cleared, the closing begun;
-    /// a second exit begins the wait again, but the cover is already up, so `ShowScene` 0x0060AEB0 skips its OnShow
-    /// (0x0060AFA3) and a byte already set stays set: no second cover, the close not held back.
+    /// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene shown and its byte cleared, the closing
+    /// begun; a second exit begins the wait again, but the cover is already up, so `ShowScene` 0x0060AEB0 skips its
+    /// OnShow (0x0060AFA3) and a byte already set stays set: no second cover, the close not held back.
     #[test]
     fn exit_party_picker_0x00765960_shows_the_cover_and_begins_the_close() {
         let mut t = Tree {
@@ -1012,8 +1028,8 @@ mod tests {
         );
     }
 
-    /// 0x0076597B: the exit sets the cover wait (+0xD4) back to 0, so time already waited, as on a second exit, is dropped: the
-    /// close waits a full `PICKER_COVER_WAIT` from the exit.
+    /// 0x0076597B: the exit sets the cover wait (+0xD4) back to 0, so time already waited, as on a second exit, is
+    /// dropped: the close waits a full `PICKER_COVER_WAIT` from the exit.
     #[test]
     fn the_exit_begins_the_cover_wait_again() {
         use crate::gui::mode_effects::{PICKER_COVER_WAIT, PickerStep};
@@ -1026,8 +1042,8 @@ mod tests {
         assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.5, false), PickerStep::Close);
     }
 
-    /// 0x00765977-0x00765981: the exit writes only the wait (+0xD4) and the closing flag (+0xA1); the opening (+0xA0) and
-    /// finished (+0x98) flags stay as they were.
+    /// 0x00765977-0x00765981: the exit writes only the wait (+0xD4) and the closing flag (+0xA1); the opening (+0xA0)
+    /// and finished (+0x98) flags stay as they were.
     #[test]
     fn the_exit_leaves_the_opening_and_finished_flags() {
         for (opening, finished) in [(true, false), (false, true), (true, true)] {
@@ -1041,7 +1057,8 @@ mod tests {
         }
     }
 
-    /// Exit / Escape (0x00765960) raises no event: no PARTYPICKER_CLOSED, no member added or dropped (DAOLib PARTY.md:403).
+    /// Exit / Escape (0x00765960) raises no event: no PARTYPICKER_CLOSED, no member added or dropped (DAOLib
+    /// PARTY.md:403).
     #[test]
     fn the_exit_raises_no_event() {
         let mut world = World::default();
@@ -1060,10 +1077,10 @@ mod tests {
         assert!(world.take_due_for_test().is_empty());
     }
 
-    /// 0x007281C0: the cover shown while it is not up clears its byte (+0xC0), set by an earlier FadeComplete, also after an
-    /// earlier cover was hidden (`GameModePartyPicker::Enter` 0x0076CF40 after the opening's end, 0x0076C720). 0x0060AFA3:
-    /// `ShowScene` skips a scene already up (+0xBC), so the cover's OnShow is not run: its byte stays as it was, set or not,
-    /// and the cover is up once, on no stack.
+    /// 0x007281C0: the cover shown while it is not up clears its byte (+0xC0), set by an earlier FadeComplete, also
+    /// after an earlier cover was hidden (`GameModePartyPicker::Enter` 0x0076CF40 after the opening's end, 0x0076C720).
+    /// 0x0060AFA3: `ShowScene` skips a scene already up (+0xBC), so the cover's OnShow is not run: its byte stays as it
+    /// was, set or not, and the cover is up once, on no stack.
     #[test]
     fn on_show_0x007281c0_clears_the_byte_as_the_cover_comes_up() {
         let mut t = Tree {
@@ -1131,9 +1148,9 @@ mod tests {
         assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
     }
 
-    /// `GameModePartyPicker::Enter` 0x0076CF40 shows the cover (CALL 0x0076D156) and sets the opening (+0xA0, 0x0076D160) with
-    /// the wait at 0 (0x0076D15A); it hides nothing, so the opening waits on the cover's own byte: not ready, Wait; once the
-    /// cover's FadeComplete has come, Open.
+    /// `GameModePartyPicker::Enter` 0x0076CF40 shows the cover (CALL 0x0076D156) and sets the opening (+0xA0,
+    /// 0x0076D160) with the wait at 0 (0x0076D15A); it hides nothing, so the opening waits on the cover's own byte: not
+    /// ready, Wait; once the cover's FadeComplete has come, Open.
     #[test]
     fn game_mode_party_picker_enter_0x0076cf40_puts_the_cover_up_and_waits_on_it() {
         use crate::gui::mode_effects::{PartyPickerPhase, PickerStep};
@@ -1147,9 +1164,9 @@ mod tests {
         assert_eq!(t.picker_phase.update(0.25, t.fade_complete), PickerStep::Open);
     }
 
-    /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not taken. It
-    /// only sets the byte (0x007281B2), never toggles or clears it, and touches nothing else of the scene: a second
-    /// FadeComplete leaves it set, no screen is shown and the picker's phase stays as it was.
+    /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not
+    /// taken. It only sets the byte (0x007281B2), never toggles or clears it, and touches nothing else of the scene: a
+    /// second FadeComplete leaves it set, no screen is shown and the picker's phase stays as it was.
     #[test]
     fn fade_complete_0x007281b0_sets_the_covers_byte_and_nothing_else() {
         let mut t = Tree::default();
@@ -1163,8 +1180,8 @@ mod tests {
         assert!(t.full_screens.is_empty());
     }
 
-    /// The exit (0x00765960) shows the cover, whose OnShow 0x007281C0 clears the byte; only the cover's FadeComplete after
-    /// it (0x007281B0) sets it again, which is what the close waits for.
+    /// The exit (0x00765960) shows the cover, whose OnShow 0x007281C0 clears the byte; only the cover's FadeComplete
+    /// after it (0x007281B0) sets it again, which is what the close waits for.
     #[test]
     fn the_byte_the_exit_clears_is_set_again_by_the_covers_fade_complete() {
         let mut t = Tree {
@@ -1177,8 +1194,8 @@ mod tests {
         assert!(t.fade_complete);
     }
 
-    /// `SubmitPartyChanges` is ignored while the mode opens (+0xA0, 0x0076708C) or leaves (+0xA1, 0x00767060): the message
-    /// is taken and nothing is done.
+    /// `SubmitPartyChanges` is ignored while the mode opens (+0xA0, 0x0076708C) or leaves (+0xA1, 0x00767060): the
+    /// message is taken and nothing is done.
     #[test]
     fn submit_party_changes_is_ignored_while_the_mode_opens_or_leaves() {
         for (opening, closing) in [(true, false), (false, true)] {
@@ -1207,8 +1224,8 @@ mod tests {
         message("GameModeController.SubmitPartyChanges", t, world, &mut Vec::new())
     }
 
-    /// 0x00767097 then 0x007670BC: Submit applies the changes (ApplyPartyChanges 0x00766C10, PARTYPICKER_CLOSED among them)
-    /// and then exits: the events are queued and the cover is up with the closing begun.
+    /// 0x00767097 then 0x007670BC: Submit applies the changes (ApplyPartyChanges 0x00766C10, PARTYPICKER_CLOSED among
+    /// them) and then exits: the events are queued and the cover is up with the closing begun.
     #[test]
     fn submit_applies_the_changes_then_exits() {
         let mut world = World::default();
@@ -1324,8 +1341,8 @@ mod tests {
         }
     }
 
-    /// The picker's own messages are taken only while its view is up; `ShowPartyPicker` always is, its handler (0x007183A0)
-    /// filing the mode's request with no test of a status.
+    /// The picker's own messages are taken only while its view is up; `ShowPartyPicker` always is, its handler
+    /// (0x007183A0) filing the mode's request with no test of a status.
     #[test]
     fn show_party_picker_0x007183a0_is_taken_with_no_picker_up() {
         let mut world = World::default();
@@ -1370,13 +1387,13 @@ mod tests {
         }
     }
 
-    /// The two pans, each with its sign along the camera's right: the left's `SUBPS` (0x007659C7) takes the x axis away, the
-    /// right's `ADDPS` (0x00765A17) adds it.
+    /// The two pans, each with its sign along the camera's right: the left's `SUBPS` (0x007659C7) takes the x axis
+    /// away, the right's `ADDPS` (0x00765A17) adds it.
     const PANS: [(StagePan, f32); 2] = [(StagePan::Left, -1.0), (StagePan::Right, 1.0)];
 
-    /// 0x007659AB-0x007659C7 (left) and 0x007659ED-0x00765A17 (right): the target is the final place (+0x70) less or plus
-    /// `GetXAxis` (0x004CBCE0) of the orientation (+0x90), the camera's own right and not the world's: unturned, one metre
-    /// down or up x, and the camera ends there; turned a quarter about z, the camera's right is +y.
+    /// 0x007659AB-0x007659C7 (left) and 0x007659ED-0x00765A17 (right): the target is the final place (+0x70) less or
+    /// plus `GetXAxis` (0x004CBCE0) of the orientation (+0x90), the camera's own right and not the world's: unturned,
+    /// one metre down or up x, and the camera ends there; turned a quarter about z, the camera's right is +y.
     #[test]
     fn pan_goes_to_the_place_less_or_plus_the_cameras_x_axis() {
         for (pan, sign) in PANS {
@@ -1396,10 +1413,10 @@ mod tests {
         }
     }
 
-    /// `SetPosition` (0x007659CF, 0x00765A1F) with 1.0 seconds (`FLD1` 0x007659B0, 0x00765A00) and ease 3 (`PUSH 3` 0x007659B9,
-    /// 0x00765A09): a blend, not a jump; half way through its second the ease has covered more than half the way (2
-    /// (table(0.75) - 0.5), about 0.71), and it ends on the target after the second. Only the place is set: the
-    /// orientation and the field of view stay through the pan.
+    /// `SetPosition` (0x007659CF, 0x00765A1F) with 1.0 seconds (`FLD1` 0x007659B0, 0x00765A00) and ease 3 (`PUSH 3`
+    /// 0x007659B9, 0x00765A09): a blend, not a jump; half way through its second the ease has covered more than half
+    /// the way (2 (table(0.75) - 0.5), about 0.71), and it ends on the target after the second. Only the place is set:
+    /// the orientation and the field of view stay through the pan.
     #[test]
     fn pan_blends_over_a_second_by_ease_3_and_moves_only_the_place() {
         for (pan, sign) in PANS {
@@ -1434,8 +1451,8 @@ mod tests {
         }
     }
 
-    /// The target is taken from the final place when the message comes: a second pan half way through the first goes one
-    /// metre on from where the camera has come to, and replaces the first blend (one position blend in the list).
+    /// The target is taken from the final place when the message comes: a second pan half way through the first goes
+    /// one metre on from where the camera has come to, and replaces the first blend (one position blend in the list).
     #[test]
     fn pan_during_a_pan_goes_on_from_where_the_camera_is() {
         for (pan, sign) in PANS {
@@ -1455,8 +1472,8 @@ mod tests {
         }
     }
 
-    /// `MOV AL, 0x1` (0x007659D5, 0x00765A25): handled, whatever the rig; the movie's message is kept for the game's one
-    /// rig, on which it pans the camera.
+    /// `MOV AL, 0x1` (0x007659D5, 0x00765A25): handled, whatever the rig; the movie's message is kept for the game's
+    /// one rig, on which it pans the camera.
     #[test]
     fn pan_is_always_handled_on_the_games_rig() {
         for (pan, sign) in PANS {
@@ -1476,8 +1493,8 @@ mod tests {
         }
     }
 
-    /// The right twin (0x007659E0, `ADDPS` at 0x00765A17) adds the axis: the two pans go opposite ways, the same length and
-    /// time, so a right after a left that ran out brings the camera back.
+    /// The right twin (0x007659E0, `ADDPS` at 0x00765A17) adds the axis: the two pans go opposite ways, the same length
+    /// and time, so a right after a left that ran out brings the camera back.
     #[test]
     fn pan_left_0x00765990_and_its_right_twin_go_opposite_ways() {
         let mut rig = rig_at([3.0, 4.0, 5.0, 0.0], Quat::IDENTITY);
@@ -1499,8 +1516,8 @@ mod tests {
         rig.orientation.y_axis()
     }
 
-    /// `ClearBehaviours` (0x006C4410 at 0x007672D1) first: a pan under way and a look-at asked for before the stage stood are
-    /// gone, and nothing is left blending (the place, the turn and the field of view are each set at once).
+    /// `ClearBehaviours` (0x006C4410 at 0x007672D1) first: a pan under way and a look-at asked for before the stage
+    /// stood are gone, and nothing is left blending (the place, the turn and the field of view are each set at once).
     #[test]
     fn set_stage_camera_0x007672c0_clears_the_rigs_behaviours() {
         let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
@@ -1542,8 +1559,8 @@ mod tests {
     }
 
     /// 0x0076745A to 0x00767515: the eye is d F + P + side (F.y, -F.x, 0) + (0, 0, height), placed at once (no position
-    /// blend): a hero at (10, 20, 1) facing +y stands the camera 7.75 m in front of it, half a metre to its left (-x) and
-    /// 2.5 m up.
+    /// blend): a hero at (10, 20, 1) facing +y stands the camera 7.75 m in front of it, half a metre to its left (-x)
+    /// and 2.5 m up.
     #[test]
     fn set_stage_camera_0x007672c0_places_the_eye_from_the_heros_clone() {
         let mut rig = rig_at([100.0, 100.0, 100.0, 0.0], Quat::IDENTITY);
@@ -1558,9 +1575,9 @@ mod tests {
         assert!(rig.find_behaviour(POSITION_BLEND, POSITION_KEY).is_none());
     }
 
-    /// The hero's clone's orientation vector (+0x130, 0x007673CF) is used as it stands: its z counts in the step along it
-    /// (0x007674EE) but not in the side step, which is (F.y, -F.x, 0) (0x00767471 to 0x0076748D). A hero at the origin
-    /// tilted to (0, 0.8, 0.6) stands the camera at (-0.4, 6.2, 7.15).
+    /// The hero's clone's orientation vector (+0x130, 0x007673CF) is used as it stands: its z counts in the step along
+    /// it (0x007674EE) but not in the side step, which is (F.y, -F.x, 0) (0x00767471 to 0x0076748D). A hero at the
+    /// origin tilted to (0, 0.8, 0.6) stands the camera at (-0.4, 6.2, 7.15).
     #[test]
     fn set_stage_camera_0x007672c0_takes_the_heros_orientation_vector_as_it_stands() {
         let mut rig = CameraRig::default();
@@ -1569,8 +1586,8 @@ mod tests {
         assert!(close(Vec3::new(x, y, z), Vec3::new(-0.4, 6.2, 7.15)), "{:?}", rig.place);
     }
 
-    /// The aspect (0x00767441) compared with 1.6 (0x00767443): from 1.6 up the wide distance, below it and with no view the
-    /// narrow one.
+    /// The aspect (0x00767441) compared with 1.6 (0x00767443): from 1.6 up the wide distance, below it and with no view
+    /// the narrow one.
     #[test]
     fn set_stage_camera_0x007672c0_takes_the_wide_distance_from_an_aspect_of_1_6() {
         let at = |aspect| {
@@ -1585,8 +1602,8 @@ mod tests {
         assert_eq!(at(Some(1.59)), STAGE_DISTANCE_NARROW);
     }
 
-    /// 0x0076751A to 0x0076759D: turned at once (rate 0, no rotation blend left) so the camera's forward axis is the unit
-    /// vector from the eye to 0.75 m over the hero, whatever way the hero faces.
+    /// 0x0076751A to 0x0076759D: turned at once (rate 0, no rotation blend left) so the camera's forward axis is the
+    /// unit vector from the eye to 0.75 m over the hero, whatever way the hero faces.
     #[test]
     fn set_stage_camera_0x007672c0_looks_at_the_hero_three_quarters_up() {
         for facing in [Vec3::Y, Vec3::X, Vec3::new(-0.6, 0.8, 0.0)] {
@@ -1600,8 +1617,8 @@ mod tests {
         }
     }
 
-    /// The look is taken from the rig's place after `SetPosition` (+0x70 read at 0x00767523), not where the camera stood:
-    /// two rigs far apart before the call end turned the same way.
+    /// The look is taken from the rig's place after `SetPosition` (+0x70 read at 0x00767523), not where the camera
+    /// stood: two rigs far apart before the call end turned the same way.
     #[test]
     fn set_stage_camera_0x007672c0_looks_from_the_new_place() {
         let hero = (Vec3::new(1.0, 1.0, 0.0), Vec3::Y);
@@ -1614,8 +1631,8 @@ mod tests {
         assert!(forward(&near).y < 0.0 && forward(&near).z < 0.0, "{:?}", forward(&near));
     }
 
-    /// Set again over a rig a pan has moved, the stage gives the same place, turn and field of view: the placement is the
-    /// hero's alone.
+    /// Set again over a rig a pan has moved, the stage gives the same place, turn and field of view: the placement is
+    /// the hero's alone.
     #[test]
     fn set_stage_camera_0x007672c0_again_after_a_pan_gives_the_same_camera() {
         let hero = (Vec3::new(2.0, 3.0, 0.5), Vec3::new(0.0, -1.0, 0.0));
@@ -1633,8 +1650,8 @@ mod tests {
         assert!(close(forward(&rig), forward(&first)));
     }
 
-    /// A picker table of the tests: each row's Tag and its AddAnimation, RemoveAnimation, AddSound and RemoveSound (none for a
-    /// cell that is not there).
+    /// A picker table of the tests: each row's Tag and its AddAnimation, RemoveAnimation, AddSound and RemoveSound
+    /// (none for a cell that is not there).
     type Rows = Vec<(Option<&'static str>, [Option<i32>; 4])>;
 
     /// The entry's values read from the table `name` of `tables`, none where none of them has the name.
@@ -1659,8 +1676,8 @@ mod tests {
         read_named("the_table", tag, &[("the_table", rows)]).unwrap()
     }
 
-    /// 0x007678A0 and 0x007678D5: the table is the one the module names, `partypicker` (g_partyPickerName 0x00C35E1C, the
-    /// world's default) until a script names another, and found by that name.
+    /// 0x007678A0 and 0x007678D5: the table is the one the module names, `partypicker` (g_partyPickerName 0x00C35E1C,
+    /// the world's default) until a script names another, and found by that name.
     #[test]
     fn read_entry_rows_0x00767830_reads_the_table_the_module_names() {
         let stock = picker_rows();
@@ -1710,9 +1727,9 @@ mod tests {
     }
 
     /// 0x007679B0 to 0x007679E8: the rows walked by index, the first whose Tag is the creature's taken (the second
-    /// `alistair` row is never reached). `std::operator==` (0x004C0DE0 at 0x007679CD) compares the wide strings exactly: a
-    /// tag differing only in case is no match. EBP zeroed at 0x00767987 and set only on a match (0x007679E8): no row with
-    /// the tag, row 0's values; a row without a Tag string is no match either.
+    /// `alistair` row is never reached). `std::operator==` (0x004C0DE0 at 0x007679CD) compares the wide strings
+    /// exactly: a tag differing only in case is no match. EBP zeroed at 0x00767987 and set only on a match
+    /// (0x007679E8): no row with the tag, row 0's values; a row without a Tag string is no match either.
     #[test]
     fn read_entry_rows_0x00767830_takes_the_first_row_with_the_creatures_tag_else_row_0() {
         let rows = picker_rows();
@@ -1741,8 +1758,8 @@ mod tests {
     }
 
     /// 0x007679EF to 0x00767A57: each column into its own field, the hashes the exe pushes, AddAnimation +0x14,
-    /// RemoveAnimation +0x18, AddSound +0x1C, RemoveSound +0x20. The four reads share one slot ([ESP+0x14]): a failed read
-    /// writes nothing, so its field takes the value the read before it left.
+    /// RemoveAnimation +0x18, AddSound +0x1C, RemoveSound +0x20. The four reads share one slot ([ESP+0x14]): a failed
+    /// read writes nothing, so its field takes the value the read before it left.
     #[test]
     fn read_entry_rows_0x00767830_reads_each_column_into_its_field() {
         assert_eq!(
@@ -1761,9 +1778,9 @@ mod tests {
         assert_eq!(read(Some("x"), &rows), entry([673, 673, 47, 47]));
     }
 
-    /// The rows' Tags are read into one string, made empty for the entry (0x0076795B): a row whose read writes nothing is
-    /// compared as the string the row before it left, so before any string is written it equals the empty tag of an entry
-    /// with no creature, and after one it equals nothing the walk has not already refused.
+    /// The rows' Tags are read into one string, made empty for the entry (0x0076795B): a row whose read writes nothing
+    /// is compared as the string the row before it left, so before any string is written it equals the empty tag of an
+    /// entry with no creature, and after one it equals nothing the walk has not already refused.
     #[test]
     fn read_entry_rows_0x00767830_a_row_without_a_tag_is_compared_as_the_string_before_it() {
         let rows: Rows = vec![
@@ -1799,8 +1816,8 @@ mod tests {
         assert_eq!(read(Some("dog"), &rows), entry([9, 10, 11, 12]));
     }
 
-    /// The loop 0x007678F0 to 0x00767A8A: every entry of the list is given its own row's values, each by its own creature's
-    /// tag, whatever the entries before it took.
+    /// The loop 0x007678F0 to 0x00767A8A: every entry of the list is given its own row's values, each by its own
+    /// creature's tag, whatever the entries before it took.
     #[test]
     fn read_entry_rows_0x00767830_gives_each_entry_its_own_row() {
         let rows = picker_rows();
@@ -1875,8 +1892,8 @@ mod tests {
         assert_eq!(same.iter().map(|e| e.creature).collect::<Vec<_>>(), [1, 2]);
     }
 
-    /// 0x0076B028 to 0x0076B0EC: a named mark whose tag past its first five characters is the creature's, in any case, gives
-    /// its place and orientation vector; the first such mark wins over a stature mark and a later named one.
+    /// 0x0076B028 to 0x0076B0EC: a named mark whose tag past its first five characters is the creature's, in any case,
+    /// gives its place and orientation vector; the first such mark wins over a stature mark and a later named one.
     #[test]
     fn sort_and_place_entries_0x0076ae90_puts_a_creature_on_its_named_mark() {
         let marks = StageMarks {
@@ -1893,8 +1910,8 @@ mod tests {
         assert_eq!(placed, [(Vec3::new(8.0, 0.0, 0.0), Vec3::new(0.0, 8.0, 0.0))]);
     }
 
-    /// The named match jumps past the counters (0x0076B0FE): two entries of one tag share the mark, and the stature list is
-    /// still whole for the next entry.
+    /// The named match jumps past the counters (0x0076B0FE): two entries of one tag share the mark, and the stature
+    /// list is still whole for the next entry.
     #[test]
     fn sort_and_place_entries_0x0076ae90_a_named_mark_is_not_used_up() {
         let marks = StageMarks {
@@ -1951,7 +1968,8 @@ mod tests {
         assert_eq!(placed[2], (Vec3::ZERO, Vec3::ZERO));
     }
 
-    /// No creature (0x0076AFA3): the tag stays empty, which only a named mark of five characters matches; else the stature's.
+    /// No creature (0x0076AFA3): the tag stays empty, which only a named mark of five characters matches; else the
+    /// stature's.
     #[test]
     fn sort_and_place_entries_0x0076ae90_no_creature_has_the_empty_tag() {
         let lists = |named| StageMarks {
@@ -1966,8 +1984,8 @@ mod tests {
         assert_eq!(xs(&placed), [2.0]);
     }
 
-    /// `GatherStageMarks` (0x0076CC90): by the tag's start in any case, tall, then medium, then short, then any other `char_`
-    /// named; a mark of none is in no list.
+    /// `GatherStageMarks` (0x0076CC90): by the tag's start in any case, tall, then medium, then short, then any other
+    /// `char_` named; a mark of none is in no list.
     #[test]
     fn gather_stage_marks_0x0076cc90_files_marks_by_their_tags_start() {
         let marks = StageMarks::gather([
@@ -2002,8 +2020,8 @@ mod tests {
         assert_eq!(mark_xs(&marks.named), [9.0, 8.0]);
     }
 
-    /// The two together, as the stage runs them: `char_player` is the hero's mark (its tag past `char_`), and the followers
-    /// without a mark of their own fill their stature's list.
+    /// The two together, as the stage runs them: `char_player` is the hero's mark (its tag past `char_`), and the
+    /// followers without a mark of their own fill their stature's list.
     #[test]
     fn sort_and_place_entries_0x0076ae90_over_gathered_marks() {
         let marks = StageMarks::gather([
@@ -2021,13 +2039,14 @@ mod tests {
         assert_eq!(xs(&placed), [9.0, 1.0, 2.0]);
     }
 
-    /// What the frame has in force in the tests: the frame effects by name, and the colour curve, none for the default's.
+    /// What the frame has in force in the tests: the frame effects by name, and the colour curve, none for the
+    /// default's.
     type Frame = (Vec<&'static str>, Option<&'static str>);
 
     /// `CCArea::ActivateSavingPrevious` 0x00707040 makes the stage current through `SetSceneActive` 0x0067C3B0, whose
-    /// `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's own list (+0x5F4) and curve in force, the default curve where the
-    /// stage has none (+0x6CC 0); `RestorePreviousActive` 0x00707020 makes the area kept at +0x6E8 current again, its list and
-    /// curve with it.
+    /// `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's own list (+0x5F4) and curve in force, the default curve
+    /// where the stage has none (+0x6CC 0); `RestorePreviousActive` 0x00707020 makes the area kept at +0x6E8 current
+    /// again, its list and curve with it.
     #[test]
     fn the_stage_is_current_while_the_picker_is_up_and_the_area_played_again_at_its_close() {
         let stage: Frame = (vec!["da_bloom", "da_hsvmatrix"], None);
@@ -2064,9 +2083,10 @@ mod tests {
         );
     }
 
-    /// `SetCurrentFrameEffects` 0x0067B1B0, as 0x00707040's `SetSceneActive(true)` reaches it: the stage's list (+0x5F4), put
-    /// in force in place of the list in force before, not merged with it (0x0067B1B7-0x0067B1BD), and, where the stage has a
-    /// curve (+0x6CC not 0), that curve (0x0067B1DA), not the default's and not the area played's.
+    /// `SetCurrentFrameEffects` 0x0067B1B0, as 0x00707040's `SetSceneActive(true)` reaches it: the stage's list
+    /// (+0x5F4), put in force in place of the list in force before, not merged with it (0x0067B1B7-0x0067B1BD), and,
+    /// where the stage has a curve (+0x6CC not 0), that curve (0x0067B1DA), not the default's and not the area
+    /// played's.
     #[test]
     fn activate_saving_previous_0x00707040_puts_the_stages_list_and_its_own_curve_in_force() {
         let stage: Frame = (vec!["da_hsvmatrix"], Some("cc_stage"));
@@ -2078,8 +2098,8 @@ mod tests {
 
     /// The area kept at +0x6E8 is the one played, and what is kept at the opening is what the frame had in force, whole
     /// (the store at 0x0070705C, before `SetSceneActive`): while the stage stays current, frame after frame, it is not
-    /// replaced by the stage, the frame keeps the stage's, and the close (`RestorePreviousActive` 0x00707020) still gives the
-    /// area played back.
+    /// replaced by the stage, the frame keeps the stage's, and the close (`RestorePreviousActive` 0x00707020) still
+    /// gives the area played back.
     #[test]
     fn activate_saving_previous_0x00707040_never_keeps_the_stage_itself() {
         let stage: Frame = (vec!["da_hsvmatrix"], None);
@@ -2099,7 +2119,8 @@ mod tests {
         assert!(previous.is_none());
     }
 
-    /// Until the stage's set is made there is no stage to make current: the area played stays in force, and none is kept.
+    /// Until the stage's set is made there is no stage to make current: the area played stays in force, and none is
+    /// kept.
     #[test]
     fn nothing_is_made_current_before_the_stage_is_read() {
         let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
@@ -2110,8 +2131,8 @@ mod tests {
         assert_eq!(frame.1, Some("cc_camp"));
     }
 
-    /// A stage table of the tests: each row's Tag, its ID, Stature and VFX, and its BlendTree (none for a cell that is not
-    /// there).
+    /// A stage table of the tests: each row's Tag, its ID, Stature and VFX, and its BlendTree (none for a cell that is
+    /// not there).
     type StageRows = Vec<(Option<&'static str>, [Option<i32>; 3], Option<&'static str>)>;
 
     /// What `build_entries` makes of `world` over the table `table` of `tables`, none where none of them has the name.
@@ -2158,7 +2179,8 @@ mod tests {
         built.entries.iter().find(|e| e.creature == creature).cloned().unwrap()
     }
 
-    /// 0x0076C235: where no table has the module's picker table's name, nothing is built, not even the slots and the locks.
+    /// 0x0076C235: where no table has the module's picker table's name, nothing is built, not even the slots and the
+    /// locks.
     #[test]
     fn build_entries_0x0076c170_builds_nothing_without_the_named_table() {
         let mut w = World::default();
@@ -2170,7 +2192,8 @@ mod tests {
         );
     }
 
-    /// 0x0076C208 and 0x0076C22C: the table is the one the module names (`GetPartyPicker` 0x0062EE20), found by that name.
+    /// 0x0076C208 and 0x0076C22C: the table is the one the module names (`GetPartyPicker` 0x0062EE20), found by that
+    /// name.
     #[test]
     fn build_entries_0x0076c170_reads_the_table_the_module_names() {
         let mut w = World::default();
@@ -2188,8 +2211,8 @@ mod tests {
         assert_eq!(entry_of(&built_from(&w, &table, &tables).unwrap(), alistair).key, 5);
     }
 
-    /// The loop 0x0076C261 to 0x0076C473: one entry for each creature of the pool (+0x244), in the pool's order, whatever
-    /// its follower state and whether or not the table has a row of it.
+    /// The loop 0x0076C261 to 0x0076C473: one entry for each creature of the pool (+0x244), in the pool's order,
+    /// whatever its follower state and whether or not the table has a row of it.
     #[test]
     fn build_entries_0x0076c170_makes_an_entry_for_each_pool_creature_in_order() {
         let mut w = World::default();
@@ -2203,7 +2226,8 @@ mod tests {
         assert_eq!(creatures, [hero, a, b, c]);
     }
 
-    /// 0x0076C2A9: a pool creature whose `IsSummonedCreature` byte is set gets no entry, and so neither a slot nor a lock.
+    /// 0x0076C2A9: a pool creature whose `IsSummonedCreature` byte is set gets no entry, and so neither a slot nor a
+    /// lock.
     #[test]
     fn build_entries_0x0076c170_skips_a_summoned_creature() {
         let mut w = World::default();
@@ -2244,8 +2268,8 @@ mod tests {
         let none = (STAGE_NO_ROW_KEY, STAGE_DEFAULT_STATURE, "", 0);
         let cases: [(&str, &str, StageRows, (i32, i32, &str, i32)); 4] = [
             (
-                // 0x0076C2EE, 0x0076C2F6, 0x0076C2FE and 0x0076C314: with no row of its tag the entry keeps key 0x7FFFFFFF,
-                // stature 1, the empty blend tree and VFX 0, not row 0's.
+                // 0x0076C2EE, 0x0076C2F6, 0x0076C2FE and 0x0076C314: with no row of its tag the entry keeps key
+                // 0x7FFFFFFF, stature 1, the empty blend tree and VFX 0, not row 0's.
                 "no row of its tag keeps the defaults",
                 "alistair",
                 vec![(Some("player"), [Some(0), Some(2), Some(3042)], Some("pp_player"))],
@@ -2285,8 +2309,8 @@ mod tests {
         }
     }
 
-    /// 0x0076C326: each row's Tag is read into a string made empty for it, so a row whose read writes nothing is the empty
-    /// string: no match for a tagged creature, and a match for one with the empty tag.
+    /// 0x0076C326: each row's Tag is read into a string made empty for it, so a row whose read writes nothing is the
+    /// empty string: no match for a tagged creature, and a match for one with the empty tag.
     #[test]
     fn build_entries_0x0076c170_a_row_with_no_tag_is_the_empty_string() {
         let mut w = World::default();
@@ -2302,7 +2326,8 @@ mod tests {
         assert_eq!(entry_of(&b, untagged).key, 6);
     }
 
-    /// The slots and locks `build_entries` leaves are `picker_start`'s (0x0076C479 to 0x0076C5DE) over the same entries.
+    /// The slots and locks `build_entries` leaves are `picker_start`'s (0x0076C479 to 0x0076C5DE) over the same
+    /// entries.
     #[test]
     fn build_entries_0x0076c170_leaves_picker_starts_slots_and_locks() {
         let mut w = World::default();
