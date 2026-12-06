@@ -1402,25 +1402,15 @@ mod tests {
         want
     }
 
-    /// With no preset file the reset's every write stands: tints 6 to 9 the first tattoo colour, the tattoo vectors 1 to 4
-    /// (1, 1, 1, 1), the facial hair colour (0.08, 0.04, 0.05, 1) and the stubble's component 4 at 0; nothing else (the
-    /// three base targets added at 0 are erased, 0x00807EEC, so no target is written).
+    /// With no preset file the reset's every write stands: tints 6 to 9 the first tattoo colour (`SetTattooColor(0)` at
+    /// 0x0080812D takes the list's first entry into each of the slots, an empty list gives ""), the tattoo vectors 1 to 4
+    /// (1, 1, 1, 1), the facial hair colour (0.08, 0.04, 0.05, 1) and the stubble's component 4 at 0; nothing else: the
+    /// three base targets added at 0 (0x0080815C, 0x00808198, 0x008081D4) are erased within 0.001 of 0 (0x00807EEC), so no
+    /// morph target and no texture is written.
     #[test]
     fn reset_morph_editor_with_no_file_gives_every_write() {
         assert_eq!(reset_morph_editor(None, &colours()), reset_all("c0"));
-    }
-
-    /// SetTattooColor(0) at 0x0080812D takes the list's first entry into each of slots 6 to 9; an empty list gives "".
-    #[test]
-    fn reset_morph_editor_tattoo_colour_is_the_first_entry() {
-        let edits = reset_morph_editor(None, &colours());
-        for slot in [6, 7, 8, 9] {
-            assert!(edits.contains(&Edit::Tint(slot, "c0".into())));
-        }
-        let none = reset_morph_editor(None, &[]);
-        for slot in [6, 7, 8, 9] {
-            assert!(none.contains(&Edit::Tint(slot, String::new())));
-        }
+        assert_eq!(reset_morph_editor(None, &[]), reset_all(""));
     }
 
     /// A tint slot of 6 to 9 the file fills is the file's; one it leaves empty takes the reset's colour.
@@ -1555,17 +1545,6 @@ mod tests {
         assert!(reset_morph_editor(Some(&file), &colours()).is_empty());
     }
 
-    /// The reset writes no morph target and no texture: the base targets it sets at 0 with add (0x0080815C, 0x00808198,
-    /// 0x008081D4) are erased again within 0.001 of 0, so only tints and material values are left.
-    #[test]
-    fn reset_morph_editor_writes_no_target_or_texture() {
-        assert!(
-            reset_morph_editor(None, &colours())
-                .iter()
-                .all(|e| matches!(e, Edit::Tint(..) | Edit::Value(..)))
-        );
-    }
-
     /// `SetTattooIntensity`'s component for a value over a list of `n` entries (components 10, 11, ...); each row's case
     /// is the rule, with the exe's addresses.
     #[test]
@@ -1631,84 +1610,91 @@ mod tests {
         Edit::Texture(FACE_NODE, TATTOO_MASK, name.to_owned())
     }
 
-    /// 0x00803A06, 0x00803A13: with no tattoo list the value is only kept; nothing is written.
+    /// `SetTattoo` from the place `was` to `value` over `tattoos()` at intensity 0.5; each row's case is the rule, with the
+    /// exe's addresses.
     #[test]
-    fn set_tattoo_with_an_empty_list_edits_nothing() {
+    fn set_tattoo_edits_the_old_and_the_new_tattoo() {
+        let default = || param(TATTOO_DEFAULT_COMPONENT, 0.0);
+        let rows: Vec<(&str, f32, f32, Vec<Edit>)> = vec![
+            (
+                "0x00803AB9: the old tattoo's component is set to 0 first, then the new mask, then the intensity",
+                2.0,
+                1.0,
+                vec![param(3, 0.0), mask("M1"), param(2, 0.5)],
+            ),
+            (
+                "the old component first, the empty name for entry 0 (0x00803B72)",
+                3.0,
+                0.0,
+                vec![param(1, 0.0), mask("")],
+            ),
+            (
+                "the new mask is set (0x00803B72)",
+                0.0,
+                2.0,
+                vec![param(0, 0.0), mask("M2"), param(3, 0.5)],
+            ),
+            (
+                "0x00803BE5, 0x00803C34: the intensity goes to the new tattoo's component where its mask is not empty",
+                1.0,
+                3.0,
+                vec![param(2, 0.0), mask("M3"), param(1, 0.5)],
+            ),
+            (
+                "no intensity with an empty mask",
+                1.0,
+                0.0,
+                vec![param(2, 0.0), mask("")],
+            ),
+            (
+                "0x00803A3C, 0x00803AF8, 0x00803BAD: both places are cut to a whole number, not rounded",
+                1.9,
+                2.9,
+                vec![param(2, 0.0), mask("M2"), param(3, 0.5)],
+            ),
+            ("both places cut", 0.6, 0.9, vec![param(0, 0.0), mask("")]),
+            (
+                "0x00803A66, 0x00803B28, 0x00803BD7: a place past the end is the default entry (no mask, component 0), by the \
+                 unsigned comparison",
+                -1.0,
+                4.0,
+                vec![default(), mask("")],
+            ),
+            (
+                "a negative place is the default entry",
+                100.0,
+                -2.0,
+                vec![default(), mask("")],
+            ),
+        ];
+        for (case, was, value, want) in rows {
+            assert_eq!(
+                set_tattoo(was, value, 0.5, &tattoos()),
+                want,
+                "{case}: {was} to {value}"
+            );
+        }
+        // 0x00803A06, 0x00803A13: with no tattoo list the value is only kept; nothing is written.
         assert!(set_tattoo(0.0, 1.0, 1.0, &[]).is_empty());
         assert!(set_tattoo(2.0, 0.0, 0.5, &[]).is_empty());
     }
 
-    /// 0x00803AB9: the old tattoo's component is set to 0 first.
-    #[test]
-    fn set_tattoo_zeroes_the_old_tattoos_component_first() {
-        let edits = set_tattoo(2.0, 1.0, 0.5, &tattoos());
-        assert_eq!(edits[0], param(3, 0.0));
-        let edits = set_tattoo(3.0, 0.0, 0.5, &tattoos());
-        assert_eq!(edits[0], param(1, 0.0));
-    }
-
-    /// 0x00803B72: the new tattoo's mask is set, the empty name for entry 0.
-    #[test]
-    fn set_tattoo_sets_the_new_mask_even_when_empty() {
-        assert_eq!(set_tattoo(0.0, 2.0, 0.5, &tattoos())[1], mask("M2"));
-        assert_eq!(set_tattoo(2.0, 0.0, 0.5, &tattoos())[1], mask(""));
-    }
-
-    /// 0x00803BE5, 0x00803C34: the intensity goes to the new tattoo's component only where its mask is not empty.
-    #[test]
-    fn set_tattoo_writes_the_intensity_only_with_a_mask() {
-        assert_eq!(
-            set_tattoo(1.0, 3.0, 0.5, &tattoos()),
-            vec![param(2, 0.0), mask("M3"), param(1, 0.5)]
-        );
-        assert_eq!(set_tattoo(1.0, 0.0, 0.5, &tattoos()), vec![param(2, 0.0), mask("")]);
-    }
-
-    /// 0x00803A3C, 0x00803AF8, 0x00803BAD: both places are cut to a whole number, not rounded.
-    #[test]
-    fn set_tattoo_truncates_the_places() {
-        assert_eq!(
-            set_tattoo(1.9, 2.9, 0.5, &tattoos()),
-            vec![param(2, 0.0), mask("M2"), param(3, 0.5)]
-        );
-        assert_eq!(set_tattoo(0.6, 0.9, 0.5, &tattoos()), vec![param(0, 0.0), mask("")]);
-    }
-
-    /// 0x00803A66, 0x00803B28, 0x00803BD7: a negative place or one past the end is the default entry (no mask, component
-    /// 0), by the unsigned comparison.
-    #[test]
-    fn set_tattoo_out_of_range_is_the_default_entry() {
-        assert_eq!(
-            set_tattoo(-1.0, 4.0, 0.5, &tattoos()),
-            vec![param(TATTOO_DEFAULT_COMPONENT, 0.0), mask("")]
-        );
-        assert_eq!(
-            set_tattoo(100.0, -2.0, 0.5, &tattoos()),
-            vec![param(TATTOO_DEFAULT_COMPONENT, 0.0), mask("")]
-        );
-    }
-
     /// LoadHeadPresetFile's race rule (0x0080AAF7): a Dalish elf, from the reset's tattoo and intensity, wears the list's
-    /// entry 1 (UH_TAT_ED1_0T on component 2) at intensity 1, entry 0's component zeroed first.
+    /// entry 1 (UH_TAT_ED1_0T on component 2) at intensity 1, entry 0's component zeroed first; a dwarf commoner's entry 1
+    /// is UH_PMT_001_0T on component 3.
     #[test]
-    fn set_tattoo_from_the_reset_gives_the_dalish_elf_its_mark() {
-        assert!(default_tattoo(RACIAL_ELF, 1));
-        let list = tattoo_list(RACIAL_ELF, 1, &[]);
-        assert_eq!(
-            set_tattoo(RESET_TATTOO, DEFAULT_TATTOO, RESET_TATTOO_INTENSITY, &list),
-            vec![param(0, 0.0), mask("UH_TAT_ED1_0T"), param(2, 1.0)]
-        );
-    }
-
-    /// The same for a dwarf commoner: entry 1 is UH_PMT_001_0T on component 3.
-    #[test]
-    fn set_tattoo_from_the_reset_gives_the_dwarf_commoner_its_mark() {
-        assert!(default_tattoo(RACIAL_DWARF, 2));
-        let list = tattoo_list(RACIAL_DWARF, 2, &[]);
-        assert_eq!(
-            set_tattoo(RESET_TATTOO, DEFAULT_TATTOO, RESET_TATTOO_INTENSITY, &list),
-            vec![param(0, 0.0), mask("UH_PMT_001_0T"), param(3, 1.0)]
-        );
+    fn set_tattoo_from_the_reset_gives_the_dalish_elf_and_the_dwarf_commoner_their_mark() {
+        for (race, background, name, component) in [
+            (RACIAL_ELF, 1, "UH_TAT_ED1_0T", 2),
+            (RACIAL_DWARF, 2, "UH_PMT_001_0T", 3),
+        ] {
+            assert!(default_tattoo(race, background));
+            let list = tattoo_list(race, background, &[]);
+            assert_eq!(
+                set_tattoo(RESET_TATTOO, DEFAULT_TATTOO, RESET_TATTOO_INTENSITY, &list),
+                vec![param(0, 0.0), mask(name), param(component, 1.0)]
+            );
+        }
     }
 
     /// SetTattoo and SetTattooIntensity (0x00803C80) pick the same entry for a value: the intensity's component is the one
@@ -2307,20 +2293,65 @@ mod tests {
         }
     }
 
-    /// FLDZ at 0x0080B2F4 and 0x0080B3CE: Cheek Shallow/Full (0xD) and Cheek Width (0xF) run 0 to 1, not -1.
+    /// FLDZ at 0x0080B2F4 and 0x0080B3CE: Cheek Shallow/Full (0xD) and Cheek Width (0xF) run 0 to 1, not -1. 0x0080C043 to
+    /// 0x0080C35B: the portrait's camera sliders run their fixed ranges, not whole numbers; the backdrop 1 to 20, whole
+    /// numbers.
     #[test]
-    fn build_slider_entries_cheek_width_and_fullness_run_zero_to_one() {
-        let s = built(&config(), 3, 1, 5, 0.0);
-        assert_eq!(spec(&s, 0xD), ("374740".into(), 0.0, 1.0, false));
-        assert_eq!(spec(&s, 0xF), ("374738".into(), 0.0, 1.0, false));
+    fn build_slider_entries_cheek_and_portrait_ranges() {
+        let s = built(&config(), 3, 2, 5, 0.0);
+        for (id, label, min, max, integral) in [
+            (0xD, "374740", 0.0, 1.0, false),
+            (0xF, "374738", 0.0, 1.0, false),
+            (0x32, "374751", -30.0, 30.0, false),
+            (0x33, "374752", -45.0, 45.0, false),
+            (0x34, "374753", 0.5, 0.72, false),
+            (0x35, "374754", -0.036, 0.036, false),
+            (0x36, "374755", -0.02, 0.1, false),
+            (0x38, "374756", 1.0, 20.0, true),
+        ] {
+            assert_eq!(spec(&s, id), (label.to_owned(), min, max, integral), "slider {id:#x}");
+        }
     }
 
-    /// 0x0080AFA3: Eye Shape (0xA) runs 0 to 4 (the float at 0x00ADEF1C), whole numbers.
+    /// The ranges every hero's Eye Shape, Tattoo Intensity and Eyebrows sliders run; each row's case is the rule, with the
+    /// exe's addresses.
     #[test]
-    fn build_slider_entries_eye_shape_runs_zero_to_four() {
+    fn build_slider_entries_fixed_ranges_of_every_hero() {
+        let rows: [(&str, u8, &str, f32, f32, bool); 3] = [
+            (
+                "0x0080AFA3: Eye Shape runs 0 to 4 (the float at 0x00ADEF1C), whole numbers",
+                0xA,
+                "374713",
+                0.0,
+                4.0,
+                true,
+            ),
+            (
+                "0x0080BD94: Tattoo Intensity runs 0.4 (the float at 0x00B169EC) to 1, not whole numbers",
+                0x24,
+                "374703",
+                0.4,
+                1.0,
+                false,
+            ),
+            (
+                "0x0080BE18: Eyebrows runs -1 to 3 (0x00AE7130), whole numbers",
+                0x25,
+                "374708",
+                -1.0,
+                3.0,
+                true,
+            ),
+        ];
         for (race, gender, background) in HEROES {
             let s = built(&config(), race, gender, background, 0.0);
-            assert_eq!(spec(&s, 0xA), ("374713".into(), 0.0, 4.0, true));
+            for (case, id, label, min, max, integral) in rows {
+                assert_eq!(
+                    spec(&s, id),
+                    (label.to_owned(), min, max, integral),
+                    "{case}: slider {id:#x}"
+                );
+            }
         }
     }
 
@@ -2363,37 +2394,6 @@ mod tests {
         let male = built(&c, 3, 1, 5, 0.0);
         assert_eq!(entry(&male, 0x28).max, 8.0);
         assert_eq!(entry(&male, 0x29).max, 18.0);
-    }
-
-    /// 0x0080BD94: Tattoo Intensity (0x24) runs 0.4 (the float at 0x00B169EC) to 1, not whole numbers.
-    #[test]
-    fn build_slider_entries_tattoo_intensity_runs_from_four_tenths() {
-        for (race, gender, background) in HEROES {
-            let s = built(&config(), race, gender, background, 0.0);
-            assert_eq!(spec(&s, 0x24), ("374703".into(), 0.4, 1.0, false));
-        }
-    }
-
-    /// 0x0080BE18: Eyebrows (0x25) runs -1 to 3 (0x00AE7130), whole numbers.
-    #[test]
-    fn build_slider_entries_eyebrows_run_minus_one_to_three() {
-        for (race, gender, background) in HEROES {
-            let s = built(&config(), race, gender, background, 0.0);
-            assert_eq!(spec(&s, 0x25), ("374708".into(), -1.0, 3.0, true));
-        }
-    }
-
-    /// 0x0080C043 to 0x0080C35B: the portrait's camera sliders run their fixed ranges, not whole numbers; the backdrop 1 to
-    /// 20, whole numbers.
-    #[test]
-    fn build_slider_entries_portrait_ranges() {
-        let s = built(&config(), 3, 2, 5, 0.0);
-        assert_eq!(spec(&s, 0x32), ("374751".into(), -30.0, 30.0, false));
-        assert_eq!(spec(&s, 0x33), ("374752".into(), -45.0, 45.0, false));
-        assert_eq!(spec(&s, 0x34), ("374753".into(), 0.5, 0.72, false));
-        assert_eq!(spec(&s, 0x35), ("374754".into(), -0.036, 0.036, false));
-        assert_eq!(spec(&s, 0x36), ("374755".into(), -0.02, 0.1, false));
-        assert_eq!(spec(&s, 0x38), ("374756".into(), 1.0, 20.0, true));
     }
 
     /// 0x0080C49E: a man whose race and gender has beards gets the Beard slider, 0 to the beards' count less 1, and the
@@ -2608,22 +2608,19 @@ mod tests {
             .collect()
     }
 
-    /// 0x00737050: the Beard slider's value above 1e-6 (0x0073709C against 0x00B1AB70) is a beard, and groups 5 and 6 are
-    /// set not enabled.
+    /// `CharGenUpdateBeardMessage` 0x00737050, read by the sentence at each block.
     #[test]
-    fn handle_message_char_gen_update_beard_message_disables_the_groups_above_the_threshold() {
+    fn handle_message_char_gen_update_beard_message() {
+        // The Beard slider's value above 1e-6 (0x0073709C against 0x00B1AB70) is a beard, and groups 5 and 6 are set not
+        // enabled.
         assert!(bearded(&[beard_slider(1.0)], &[]));
         assert!(bearded(&[beard_slider(BEARD_THRESHOLD * 2.0)], &[]));
         let enabled = group_enabled(true);
         for g in BEARD_GROUPS {
             assert_eq!(enabled[g], "0");
         }
-    }
-
-    /// 0x00737050: a value at or below 1e-6 (TEST AH,0x41 at 0x007370A4 takes equal and less) is no beard, and groups 5 and
-    /// 6 are set enabled.
-    #[test]
-    fn handle_message_char_gen_update_beard_message_enables_the_groups_at_or_below_the_threshold() {
+        // A value at or below 1e-6 (TEST AH,0x41 at 0x007370A4 takes equal and less) is no beard, and groups 5 and 6 are
+        // set enabled.
         assert!(!bearded(&[beard_slider(BEARD_THRESHOLD)], &[]));
         assert!(!bearded(&[beard_slider(0.0)], &[]));
         assert!(!bearded(&[beard_slider(-1.0)], &[]));
@@ -2631,40 +2628,23 @@ mod tests {
         for g in BEARD_GROUPS {
             assert_eq!(enabled[g], "1");
         }
-    }
-
-    /// 0x00737050 compares the slider's value itself, not a list entry: 0.3 (which would round to the empty first beard)
-    /// and a value past any list's end are beards.
-    #[test]
-    fn handle_message_char_gen_update_beard_message_reads_the_value_not_the_list() {
+        // It compares the slider's value itself, not a list entry: 0.3 (which would round to the empty first beard) and a
+        // value past any list's end are beards.
         assert!(bearded(&[beard_slider(0.3)], &[]));
         assert!(bearded(&[beard_slider(100.0)], &[]));
-    }
-
-    /// 0x00737050 reads the slider's current value: one the movie moved wins over the one it was built with.
-    #[test]
-    fn handle_message_char_gen_update_beard_message_reads_the_moved_value() {
+        // It reads the slider's current value: one the movie moved wins over the one it was built with.
         assert!(bearded(&[beard_slider(0.0)], &[(BEARD_SLIDER, 2.0)]));
         assert!(!bearded(&[beard_slider(2.0)], &[(BEARD_SLIDER, 0.0)]));
         assert!(!bearded(&[beard_slider(0.0)], &[(0x29, 2.0)]));
-    }
-
-    /// 0x00737050 with +0x114 below 0 (JL at 0x0073705D): no Beard slider is no beard.
-    #[test]
-    fn handle_message_char_gen_update_beard_message_without_a_beard_slider_is_no_beard() {
+        // With +0x114 below 0 (JL at 0x0073705D): no Beard slider is no beard.
         let mut other = beard_slider(3.0);
         other.id = 0x29;
         assert!(!bearded(&[other], &[]));
         assert!(!bearded(&[], &[]));
-    }
-
-    /// 0x00737050 switches only groups 5 and 6.
-    #[test]
-    fn handle_message_char_gen_update_beard_message_switches_only_groups_5_and_6() {
+        // It switches only groups 5 and 6.
         assert_eq!(BEARD_GROUPS, [5, 6]);
         for beard in [false, true] {
-            let enabled = group_enabled(beard);
-            for (g, e) in enabled.iter().enumerate() {
+            for (g, e) in group_enabled(beard).iter().enumerate() {
                 if !BEARD_GROUPS.contains(&g) {
                     assert_eq!(e, "1");
                 }
@@ -2719,46 +2699,24 @@ mod tests {
         assert_eq!(build(&[], 1.0).iter().find(|s| s.id == 0x28).unwrap().stored, 1.0);
     }
 
-    /// A dwarf (racial type 1) is 2, plus one for a gender not 1 (0x007FDCA0).
+    /// `GetRaceGenderIndex` (0x007FDCA0): a dwarf (racial type 1) is 2, an elf (2) 4, any other racial type the human's 0,
+    /// plus one for a gender not 1: only gender 1 is male, 0, 2 and any other gender add the female's one.
+    /// `GetHeroRaceGenderIndex` (0x007FDCF0) is it of the paperdoll's hero (+0x58): the six heroes' indices, human 0 and 1,
+    /// dwarf 2 and 3, elf 4 and 5, male before female.
     #[test]
-    fn a_dwarf_is_two_male_three_female() {
-        assert_eq!(race_gender(1, 1), 2);
-        assert_eq!(race_gender(1, 2), 3);
-    }
-
-    /// An elf (racial type 2) is 4, plus one for a gender not 1 (0x007FDCA0).
-    #[test]
-    fn an_elf_is_four_male_five_female() {
-        assert_eq!(race_gender(2, 1), 4);
-        assert_eq!(race_gender(2, 2), 5);
-    }
-
-    /// Any racial type but 1 and 2 is the human's 0, plus one for a gender not 1 (0x007FDCA0).
-    #[test]
-    fn any_other_race_is_the_humans_zero_or_one() {
-        for race in [3, 0, -1, 4, 100] {
+    fn race_gender_index_by_racial_type_and_gender() {
+        for (race, gender, index) in [(3, 1, 0), (3, 2, 1), (1, 1, 2), (1, 2, 3), (2, 1, 4), (2, 2, 5)] {
+            assert_eq!(race_gender(race, gender), index, "race {race} gender {gender}");
+        }
+        for race in [0, -1, 4, 100] {
             assert_eq!(race_gender(race, 1), 0, "race {race}");
             assert_eq!(race_gender(race, 2), 1, "race {race}");
         }
-    }
-
-    /// Only gender 1 is male: 0, 2 and any other gender add the female's one (0x007FDCA0).
-    #[test]
-    fn only_gender_one_is_male() {
         for race in [1, 2, 3] {
             let male = race_gender(race, 1);
             for gender in [0, 2, 3, 255] {
                 assert_eq!(race_gender(race, gender), male + 1, "race {race} gender {gender}");
             }
-        }
-    }
-
-    /// `GetHeroRaceGenderIndex` (0x007FDCF0) is `GetRaceGenderIndex` (0x007FDCA0) of the paperdoll's hero (+0x58): the
-    /// six heroes' indices, human 0 and 1, dwarf 2 and 3, elf 4 and 5, male before female.
-    #[test]
-    fn get_hero_race_gender_index_of_the_six_heroes() {
-        for (race, gender, index) in [(3, 1, 0), (3, 2, 1), (1, 1, 2), (1, 2, 3), (2, 1, 4), (2, 2, 5)] {
-            assert_eq!(race_gender(race, gender), index, "race {race} gender {gender}");
         }
     }
 
@@ -2990,118 +2948,155 @@ mod tests {
         (a - b).abs() < 1e-6
     }
 
-    /// `SliderValueFromWeight` (0x007FE9E0), signed, below -0.001: the weight over lo, floored at -1 (0x007FEA31). The human
-    /// man's 6 has lo 0.5.
+    /// `SliderValueFromWeight` (0x007FE9E0) of a weight, by the hero's race and gender index `rg` (its scales,
+    /// `GetMorphSliderScales` 0x007FDD00 at 0x007FE9EF) and the slider `id`; each row's case is the rule.
     #[test]
-    fn slider_value_from_weight_signed_negative_half() {
-        assert!(near(shown(0, 6, -0.25), -0.5));
-        assert!(near(shown(0, 6, -0.5), -1.0));
-        assert_eq!(shown(0, 6, -2.0), -1.0);
-        assert!(near(shown(0, 6, -0.0015), -0.003));
-    }
-
-    /// `SliderValueFromWeight` (0x007FE9E0), signed, above 0.001: the weight over hi, capped at 1 (0x007FEA87). The human
-    /// man's 6 has hi 0.3.
-    #[test]
-    fn slider_value_from_weight_signed_positive_half() {
-        assert!(near(shown(0, 6, 0.15), 0.5));
-        assert!(near(shown(0, 6, 0.3), 1.0));
-        assert_eq!(shown(0, 6, 0.9), 1.0);
-        assert!(near(shown(0, 6, 0.0015), 0.005));
-    }
-
-    /// `SliderValueFromWeight` (0x007FE9E0), signed, from -0.001 to 0.001 both ends taken (0x007FEA12, 0x007FEA69): 0, or 1
-    /// for the inverted Cheek Shallow / Full (0xD).
-    #[test]
-    fn slider_value_from_weight_signed_dead_zone() {
+    fn slider_value_from_weight() {
+        let rows: &[(&str, u8, u8, f32, f32)] = &[
+            (
+                "signed, below -0.001: the weight over lo, floored at -1 (0x007FEA31); the human man's 6 has lo 0.5",
+                0,
+                6,
+                -0.25,
+                -0.5,
+            ),
+            ("the weight over lo", 0, 6, -0.5, -1.0),
+            ("floored at -1", 0, 6, -2.0, -1.0),
+            ("just below the dead zone", 0, 6, -0.0015, -0.003),
+            (
+                "signed, above 0.001: the weight over hi, capped at 1 (0x007FEA87); the human man's 6 has hi 0.3",
+                0,
+                6,
+                0.15,
+                0.5,
+            ),
+            ("the weight over hi", 0, 6, 0.3, 1.0),
+            ("capped at 1", 0, 6, 0.9, 1.0),
+            ("just above the dead zone", 0, 6, 0.0015, 0.005),
+            (
+                "signed and inverted (0xD; the human woman's scales 1.0 and 0.7): the weight is taken from its half's scale \
+                 first (0x007FEA21, 0x007FEA77), so hi shows as 0",
+                1,
+                0xD,
+                0.7,
+                0.0,
+            ),
+            ("inverted, half of hi", 1, 0xD, 0.35, 0.5),
+            (
+                "inverted: the positive half is only capped at 1, so it runs below -1",
+                1,
+                0xD,
+                2.0,
+                (0.7 - 2.0) / 0.7,
+            ),
+            (
+                "inverted: the negative half is only floored at -1, so it runs past 1",
+                1,
+                0xD,
+                -0.5,
+                1.5,
+            ),
+            ("inverted, lo shows as 2", 1, 0xD, -1.0, 2.0),
+            (
+                "unsigned (Ear Size, 0x20; the human man's scales 0.2 and 1.0): 2 * (weight + lo) / (lo + hi) - 1 clamped to \
+                 -1..1 (0x007FEB12 to 0x007FEB94)",
+                0,
+                0x20,
+                -0.2,
+                -1.0,
+            ),
+            ("unsigned, the middle", 0, 0x20, 0.4, 0.0),
+            ("unsigned, the top", 0, 0x20, 1.0, 1.0),
+            ("unsigned, a quarter", 0, 0x20, 0.1, -0.5),
+            ("unsigned, clamped below", 0, 0x20, -0.5, -1.0),
+            ("unsigned, clamped above", 0, 0x20, 2.0, 1.0),
+            ("the dwarf woman's 6 has lo 0.6, the human man's 0.5", 3, 6, -0.3, -0.5),
+            ("the human man's 6", 0, 6, -0.3, -0.6),
+            (
+                "the elf man's 0x20 has scales 0.4 and 1.0",
+                4,
+                0x20,
+                -0.2,
+                2.0 * 0.2 / 1.4 - 1.0,
+            ),
+        ];
+        for &(case, rg, id, w, want) in rows {
+            let got = shown(rg, id, w);
+            assert!(
+                near(got, want),
+                "{case}: rg {rg} id {id:#x} weight {w}: {got}, want {want}"
+            );
+        }
+        // Signed, from -0.001 to 0.001 both ends taken (0x007FEA12, 0x007FEA69): 0, or 1 for the inverted Cheek Shallow /
+        // Full (0xD).
         for w in [-0.001f32, -0.0005, 0.0, 0.0005, 0.001] {
             assert_eq!(shown(0, 6, w), 0.0, "w {w}");
             assert_eq!(shown(1, 0xD, w), 1.0, "w {w}");
         }
     }
 
-    /// `SliderValueFromWeight` (0x007FE9E0), signed and inverted (0xD; the human woman's scales 1.0 and 0.7): the weight is
-    /// taken from its half's scale first (0x007FEA21, 0x007FEA77), so lo or hi shows as 0; the negative half is only floored
-    /// at -1 and the positive only capped at 1, so they run past 1 and below -1.
+    /// `SliderWeightFromValue` (0x007FEBB0) of a value, by the hero's race and gender index `rg` (its scales,
+    /// `GetMorphSliderScales` 0x007FDD00 at 0x007FEBBF) and the slider `id`; each row's case is the rule.
     #[test]
-    fn slider_value_from_weight_signed_inverted() {
-        assert!(near(shown(1, 0xD, 0.7), 0.0));
-        assert!(near(shown(1, 0xD, 0.35), 0.5));
-        assert!(near(shown(1, 0xD, 2.0), (0.7 - 2.0) / 0.7));
-        assert!(near(shown(1, 0xD, -0.5), 1.5));
-        assert!(near(shown(1, 0xD, -1.0), 2.0));
+    fn slider_weight_from_value() {
+        let rows: &[(&str, u8, u8, f32, f32)] = &[
+            (
+                "signed, a value below 0: lo times the value (0x007FEBDC); the human man's 6 has lo 0.5",
+                0,
+                6,
+                -0.5,
+                -0.25,
+            ),
+            ("lo times the value", 0, 6, -1.0, -0.5),
+            (
+                "signed, a value of 0 or above: hi times the value (0x007FEBF0); the human man's 6 has hi 0.3",
+                0,
+                6,
+                0.5,
+                0.15,
+            ),
+            ("hi times the value", 0, 6, 1.0, 0.3),
+            ("0 itself takes hi, the compare at 0x007FEBD7", 0, 6, 0.0, 0.0),
+            (
+                "signed and inverted (0xD; the human woman's scales 1.0 and 0.7): the scale of the value's half less it times \
+                 the value (0x007FEC0A), so 0 gives hi",
+                1,
+                0xD,
+                0.0,
+                0.7,
+            ),
+            ("and 1 gives 0", 1, 0xD, 1.0, 0.0),
+            ("inverted, half", 1, 0xD, 0.5, 0.35),
+            ("inverted, negative half", 1, 0xD, -0.5, 1.5),
+            (
+                "unsigned (Ear Size, 0x20; the human man's scales 0.2 and 1.0): (value + 1) * 0.5 * (lo + hi) - lo (0x007FEC3E \
+                 to 0x007FEC57)",
+                0,
+                0x20,
+                -1.0,
+                -0.2,
+            ),
+            ("unsigned, the top", 0, 0x20, 1.0, 1.0),
+            ("unsigned, the middle", 0, 0x20, 0.0, 0.4),
+            ("unsigned, three quarters", 0, 0x20, 0.5, 0.7),
+            ("the dwarf woman's 6 has lo 0.6, the human man's 0.5", 3, 6, -1.0, -0.6),
+            (
+                "the elf man's 0x20 has scales 0.4 and 1.0, the human man's 0.2 and 1.0",
+                4,
+                0x20,
+                0.0,
+                0.3,
+            ),
+        ];
+        for &(case, rg, id, v, want) in rows {
+            let got = weight(rg, id, v);
+            assert!(
+                near(got, want),
+                "{case}: rg {rg} id {id:#x} value {v}: {got}, want {want}"
+            );
+        }
     }
 
-    /// `SliderValueFromWeight` (0x007FE9E0), unsigned (Ear Size, 0x20; the human man's scales 0.2 and 1.0):
-    /// 2 * (weight + lo) / (lo + hi) - 1 clamped to -1..1 (0x007FEB12 to 0x007FEB94).
-    #[test]
-    fn slider_value_from_weight_unsigned() {
-        assert!(near(shown(0, 0x20, -0.2), -1.0));
-        assert!(near(shown(0, 0x20, 0.4), 0.0));
-        assert!(near(shown(0, 0x20, 1.0), 1.0));
-        assert!(near(shown(0, 0x20, 0.1), -0.5));
-        assert_eq!(shown(0, 0x20, -0.5), -1.0);
-        assert_eq!(shown(0, 0x20, 2.0), 1.0);
-    }
-
-    /// `SliderValueFromWeight` (0x007FE9E0) takes the hero's race and gender's scales (`GetMorphSliderScales` 0x007FDD00 at
-    /// 0x007FE9EF): the same weight shows differently for the human man (6: lo 0.5; 0x20: 0.2 and 1.0) and the dwarf woman
-    /// (6: lo 0.6) or the elf man (0x20: 0.4 and 1.0).
-    #[test]
-    fn slider_value_from_weight_takes_the_race_and_genders_scales() {
-        assert!(near(shown(0, 6, -0.3), -0.6));
-        assert!(near(shown(3, 6, -0.3), -0.5));
-        assert!(near(shown(0, 0x20, -0.2), -1.0));
-        assert!(near(shown(4, 0x20, -0.2), 2.0 * 0.2 / 1.4 - 1.0));
-    }
-
-    /// `SliderWeightFromValue` (0x007FEBB0), signed, a value below 0: lo times the value (0x007FEBDC). The human man's 6 has
-    /// lo 0.5.
-    #[test]
-    fn slider_weight_from_value_signed_negative_half() {
-        assert!(near(weight(0, 6, -0.5), -0.25));
-        assert!(near(weight(0, 6, -1.0), -0.5));
-    }
-
-    /// `SliderWeightFromValue` (0x007FEBB0), signed, a value of 0 or above: hi times the value (0x007FEBF0; 0 itself takes hi,
-    /// the compare at 0x007FEBD7). The human man's 6 has hi 0.3.
-    #[test]
-    fn slider_weight_from_value_signed_positive_half() {
-        assert!(near(weight(0, 6, 0.5), 0.15));
-        assert!(near(weight(0, 6, 1.0), 0.3));
-        assert_eq!(weight(0, 6, 0.0), 0.0);
-    }
-
-    /// `SliderWeightFromValue` (0x007FEBB0), signed and inverted (0xD; the human woman's scales 1.0 and 0.7): the scale of
-    /// the value's half less it times the value (0x007FEC0A), so 0 gives hi and 1 gives 0.
-    #[test]
-    fn slider_weight_from_value_signed_inverted() {
-        assert!(near(weight(1, 0xD, 0.0), 0.7));
-        assert!(near(weight(1, 0xD, 1.0), 0.0));
-        assert!(near(weight(1, 0xD, 0.5), 0.35));
-        assert!(near(weight(1, 0xD, -0.5), 1.5));
-    }
-
-    /// `SliderWeightFromValue` (0x007FEBB0), unsigned (Ear Size, 0x20; the human man's scales 0.2 and 1.0):
-    /// (value + 1) * 0.5 * (lo + hi) - lo (0x007FEC3E to 0x007FEC57).
-    #[test]
-    fn slider_weight_from_value_unsigned() {
-        assert!(near(weight(0, 0x20, -1.0), -0.2));
-        assert!(near(weight(0, 0x20, 1.0), 1.0));
-        assert!(near(weight(0, 0x20, 0.0), 0.4));
-        assert!(near(weight(0, 0x20, 0.5), 0.7));
-    }
-
-    /// `SliderWeightFromValue` (0x007FEBB0) takes the hero's race and gender's scales (`GetMorphSliderScales` 0x007FDD00 at
-    /// 0x007FEBBF): the human man's 6 (lo 0.5) against the dwarf woman's (lo 0.6), the human man's 0x20 (0.2, 1.0) against
-    /// the elf man's (0.4, 1.0).
-    #[test]
-    fn slider_weight_from_value_takes_the_race_and_genders_scales() {
-        assert!(near(weight(0, 6, -1.0), -0.5));
-        assert!(near(weight(3, 6, -1.0), -0.6));
-        assert!(near(weight(0, 0x20, 0.0), 0.4));
-        assert!(near(weight(4, 0x20, 0.0), 0.3));
-    }
     /// `GetNoseShapeCount` (0x007FE610): 6, 4, 6, 6, 5, 6 shapes for the race and gender indexes 0 to 5 (the jump table at
     /// 0x007FE61A), none for an index past 5 (0x007FE633).
     #[test]
@@ -3309,91 +3304,71 @@ mod tests {
         vec!["a".to_owned(), "b".to_owned()]
     }
 
-    /// 0x00804390 rebuilds the list from none (0x008043C2, 0x008043E4): whatever the hero, entry 0 is the empty mask,
-    /// component 0, and only one such leads.
+    /// `BuildTattooList` 0x00804390 rebuilds the list from none (0x008043C2, 0x008043E4): whatever the hero, entry 0 is the
+    /// empty mask, component 0, and only one such leads. The marks follow by race and background; each row's case is the
+    /// rule, with the exe's addresses, and lists the (race, background) pairs it holds for.
     #[test]
-    fn build_tattoo_list_starts_with_none() {
-        for (race, background) in [(3, 5), (2, 1), (2, 6), (1, 2), (1, 4), (0, 0)] {
-            let list = tattoo_list(race, background, &config_ab());
-            assert_eq!(pairs(&list[..1]), [("", 0)], "race {race} background {background}");
-            assert_ne!(pairs(&list[1..2]), [("", 0)], "race {race} background {background}");
+    fn build_tattoo_list_by_race_and_background() {
+        let none = || vec![("", 0)];
+        let rows: Vec<(&str, Vec<(i32, i32)>, Vec<(&str, i32)>)> = vec![
+            (
+                "0x00804445: a human takes H01 then H02, each 0 to 3, and nothing else, whatever the background",
+                [1, 2, 5, 6].map(|b| (3, b)).to_vec(),
+                [none(), human_marks()].concat(),
+            ),
+            (
+                "0x0080443A: a Dalish elf (background 1) takes the elf's marks alone, ED1 in the order 2, 3, 0, 1",
+                vec![(2, 1)],
+                [none(), elf_marks()].concat(),
+            ),
+            (
+                "0x008045E5: an elf of background 6 takes the human's marks, then the elf's",
+                vec![(2, 6)],
+                [none(), human_marks(), elf_marks()].concat(),
+            ),
+            (
+                "0x008045F8: an elf of any background but 1 and 6 takes the human's marks only",
+                [0, 2, 3, 4, 5, 7].map(|b| (2, b)).to_vec(),
+                [none(), human_marks()].concat(),
+            ),
+            (
+                "0x0080494E: a dwarf of background 5 (noble) takes DN1, 0 to 3",
+                vec![(1, 5)],
+                [none(), four("UH_PCT_DN1_0T")].concat(),
+            ),
+            (
+                "0x00804A34: a dwarf of background 2 takes PMT_001 at component 3 alone, then DC1 0 to 3",
+                vec![(1, 2)],
+                [vec![("", 0), ("UH_PMT_001_0T", 3)], four("UH_PCT_DC1_0T")].concat(),
+            ),
+            (
+                "0x00804A34: a dwarf of background 6 takes DN1 first",
+                vec![(1, 6)],
+                [
+                    none(),
+                    four("UH_PCT_DN1_0T"),
+                    vec![("UH_PMT_001_0T", 3)],
+                    four("UH_PCT_DC1_0T"),
+                ]
+                .concat(),
+            ),
+            (
+                "0x00804B48: only a list holding none alone takes the config's names, each in order with 0 to 3: a dwarf of \
+                 another background and an unknown race do",
+                vec![(1, 1), (1, 3), (1, 4), (0, 0), (4, 1), (-1, 6)],
+                [none(), four("a"), four("b")].concat(),
+            ),
+        ];
+        for (case, heroes, want) in rows {
+            for (race, background) in heroes {
+                assert_eq!(
+                    pairs(&tattoo_list(race, background, &config_ab())),
+                    want,
+                    "{case}: race {race} background {background}"
+                );
+            }
         }
-    }
-
-    /// 0x00804445: a human takes H01 then H02, each 0 to 3, and nothing else, whatever the background.
-    #[test]
-    fn build_tattoo_list_gives_a_human_the_two_human_marks() {
-        let want = [vec![("", 0)], human_marks()].concat();
-        for background in [1, 2, 5, 6] {
-            assert_eq!(
-                pairs(&tattoo_list(3, background, &config_ab())),
-                want,
-                "background {background}"
-            );
-        }
-    }
-
-    /// 0x0080443A: a Dalish elf (background 1) takes the elf's marks alone, ED1 in the order 2, 3, 0, 1.
-    #[test]
-    fn build_tattoo_list_gives_a_dalish_elf_the_elf_marks_alone() {
-        let want = [vec![("", 0)], elf_marks()].concat();
-        assert_eq!(pairs(&tattoo_list(2, 1, &config_ab())), want);
-    }
-
-    /// 0x008045E5: an elf of background 6 takes the human's marks, then the elf's.
-    #[test]
-    fn build_tattoo_list_gives_an_elf_of_background_six_both() {
-        let want = [vec![("", 0)], human_marks(), elf_marks()].concat();
-        assert_eq!(pairs(&tattoo_list(2, 6, &config_ab())), want);
-    }
-
-    /// 0x008045F8: an elf of any background but 1 and 6 takes the human's marks only.
-    #[test]
-    fn build_tattoo_list_gives_another_elf_the_human_marks() {
-        let want = [vec![("", 0)], human_marks()].concat();
-        for background in [0, 2, 3, 4, 5, 7] {
-            assert_eq!(
-                pairs(&tattoo_list(2, background, &config_ab())),
-                want,
-                "background {background}"
-            );
-        }
-    }
-
-    /// 0x0080494E: a dwarf of background 5 (noble) takes DN1, 0 to 3.
-    #[test]
-    fn build_tattoo_list_gives_a_dwarf_noble_dn1() {
-        let want = [vec![("", 0)], four("UH_PCT_DN1_0T")].concat();
-        assert_eq!(pairs(&tattoo_list(1, 5, &config_ab())), want);
-    }
-
-    /// 0x00804A34: a dwarf of background 2 takes PMT_001 at component 3 alone, then DC1 0 to 3; of background 6, DN1 first.
-    #[test]
-    fn build_tattoo_list_gives_a_dwarf_commoner_pmt_then_dc1() {
-        let commoner = [vec![("", 0), ("UH_PMT_001_0T", 3)], four("UH_PCT_DC1_0T")].concat();
-        assert_eq!(pairs(&tattoo_list(1, 2, &config_ab())), commoner);
-        let six = [
-            vec![("", 0)],
-            four("UH_PCT_DN1_0T"),
-            vec![("UH_PMT_001_0T", 3)],
-            four("UH_PCT_DC1_0T"),
-        ]
-        .concat();
-        assert_eq!(pairs(&tattoo_list(1, 6, &config_ab())), six);
-    }
-
-    /// 0x00804B48: only a list holding none alone takes the config's names, each in order with 0 to 3: a dwarf of another
-    /// background and an unknown race do, a race with marks of its own never does.
-    #[test]
-    fn build_tattoo_list_takes_the_config_only_when_nothing_else() {
-        let want = [vec![("", 0)], four("a"), four("b")].concat();
-        for (race, background) in [(1, 1), (1, 3), (1, 4), (0, 0), (4, 1), (-1, 6)] {
-            assert_eq!(
-                pairs(&tattoo_list(race, background, &config_ab())),
-                want,
-                "race {race} background {background}"
-            );
-        }
+        // A race with marks of its own never takes the config's.
         for (race, background) in [(3, 1), (2, 1), (2, 3), (1, 2), (1, 5)] {
             let list = tattoo_list(race, background, &config_ab());
             assert!(
@@ -3974,7 +3949,8 @@ mod tests {
 
     /// `ReadSlidersFromRecipe` (0x00805F20, 0x00805F6F on): a pair slider reads back as its positive target's weight less
     /// its negative one's, the targets found without case (`FindMorphTarget` 0x007FF570), an absent one 0; Cheek Shallow /
-    /// Full (0xD) has only its positive target.
+    /// Full (0xD) has only its positive target, and so does Cheek Width (0xF) (0x00806574, 0x00806621): their one target's
+    /// weight, nothing taken from it.
     #[test]
     fn read_sliders_from_recipe_pairs() {
         let models = vec![
@@ -3982,9 +3958,11 @@ mod tests {
             ("UH_MTH_05a_0".to_owned(), 0.2),
             ("UH_CHK_07a_0".to_owned(), 0.4),
             ("UH_NOS_02a_0".to_owned(), 0.3),
+            ("UH_CHK_04a_0".to_owned(), 0.6),
         ];
         let read = read_back(0, &models);
         let of = |id: u8| read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w);
+        assert_eq!(of(0xF), Some(0.6));
         assert!(near(of(0).unwrap(), 0.3));
         assert!(near(of(0xD).unwrap(), 0.4));
         assert!(near(of(0x1D).unwrap(), -0.3));
@@ -4037,36 +4015,6 @@ mod tests {
         assert_eq!(read.iter().find(|(i, _)| *i == 4).map(|(_, w)| *w), Some(0.0));
     }
 
-    /// `ReadSlidersFromRecipe` (0x00806574, 0x00806621): Cheek Shallow / Full (0xD) and Cheek Width (0xF) are their one
-    /// target's weight, nothing taken from it.
-    #[test]
-    fn read_sliders_from_recipe_single_cheek_targets() {
-        let models = vec![
-            ("UH_CHK_07a_0".to_owned(), 0.4),
-            ("UH_CHK_04a_0".to_owned(), 0.6),
-            ("UH_CHK_01a_0".to_owned(), 0.9),
-        ];
-        let read = read_back(0, &models);
-        let of = |id: u8| read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w);
-        assert_eq!(of(0xD), Some(0.4));
-        assert_eq!(of(0xF), Some(0.6));
-    }
-
-    /// `ReadSlidersFromRecipe` (0x00806CB0, 0x00806CF6): the nose walks as many shapes as `GetNoseShapeCount` gives the
-    /// race and gender: an elf man's fifth is read, a woman's list stops at four.
-    #[test]
-    fn read_sliders_from_recipe_nose_shape_by_race_and_gender() {
-        let nose = |rg: u8, name: &str| {
-            read_back(rg, &[(name.to_owned(), 0.5)])
-                .into_iter()
-                .find(|(id, _)| *id == 0x1E)
-                .map(|(_, v)| v)
-        };
-        assert_eq!(nose(4, "UH_CEM_01a_0"), Some(5.0));
-        assert_eq!(nose(1, "UH_CHF_03a_0"), Some(4.0));
-        assert_eq!(nose(1, "UH_CHM_01a_0"), Some(0.0));
-    }
-
     /// `GetListIndex` (0x007FFB70, `VectorIndexOf`): a colour listed twice reads its first place.
     #[test]
     fn read_sliders_from_recipe_colour_takes_first_place() {
@@ -4084,24 +4032,6 @@ mod tests {
         let label = |id: u32| id.to_string();
         let out = sliders(&c.lists(race_gender(3, 1)), 3, 1, 5, Some(&head), &[], 0.0, &label);
         assert_eq!(out.iter().find(|s| s.id == 0x2D).map(|s| s.stored), Some(1.0));
-    }
-
-    /// `ReadSlidersFromRecipe` (0x00807539 to 0x00807639): a hair named in the list but of another cut, or not named at
-    /// all, reads 0, the value the editor's reset left.
-    #[test]
-    fn read_sliders_from_recipe_hair_unmatched_reads_zero() {
-        let hair = |name: &str, weights: &[[f32; 4]]| {
-            let parts: Vec<String> = ["", "", name].iter().map(|s| (*s).to_owned()).collect();
-            let hair = vectors("g_vFacialHairWeights", weights);
-            let head = PresetHead {
-                parts: &parts,
-                hair_vectors: &hair,
-                ..Default::default()
-            };
-            read_recipe(3, 1, 5, &head)(0x29)
-        };
-        assert_eq!(hair("h_b", &[[0.0; 4], [0.0, 0.5, 0.0, 0.0]]), Some(0.0));
-        assert_eq!(hair("h_z", &[]), Some(0.0));
     }
 
     /// `ReadSlidersFromRecipe` (0x00807500, 0x00807639, `GetHeroRaceGenderIndex` 0x007FDCF0): the hairs, cuts and beards
@@ -4150,19 +4080,23 @@ mod tests {
     }
 
     /// `ReadSlidersFromRecipe` (0x00806CE4): the nose shape is 1 + the first of the race and gender's shapes whose face
-    /// target weighs more than 0.001, 0 for none; 0.001 itself is not more.
+    /// target weighs more than 0.001, 0 for none; 0.001 itself is not more. It walks as many shapes as `GetNoseShapeCount`
+    /// (0x00806CB0, 0x00806CF6) gives the race and gender: an elf man's fifth is read, a woman's list stops at four.
     #[test]
     fn read_sliders_from_recipe_nose_shape() {
-        let nose = |models: &[(&str, f32)]| {
+        let nose = |rg: u8, models: &[(&str, f32)]| {
             let models: Vec<(String, f32)> = models.iter().map(|(n, w)| ((*n).to_owned(), *w)).collect();
-            read_back(0, &models)
+            read_back(rg, &models)
                 .into_iter()
                 .find(|(id, _)| *id == 0x1E)
                 .map(|(_, v)| v)
         };
-        assert_eq!(nose(&[]), Some(0.0));
-        assert_eq!(nose(&[("UH_CHM_01a_0", 0.5)]), Some(3.0));
-        assert_eq!(nose(&[("UH_CHM_04a_0", 0.001), ("UH_CHM_06a_0", 0.002)]), Some(6.0));
+        assert_eq!(nose(0, &[]), Some(0.0));
+        assert_eq!(nose(0, &[("UH_CHM_01a_0", 0.5)]), Some(3.0));
+        assert_eq!(nose(0, &[("UH_CHM_04a_0", 0.001), ("UH_CHM_06a_0", 0.002)]), Some(6.0));
+        assert_eq!(nose(4, &[("UH_CEM_01a_0", 0.5)]), Some(5.0));
+        assert_eq!(nose(1, &[("UH_CHF_03a_0", 0.5)]), Some(4.0));
+        assert_eq!(nose(1, &[("UH_CHM_01a_0", 0.5)]), Some(0.0));
     }
 
     /// `ReadSlidersFromRecipe` (0x00805F20): each colour is its tint's place in its list (`GetListIndex` 0x007FFB70), the
@@ -4215,7 +4149,8 @@ mod tests {
 
     /// `ReadSlidersFromRecipe` (0x008074C7 to 0x00807633): the hair is the first of the hero's hairs whose name is part 2
     /// and whose cut is 1 + the first of HairM1's `g_vFacialHairWeights` components 4 to 7 above 0 (0 for none); 0 where
-    /// none is both.
+    /// none is both (0x00807539 to 0x00807639): a hair named in the list but of another cut, or not named at all, reads 0,
+    /// the value the editor's reset left.
     #[test]
     fn read_sliders_from_recipe_hair_takes_its_cut() {
         let hair = |name: &str, weights: &[[f32; 4]]| {
@@ -4233,6 +4168,8 @@ mod tests {
         assert_eq!(hair("h_a", &[[0.0; 4], [0.0, 0.1, 0.4, 0.0]]), Some(2.0));
         assert_eq!(hair("h_b", &[]), Some(1.0));
         assert_eq!(hair("h_b", &[[0.0; 4], [0.0, 0.0, 0.4, 0.0]]), Some(0.0));
+        assert_eq!(hair("h_b", &[[0.0; 4], [0.0, 0.5, 0.0, 0.0]]), Some(0.0));
+        assert_eq!(hair("h_z", &[]), Some(0.0));
     }
 
     /// `ReadSlidersFromRecipe` (0x00807A18, 0x0080636F, 0x00807909): the make-up's intensities are FaceM1's
