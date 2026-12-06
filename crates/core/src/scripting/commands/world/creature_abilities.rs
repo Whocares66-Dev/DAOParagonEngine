@@ -152,21 +152,18 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::combat::tests::call;
+    use super::super::locations::tests::over;
+    use crate::game::items::{SLOT_BITE, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
     use crate::math::Vec3;
-    use crate::scripting::commands::names::GET_ITEM_IN_EQUIP_SLOT;
     use crate::scripting::commands::names::{
-        GET_CLASS_RANK, GET_CREATURE_CAN_BE_TRACKED, RESET_REACTION, SET_CLASS_RANK, SET_CREATURE_CAN_BE_TRACKED,
-        SET_GROUP_ID, SET_REACTION_OVERRIDE,
+        ADD_ABILITY, GET_CLASS_RANK, GET_CREATURE_CAN_BE_TRACKED, GET_ITEM_IN_EQUIP_SLOT, RESET_REACTION,
+        SET_CLASS_RANK, SET_CREATURE_CAN_BE_TRACKED, SET_GROUP_ID, SET_REACTION_OVERRIDE,
     };
-    use crate::scripting::value::Value;
-    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    use crate::test_support::call;
     use crate::world::World;
-    use crate::world::creature::tests_support::ability_command;
-    use crate::world::creature::tests_support::creature_with_ranks;
-    use crate::world::creature::tests_support::held;
-    use crate::world::creature::tests_support::ranks_of;
-    use crate::world::creature::tests_support::stranger;
+    use crate::world::creature::tests_support::{ability_command, creature_with_ranks, held, ranks_of, stranger};
     use crate::world::state::object::ObjectType;
 
     /// `Notifications::AddUberAbilityAlert` 0x006291C0: no banner for an ability whose GUI record's GUIType is 12 (the JZ
@@ -175,20 +172,10 @@ mod tests {
     fn add_uber_ability_alert_0x006291c0_none_for_a_hidden_or_missing_record() {
         let mut w = World::default();
         let hero = w.hero();
-        ability_command(
-            &mut w,
-            crate::scripting::commands::names::ADD_ABILITY,
-            &[O(hero), I(14), I(1)],
-        )
-        .unwrap();
+        ability_command(&mut w, ADD_ABILITY, &[O(hero), I(14), I(1)]).unwrap();
         assert!(held(&w, hero).contains(&14));
         assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
-        ability_command(
-            &mut w,
-            crate::scripting::commands::names::ADD_ABILITY,
-            &[O(hero), I(99), I(1)],
-        )
-        .unwrap();
+        ability_command(&mut w, ADD_ABILITY, &[O(hero), I(99), I(1)]).unwrap();
         assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
     }
 
@@ -199,12 +186,7 @@ mod tests {
         use crate::gui::AlertRequest::UberAbility;
         let mut w = World::default();
         let hero = w.hero();
-        ability_command(
-            &mut w,
-            crate::scripting::commands::names::ADD_ABILITY,
-            &[O(hero), I(11), I(1)],
-        )
-        .unwrap();
+        ability_command(&mut w, ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
         let banners = crate::gui::interface_queues::take_alert_requests(&mut w);
         assert_eq!(
             banners,
@@ -250,101 +232,63 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(0)]);
     }
 
-    /// `ForScript_GetClassRank` (0x006B1560) answers the rank (+0x68) of the entry whose class (+0x58) is the one asked for
-    /// (0x006B15BE, 0x006B15E3), wherever it stands in the list.
+    /// `ForScript_GetClassRank` (0x006B1560) answers the rank (+0x68) of the entry whose class (+0x58) is the one asked
+    /// for (0x006B15BE, 0x006B15E3), wherever it stands in the list, walking it from its start and returning at the first
+    /// match (0x006B15C2); 0 for a class no entry has (0x006B15D7), an empty list included (`JBE` at 0x006B1595). The int
+    /// popped after the object is the class (pushed to it at 0x0065F55F), not a rank. It reads a copy of the list
+    /// (0x006B1577) and writes nothing: the list keeps its entries and order.
     #[test]
-    fn get_class_rank_0x006b1560_answers_the_rank_of_the_class() {
+    fn get_class_rank_0x006b1560_answers_the_rank_of_the_first_entry_of_the_class() {
         let mut w = World::default();
-        let c = creature_with_ranks(&mut w, &[(4, 3), (5, 7), (6, 9)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]), [I(3)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(5)]), [I(7)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(6)]), [I(9)]);
+        for (ranks, class, rank) in [
+            (&[(4, 3), (5, 7), (6, 9)][..], 4, 3),
+            (&[(4, 3), (5, 7), (6, 9)], 5, 7),
+            (&[(4, 3), (5, 7), (6, 9)], 6, 9),
+            (&[(5, 2), (4, 3), (4, 8)], 4, 3),
+            (&[(4, 3)], 5, 0),
+            (&[], 4, 0),
+            (&[(4, 9)], 9, 0),
+        ] {
+            let c = creature_with_ranks(&mut w, ranks);
+            assert_eq!(
+                call(&mut w, c, GET_CLASS_RANK, &[O(c), I(class)]),
+                [I(rank)],
+                "{ranks:?} {class}"
+            );
+            assert_eq!(ranks_of(&w, c), ranks);
+        }
     }
 
-    /// `ForScript_GetClassRank` (0x006B1560) walks the list from its start and returns at the first match (0x006B15C2): of two
-    /// entries of one class, the first's rank.
-    #[test]
-    fn get_class_rank_0x006b1560_answers_the_first_entry_of_the_class() {
-        let mut w = World::default();
-        let c = creature_with_ranks(&mut w, &[(5, 2), (4, 3), (4, 8)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]), [I(3)]);
-    }
-
-    /// `ForScript_GetClassRank` (0x006B1560) answers 0 for a class no entry has (0x006B15D7), an empty list included
-    /// (`JBE` at 0x006B1595).
-    #[test]
-    fn get_class_rank_0x006b1560_answers_0_for_a_class_not_held() {
-        let mut w = World::default();
-        let c = creature_with_ranks(&mut w, &[(4, 3)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(5)]), [I(0)]);
-        let empty = creature_with_ranks(&mut w, &[]);
-        assert_eq!(call(&mut w, empty, GET_CLASS_RANK, &[O(empty), I(4)]), [I(0)]);
-    }
-
-    /// `ForScript_GetClassRank` (0x006B1560) reads a copy of the list (0x006B1577) and writes nothing: the list keeps its
-    /// entries and order.
-    #[test]
-    fn get_class_rank_0x006b1560_leaves_the_list_as_it_was() {
-        let ranks = [(5, 2), (4, 3), (4, 8)];
-        let mut w = World::default();
-        let c = creature_with_ranks(&mut w, &ranks);
-        call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]);
-        call(&mut w, c, GET_CLASS_RANK, &[O(c), I(9)]);
-        assert_eq!(w.creature_data(c).class_ranks, ranks);
-    }
-
-    /// `GetClassRank` (0x0065F510): the int popped after the object is the class (pushed to `ForScript_GetClassRank` at
-    /// 0x0065F55F), not a rank: asking for the number a rank holds answers 0.
-    #[test]
-    fn getclassrank_0x0065f510_the_int_is_the_class_asked() {
-        let mut w = World::default();
-        let c = creature_with_ranks(&mut w, &[(4, 9)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]), [I(9)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(9)]), [I(0)]);
-    }
-
-    /// `GetClassRank` (0x0065F510): `GetCreatureById` answers null for anything not a creature and for an id naming nothing;
-    /// the `JZ` at 0x0065F559 pushes the 0 set at 0x0065F550.
+    /// `GetClassRank` (0x0065F510): `GetCreatureById` answers null for anything not a creature and for an id naming
+    /// nothing; the `JZ` at 0x0065F559 pushes the 0 set at 0x0065F550.
     #[test]
     fn getclassrank_0x0065f510_answers_0_for_a_non_creature_or_no_object() {
         let mut w = World::default();
         let c = creature_with_ranks(&mut w, &[(4, 3)]);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_CLASS_RANK, &[O(p), I(4), I(3)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(p), I(4)]), [I(0)]);
         let gone = creature_with_ranks(&mut w, &[(4, 3)]);
         w.destroy(gone);
-        for o in [gone, gone + 100, crate::scripting::value::OBJECT_INVALID] {
+        for o in [p, gone, gone + 100, OBJECT_INVALID] {
             assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(o), I(4)]), [I(0)], "{o}");
         }
     }
 
-    /// `GetClassRank` (0x0065F510) reads the list `SetClassRank` (0x0065F490) writes: the rank set, a changed rank, and 0 once a
-    /// rank of 0 has taken the class out.
+    /// `GetClassRank` (0x0065F510) reads the list `SetClassRank` (0x0065F490) writes: the rank set, a changed rank, and 0
+    /// once a rank of 0 has taken the class out.
     #[test]
     fn getclassrank_0x0065f510_reads_what_setclassrank_wrote() {
         let mut w = World::default();
         let c = creature_with_ranks(&mut w, &[]);
-        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(5)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(5)]);
-        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(6)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(6)]);
-        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(0)]);
-        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(0)]);
+        for (rank, read) in [(5, 5), (6, 6), (0, 0)] {
+            call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(rank)]);
+            assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(read)]);
+        }
     }
 
-    /// `SetClassRank` (0x0065F490): the first int popped is the class and the second the rank (pushed to
-    /// `ForScript_SetClassRank` at 0x0065F4F5 and 0x0065F4F4), not the two swapped.
-    #[test]
-    fn setclassrank_0x0065f490_takes_the_class_then_the_rank() {
-        let mut w = World::default();
-        let c = creature_with_ranks(&mut w, &[]);
-        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(7)]);
-        assert_eq!(ranks_of(&w, c), [(2, 7)]);
-    }
-
-    /// `SetClassRank` (0x0065F490 into 0x006B6120): a class the creature lacks is added at the end, one it has is given the new
-    /// rank where it stands.
+    /// `SetClassRank` (0x0065F490 into 0x006B6120): the first int popped is the class and the second the rank (pushed to
+    /// `ForScript_SetClassRank` at 0x0065F4F5 and 0x0065F4F4), not the two swapped; a class the creature lacks is added
+    /// at the end, one it has is given the new rank where it stands.
     #[test]
     fn setclassrank_0x0065f490_adds_a_new_class_last_and_sets_a_held_one_in_place() {
         let mut w = World::default();
@@ -355,8 +299,8 @@ mod tests {
         assert_eq!(ranks_of(&w, c), [(1, 9), (3, 4), (5, 6)]);
     }
 
-    /// `SetClassRank` (0x0065F490 into 0x006B6120): a rank of 0 takes the class's entry out, the others kept in order; 0 for a
-    /// class not held adds nothing.
+    /// `SetClassRank` (0x0065F490 into 0x006B6120): a rank of 0 takes the class's entry out, the others kept in order; 0
+    /// for a class not held adds nothing.
     #[test]
     fn setclassrank_0x0065f490_a_rank_of_0_removes_the_class() {
         let mut w = World::default();
@@ -367,64 +311,44 @@ mod tests {
         assert_eq!(ranks_of(&w, c), [(1, 2), (5, 6)]);
     }
 
-    /// `SetClassRank` (0x0065F490): `GetCreatureById` answers null for anything not a creature and for an id naming nothing,
-    /// and the `JZ` at 0x0065F4EA skips the call: no creature's list is touched.
+    /// `SetClassRank` (0x0065F490): `GetCreatureById` answers null for anything not a creature and for an id naming
+    /// nothing, and the `JZ` at 0x0065F4EA skips the call: no creature's list is touched. It returns 0 at 0x0065F4FD with
+    /// nothing pushed.
     #[test]
     fn setclassrank_0x0065f490_writes_nothing_for_a_non_creature_or_no_object() {
         let mut w = World::default();
         let c = creature_with_ranks(&mut w, &[(1, 2)]);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        call(&mut w, c, SET_CLASS_RANK, &[O(p), I(4), I(3)]);
-        assert!(ranks_of(&w, p).is_empty());
         let gone = creature_with_ranks(&mut w, &[]);
         w.destroy(gone);
-        for o in [gone, gone + 100, crate::scripting::value::OBJECT_INVALID] {
-            call(&mut w, c, SET_CLASS_RANK, &[O(o), I(4), I(3)]);
+        for o in [p, gone, gone + 100, OBJECT_INVALID] {
+            assert!(call(&mut w, c, SET_CLASS_RANK, &[O(o), I(4), I(3)]).is_empty(), "{o}");
         }
+        assert!(ranks_of(&w, p).is_empty());
         assert_eq!(ranks_of(&w, c), [(1, 2)]);
         assert!(w.get(gone).is_none());
     }
 
-    /// `SetClassRank` (0x0065F490) returns 0 at 0x0065F4FD with nothing pushed.
-    #[test]
-    fn setclassrank_0x0065f490_pushes_nothing() {
-        let mut w = World::default();
-        let c = creature_with_ranks(&mut w, &[]);
-        assert!(call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(3)]).is_empty());
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        assert!(call(&mut w, c, SET_CLASS_RANK, &[O(p), I(2), I(3)]).is_empty());
-    }
-
-    /// `GETITEMINEQUIPSLOT` (0x00669C70): the equipment set is popped only for more than 2 arguments (`CMP 3`, 0x00669CB2);
-    /// with 2 the set is -1, so a call with the slot and the creature alone leaves nothing else popped and one object answered.
-    #[test]
-    fn get_item_in_equip_slot_0x00669c70_takes_set_minus_one_for_two_arguments() {
-        let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        let out = crate::test_support::call(
-            &mut w,
-            hero,
-            GET_ITEM_IN_EQUIP_SLOT,
-            &[Value::Int(0), Value::Object(hero)],
-        );
-        assert_eq!(out.len(), 1, "no extra pop: {out:?}");
-    }
-
-    /// An item in a new world, the engine's made ammunition where `made`.
-    fn equip_item(w: &mut World, made: bool) -> u32 {
+    /// An item of `c` in `slot` of its active set (`set` -1) or of the stowed set `set`, the engine's made ammunition
+    /// where `made`.
+    fn equip(w: &mut World, c: u32, slot: i32, set: i32, made: bool) -> u32 {
         let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-        w.insert_part(
-            i,
-            crate::game::items::ItemData {
-                made,
-                ..crate::game::items::ItemData::of(&Default::default())
-            },
-        );
+        let data = crate::game::items::ItemData {
+            made,
+            ..crate::game::items::ItemData::of(&Default::default())
+        };
+        w.insert_part(i, data);
+        let held = w.holdings_mut(c).unwrap();
+        if set < 0 {
+            held.equipped.insert(slot, i);
+        } else {
+            held.weapon_sets.insert((set, slot), i);
+        }
         i
     }
 
     /// GetItemInEquipSlot (401) of `slot` on `o` in `set`.
-    fn in_equip_slot(w: &mut World, o: u32, slot: i32, set: i32) -> Vec<Value> {
+    fn in_equip_slot(w: &mut World, o: u32, slot: i32, set: i32) -> Vec<crate::scripting::value::Value> {
         call(w, o, GET_ITEM_IN_EQUIP_SLOT, &[I(slot), O(o), I(set)])
     }
 
@@ -433,37 +357,25 @@ mod tests {
     fn get_item_in_equip_slot_0x00669c70_answers_the_item_in_the_slot() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        let boots = equip_item(&mut w, false);
-        w.holdings_mut(c).unwrap().equipped.insert(6, boots);
+        let boots = equip(&mut w, c, 6, -1, false);
         assert_eq!(in_equip_slot(&mut w, c, 6, -1), [O(boots)]);
     }
 
-    /// With 2 arguments the set is -1 (`OR ESI,-1` at 0x00669CAF, the pop skipped at 0x00669CBB), the active set, as is a
-    /// set number not below the count.
+    /// The equipment set is popped only for more than 2 arguments (`CMP 3`, 0x00669CB2; the pop skipped at 0x00669CBB):
+    /// with 2 the set is -1 (`OR ESI,-1` at 0x00669CAF), the active set, as is a set number not below the count; nothing
+    /// else popped and one object answered.
     #[test]
     fn get_item_in_equip_slot_0x00669c70_set_minus_one_is_the_active_set() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        let (worn, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.holdings_mut(c)
-            .unwrap()
-            .equipped
-            .insert(crate::game::items::SLOT_MAIN, worn);
-        w.holdings_mut(c)
-            .unwrap()
-            .weapon_sets
-            .insert((1, crate::game::items::SLOT_MAIN), stowed);
+        let worn = equip(&mut w, c, SLOT_MAIN, -1, false);
+        equip(&mut w, c, SLOT_MAIN, 1, false);
         assert_eq!(
-            call(
-                &mut w,
-                c,
-                GET_ITEM_IN_EQUIP_SLOT,
-                &[I(crate::game::items::SLOT_MAIN), O(c)]
-            ),
+            call(&mut w, c, GET_ITEM_IN_EQUIP_SLOT, &[I(SLOT_MAIN), O(c)]),
             [O(worn)]
         );
-        assert_eq!(in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, -1), [O(worn)]);
-        assert_eq!(in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, 5), [O(worn)]);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, -1), [O(worn)]);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, 5), [O(worn)]);
     }
 
     /// A stowed set's number answers that set's weapon slot, not the active set's.
@@ -471,96 +383,39 @@ mod tests {
     fn get_item_in_equip_slot_0x00669c70_a_stowed_set_answers_its_own_item() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        let (worn, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.holdings_mut(c)
-            .unwrap()
-            .equipped
-            .insert(crate::game::items::SLOT_OFFHAND, worn);
-        w.holdings_mut(c)
-            .unwrap()
-            .weapon_sets
-            .insert((1, crate::game::items::SLOT_OFFHAND), stowed);
-        assert_eq!(
-            in_equip_slot(&mut w, c, crate::game::items::SLOT_OFFHAND, 1),
-            [O(stowed)]
-        );
-        assert_eq!(in_equip_slot(&mut w, c, crate::game::items::SLOT_OFFHAND, 0), [O(worn)]);
+        let worn = equip(&mut w, c, SLOT_OFFHAND, -1, false);
+        let stowed = equip(&mut w, c, SLOT_OFFHAND, 1, false);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_OFFHAND, 1), [O(stowed)]);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_OFFHAND, 0), [O(worn)]);
     }
 
     /// For slot 0 the bite (slot 13, set -1, the key at 0x00669D43) answers first, the main hand held or not, the set
-    /// asked for not counted.
+    /// asked for not counted; with no bite the main hand of the set asked for answers (the fall-through at 0x00669D6B).
     #[test]
     fn get_item_in_equip_slot_0x00669c70_the_bite_answers_for_the_main_hand() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        let (bite, sword, stowed) = (
-            equip_item(&mut w, false),
-            equip_item(&mut w, false),
-            equip_item(&mut w, false),
-        );
-        let o = w.holdings_mut(c).unwrap();
-        o.equipped.insert(crate::game::items::SLOT_BITE, bite);
-        o.equipped.insert(crate::game::items::SLOT_MAIN, sword);
-        o.weapon_sets.insert((1, crate::game::items::SLOT_MAIN), stowed);
-        assert_eq!(in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, -1), [O(bite)]);
-        assert_eq!(in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, 1), [O(bite)]);
+        let sword = equip(&mut w, c, SLOT_MAIN, -1, false);
+        let stowed = equip(&mut w, c, SLOT_MAIN, 1, false);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, -1), [O(sword)]);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, 1), [O(stowed)]);
+        let bite = equip(&mut w, c, SLOT_BITE, -1, false);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, -1), [O(bite)]);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, 1), [O(bite)]);
     }
 
-    /// For slot 0 with no bite the main hand of the set asked for answers (the fall-through at 0x00669D6B).
-    #[test]
-    fn get_item_in_equip_slot_0x00669c70_no_bite_answers_the_main_hand() {
-        let mut w = World::default();
-        let c = stranger(&mut w);
-        let (sword, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.holdings_mut(c)
-            .unwrap()
-            .equipped
-            .insert(crate::game::items::SLOT_MAIN, sword);
-        w.holdings_mut(c)
-            .unwrap()
-            .weapon_sets
-            .insert((1, crate::game::items::SLOT_MAIN), stowed);
-        assert_eq!(in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, -1), [O(sword)]);
-        assert_eq!(in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, 1), [O(stowed)]);
-    }
-
-    /// The bite is asked for slot 0 alone (`JNZ` at 0x00669D38): another slot answers its own item, a bite held.
+    /// The bite is asked for slot 0 alone (`JNZ` at 0x00669D38): another slot answers its own item, a bite held. An empty
+    /// slot answers OBJECT_INVALID (`JZ` at 0x00669DA2), slot 0 with neither bite nor main hand too.
     #[test]
     fn get_item_in_equip_slot_0x00669c70_the_bite_is_asked_for_slot_0_alone() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        let (bite, shield) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.holdings_mut(c)
-            .unwrap()
-            .equipped
-            .insert(crate::game::items::SLOT_BITE, bite);
-        w.holdings_mut(c)
-            .unwrap()
-            .equipped
-            .insert(crate::game::items::SLOT_OFFHAND, shield);
-        assert_eq!(
-            in_equip_slot(&mut w, c, crate::game::items::SLOT_OFFHAND, -1),
-            [O(shield)]
-        );
-        assert_eq!(
-            in_equip_slot(&mut w, c, 6, -1),
-            [O(crate::scripting::value::OBJECT_INVALID)]
-        );
-    }
-
-    /// An empty slot answers OBJECT_INVALID (`JZ` at 0x00669DA2), slot 0 with neither bite nor main hand too.
-    #[test]
-    fn get_item_in_equip_slot_0x00669c70_an_empty_slot_is_invalid() {
-        let mut w = World::default();
-        let c = stranger(&mut w);
-        assert_eq!(
-            in_equip_slot(&mut w, c, 6, -1),
-            [O(crate::scripting::value::OBJECT_INVALID)]
-        );
-        assert_eq!(
-            in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, -1),
-            [O(crate::scripting::value::OBJECT_INVALID)]
-        );
+        assert_eq!(in_equip_slot(&mut w, c, 6, -1), [O(OBJECT_INVALID)]);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, -1), [O(OBJECT_INVALID)]);
+        equip(&mut w, c, SLOT_BITE, -1, false);
+        let shield = equip(&mut w, c, SLOT_OFFHAND, -1, false);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_OFFHAND, -1), [O(shield)]);
+        assert_eq!(in_equip_slot(&mut w, c, 6, -1), [O(OBJECT_INVALID)]);
     }
 
     /// Made ammunition (+0x5D0, 0x00669DAA) answers OBJECT_INVALID; a made bite answers it for slot 0 without falling
@@ -569,23 +424,11 @@ mod tests {
     fn get_item_in_equip_slot_0x00669c70_made_ammunition_is_invalid() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        let (ammo, bite, sword) = (
-            equip_item(&mut w, true),
-            equip_item(&mut w, true),
-            equip_item(&mut w, false),
-        );
-        let o = w.holdings_mut(c).unwrap();
-        o.equipped.insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
-        o.equipped.insert(crate::game::items::SLOT_BITE, bite);
-        o.equipped.insert(crate::game::items::SLOT_MAIN, sword);
-        assert_eq!(
-            in_equip_slot(&mut w, c, crate::game::items::SLOT_RANGEDAMMO, -1),
-            [O(crate::scripting::value::OBJECT_INVALID)]
-        );
-        assert_eq!(
-            in_equip_slot(&mut w, c, crate::game::items::SLOT_MAIN, -1),
-            [O(crate::scripting::value::OBJECT_INVALID)]
-        );
+        equip(&mut w, c, SLOT_RANGEDAMMO, -1, true);
+        equip(&mut w, c, SLOT_BITE, -1, true);
+        equip(&mut w, c, SLOT_MAIN, -1, false);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_RANGEDAMMO, -1), [O(OBJECT_INVALID)]);
+        assert_eq!(in_equip_slot(&mut w, c, SLOT_MAIN, -1), [O(OBJECT_INVALID)]);
     }
 
     /// An id naming nothing, or an object no creature, answers OBJECT_INVALID (0x00669D04, 0x00669D17).
@@ -594,48 +437,19 @@ mod tests {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         let c = stranger(&mut w);
-        assert_eq!(
-            in_equip_slot(&mut w, p, 6, -1),
-            [O(crate::scripting::value::OBJECT_INVALID)]
-        );
-        assert_eq!(
-            call(
-                &mut w,
-                c,
-                GET_ITEM_IN_EQUIP_SLOT,
-                &[I(6), O(crate::scripting::value::OBJECT_INVALID), I(-1)]
-            ),
-            [O(crate::scripting::value::OBJECT_INVALID)]
-        );
+        assert_eq!(in_equip_slot(&mut w, p, 6, -1), [O(OBJECT_INVALID)]);
+        let none = call(&mut w, c, GET_ITEM_IN_EQUIP_SLOT, &[I(6), O(OBJECT_INVALID), I(-1)]);
+        assert_eq!(none, [O(OBJECT_INVALID)]);
     }
 
     /// A failed pop of the slot (0x00669C8D), the object (0x00669CAC) or a given set (0x00669CCF) fails the command
     /// (0xFFFFFD81).
     #[test]
     fn get_item_in_equip_slot_0x00669c70_a_failed_pop_fails() {
-        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = stranger(&mut w);
-        for args in [
-            vec![Value::Float(0.0), O(c), I(-1)],
-            vec![I(0), I(5), I(-1)],
-            vec![I(0), O(c), Value::Float(1.0)],
-        ] {
-            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-            ops.push(Op::Action {
-                command: GET_ITEM_IN_EQUIP_SLOT,
-                args: args.len() as u8,
-            });
-            ops.push(Op::Retn);
-            let script = std::sync::Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = c;
-            assert!(
-                machine
-                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                    .is_err(),
-                "{args:?}"
-            );
+        for cells in [[F(0.0), O(c), I(-1)], [I(0), I(5), I(-1)], [I(0), O(c), F(1.0)]] {
+            assert!(over(&mut w, GET_ITEM_IN_EQUIP_SLOT, 3, &cells).is_none(), "{cells:?}");
         }
     }
 }
