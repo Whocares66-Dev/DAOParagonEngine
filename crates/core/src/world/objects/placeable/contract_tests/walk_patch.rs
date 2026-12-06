@@ -224,9 +224,7 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
     let loaded = w.add_waiting(None, ObjectType::Placeable, "p", "p", area, PATCHED_AT);
     w.model_state_mut(loaded).unwrap().appearance = 1;
-    if let Some(h) = w.placeable_mut(loaded) {
-        h.durability.health = 5;
-    }
+    words(&mut w, loaded).durability.health = 5;
     w.placeable_mut(loaded).unwrap().load(SHUT_STATE);
     functions(
         &mut w,

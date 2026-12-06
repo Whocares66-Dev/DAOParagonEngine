@@ -392,9 +392,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
         [Value::Int(0)],
         "no tables"
     );
-    if let Some(h) = w.placeable_mut(p) {
-        h.base_type = Some(1);
-    }
+    words(&mut w, p).base_type = Some(1);
     assert_eq!(
         call_with(
             &mut w,
@@ -409,9 +407,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     w.model_state_mut(c).unwrap().appearance = 7;
-    if let Some(h) = w.placeable_mut(c) {
-        h.base_type = Some(3);
-    }
+    words(&mut w, c).base_type = Some(3);
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, &base(220), o), [Value::Int(0)], "object {o}");
     }
@@ -459,18 +455,14 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
         |w: &mut World, p: u32| call_with(w, None, OBJECT_INVALID, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(p)]);
     let (mut w, p) = made();
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "as made");
-    if let Some(h) = w.placeable_mut(p) {
-        h.durability.health = 90;
-    }
+    words(&mut w, p).durability.health = 90;
     assert_eq!(
         ask(&mut w, p),
         [Value::Int(0)],
         "the health neither replaces nor raises it"
     );
     for max in [70, 1, 0, -1, 40_000] {
-        if let Some(h) = w.placeable_mut(p) {
-            h.durability.max_health = max;
-        }
+        words(&mut w, p).durability.max_health = max;
         assert_eq!(ask(&mut w, p), [Value::Int(max)]);
     }
     assert_eq!(w.health_of(p), 90);

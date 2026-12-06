@@ -520,12 +520,8 @@ fn an_unlock_is_enabled_by_the_rogue_on_a_light_lock_or_by_the_key() {
         let mut w = World::default();
         let creature = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
-        if let Some(h) = w.placeable_mut(chest) {
-            h.lock.key_required = case.key_required;
-        }
-        if let Some(h) = w.placeable_mut(chest) {
-            h.lock.pick_lock = case.lock;
-        }
+        words(&mut w, chest).lock.key_required = case.key_required;
+        words(&mut w, chest).lock.pick_lock = case.lock;
         if let Some(tag) = case.key_tag {
             w.placeable_mut(chest).unwrap().lock.key.name = tag.into();
         }
@@ -554,9 +550,7 @@ fn the_unlocks_answer_makes_the_labels_disabled_or_enabled() {
     let mut w = World::default();
     let creature = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
-    if let Some(h) = w.placeable_mut(chest) {
-        h.lock.key_required = 1;
-    }
+    words(&mut w, chest).lock.key_required = 1;
     w.placeable_mut(chest).unwrap().lock.key.name = "key".into();
     assert!(!can_perform_placeable_action(
         &mut w,

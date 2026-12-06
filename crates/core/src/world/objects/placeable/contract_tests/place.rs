@@ -44,12 +44,8 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
     ];
     for case in cases {
         let (mut w, p) = made_of(case.appearance);
-        if let Some(h) = w.placeable_mut(p) {
-            h.rooms.room_1 = case.rooms[0];
-        }
-        if let Some(h) = w.placeable_mut(p) {
-            h.rooms.room_2 = case.rooms[1];
-        }
+        words(&mut w, p).rooms.room_1 = case.rooms[0];
+        words(&mut w, p).rooms.room_2 = case.rooms[1];
         let blocks = |_: i32, s: i32| (s < STATES_HELD).then_some(Some(s) == case.blocking);
         assert_eq!(
             door_of(w.placeable(p), w.model_state(p).unwrap(), blocks).is_some(),
@@ -59,12 +55,8 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
         );
     }
     let (mut w, p) = made_of(90);
-    if let Some(h) = w.placeable_mut(p) {
-        h.rooms.room_1 = 7;
-    }
-    if let Some(h) = w.placeable_mut(p) {
-        h.rooms.room_2 = 3;
-    }
+    words(&mut w, p).rooms.room_1 = 7;
+    words(&mut w, p).rooms.room_2 = 3;
     assert!(
         door_of(w.placeable(p), w.model_state(p).unwrap(), |_, _| None).is_none(),
         "no state table"
@@ -122,12 +114,8 @@ const NO_ROOM: i32 = 9;
 /// A placeable whose RoomIDs are `ids` (-1 none), as made in an area of its own.
 fn in_rooms(ids: [i32; 2]) -> (World, u32) {
     let (mut w, p) = made();
-    if let Some(h) = w.placeable_mut(p) {
-        h.rooms.room_1 = ids[0];
-    }
-    if let Some(h) = w.placeable_mut(p) {
-        h.rooms.room_2 = ids[1];
-    }
+    words(&mut w, p).rooms.room_1 = ids[0];
+    words(&mut w, p).rooms.room_2 = ids[1];
     (w, p)
 }
 
@@ -189,12 +177,8 @@ fn a_placeables_frame_update_stores_its_rooms_seen_state() {
         let mut w = World::default();
         let module = w.module();
         let p = made_in(&mut w, module);
-        if let Some(h) = w.placeable_mut(p) {
-            h.rooms.room_1 = A;
-        }
-        if let Some(h) = w.placeable_mut(p) {
-            h.rooms.room_2 = B;
-        }
+        words(&mut w, p).rooms.room_1 = A;
+        words(&mut w, p).rooms.room_2 = B;
         w.model_state_mut(p).unwrap().shown_in_room = true;
         let vis = rooms(&[(A, InView), (B, InView)], &[(A, 0.5)]);
         assert_eq!(placeable_ai_update(&mut w, &vis, p, door, Some(A)), None);

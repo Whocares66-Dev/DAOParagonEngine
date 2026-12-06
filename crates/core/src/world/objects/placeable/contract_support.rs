@@ -176,9 +176,7 @@ impl Data for Doors {
 pub(crate) fn placeable(w: &mut World, area: u32, appearance: i32, state: i32) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
     w.model_state_mut(p).unwrap().appearance = appearance;
-    if let Some(h) = w.placeable_mut(p) {
-        h.durability.health = 1;
-    }
+    words(w, p).durability.health = 1;
     w.placeable_mut(p).unwrap().load(state);
     p
 }
@@ -355,9 +353,7 @@ pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
     let p = made_in(w, area);
     w.activity_mut(p).expect("the placeable").active = true;
     w.model_state_mut(p).unwrap().appearance = appearance;
-    if let Some(h) = w.placeable_mut(p) {
-        h.durability.health = 5;
-    }
+    words(w, p).durability.health = 5;
     w.placeable_mut(p).unwrap().load(state);
     p
 }
@@ -811,9 +807,7 @@ pub(crate) fn patched_area(removed_when_dead: bool) -> (World, u32) {
 pub(crate) fn unplaced(w: &mut World, state: i32, door: bool) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, PATCHED_AT);
     w.model_state_mut(p).unwrap().appearance = 1;
-    if let Some(h) = w.placeable_mut(p) {
-        h.durability.health = 5;
-    }
+    words(w, p).durability.health = 5;
     if door && let Some(h) = w.placeable_mut(p) {
         h.base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
     }
