@@ -1623,7 +1623,10 @@ fn an_object_that_is_no_creature_has_no_creatures_end() {
     let p = placeable(&mut w, area);
     w.take_all_command_ends();
     failed(&mut w, p, of(WAIT), FAILURE);
-    assert!(w.all_command_ends().iter().all(|e| e.object != p), "none for the placeable");
+    assert!(
+        w.all_command_ends().iter().all(|e| e.object != p),
+        "none for the placeable"
+    );
     failed(
         &mut w,
         c,
@@ -1633,7 +1636,10 @@ fn an_object_that_is_no_creature_has_no_creatures_end() {
         },
         FAILURE,
     );
-    assert!(w.all_command_ends().iter().any(|e| e.object == c), "the creature's asked");
+    assert!(
+        w.all_command_ends().iter().any(|e| e.object == c),
+        "the creature's asked"
+    );
 }
 
 // The ends by type.

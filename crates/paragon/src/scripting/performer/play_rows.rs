@@ -692,11 +692,11 @@ pub(in crate::scripting) fn idle_twitch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::performer::tests_support::creature;
     use paragon_core::game::commands::{CommandData, WAIT};
     use paragon_core::math::Vec3;
-    use paragon_core::world::state::object::ObjectType;
-    use crate::scripting::performer::tests_support::creature;
     use paragon_core::world::creature::setters::set_is_statue;
+    use paragon_core::world::state::object::ObjectType;
 
     /// When a creature's command ends, its next twitch pass (`UpdateIdleTwitch` 0x006AB6E0, at its turn) shall take the roll
     /// of its countdown that the end owes it (`EndShared` 0x00746900 calls `ResetTwitchCountdown` 0x006A59D0), once: the pass
@@ -727,12 +727,14 @@ mod tests {
             w.clear_all_commands(id);
             assert!(w.twitch_reset_due(id), "the end owes the roll");
         }
-        app.world_mut().insert_resource(crate::scripting::world_pass::PassCreature {
-            id,
-            entity: Some(creature),
-            ..Default::default()
-        });
-        app.world_mut().run_schedule(crate::scripting::world_pass::CreatureTwitch);
+        app.world_mut()
+            .insert_resource(crate::scripting::world_pass::PassCreature {
+                id,
+                entity: Some(creature),
+                ..Default::default()
+            });
+        app.world_mut()
+            .run_schedule(crate::scripting::world_pass::CreatureTwitch);
         assert!(
             !rules::rules(app.world()).twitch_reset_due(id),
             "taken at the creature's twitch pass"
@@ -765,7 +767,10 @@ mod tests {
         app.update();
         assert!(app.world().get::<Statue>(entity).is_some(), "made a statue");
         app.update();
-        assert!(app.world().get::<Statue>(entity).is_some(), "still a statue, nothing asked again");
+        assert!(
+            app.world().get::<Statue>(entity).is_some(),
+            "still a statue, nothing asked again"
+        );
         app.world_mut().resource_mut::<Asked>().0 = Some(false);
         app.update();
         assert!(app.world().get::<Statue>(entity).is_none(), "a creature again");

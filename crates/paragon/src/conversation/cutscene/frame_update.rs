@@ -946,6 +946,10 @@ mod tests {
             app.update();
         }
         assert_eq!(app.world().resource::<Speeds>().0, [WALKING, 0.0, WALKING]);
-        assert_eq!(app.world().get::<Walker>(drawing).unwrap().speed, WALKING, "not settled again");
+        assert_eq!(
+            app.world().get::<Walker>(drawing).unwrap().speed,
+            WALKING,
+            "not settled again"
+        );
     }
 }

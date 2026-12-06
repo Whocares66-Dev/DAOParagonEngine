@@ -1246,6 +1246,7 @@ mod tests {
             order: &order,
             ground: None,
             overlays: &[],
+            random: &std::cell::Cell::new(paragon_core::random::Randoms::default()),
         };
         step::Host::stage_camera(&host, 0, 0)
     }
@@ -1559,6 +1560,7 @@ mod tests {
             order: &order,
             ground: None,
             overlays: &[],
+            random: &std::cell::Cell::new(paragon_core::random::Randoms::default()),
         };
         step::Host::stage_camera(&host, 0, 0).and_then(|pose| pose.fov)
     }

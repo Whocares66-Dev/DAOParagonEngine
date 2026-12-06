@@ -404,12 +404,11 @@ fn a_creature_removed_from_its_area_has_its_movement_path_cleared() {
         &mut crate::scripting::delivery::functions(&mut p.w).game,
         d,
     );
-    let cleared: Vec<u32> = p
-        .w
-        .told::<crate::world::state::movement_controller::PathCleared>()
-        .into_iter()
-        .map(|p| p.creature)
-        .collect();
+    let cleared: Vec<u32> =
+        p.w.told::<crate::world::state::movement_controller::PathCleared>()
+            .into_iter()
+            .map(|p| p.creature)
+            .collect();
     assert_eq!(cleared, [c, d]);
 }
 
