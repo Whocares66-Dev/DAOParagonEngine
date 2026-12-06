@@ -1133,8 +1133,8 @@ mod tests {
         assert_eq!(face.tick(12.5, -1.0), Tick::Finished);
     }
 
-    /// FxActorInstance::Tick 0x00A0BAF0: the sound's position, once it is 0 or more, 0 counting, is the local time and the
-    /// clock is rebased to it (0x00A0BCC8); a later tick without one (-1) goes on from that rebased clock.
+    /// FxActorInstance::Tick 0x00A0BAF0: the sound's position, once it is 0 or more, 0 counting, is the local time and
+    /// the clock is rebased to it (0x00A0BCC8); a later tick without one (-1) goes on from that rebased clock.
     #[test]
     fn fx_actor_instance_tick_0x00a0baf0_follows_the_sounds_position() {
         let mut face = Instance::play(-0.25, 10.0);

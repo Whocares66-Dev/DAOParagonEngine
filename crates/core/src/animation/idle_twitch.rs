@@ -389,11 +389,11 @@ mod tests {
         Some(if a == 7 { "x.anb".to_string() } else { String::new() })
     }
 
-    /// An active ability whose BlendTree is not empty makes it true (the length's test 0x0071A5C7, AL = 1 at 0x0071A5E4),
-    /// wherever it stands in the list (0x0071A575 to 0x0071A5D1); with every BlendTree empty the loop runs off the list's
-    /// end, false (0x0071A5CE, 0x0071A5F9); with no active modal ability it is false without reading the table (0x0071A57D,
-    /// 0x0071A58C); and an ability abi_base has no cell for (GetString 0x00A2CC40 returns 0, the string stays empty) has no
-    /// blend tree, one after it that has a tree still counting.
+    /// An active ability whose BlendTree is not empty makes it true (the length's test 0x0071A5C7, AL = 1 at
+    /// 0x0071A5E4), wherever it stands in the list (0x0071A575 to 0x0071A5D1); with every BlendTree empty the loop runs
+    /// off the list's end, false (0x0071A5CE, 0x0071A5F9); with no active modal ability it is false without reading the
+    /// table (0x0071A57D, 0x0071A58C); and an ability abi_base has no cell for (GetString 0x00A2CC40 returns 0, the
+    /// string stays empty) has no blend tree, one after it that has a tree still counting.
     #[test]
     fn has_active_blend_tree_ability_finds_a_named_tree_anywhere_in_the_list() {
         let tree = |a: i32| if a == 9 { None } else { tree_on_seven(a) };

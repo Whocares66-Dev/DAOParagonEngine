@@ -1089,11 +1089,11 @@ mod tests {
     }
 
     /// `CopyTintBlockToTintMaskColors` (0x006AB2A0): element 0's alpha takes the block's +0x28, the diffuse opacity's
-    /// (label 14008, 0x006AB2C0), element 1's its +0x38, the specular opacity's (14009, 0x006AB2E1), and elements 8 and 9
-    /// its +0x3C and +0x7C whole, the alpha channel's diffuse (14006, 0x006AB336) and specular colour (14007, 0x006AB35F);
-    /// the red, green and blue channels' colours, elements 2 to 7, and the opacities' x, y and z stay the part's. The one
-    /// block goes alike into every part (ApplySkinTintToParts 0x007494D0, 0x00749510 to 0x0074955E) and into the
-    /// instance's own array or a copy of the material's (CopyNeckTintToBody 0x006B747E, 0x006B74D3).
+    /// (label 14008, 0x006AB2C0), element 1's its +0x38, the specular opacity's (14009, 0x006AB2E1), and elements 8 and
+    /// 9 its +0x3C and +0x7C whole, the alpha channel's diffuse (14006, 0x006AB336) and specular colour (14007,
+    /// 0x006AB35F); the red, green and blue channels' colours, elements 2 to 7, and the opacities' x, y and z stay the
+    /// part's. The one block goes alike into every part (ApplySkinTintToParts 0x007494D0, 0x00749510 to 0x0074955E) and
+    /// into the instance's own array or a copy of the material's (CopyNeckTintToBody 0x006B747E, 0x006B74D3).
     #[test]
     fn copy_tint_block_takes_the_skin_alone() {
         assert_eq!(TINT_MASK_SKIN_LABELS, [14008, 14009, 14006, 14007]);
@@ -1108,8 +1108,8 @@ mod tests {
     }
 
     /// The count against 0, 1, 8 and 9 (0x006AB2BC, 0x006AB2D9, 0x006AB30C, 0x006AB33B): an array of eight takes the
-    /// opacities' alphas alone and stays eight long; one of nine takes element 8 too but not 9; an empty one is left as it
-    /// is (0x006AB2AB).
+    /// opacities' alphas alone and stays eight long; one of nine takes element 8 too but not 9; an empty one is left as
+    /// it is (0x006AB2AB).
     #[test]
     fn copy_tint_block_writes_only_the_elements_the_array_holds() {
         let (full, block) = skin_case();
@@ -1326,9 +1326,9 @@ mod tests {
         (0..20).filter(|slot| !cut_keeps(inventory, *slot)).collect()
     }
 
-    /// ClearUnmaskedSlots (0x007CD1C0): bit 0x01 clear takes the main hand (0) off and nothing else (0x007CD1C8), 0x02 the
-    /// off hand (1) and the ranged ammunition (2) together (0x007CD1DC), and 0x04 the chest (4), 0x08 the head (5), 0x10 the
-    /// boots (6) and 0x20 the gloves (7) each alone (0x007CD1FB to 0x007CD23E); set, each keeps its slots.
+    /// ClearUnmaskedSlots (0x007CD1C0): bit 0x01 clear takes the main hand (0) off and nothing else (0x007CD1C8), 0x02
+    /// the off hand (1) and the ranged ammunition (2) together (0x007CD1DC), and 0x04 the chest (4), 0x08 the head (5),
+    /// 0x10 the boots (6) and 0x20 the gloves (7) each alone (0x007CD1FB to 0x007CD23E); set, each keeps its slots.
     #[test]
     fn clear_unmasked_slots_each_bit_governs_its_slots() {
         let rows: [(i32, &[i32]); 6] = [
@@ -1395,9 +1395,9 @@ mod tests {
         "CloakM1",
     ];
 
-    /// No slot finds a node with no model, or a model with no nodes (0x006A10D7, 0x006A10E2); slots 3 and 4, the hands, have
-    /// empty entries in EquipmentPartName's table (0xC36D18; the length test at 0x006A10F8), and a slot of 7 or more,
-    /// compared unsigned, gets its empty string (0x00748124, 0x0074814C): none, whatever the model has.
+    /// No slot finds a node with no model, or a model with no nodes (0x006A10D7, 0x006A10E2); slots 3 and 4, the hands,
+    /// have empty entries in EquipmentPartName's table (0xC36D18; the length test at 0x006A10F8), and a slot of 7 or
+    /// more, compared unsigned, gets its empty string (0x00748124, 0x0074814C): none, whatever the model has.
     #[test]
     fn find_equipment_part_node_finds_none_for_no_nodes_the_hands_or_past_six() {
         for slot in 0..10 {
@@ -1828,8 +1828,8 @@ mod tests {
         assert_eq!(looks.heraldry[6], Some(0xFF));
     }
 
-    /// Writing one slot's heraldry or material leaves every other slot's values; a slot of 7 or more, compared unsigned,
-    /// keeps nothing (SetSlotHeraldry 0x00747D94, 0x00747D96; SetSlotMaterialType 0x00747DD4, 0x00747DD6).
+    /// Writing one slot's heraldry or material leaves every other slot's values; a slot of 7 or more, compared
+    /// unsigned, keeps nothing (SetSlotHeraldry 0x00747D94, 0x00747D96; SetSlotMaterialType 0x00747DD4, 0x00747DD6).
     #[test]
     fn set_slot_heraldry_and_material_change_only_a_kept_slot() {
         let mut looks = SlotLooks::default();
@@ -1911,8 +1911,8 @@ mod tests {
         assert_eq!(mask_to_slot((1 << 19) | (1 << 7)), 7);
     }
 
-    /// 0x00A664AC: an empty mask has no slot; 0x00A664A7: bits 20 to 31 are never tested, so a mask of those alone has none
-    /// and they never change the answer for a mask with a set bit below 20.
+    /// 0x00A664AC: an empty mask has no slot; 0x00A664A7: bits 20 to 31 are never tested, so a mask of those alone has
+    /// none and they never change the answer for a mask with a set bit below 20.
     #[test]
     fn mask_to_slot_tests_bits_0_to_19_alone() {
         assert_eq!(NO_SLOT, 0xFF);
@@ -1949,9 +1949,10 @@ mod tests {
         looks
     }
 
-    /// Only the slot the inventory slot maps to is cleared: its base item becomes none, 0xFFFF (0x007489E0), its variation
-    /// 0xFF (0x007489EB), its material -1 (0x007489FE), and its heraldry is written as 0xFF (0x007489F6), a written byte and
-    /// not the unwritten state, so a save keeps 0xFF for it, even for a slot nothing had written; every other slot stays.
+    /// Only the slot the inventory slot maps to is cleared: its base item becomes none, 0xFFFF (0x007489E0), its
+    /// variation 0xFF (0x007489EB), its material -1 (0x007489FE), and its heraldry is written as 0xFF (0x007489F6), a
+    /// written byte and not the unwritten state, so a save keeps 0xFF for it, even for a slot nothing had written;
+    /// every other slot stays.
     #[test]
     fn clear_inventory_slot_clears_only_the_mapped_slot() {
         assert_eq!(
@@ -2263,9 +2264,9 @@ mod tests {
     ];
 
     /// ApplyTattooTintParameters: element 1 takes the block's +0x4C whole (0x006AB21B..0x006AB22F), element 2 its +0x5C
-    /// (0x006AB234..0x006AB248), element 3 its +0x6C (0x006AB24D..0x006AB261) and element 4 its +0x3C, the block's fourth
-    /// vector here, not a fifth after +0x6C (0x006AB266..0x006AB27A). There is no At(0): element 0, the channels'
-    /// intensities, keeps the material's value, and no index above 4 is written.
+    /// (0x006AB234..0x006AB248), element 3 its +0x6C (0x006AB24D..0x006AB261) and element 4 its +0x3C, the block's
+    /// fourth vector here, not a fifth after +0x6C (0x006AB266..0x006AB27A). There is no At(0): element 0, the
+    /// channels' intensities, keeps the material's value, and no index above 4 is written.
     #[test]
     fn tattoo_elements_one_to_four_take_the_blocks_vectors() {
         let mut p = tattoo_parameters(7);
@@ -2276,8 +2277,8 @@ mod tests {
         assert_eq!(p[5..], [[5.0; 4], [6.0; 4]]);
     }
 
-    /// The count checks against 1 to 4: an array of 3 gets elements 1 and 2 only, and is not grown; no array or an empty one
-    /// is left as it is (0x006AB204, 0x006AB20B).
+    /// The count checks against 1 to 4: an array of 3 gets elements 1 and 2 only, and is not grown; no array or an
+    /// empty one is left as it is (0x006AB204, 0x006AB20B).
     #[test]
     fn a_short_tattoo_array_has_only_its_own_elements_written() {
         let mut p = tattoo_parameters(3);
@@ -2330,8 +2331,8 @@ mod tests {
 
     const OTHER_PARTS: [&str; 5] = ["FaceM1", "EyesM1", "HairM1", "BeardM1", "LashesM1"];
 
-    /// 0x006A6CBC, 0x006A6CC3: not headless, the face, eyes, hair, beard and lashes are shown and the neck hidden; headless
-    /// (0x006A6CAE), the other way round.
+    /// 0x006A6CBC, 0x006A6CC3: not headless, the face, eyes, hair, beard and lashes are shown and the neck hidden;
+    /// headless (0x006A6CAE), the other way round.
     #[test]
     fn update_head_part_visibility_0x006a6b90_hides_the_neck_alone_when_not_headless() {
         for headless in [false, true] {
@@ -2456,7 +2457,8 @@ mod tests {
     }
 
     /// 0x006AAC26: the event sets the appearance's byte +0x5D, and it stays set; 0x006AAC3E: the head parts are then
-    /// updated as headless: face and the rest hidden, the neck stump shown, the helmet hidden; 0x006AAC46: it answers true.
+    /// updated as headless: face and the rest hidden, the neck stump shown, the helmet hidden; 0x006AAC46: it answers
+    /// true.
     #[test]
     fn on_decapitate_event_0x006aac20_shows_the_stump_and_hides_the_head() {
         let (mut w, c, _) = decapitation_world();

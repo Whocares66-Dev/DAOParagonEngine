@@ -243,8 +243,8 @@ mod tests {
         Vec3::new(-yaw.sin(), yaw.cos(), 0.0)
     }
 
-    /// A ground normal sampled under a heading: flat ground is level, a rise ahead (the normal leaning back) noses up, and
-    /// ground lower on the right (the normal leaning to +x of a creature heading +y) rolls positive.
+    /// A ground normal sampled under a heading: flat ground is level, a rise ahead (the normal leaning back) noses up,
+    /// and ground lower on the right (the normal leaning to +x of a creature heading +y) rolls positive.
     #[test]
     fn a_slope_pitches_ahead_and_rolls_to_the_right() {
         let (p, r) = sample(Vec3::new(0.0, 0.0, 1.0), facing(0.7));

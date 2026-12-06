@@ -498,9 +498,9 @@ mod tests {
         }
     }
 
-    /// A human female's chest class below 9 gives 0.1 (0x006A6EEF -> 0x006A6F0B), 9 to 11 0.15 (0x006A6EF4 -> 0x006A6F03),
-    /// 12 0.2 (0x006A6EFB) and above 12 falls back to 0.1 (0x006A6EF9 JNZ -> 0x006A6F0B); with no chest item she gets 0
-    /// (0x006A6EE3), and +0xB29 zeroes her weight, even in the heaviest armour (0x006A6EDF).
+    /// A human female's chest class below 9 gives 0.1 (0x006A6EEF -> 0x006A6F0B), 9 to 11 0.15 (0x006A6EF4 ->
+    /// 0x006A6F03), 12 0.2 (0x006A6EFB) and above 12 falls back to 0.1 (0x006A6EF9 JNZ -> 0x006A6F0B); with no chest
+    /// item she gets 0 (0x006A6EE3), and +0xB29 zeroes her weight, even in the heaviest armour (0x006A6EDF).
     #[test]
     fn a_human_females_weight_is_her_chests_class() {
         let classes: [(&[u16], f32); 4] = [
@@ -522,9 +522,9 @@ mod tests {
         assert_eq!(slot0_weight(&s), 0.0);
     }
 
-    /// Anyone else whose chest class names a row gets the global 0x13 as it is (0x006A6E5A-0x006A6E99); one whose class names
-    /// no row gets 0, whatever the global (0x006A6E5F -> 0x006A6EB9), as does one in combat though the row is named (+0xB29,
-    /// 0x006A6E66 -> 0x006A6EB9) and one with no chest item (0x006A6E21 -> 0x006A6EB9).
+    /// Anyone else whose chest class names a row gets the global 0x13 as it is (0x006A6E5A-0x006A6E99); one whose class
+    /// names no row gets 0, whatever the global (0x006A6E5F -> 0x006A6EB9), as does one in combat though the row is
+    /// named (+0xB29, 0x006A6E66 -> 0x006A6EB9) and one with no chest item (0x006A6E21 -> 0x006A6EB9).
     #[test]
     fn anyone_else_with_a_named_row_gets_the_global() {
         assert_eq!(slot0_weight(&other_in(true)), 0.7);
@@ -597,9 +597,10 @@ mod tests {
         );
     }
 
-    /// Slot 1: a human male (gender 1) with +0xB29 clear gets the global 0x14 as the table gives it (0x006A6F95-0x006A6FA8);
-    /// a human of any gender but 1 (2, or 0) gets 0.1, whatever the global (0x006A6FB2); any other race gets 0, male or not
-    /// (0x006A6F8C -> 0x006A6FBC); and +0xB29 gives everyone 0, a human male included (0x006A6F7A -> 0x006A6FBC).
+    /// Slot 1: a human male (gender 1) with +0xB29 clear gets the global 0x14 as the table gives it
+    /// (0x006A6F95-0x006A6FA8); a human of any gender but 1 (2, or 0) gets 0.1, whatever the global (0x006A6FB2); any
+    /// other race gets 0, male or not (0x006A6F8C -> 0x006A6FBC); and +0xB29 gives everyone 0, a human male included
+    /// (0x006A6F7A -> 0x006A6FBC).
     #[test]
     fn slot1_is_a_human_males_global_or_a_tenth() {
         assert_eq!(slot1_weight(true, true, false, 0.2), 0.2);

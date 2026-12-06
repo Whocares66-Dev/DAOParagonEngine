@@ -611,9 +611,9 @@ pub fn mode_trees(world: &World, data: &dyn Data, creature: u32) -> Vec<String> 
 mod tests {
     use super::*;
 
-    /// 0x00813CD2-0x00813CDE: a node whose plays-once bit is clear loops, one with it set plays once (0x00813CDA); the mask
-    /// is BL = 1 (0x00813CDC), so only bit 0 is read; FindNode's -1 (no node) returns false with `looping` unwritten, no
-    /// answer (0x00813CBA).
+    /// 0x00813CD2-0x00813CDE: a node whose plays-once bit is clear loops, one with it set plays once (0x00813CDA); the
+    /// mask is BL = 1 (0x00813CDC), so only bit 0 is read; FindNode's -1 (no node) returns false with `looping`
+    /// unwritten, no answer (0x00813CBA).
     #[test]
     fn is_looping_0x00813ca0_reads_the_plays_once_bit_alone() {
         for (flags, looping) in [
@@ -1049,9 +1049,9 @@ mod tests {
     const MISSING: f32 = crate::game::cast::MISSING_NODE_MS as f32 / 1000.0;
 
     /// `Object::GetClipLength` (0x00547210) over `s`: `ask`, each tree answering its length for `node` from `clips`
-    /// (tree, node, seconds), and -1.0 where no tree answers. Records the trees asked, in order. `StopAnimationNode` finds
-    /// its tree the same way (`FindAnimationTree` 0x005485E0: none reaches no tree, 0x00546EBE; the one found alone is
-    /// asked, 0x00546ED6).
+    /// (tree, node, seconds), and -1.0 where no tree answers. Records the trees asked, in order. `StopAnimationNode`
+    /// finds its tree the same way (`FindAnimationTree` 0x005485E0: none reaches no tree, 0x00546EBE; the one found
+    /// alone is asked, 0x00546ED6).
     fn get_clip_length(
         s: &TreeSet,
         tree: &str,
@@ -1151,8 +1151,8 @@ mod tests {
     }
 
     /// 0x00813E82: `FindNode` answers -1, and the -1.0 of 0x00AE2E00 stored at 0x00813E61 is returned untouched;
-    /// 0x00813EB1..0x00813EB6: a found entry's answer (`Entry::GetClipLength` 0x00811CE0) is the answer, unchanged: a length,
-    /// zero, and the entry's own -1.0 where it holds no clip.
+    /// 0x00813EB1..0x00813EB6: a found entry's answer (`Entry::GetClipLength` 0x00811CE0) is the answer, unchanged: a
+    /// length, zero, and the entry's own -1.0 where it holds no clip.
     #[test]
     fn model_animation_tree_get_clip_length_0x00813e60_answers_the_entrys_length_or_minus_one() {
         assert_eq!(model_animation_tree_get_clip_length(None), -1.0);
@@ -1509,9 +1509,9 @@ mod weapon_tree_tests {
         AppearanceTrees::of(&d, 7).is_combat_humanoid()
     }
 
-    /// `CAppearance::IsCombatHumanoid` (0x0069F030): "combat_humanoid" found anywhere in the name makes a combat humanoid
-    /// (0x0069F0BC), matched case-sensitively (`wstring::find` 0x004C0F70); without the name the answer stays 0
-    /// (0x0069F063); no rules or no cell answers false, as does an empty name (0x0069F07D/0x0069F097).
+    /// `CAppearance::IsCombatHumanoid` (0x0069F030): "combat_humanoid" found anywhere in the name makes a combat
+    /// humanoid (0x0069F0BC), matched case-sensitively (`wstring::find` 0x004C0F70); without the name the answer stays
+    /// 0 (0x0069F063); no rules or no cell answers false, as does an empty name (0x0069F07D/0x0069F097).
     #[test]
     fn is_combat_humanoid_0x0069f030_finds_the_name_anywhere_with_case() {
         for (name, humanoid) in [
@@ -1825,8 +1825,8 @@ mod weapon_tree_tests {
         (w, c)
     }
 
-    /// `RefreshWieldedWeapons` (0x006A6640) after an item changes: drawn weapons and a slot outside the hands raise EquipR then
-    /// EquipL (0x006A6669, 0x006A6672): both hands drawn, two draws of the trees.
+    /// `RefreshWieldedWeapons` (0x006A6640) after an item changes: drawn weapons and a slot outside the hands raise
+    /// EquipR then EquipL (0x006A6669, 0x006A6672): both hands drawn, two draws of the trees.
     #[test]
     fn refresh_wielded_weapons_0x006a6640_redraws_for_a_slot_outside_the_hands() {
         for slot in [2, 3, 4, 10] {
@@ -2234,11 +2234,11 @@ mod weapon_tree_tests {
         assert!(at("StaffOverlay") < at("WSOverlay"));
     }
 
-    /// `ChooseWeaponSetRecord` (0x007C3500): a two-handed Type 2 main hand is TW, the off hand never read (0x007C3567); a
-    /// one-handed one is OW with nothing in the off hand (0x007C35DE), WS with a Type 3 off hand, a shield (0x007C35B3), DW
-    /// with a Type 2 off hand, its two-handedness not asked (0x007C35CB), and the none record with any other off hand
-    /// (0x007C35C9); an empty main hand, or one whose Type is not 2, is the none record whatever the off hand (0x007C3544,
-    /// 0x007C3554).
+    /// `ChooseWeaponSetRecord` (0x007C3500): a two-handed Type 2 main hand is TW, the off hand never read (0x007C3567);
+    /// a one-handed one is OW with nothing in the off hand (0x007C35DE), WS with a Type 3 off hand, a shield
+    /// (0x007C35B3), DW with a Type 2 off hand, its two-handedness not asked (0x007C35CB), and the none record with any
+    /// other off hand (0x007C35C9); an empty main hand, or one whose Type is not 2, is the none record whatever the off
+    /// hand (0x007C3544, 0x007C3554).
     #[test]
     fn choose_weapon_set_record_0x007c3500_reads_the_hands_types() {
         for off in [

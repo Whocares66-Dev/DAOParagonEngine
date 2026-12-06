@@ -2060,11 +2060,11 @@ mod tests {
         s
     }
 
-    /// `IsRatePositive` (0x0069F810): with no record (the null test, JZ at 0x0069F815) the answer is false; the record's rate
-    /// (+0xC) is compared with 1e-6 (0x00B0F2A4, FCOMP at 0x0069F81D): only a rate strictly above it is positive; 1e-6
-    /// itself, zero and a negative rate are not, nor NaN, which compares unordered (the JP at 0x0069F825).
-    /// `IsRateNegative` (0x0069F840) likewise against -1e-6 (JZ at 0x0069F845; 0x00B0F380, FCOMP at 0x0069F84D, TEST AH,0x41
-    /// at 0x0069F852; NaN's C0, C2, C3 take the JNZ at 0x0069F855 to false).
+    /// `IsRatePositive` (0x0069F810): with no record (the null test, JZ at 0x0069F815) the answer is false; the
+    /// record's rate (+0xC) is compared with 1e-6 (0x00B0F2A4, FCOMP at 0x0069F81D): only a rate strictly above it is
+    /// positive; 1e-6 itself, zero and a negative rate are not, nor NaN, which compares unordered (the JP at
+    /// 0x0069F825). `IsRateNegative` (0x0069F840) likewise against -1e-6 (JZ at 0x0069F845; 0x00B0F380, FCOMP at
+    /// 0x0069F84D, TEST AH,0x41 at 0x0069F852; NaN's C0, C2, C3 take the JNZ at 0x0069F855 to false).
     #[test]
     fn is_rate_positive_and_negative_only_strictly_past_the_epsilon() {
         let s = SyncAlign::new(1);
@@ -2082,13 +2082,13 @@ mod tests {
         }
     }
 
-    /// The constructor (0x007C1550) stores -1 at +0 and +4 (0x007C1556, 0x007C155C): bound to no creature, no partner; its
-    /// argument at +8 (0x007C1552, 0x007C1563): the owner; and null at +0xC (0x007C1566): no record. `GetRecord`
+    /// The constructor (0x007C1550) stores -1 at +0 and +4 (0x007C1556, 0x007C155C): bound to no creature, no partner;
+    /// its argument at +8 (0x007C1552, 0x007C1563): the owner; and null at +0xC (0x007C1566): no record. `GetRecord`
     /// (0x007C1570) makes one on the first ask (+0xC null, 0x007C1576; stored at 0x007C15A1): +0, +4 and +8 zero
     /// (0x007C158B, 0x007C1590, 0x007C1595: no creature, no a, no b), the rate 0.0 (FLDZ at 0x007C1589, FSTP at
-    /// 0x007C158D), the bytes +0x10 and +0x11 zero (0x007C1598, 0x007C159E: not reached, not the attacker) and the dwarf
-    /// offset 1.0 (FLD1 at 0x007C1593, FSTP at 0x007C159B); with a record there (JNZ at 0x007C1579 to 0x007C15AC) that
-    /// record is returned as it is.
+    /// 0x007C158D), the bytes +0x10 and +0x11 zero (0x007C1598, 0x007C159E: not reached, not the attacker) and the
+    /// dwarf offset 1.0 (FLD1 at 0x007C1593, FSTP at 0x007C159B); with a record there (JNZ at 0x007C1579 to 0x007C15AC)
+    /// that record is returned as it is.
     #[test]
     fn the_constructor_and_get_record_0x007c1570_give_the_exes_defaults() {
         let mut s = SyncAlign::new(7);
@@ -2117,9 +2117,9 @@ mod tests {
     }
 
     /// `SetDwarfOffset` (0x007C15C0) gets the record through `GetRecord` (CALL 0x007C1570 at 0x007C15C1), made with the
-    /// defaults where there is none, and makes one store: the argument (FLD [ESP+8] at 0x007C15F3) at the record's +0x14
-    /// (0x007C15F7), the override global being 1.0; a later call replaces it, a value below 1.0 or of zero is stored as it
-    /// is, and every other field is kept.
+    /// defaults where there is none, and makes one store: the argument (FLD [ESP+8] at 0x007C15F3) at the record's
+    /// +0x14 (0x007C15F7), the override global being 1.0; a later call replaces it, a value below 1.0 or of zero is
+    /// stored as it is, and every other field is kept.
     #[test]
     fn set_dwarf_offset_0x007c15c0_stores_the_offset_alone() {
         let mut s = SyncAlign::new(1);

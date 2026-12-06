@@ -495,10 +495,10 @@ mod tests {
         assert_eq!(Sampling::Additive.layer_weight(0.25), 0.25);
     }
 
-    /// `CollectActiveClips` (0x008149D0) tests the additive flag (+0x2D, at 0x00814B00) before the override flag (+0x2C, at
-    /// 0x00814B84): a clip with both is the additive list's; one with neither the normal tree's. `AnimationManager::IsAdditive`
-    /// (0x0080FEC0) answers the +0x2D byte alone (read at 0x0080FF4A) and `IsOverride` (0x0080FFA0) the +0x2C byte alone
-    /// (read at 0x0081002A).
+    /// `CollectActiveClips` (0x008149D0) tests the additive flag (+0x2D, at 0x00814B00) before the override flag
+    /// (+0x2C, at 0x00814B84): a clip with both is the additive list's; one with neither the normal tree's.
+    /// `AnimationManager::IsAdditive` (0x0080FEC0) answers the +0x2D byte alone (read at 0x0080FF4A) and `IsOverride`
+    /// (0x0080FFA0) the +0x2C byte alone (read at 0x0081002A).
     #[test]
     fn collect_active_clips_0x008149d0_tests_additive_before_override() {
         assert_eq!(Sampling::of(false, false), Sampling::Normal);
@@ -507,9 +507,9 @@ mod tests {
         assert_eq!(Sampling::of(true, true), Sampling::Additive);
     }
 
-    /// An additive clip of weight 0 or less is in no list, so it plays at nothing (0x00814B15), and above 0 is recorded at
-    /// its entry weight as it is (0x00814B4B); a normal clip counts only while its weight is above 0, and is added at its own
-    /// weight (0x00814C43; +0x24 from the entry's +0xC, 0x00814EE1).
+    /// An additive clip of weight 0 or less is in no list, so it plays at nothing (0x00814B15), and above 0 is recorded
+    /// at its entry weight as it is (0x00814B4B); a normal clip counts only while its weight is above 0, and is added
+    /// at its own weight (0x00814C43; +0x24 from the entry's +0xC, 0x00814EE1).
     #[test]
     fn collect_active_clips_0x008149d0_an_additive_or_normal_clip_is_its_weight_above_zero() {
         for list in [Sampling::Additive, Sampling::Normal] {
@@ -539,9 +539,9 @@ mod tests {
         assert!((share - 0.25).abs() < 1e-5, "{share}");
     }
 
-    /// `WeightTween::WeightTween` (0x008150F0, FLDZ / FSTP to +4 at 0x008150F4): a node's entry starts at weight 0, in mode 0,
-    /// at rest (0x008150F7): `Update` moves the weight nowhere however much time is stepped. It is the state `SetImmediate(0)`
-    /// leaves, and a `SetLinear` (0x00815130) on it runs from 0 to its target at the blend's rate.
+    /// `WeightTween::WeightTween` (0x008150F0, FLDZ / FSTP to +4 at 0x008150F4): a node's entry starts at weight 0, in
+    /// mode 0, at rest (0x008150F7): `Update` moves the weight nowhere however much time is stepped. It is the state
+    /// `SetImmediate(0)` leaves, and a `SetLinear` (0x00815130) on it runs from 0 to its target at the blend's rate.
     #[test]
     fn weight_tween_0x008150f0_starts_at_rest_at_weight_zero() {
         assert_eq!(WeightTween::START, 0.0);
@@ -585,9 +585,9 @@ mod tests {
         );
     }
 
-    /// A clip whose weight reads back 0 after the set keeps its sounds (the jump at 0x00A60665): one already out of weight,
-    /// and one set to 0 at once; so does a clip set to a weight other than 0, though its weight reads back not 0 (the compare
-    /// at 0x00A60667, the jump at 0x00A60670).
+    /// A clip whose weight reads back 0 after the set keeps its sounds (the jump at 0x00A60665): one already out of
+    /// weight, and one set to 0 at once; so does a clip set to a weight other than 0, though its weight reads back not
+    /// 0 (the compare at 0x00A60667, the jump at 0x00A60670).
     #[test]
     fn set_weight_0x00a605e0_keeps_the_sounds_of_a_weight_read_back_zero_or_set_above_it() {
         for (from, to, blend) in [(0.0, 0.0, 1), (1.0, 0.0, 0), (1.0, 0.5, 1), (0.5, 1.0, 1)] {
