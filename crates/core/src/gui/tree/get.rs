@@ -437,49 +437,26 @@ mod tests {
         );
     }
 
-    /// `GUIBookback::SetShowBlack` (0x00716A00) sets the attribute the movie reads: `GUIBookback.ShowBlack` reads 1 after true
-    /// and 0 after false, and ShowContents is not moved by it.
-    #[test]
-    fn set_show_black_0x00716a00_is_what_the_movie_reads() {
-        let mut tree = Tree::default();
-        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
-        tree.bookback.show_black = true;
-        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("1"));
-        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
-        tree.bookback.show_black = false;
-        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
-    }
-
     /// `GUIBookback::GUIBookback` (0x007178B0) registers itself as the token "GUIBookback" (0x007179C8) and names its two
     /// attributes "ShowContents" (+0xC0, 0x00717A3F) and "ShowBlack" (+0xD0, 0x00717A9E): each name reads its own value,
-    /// 0 or 1, and a name it did not give reads nothing.
+    /// 0 or 1, and a name it did not give reads nothing. `GUIBookback::SetShowContents` (0x00716A20) and `SetShowBlack`
+    /// (0x00716A00) set the attribute the movie reads: 1 after true and 0 after false, the other not moved by it.
     #[test]
     fn gui_bookback_0x007178b0_names_show_contents_and_show_black() {
         let mut tree = Tree::default();
-        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
-        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
+        let read = |tree: &Tree| (tree.get("GUIBookback.ShowContents"), tree.get("GUIBookback.ShowBlack"));
+        let flags = |contents: &str, black: &str| (Some(contents.to_owned()), Some(black.to_owned()));
+        assert_eq!(read(&tree), flags("0", "0"));
         tree.bookback.show_contents = true;
-        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("1"));
-        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
+        assert_eq!(read(&tree), flags("1", "0"));
         tree.bookback.show_contents = false;
+        assert_eq!(read(&tree), flags("0", "0"));
         tree.bookback.show_black = true;
-        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
-        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("1"));
+        assert_eq!(read(&tree), flags("0", "1"));
+        tree.bookback.show_black = false;
+        assert_eq!(read(&tree), flags("0", "0"));
         assert_eq!(tree.get("GUIBookback.Filename"), None);
         assert_eq!(tree.get("GUIBookback.BookBack"), None);
-    }
-
-    /// `GUIBookback::SetShowContents` (0x00716A20) sets the attribute the movie reads: `GUIBookback.ShowContents` reads 1
-    /// after true and 0 after false, and ShowBlack is not moved by it.
-    #[test]
-    fn set_show_contents_0x00716a20_is_what_the_movie_reads() {
-        let mut tree = Tree::default();
-        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
-        tree.bookback.show_contents = true;
-        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("1"));
-        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
-        tree.bookback.show_contents = false;
-        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
     }
 
     /// `GUIJournal`'s constructor (0x007083F0) registers the object as "GUIJournal" (0xB15DB8, `SetObject` 0x005C6650): its
@@ -737,62 +714,43 @@ mod tests {
 
     /// `GUIMain::GUIMain` (0x00733320) makes its one attribute, MinimapDistance, from the float s_defaultMinimapDistance
     /// (0x00B1A72C, 36.0, 0x007333D4) and files it under that name (0x00733480): read before any write, it is 36; no other
-    /// name under GUIMain is made.
+    /// name under GUIMain is made. The attribute keeps its own value (an `Attribute<float, …, InternalStorage>`,
+    /// 0x005DDB90): a write to it is what is read after.
     #[test]
     fn gui_main_0x00733320_minimap_distance_starts_at_its_default() {
-        let t = Tree::default();
+        let mut t = Tree::default();
         assert_eq!(t.get("GUIMain.MinimapDistance").as_deref(), Some("36"));
         assert_eq!(t.get("GUIMain.minimapdistance"), None);
         assert_eq!(t.get("GUIMain.MinimapZoom"), None);
-    }
-
-    /// 0x00733320's attribute keeps its own value (an `Attribute<float, …, InternalStorage>`, 0x005DDB90): a write to it
-    /// is what is read after.
-    #[test]
-    fn gui_main_0x00733320_minimap_distance_reads_back_a_write() {
-        let mut t = Tree::default();
         t.written.insert("GUIMain.MinimapDistance".into(), "50".into());
         assert_eq!(t.get("GUIMain.MinimapDistance").as_deref(), Some("50"));
     }
 
-    /// `GUISystem::GUISystem` 0x00524240 files `TestString` in the GUI node (0x005244B1-0x00524500), made from "Default"
-    /// (0x00AE75C0, 0x005242CB); a write to it is what is read after.
+    /// `GUISystem::GUISystem` 0x00524240 files in the GUI node `TestString` (0x005244B1-0x00524500), made from "Default"
+    /// (0x00AE75C0, 0x005242CB); `TestInt` (+0xAC) and `TestInt2` (+0xBC), both made from 0 (0x00524316, 0x0052432A);
+    /// `DebugDirtyTokenObservers` (+0x124), `DebugMoviesUnderMouse` (+0xE0) and `TestBool` (+0xCC), each made from a
+    /// clear byte (0x005243A2, 0x00524358, 0x0052433E). A write to one is what is read after, the others as they were.
     #[test]
-    fn gui_system_0x00524240_test_string_is_default() {
-        let mut t = tree();
-        assert_eq!(t.get("GUI.TestString").as_deref(), Some("Default"));
-        t.written.insert("GUI.TestString".into(), "Other".into());
-        assert_eq!(t.get("GUI.TestString").as_deref(), Some("Other"));
-    }
-
-    /// `GUISystem::GUISystem` 0x00524240 files `TestInt` (+0xAC) and `TestInt2` (+0xBC), both made from 0 (0x00524316,
-    /// 0x0052432A); a write to one is what is read after, the other as it was.
-    #[test]
-    fn gui_system_0x00524240_test_ints_are_zero() {
-        let mut t = tree();
-        assert_eq!(t.get("GUI.TestInt").as_deref(), Some("0"));
-        assert_eq!(t.get("GUI.TestInt2").as_deref(), Some("0"));
-        t.written.insert("GUI.TestInt".into(), "7".into());
-        assert_eq!(t.get("GUI.TestInt").as_deref(), Some("7"));
-        assert_eq!(t.get("GUI.TestInt2").as_deref(), Some("0"));
-    }
-
-    /// `GUISystem::GUISystem` 0x00524240 files `DebugDirtyTokenObservers` (+0x124), `DebugMoviesUnderMouse` (+0xE0) and
-    /// `TestBool` (+0xCC), each made from a clear byte (0x005243A2, 0x00524358, 0x0052433E); a write to one is what is
-    /// read after.
-    #[test]
-    fn gui_system_0x00524240_switches_are_clear() {
-        let mut t = tree();
-        for path in [
-            "GUI.DebugDirtyTokenObservers",
-            "GUI.DebugMoviesUnderMouse",
-            "GUI.TestBool",
-        ] {
-            assert_eq!(t.get(path).as_deref(), Some("0"), "{path}");
+    fn gui_system_0x00524240_files_its_test_and_debug_attributes() {
+        let made = [
+            ("GUI.TestString", "Default"),
+            ("GUI.TestInt", "0"),
+            ("GUI.TestInt2", "0"),
+            ("GUI.DebugDirtyTokenObservers", "0"),
+            ("GUI.DebugMoviesUnderMouse", "0"),
+            ("GUI.TestBool", "0"),
+        ];
+        for (written, _) in made {
+            let mut t = tree();
+            t.written.insert(written.into(), "7".into());
+            for (path, value) in made {
+                let value = if path == written { "7" } else { value };
+                assert_eq!(t.get(path).as_deref(), Some(value), "{path} after a write to {written}");
+            }
         }
-        t.written.insert("GUI.TestBool".into(), "1".into());
-        assert_eq!(t.get("GUI.TestBool").as_deref(), Some("1"));
-        assert_eq!(t.get("GUI.DebugMoviesUnderMouse").as_deref(), Some("0"));
+        for (path, value) in made {
+            assert_eq!(tree().get(path).as_deref(), Some(value), "{path}");
+        }
     }
 
     /// A Tattoo slider (0x22) at the given value, as the creation page lists it.
@@ -810,24 +768,17 @@ mod tests {
     }
 
     /// `GUIPaperdoll::RegisterTokens` (0x007BD030) files the paperdoll as the token `Paperdoll` (SetObject at 0x007BD099):
-    /// the names it gives read under that root, and a name it did not give reads nothing.
+    /// the names it gives read under that root, and a name it did not give reads nothing. `Paperdoll.CameraMode` is the
+    /// paperdoll's +0x144 (0x007BD15B): the preset its camera is in, 0 the body until one is set, and what was last set
+    /// after.
     #[test]
     fn register_tokens_0x007bd030_files_the_paperdoll_as_paperdoll() {
-        let mut t = Tree::default();
-        t.paperdoll.camera_mode = 1;
-        assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("1"));
-        assert_eq!(t.get("Paperdoll.Rotation"), None);
-        assert_eq!(t.get("GUIPaperdoll.CameraMode"), None);
-    }
-
-    /// `Paperdoll.CameraMode` is the paperdoll's +0x144 (0x007BD15B): the preset its camera is in, 0 the body until one is
-    /// set, and what was last set after.
-    #[test]
-    fn register_tokens_0x007bd030_camera_mode_reads_the_preset() {
         let mut t = Tree::default();
         assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("0"));
         t.paperdoll.camera_mode = 1;
         assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("1"));
+        assert_eq!(t.get("Paperdoll.Rotation"), None);
+        assert_eq!(t.get("GUIPaperdoll.CameraMode"), None);
         t.paperdoll.camera_mode = 0;
         assert_eq!(t.get("Paperdoll.CameraMode").as_deref(), Some("0"));
     }
@@ -1173,25 +1124,6 @@ mod tests {
         assert_eq!(t.get("GUIPopupLayer.NoSuch"), None);
     }
 
-    /// The book's switches answer as they are set, and the layer's unwritten attributes as ResetPopup leaves them (0x00708C70).
-    #[test]
-    fn the_scenes_answer_their_attributes() {
-        let mut t = tree();
-        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
-        t.bookback.show_contents = true;
-        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("1"));
-        assert_eq!(t.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
-        assert_eq!(t.get("GUIBookback.NoSuch"), None);
-        assert_eq!(t.get("GUIPopupLayer.CheckboxText").as_deref(), Some(""));
-        assert_eq!(t.get("GUIPopupLayer.ItemStack").as_deref(), Some("4294967295"));
-        t.written
-            .insert("GUIPopupLayer.CheckboxText".into(), "Don't ask again".into());
-        assert_eq!(t.get("GUIPopupLayer.CheckboxText").as_deref(), Some("Don't ask again"));
-        assert_eq!(t.get("GUIPopupLayer.NoSuch"), None);
-        assert_eq!(t.get("GUIJournal.LastSelectedCodexGroup").as_deref(), Some("0"));
-        assert_eq!(t.get("GUIJournal.NoSuch"), None);
-    }
-
     /// `SaveLoadProxy::SaveLoadProxy` (0x006D2230) registers CurrentHero (+0xBC) and CurrentHeroDir (+0xE4); both answer the
     /// chosen hero's folder.
     #[test]
@@ -1232,17 +1164,6 @@ mod tests {
         assert_eq!(t.get("SaveLoad.ImportItemIssues").as_deref(), Some("0"));
     }
 
-    #[test]
-    fn what_the_interface_wrote_is_read_back() {
-        let mut t = tree();
-        assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("-1"));
-        assert_eq!(t.get("GUI.MinimapOpen").as_deref(), Some("1"));
-        assert_eq!(t.get("GUI.ShowRawFormattingTags").as_deref(), Some("0"));
-        assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("0"));
-        t.written.insert("GUI.SelectedBookPage".into(), "2".into());
-        assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("2"));
-    }
-
     /// `GUI.GuiHighlights.<n>` is the gui's array of `HighlightInfo` (0x00613B40 makes 0x20; ctor 0x0060E840 names its
     /// members `Highlight` and `HighlightArg`): the movie reads what `SetGuiHighlight` (0x0060EA60) wrote, false and 0 for a
     /// slot not on, and no member past the last slot.
@@ -1281,44 +1202,26 @@ mod tests {
         assert_eq!(t.get("Party.QuickbarLocked").as_deref(), Some("1"));
     }
 
-    /// `DragonAgeGUISystem::DragonAgeGUISystem` 0x00613B40: `SelectedBookPage` (+0x138) is made from -1 (0x00613B99).
+    /// `DragonAgeGUISystem::DragonAgeGUISystem` 0x00613B40: `SelectedBookPage` (+0x138) is made from -1 (0x00613B99);
+    /// `MinimapOpen` (+0x148) from a byte of 1 (0x00613BCD); `TooltipText` (+0x16C) from an empty string
+    /// (0x00613BFF-0x00613C13); `Dragging` (+0x194, 0x00613C34), `ShowRawFormattingTags` (+0x238, 0x00613D16),
+    /// `QuickbarXMax` (+0x258, 0x00613D3E) and `ShowBookBack` (+0x268, 0x00613D52) clear. 0x00614C0C (resize to 0x20) and
+    /// the fill loop to 0x00614C74: [`crate::gui::GUI_HIGHLIGHTS`] slots, each a fresh `HighlightInfo`: off, its
+    /// argument 0; no slot past them.
     #[test]
-    fn dragon_age_gui_system_0x00613b40_selected_book_page_starts_at_none() {
-        assert_eq!(Tree::default().get("GUI.SelectedBookPage").as_deref(), Some("-1"));
-    }
-
-    /// 0x00613BCD: `MinimapOpen` (+0x148) is made from a byte of 1.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_minimap_starts_open() {
-        assert_eq!(Tree::default().get("GUI.MinimapOpen").as_deref(), Some("1"));
-    }
-
-    /// 0x00613BFF-0x00613C13: `TooltipText` (+0x16C) is made from an empty string.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_tooltip_text_starts_empty() {
-        assert_eq!(Tree::default().get("GUI.TooltipText").as_deref(), Some(""));
-    }
-
-    /// `Dragging` (+0x194, 0x00613C34), `ShowRawFormattingTags` (+0x238, 0x00613D16), `QuickbarXMax` (+0x258, 0x00613D3E) and
-    /// `ShowBookBack` (+0x268, 0x00613D52) are made clear.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_switches_and_quickbar_max_start_clear() {
+    fn dragon_age_gui_system_0x00613b40_makes_its_attributes() {
         let t = Tree::default();
-        for path in [
-            "GUI.Dragging",
-            "GUI.ShowRawFormattingTags",
-            "GUI.QuickbarXMax",
-            "GUI.ShowBookBack",
+        for (path, value) in [
+            ("GUI.SelectedBookPage", "-1"),
+            ("GUI.MinimapOpen", "1"),
+            ("GUI.TooltipText", ""),
+            ("GUI.Dragging", "0"),
+            ("GUI.ShowRawFormattingTags", "0"),
+            ("GUI.QuickbarXMax", "0"),
+            ("GUI.ShowBookBack", "0"),
         ] {
-            assert_eq!(t.get(path).as_deref(), Some("0"), "{path}");
+            assert_eq!(t.get(path).as_deref(), Some(value), "{path}");
         }
-    }
-
-    /// 0x00614C0C (resize to 0x20) and the fill loop to 0x00614C74: [`crate::interface::GUI_HIGHLIGHTS`] slots, each a fresh
-    /// `HighlightInfo`: off, its argument 0; no slot past them.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_makes_its_highlight_slots_cleared() {
-        let t = Tree::default();
         assert_eq!(t.gui_highlights.len(), crate::gui::GUI_HIGHLIGHTS);
         for n in 0..crate::gui::GUI_HIGHLIGHTS {
             assert_eq!(t.get(&format!("GUI.GuiHighlights.{n}.Highlight")).as_deref(), Some("0"));

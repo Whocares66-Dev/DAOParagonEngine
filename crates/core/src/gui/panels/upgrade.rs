@@ -470,38 +470,25 @@ mod tests {
     }
 
     /// `GUIItemUpgrade::Close` (0x00730440) runs `GUIScene::Close` first (the CALL 0x00A55910 at 0x00730444): the scene is
-    /// no longer up.
+    /// no longer up. 0x0073045A: `FUN_005198d0(0)` on `InactiveWeaponSetItems` (+0xC0) resizes it to nothing: an item the
+    /// show listed is no longer read, and the list counts none. 0x00730479: the same on `InactiveWeaponSetOwners` (+0xDC):
+    /// no owner's id is read.
     #[test]
-    fn gui_item_upgrade_close_0x00730440_takes_the_scene_down() {
-        let mut tree = upgrade_tree(vec![(rune(1), 5)]);
+    fn gui_item_upgrade_close_0x00730440_takes_the_scene_down_and_empties_both_lists() {
+        let mut tree = upgrade_tree(vec![(rune(1), 5), (rune(2), 6)]);
         assert!(tree.up(Screen::ItemUpgrade));
-        tree.full_screens.pop_all();
-        assert!(!tree.up(Screen::ItemUpgrade));
-        assert!(!tree.any_screen());
-    }
-
-    /// 0x0073045A: `FUN_005198d0(0)` on `InactiveWeaponSetItems` (+0xC0) resizes it to nothing: an item the show listed is
-    /// no longer read, and the list counts none.
-    #[test]
-    fn gui_item_upgrade_close_0x00730440_empties_the_items() {
-        let mut tree = upgrade_tree(vec![(rune(1), 5), (rune(2), 6)]);
         assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems"), 2);
-        tree.full_screens.pop_all();
-        assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems"), 0);
-        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0"), None);
-        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.1.Name"), None);
-        assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems.0.RuneSlots"), 0);
-    }
-
-    /// 0x00730479: `FUN_005198d0(0)` on `InactiveWeaponSetOwners` (+0xDC) resizes it to nothing: no owner's id is read.
-    #[test]
-    fn gui_item_upgrade_close_0x00730440_empties_the_owners() {
-        let mut tree = upgrade_tree(vec![(rune(1), 5), (rune(2), 6)]);
         assert_eq!(
             tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.0.ID"),
             Some("5".into())
         );
         tree.full_screens.pop_all();
+        assert!(!tree.up(Screen::ItemUpgrade));
+        assert!(!tree.any_screen());
+        assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems"), 0);
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0"), None);
+        assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.1.Name"), None);
+        assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems.0.RuneSlots"), 0);
         assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetOwners"), 0);
         assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.0.ID"), None);
         assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.1.ID"), None);

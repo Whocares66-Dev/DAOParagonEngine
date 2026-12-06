@@ -270,6 +270,7 @@ pub fn take_group_writes(tree: &mut Tree, journal: &mut Journal) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::plots::journal::JournalEntry;
 
     /// The movie's writes of a group's Expanded flags are kept on the journal's group of that index and on its view at
     /// once, "true" or "1" opening and any other text closing; a write past the journal's groups is left in the tree.
@@ -309,116 +310,115 @@ mod tests {
         assert_eq!(tree.written.len(), 1, "the write past the groups is left");
     }
 
-    fn entry(resref: &str, parent: &str, group: &str) -> crate::world::plots::journal::JournalEntry {
-        crate::world::plots::journal::JournalEntry {
+    fn entry(resref: &str, parent: &str, group: &str) -> JournalEntry {
+        JournalEntry {
             resref: resref.into(),
             parent: parent.into(),
             group: group.into(),
-            completed: false,
-            title: None,
-            text: None,
-            updated: false,
-            area: String::new(),
-            offer_id: String::new(),
+            ..Default::default()
         }
     }
 
-    fn journal(
-        active: Vec<crate::world::plots::journal::JournalEntry>,
-        completed: Vec<crate::world::plots::journal::JournalEntry>,
-    ) -> crate::world::plots::journal::Journal {
-        crate::world::plots::journal::Journal {
+    fn journal(active: Vec<JournalEntry>, completed: Vec<JournalEntry>) -> Journal {
+        Journal {
             in_progress: active,
             completed,
             ..Default::default()
         }
     }
 
-    /// GetPlotGroup (0x006EBC70): an active plot with a group gives that group (0x006EBD10, 0x006EBD37).
+    /// `Journal::GetPlotGroup` (0x006EBC70), each row a rule of it: (rule, active plots, completed plots, quest, group).
     #[test]
-    fn an_active_quests_group_is_its_own() {
-        let j = journal(
-            vec![entry("other", "", "x"), entry("own", "", "cir_plot_group")],
-            vec![],
-        );
-        assert_eq!(plot_group(&j, "own"), "cir_plot_group");
-    }
-
-    /// GetPlotGroup (0x006EBC70): a quest not active is looked up in the completed plots (0x006EBCBD).
-    #[test]
-    fn a_completed_quests_group_is_found() {
-        let j = journal(vec![entry("other", "", "x")], vec![entry("done", "", "arl_plot_group")]);
-        assert_eq!(plot_group(&j, "done"), "arl_plot_group");
-    }
-
-    /// GetPlotGroup (0x006EBC70): a resref in both lists is the active one's (0x006EBC99: completed only when not active).
-    #[test]
-    fn the_active_entry_wins_over_a_completed_one() {
-        let j = journal(
-            vec![entry("q", "", "active_group")],
-            vec![entry("q", "", "completed_group")],
-        );
-        assert_eq!(plot_group(&j, "q"), "active_group");
-    }
-
-    /// GetPlotGroup (0x006EBC70): the resref is matched exactly, case and all (0x004C0DE0); not found anywhere is empty.
-    #[test]
-    fn a_quest_not_matched_exactly_has_no_group() {
+    fn get_plot_group_0x006ebc70() {
+        let cases = [
+            // An active plot with a group gives that group (0x006EBD10, 0x006EBD37).
+            (
+                "an active quest's group is its own",
+                vec![entry("other", "", "x"), entry("own", "", "cir_plot_group")],
+                vec![],
+                "own",
+                "cir_plot_group",
+            ),
+            // A quest not active is looked up in the completed plots (0x006EBCBD).
+            (
+                "a completed quest's group is found",
+                vec![entry("other", "", "x")],
+                vec![entry("done", "", "arl_plot_group")],
+                "done",
+                "arl_plot_group",
+            ),
+            // A resref in both lists is the active one's (0x006EBC99: completed only when not active).
+            (
+                "the active entry wins over a completed one",
+                vec![entry("q", "", "active_group")],
+                vec![entry("q", "", "completed_group")],
+                "q",
+                "active_group",
+            ),
+            // No group but a parent gives the parent's, the parent looked up active then completed, up any number of
+            // levels (0x006EBD32 back to 0x006EBC87).
+            (
+                "a quest without a group takes its parent's",
+                vec![entry("child", "middle", ""), entry("top", "", "active_top")],
+                vec![entry("middle", "top", ""), entry("top", "", "completed_top")],
+                "child",
+                "active_top",
+            ),
+            (
+                "a completed quest's parent is still looked up in the active plots first",
+                vec![entry("top", "", "active_top")],
+                vec![
+                    entry("middle", "top", ""),
+                    entry("top", "", "completed_top"),
+                    entry("leaf", "middle", ""),
+                ],
+                "leaf",
+                "active_top",
+            ),
+            (
+                "the nearest group up the chain is the one given, not the root's",
+                vec![entry("child", "middle", ""), entry("middle", "top", "middle_group")],
+                vec![entry("top", "", "top_group")],
+                "child",
+                "middle_group",
+            ),
+            // Neither group nor parent is the empty group (0x006EBD27); a parent found nowhere is empty (0x006EBD4A).
+            (
+                "neither group nor parent",
+                vec![entry("bare", "", "")],
+                vec![],
+                "bare",
+                "",
+            ),
+            (
+                "a missing parent",
+                vec![entry("orphan", "gone", "")],
+                vec![],
+                "orphan",
+                "",
+            ),
+            // Paragon's guard (the exe has none): a parent chain that loops ends.
+            (
+                "a parent chain that loops ends",
+                vec![entry("a", "b", ""), entry("b", "a", "")],
+                vec![],
+                "a",
+                "",
+            ),
+        ];
+        for (rule, active, completed, quest, group) in cases {
+            assert_eq!(plot_group(&journal(active, completed), quest), group, "{rule}");
+        }
+        // The resref is matched exactly, case and all (0x004C0DE0); not found anywhere is empty.
         let j = journal(vec![entry("child", "", "g")], vec![entry("done", "", "h")]);
-        assert_eq!(plot_group(&j, "CHILD"), "");
-        assert_eq!(plot_group(&j, "Done"), "");
-        assert_eq!(plot_group(&j, "nowhere"), "");
-        assert_eq!(plot_group(&j, ""), "");
-    }
-
-    /// GetPlotGroup (0x006EBC70): no group but a parent gives the parent's, the parent looked up active then completed,
-    /// up any number of levels (0x006EBD32 back to 0x006EBC87).
-    #[test]
-    fn a_quest_without_a_group_takes_its_nearest_parents() {
-        let j = journal(
-            vec![entry("child", "middle", ""), entry("top", "", "active_top")],
-            vec![
-                entry("middle", "top", ""),
-                entry("top", "", "completed_top"),
-                entry("leaf", "middle", ""),
-            ],
-        );
-        assert_eq!(plot_group(&j, "child"), "active_top");
-        // A completed quest's parent is still looked up in the active plots first.
-        assert_eq!(plot_group(&j, "leaf"), "active_top");
-        // The nearest group up the chain is the one given, not the root's.
-        let j = journal(
-            vec![entry("child", "middle", ""), entry("middle", "top", "middle_group")],
-            vec![entry("top", "", "top_group")],
-        );
-        assert_eq!(plot_group(&j, "child"), "middle_group");
-    }
-
-    /// GetPlotGroup (0x006EBC70): neither group nor parent is the empty group (0x006EBD27); a parent found nowhere is empty
-    /// (0x006EBD4A).
-    #[test]
-    fn a_quest_with_neither_group_nor_parent_or_a_missing_parent_is_empty() {
-        let j = journal(vec![entry("bare", "", ""), entry("orphan", "gone", "")], vec![]);
-        assert_eq!(plot_group(&j, "bare"), "");
-        assert_eq!(plot_group(&j, "orphan"), "");
-    }
-
-    /// GetPlotGroup (0x006EBC70): only PlotList (+0x58) and CompletedPlots (+0x74) are searched, not the third list (+0x44).
-    #[test]
-    fn a_bare_entry_is_not_searched() {
+        for quest in ["CHILD", "Done", "nowhere", ""] {
+            assert_eq!(plot_group(&j, quest), "", "{quest:?}");
+        }
+        // Only PlotList (+0x58) and CompletedPlots (+0x74) are searched, not the third list (+0x44).
         let mut j = journal(vec![entry("child", "part", "")], vec![]);
         j.orphans = vec![entry("part", "", "bare_group"), entry("loose", "", "loose_group")];
         assert_eq!(plot_group(&j, "loose"), "");
         assert_eq!(plot_group(&j, "child"), "");
-    }
-
-    #[test]
-    fn a_parent_chain_that_loops_ends() {
-        let journal = crate::world::plots::journal::Journal {
-            in_progress: vec![entry("a", "b", ""), entry("b", "a", "")],
-            ..Default::default()
-        };
-        assert_eq!(plot_group(&journal, "a"), "");
     }
 
     fn codex(group: i32, resrefs: &[&str]) -> CodexGroupView {
@@ -435,111 +435,81 @@ mod tests {
         }
     }
 
-    /// GetCodexGroup (0x006EE300): the holding group's id (+0xB8, 0x006EE3A1), not its place in the list.
+    /// `Journal::GetCodexGroup` (0x006EE300), each row a rule of it: (rule, groups, entry, group).
     #[test]
-    fn a_codex_entrys_group_is_its_groups_id() {
-        let groups = [codex(40, &["a"]), codex(12, &["b"])];
-        assert_eq!(codex_group(&groups, "b"), 12);
-        assert_eq!(codex_group(&groups, "a"), 40);
+    fn get_codex_group_0x006ee300() {
+        let cases = [
+            // The holding group's id (+0xB8, 0x006EE3A1), not its place in the list.
+            (
+                "the second group's id",
+                vec![codex(40, &["a"]), codex(12, &["b"])],
+                "b",
+                12,
+            ),
+            (
+                "the first group's id",
+                vec![codex(40, &["a"]), codex(12, &["b"])],
+                "a",
+                40,
+            ),
+            // The first group in list order holding the entry (0x006EE370 returns at the first hit).
+            (
+                "the first holding it",
+                vec![codex(3, &["a"]), codex(9, &["b"]), codex(5, &["b"])],
+                "b",
+                9,
+            ),
+            // FindEntry (0x006EC7D0) compares exactly (0x004C0DE0); an entry in no group is 0.
+            ("another case", vec![codex(3, &["cod_bk_one"])], "COD_BK_ONE", 0),
+            ("a prefix", vec![codex(3, &["cod_bk_one"])], "cod_bk", 0),
+            ("in no group", vec![codex(3, &["cod_bk_one"])], "nowhere", 0),
+            ("the empty resref", vec![codex(3, &["cod_bk_one"])], "", 0),
+            // No groups is 0 (0x006EE31D to 0x006EE3CC).
+            ("no groups", vec![], "a", 0),
+            // Every entry of a group is searched (FindEntry's whole list), an empty group passed over.
+            (
+                "a group's second entry",
+                vec![codex(1, &[]), codex(2, &["x", "y"]), codex(3, &["p", "q", "r"])],
+                "y",
+                2,
+            ),
+            (
+                "a group's third entry",
+                vec![codex(1, &[]), codex(2, &["x", "y"]), codex(3, &["p", "q", "r"])],
+                "r",
+                3,
+            ),
+        ];
+        for (rule, groups, entry, group) in cases {
+            assert_eq!(codex_group(&groups, entry), group, "{rule}");
+        }
     }
 
-    /// GetCodexGroup (0x006EE300): the first group in list order holding the entry (0x006EE370 returns at the first hit).
+    /// `OnShow` (0x00708280) writes the codex group through `ForScript_IntToString` (0x004C2B10): the scene's
+    /// `NotificationCodexGroup` after showing with the notified entry in a group of each row's number, over the text
+    /// before.
     #[test]
-    fn a_codex_entrys_group_is_the_first_holding_it() {
-        let groups = [codex(3, &["a"]), codex(9, &["b"]), codex(5, &["b"])];
-        assert_eq!(codex_group(&groups, "b"), 9);
-    }
-
-    /// GetCodexGroup (0x006EE300): FindEntry (0x006EC7D0) compares exactly (0x004C0DE0); an entry in no group is 0.
-    #[test]
-    fn a_codex_entry_not_matched_exactly_is_group_0() {
-        let groups = [codex(3, &["cod_bk_one"])];
-        assert_eq!(codex_group(&groups, "COD_BK_ONE"), 0);
-        assert_eq!(codex_group(&groups, "cod_bk"), 0);
-        assert_eq!(codex_group(&groups, "nowhere"), 0);
-        assert_eq!(codex_group(&groups, ""), 0);
-    }
-
-    /// GetCodexGroup (0x006EE300): no groups is 0 (0x006EE31D to 0x006EE3CC).
-    #[test]
-    fn an_empty_codex_is_group_0() {
-        assert_eq!(codex_group(&[], "a"), 0);
-    }
-
-    /// GetCodexGroup (0x006EE300): every entry of a group is searched (FindEntry's whole list), an empty group passed over.
-    #[test]
-    fn every_entry_of_every_group_is_searched() {
-        let groups = [codex(1, &[]), codex(2, &["x", "y"]), codex(3, &["p", "q", "r"])];
-        assert_eq!(codex_group(&groups, "y"), 2);
-        assert_eq!(codex_group(&groups, "r"), 3);
-    }
-
-    /// Show fills the groups from what they are of (0x00708280); close clears the notices and keeps the selection (0x00707CB0).
-    #[test]
-    fn show_fills_the_groups_and_close_keeps_the_selection() {
-        let journal = crate::world::plots::journal::Journal {
-            in_progress: vec![entry("q", "", "g")],
-            completed: vec![entry("done", "", "h")],
-            ..Default::default()
-        };
-        let mut s = Scene::default();
-        s.go_to_quest("q".into(), false);
-        assert!(s.set("LastSelectedCompletedQuest", "done"));
-        s.on_show(&journal, &[]);
-        assert_eq!(s.get(&["NotificationQuestGroup"]).as_deref(), Some("g"));
-        assert_eq!(s.get(&["LastSelectedCompletedQuestGroup"]).as_deref(), Some("h"));
-        assert_eq!(s.get(&["NotificationCodexGroup"]).as_deref(), Some("0"));
-        s.close();
-        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some(""));
-        // The group stays until the next show, as `Close` leaves it.
-        assert_eq!(s.get(&["NotificationQuestGroup"]).as_deref(), Some("g"));
-        assert_eq!(s.get(&["LastSelectedCompletedQuest"]).as_deref(), Some("done"));
-        assert_eq!(s.get(&["NoSuchMember"]), None);
-    }
-
-    /// `OnShow` (0x00708280) writing the codex group through `ForScript_IntToString` (0x004C2B10): the scene's
-    /// `NotificationCodexGroup` after showing with the notified entry in a group of that number.
-    fn shown_codex_group(number: i32, before: &str) -> String {
-        let codex = [CodexGroupView {
-            group: number,
-            name: String::new(),
-            entries: vec![crate::gui::views::CodexView {
-                resref: "c".into(),
-                ..Default::default()
-            }],
-        }];
-        let mut s = Scene::default();
-        s.go_to_codex("c".into());
-        s.notification_codex_group = before.into();
-        s.on_show(&crate::world::plots::journal::Journal::default(), &codex);
-        s.notification_codex_group
-    }
-
-    /// 0x004C2B10: a non-negative int is its plain decimal digits, no sign, padding or separators.
-    #[test]
-    fn int_to_string_writes_a_non_negative_int_as_plain_digits() {
-        assert_eq!(shown_codex_group(0, ""), "0");
-        assert_eq!(shown_codex_group(42, ""), "42");
-        assert_eq!(shown_codex_group(1000000, ""), "1000000");
-    }
-
-    /// 0x004C2B10: a negative int is '-' then its magnitude.
-    #[test]
-    fn int_to_string_writes_a_negative_int_with_a_minus() {
-        assert_eq!(shown_codex_group(-7, ""), "-7");
-    }
-
-    /// 0x004C2B10: the 31-character buffer (0x004C2B30) holds every int whole, the extremes included.
-    #[test]
-    fn int_to_string_writes_the_extremes_whole() {
-        assert_eq!(shown_codex_group(i32::MIN, ""), "-2147483648");
-        assert_eq!(shown_codex_group(i32::MAX, ""), "2147483647");
-    }
-
-    /// 0x004C2B10 assigns (0x004C1F20): the string's old text is replaced, not appended to.
-    #[test]
-    fn int_to_string_replaces_the_strings_text() {
-        assert_eq!(shown_codex_group(5, "old text 99"), "5");
+    fn int_to_string_0x004c2b10() {
+        let cases = [
+            // A non-negative int is its plain decimal digits, no sign, padding or separators.
+            (0, "", "0"),
+            (42, "", "42"),
+            (1000000, "", "1000000"),
+            // A negative int is '-' then its magnitude.
+            (-7, "", "-7"),
+            // The 31-character buffer (0x004C2B30) holds every int whole, the extremes included.
+            (i32::MIN, "", "-2147483648"),
+            (i32::MAX, "", "2147483647"),
+            // It assigns (0x004C1F20): the string's old text is replaced, not appended to.
+            (5, "old text 99", "5"),
+        ];
+        for (number, before, text) in cases {
+            let mut s = Scene::default();
+            s.go_to_codex("c".into());
+            s.notification_codex_group = before.into();
+            s.on_show(&Journal::default(), &[codex(number, &["c"])]);
+            assert_eq!(s.notification_codex_group, text, "{number}");
+        }
     }
 
     /// A scene with every one of its thirteen attributes set to something not empty.
@@ -561,33 +531,11 @@ mod tests {
         }
     }
 
-    /// `Close` (0x00707CB0) sets `NotificationCodex` (+0x120) to the empty text.
+    /// `Close` (0x00707CB0) sets `NotificationCodex` (+0x120), `NotificationQuest` (+0xC0) and `NotificationContentID`
+    /// (+0x258) to the empty text, and writes only those three: the groups, the completed flag, the PRC tab and every
+    /// `LastSelected*` stay.
     #[test]
-    fn close_empties_the_codex_notice() {
-        let mut s = filled();
-        s.close();
-        assert_eq!(s.get(&["NotificationCodex"]).as_deref(), Some(""));
-    }
-
-    /// `Close` (0x00707CB0) sets `NotificationQuest` (+0xC0) to the empty text.
-    #[test]
-    fn close_empties_the_quest_notice() {
-        let mut s = filled();
-        s.close();
-        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some(""));
-    }
-
-    /// `Close` (0x00707CB0) sets `NotificationContentID` (+0x258) to the empty text.
-    #[test]
-    fn close_empties_the_content_id_notice() {
-        let mut s = filled();
-        s.close();
-        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
-    }
-
-    /// `Close` (0x00707CB0) writes only those three: the groups, the completed flag, the PRC tab and every `LastSelected*` stay.
-    #[test]
-    fn close_keeps_every_other_attribute() {
+    fn close_0x00707cb0_empties_the_three_notices_and_keeps_every_other_attribute() {
         let mut s = filled();
         s.close();
         let expected = Scene {
@@ -602,10 +550,7 @@ mod tests {
     /// A close then a show (0x00707CB0, 0x00708280): the notices' groups are worked out again from the emptied notices.
     #[test]
     fn a_show_after_close_finds_no_notice_group() {
-        let journal = crate::world::plots::journal::Journal {
-            in_progress: vec![entry("q", "", "g")],
-            ..Default::default()
-        };
+        let journal = journal(vec![entry("q", "", "g")], vec![]);
         let mut s = Scene::default();
         s.go_to_quest("q".into(), false);
         s.close();
@@ -614,51 +559,12 @@ mod tests {
         assert_eq!(s.notification_codex_group, "0");
     }
 
-    /// `GoToQuest` (0x00707DB0) sets `NotificationQuest` (+0xC0) to the quest given.
+    /// `GoToQuest` (0x00707DB0) sets `NotificationQuest` (+0xC0) to the quest given and `NotificationQuestIsCompleted`
+    /// (+0x110) to the flag given, either way; empties `NotificationCodex` (+0x120) and `NotificationContentID` (+0x258);
+    /// sets `NotificationOpenPRCTab` (+0x248) to 0. It writes only its five attributes: the groups and every
+    /// `LastSelected*` stay.
     #[test]
-    fn go_to_quest_sets_the_quest_notice() {
-        let mut s = filled();
-        s.go_to_quest("new".into(), false);
-        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some("new"));
-    }
-
-    /// `GoToQuest` (0x00707DB0) sets `NotificationQuestIsCompleted` (+0x110) to the flag given, either way.
-    #[test]
-    fn go_to_quest_sets_the_completed_flag_given() {
-        let mut s = Scene::default();
-        s.go_to_quest("q".into(), true);
-        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("1"));
-        s.go_to_quest("q".into(), false);
-        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("0"));
-    }
-
-    /// `GoToQuest` (0x00707DB0) empties `NotificationCodex` (+0x120).
-    #[test]
-    fn go_to_quest_empties_the_codex_notice() {
-        let mut s = filled();
-        s.go_to_quest("q".into(), false);
-        assert_eq!(s.get(&["NotificationCodex"]).as_deref(), Some(""));
-    }
-
-    /// `GoToQuest` (0x00707DB0) sets `NotificationOpenPRCTab` (+0x248) to 0.
-    #[test]
-    fn go_to_quest_clears_the_prc_tab() {
-        let mut s = filled();
-        s.go_to_quest("q".into(), true);
-        assert_eq!(s.get(&["NotificationOpenPRCTab"]).as_deref(), Some("0"));
-    }
-
-    /// `GoToQuest` (0x00707DB0) empties `NotificationContentID` (+0x258).
-    #[test]
-    fn go_to_quest_empties_the_content_id() {
-        let mut s = filled();
-        s.go_to_quest("q".into(), false);
-        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
-    }
-
-    /// `GoToQuest` (0x00707DB0) writes only its five attributes: the groups and every `LastSelected*` stay.
-    #[test]
-    fn go_to_quest_keeps_every_other_attribute() {
+    fn go_to_quest_0x00707db0_writes_its_five_attributes() {
         let mut s = filled();
         s.go_to_quest("new".into(), false);
         let expected = Scene {
@@ -670,51 +576,17 @@ mod tests {
             ..filled()
         };
         assert_eq!(s, expected);
-    }
-
-    /// `GoToCodex` (0x00707E30) empties `NotificationQuest` (+0xC0).
-    #[test]
-    fn go_to_codex_empties_the_quest_notice() {
-        let mut s = filled();
-        s.go_to_codex("c2".into());
-        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some(""));
-    }
-
-    /// `GoToCodex` (0x00707E30) sets `NotificationQuestIsCompleted` (+0x110) to 0.
-    #[test]
-    fn go_to_codex_clears_the_completed_flag() {
-        let mut s = filled();
-        s.go_to_codex("c2".into());
-        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("0"));
-    }
-
-    /// `GoToCodex` (0x00707E30) sets `NotificationCodex` (+0x120) to the entry given.
-    #[test]
-    fn go_to_codex_sets_the_codex_notice() {
-        let mut s = filled();
-        s.go_to_codex("c2".into());
-        assert_eq!(s.get(&["NotificationCodex"]).as_deref(), Some("c2"));
-    }
-
-    /// `GoToCodex` (0x00707E30) sets `NotificationOpenPRCTab` (+0x248) to 0.
-    #[test]
-    fn go_to_codex_clears_the_prc_tab() {
-        let mut s = filled();
-        s.go_to_codex("c2".into());
+        s.go_to_quest("q".into(), true);
+        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("1"));
         assert_eq!(s.get(&["NotificationOpenPRCTab"]).as_deref(), Some("0"));
     }
 
-    /// `GoToCodex` (0x00707E30) empties `NotificationContentID` (+0x258), its last set a tail jump (0x00707E9D).
+    /// `GoToCodex` (0x00707E30) empties `NotificationQuest` (+0xC0); sets `NotificationQuestIsCompleted` (+0x110) to 0,
+    /// `NotificationCodex` (+0x120) to the entry given and `NotificationOpenPRCTab` (+0x248) to 0; empties
+    /// `NotificationContentID` (+0x258), its last set a tail jump (0x00707E9D). It writes only its five attributes: the
+    /// groups and every `LastSelected*` stay.
     #[test]
-    fn go_to_codex_empties_the_content_id() {
-        let mut s = filled();
-        s.go_to_codex("c2".into());
-        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
-    }
-
-    /// `GoToCodex` (0x00707E30) writes only its five attributes: the groups and every `LastSelected*` stay.
-    #[test]
-    fn go_to_codex_keeps_every_other_attribute() {
+    fn go_to_codex_0x00707e30_writes_its_five_attributes() {
         let mut s = filled();
         s.go_to_codex("c2".into());
         let expected = Scene {
@@ -728,52 +600,13 @@ mod tests {
         assert_eq!(s, expected);
     }
 
-    /// `GoToJournalPRCTab` (0x00707EA0) empties `NotificationQuest` (+0xC0).
+    /// `GoToJournalPRCTab` (0x00707EA0) empties `NotificationQuest` (+0xC0) and `NotificationCodex` (+0x120); sets
+    /// `NotificationQuestIsCompleted` (+0x110) to 0 and `NotificationOpenPRCTab` (+0x248) to 1, from a scene where it was
+    /// 0; sets `NotificationContentID` (+0x258) to the id given, the caller's own argument passed on by the tail jump
+    /// (0x00707F05), an empty id set as empty. It writes only its five attributes: the groups and every
+    /// `LastSelected*` stay.
     #[test]
-    fn go_to_journal_prc_tab_empties_the_quest_notice() {
-        let mut s = filled();
-        s.go_to_journal_prc_tab("dlc".into());
-        assert_eq!(s.get(&["NotificationQuest"]).as_deref(), Some(""));
-    }
-
-    /// `GoToJournalPRCTab` (0x00707EA0) empties `NotificationCodex` (+0x120).
-    #[test]
-    fn go_to_journal_prc_tab_empties_the_codex_notice() {
-        let mut s = filled();
-        s.go_to_journal_prc_tab("dlc".into());
-        assert_eq!(s.get(&["NotificationCodex"]).as_deref(), Some(""));
-    }
-
-    /// `GoToJournalPRCTab` (0x00707EA0) sets `NotificationQuestIsCompleted` (+0x110) to 0.
-    #[test]
-    fn go_to_journal_prc_tab_clears_the_completed_flag() {
-        let mut s = filled();
-        s.go_to_journal_prc_tab("dlc".into());
-        assert_eq!(s.get(&["NotificationQuestIsCompleted"]).as_deref(), Some("0"));
-    }
-
-    /// `GoToJournalPRCTab` (0x00707EA0) sets `NotificationOpenPRCTab` (+0x248) to 1, from a scene where it was 0.
-    #[test]
-    fn go_to_journal_prc_tab_opens_the_prc_tab() {
-        let mut s = Scene::default();
-        s.go_to_journal_prc_tab("dlc".into());
-        assert_eq!(s.get(&["NotificationOpenPRCTab"]).as_deref(), Some("1"));
-    }
-
-    /// `GoToJournalPRCTab` (0x00707EA0) sets `NotificationContentID` (+0x258) to the id given, the caller's own argument
-    /// passed on by the tail jump (0x00707F05); an empty id is set as empty.
-    #[test]
-    fn go_to_journal_prc_tab_sets_the_content_id_given() {
-        let mut s = filled();
-        s.go_to_journal_prc_tab("dlc".into());
-        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some("dlc"));
-        s.go_to_journal_prc_tab(String::new());
-        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
-    }
-
-    /// `GoToJournalPRCTab` (0x00707EA0) writes only its five attributes: the groups and every `LastSelected*` stay.
-    #[test]
-    fn go_to_journal_prc_tab_keeps_every_other_attribute() {
+    fn go_to_journal_prc_tab_0x00707ea0_writes_its_five_attributes() {
         let mut s = filled();
         s.go_to_journal_prc_tab("dlc".into());
         let expected = Scene {
@@ -785,30 +618,33 @@ mod tests {
             ..filled()
         };
         assert_eq!(s, expected);
+        s.go_to_journal_prc_tab(String::new());
+        assert_eq!(s.get(&["NotificationContentID"]).as_deref(), Some(""));
+        let mut s = Scene::default();
+        s.go_to_journal_prc_tab("dlc".into());
+        assert_eq!(s.get(&["NotificationOpenPRCTab"]).as_deref(), Some("1"));
     }
 
     /// A journal and codex for `OnShow` (0x00708280): quests q, lq and lc in groups g1, g2 and g3 (lc completed), codex
     /// entries c in group 4 and lx in group 6.
-    fn show_data() -> (crate::world::plots::journal::Journal, Vec<CodexGroupView>) {
-        let journal = crate::world::plots::journal::Journal {
-            in_progress: vec![entry("q", "", "g1"), entry("lq", "", "g2")],
-            completed: vec![entry("lc", "", "g3")],
-            ..Default::default()
-        };
-        let group = |group, resref: &str| CodexGroupView {
-            group,
-            name: String::new(),
-            entries: vec![crate::gui::views::CodexView {
-                resref: resref.into(),
-                ..Default::default()
-            }],
-        };
-        (journal, vec![group(4, "c"), group(6, "lx")])
+    fn show_data() -> (Journal, Vec<CodexGroupView>) {
+        let journal = journal(
+            vec![entry("q", "", "g1"), entry("lq", "", "g2")],
+            vec![entry("lc", "", "g3")],
+        );
+        (journal, vec![codex(4, &["c"]), codex(6, &["lx"])])
     }
 
-    /// A scene pointing at `show_data`'s quests and entries, every group stale.
-    fn stale() -> Scene {
-        Scene {
+    /// `OnShow` (0x00708280) sets `NotificationQuestGroup` (+0xE8) to the notified quest's plot group, the old text
+    /// replaced; writes the notified codex entry's group into `NotificationCodexGroup` (+0x148) as decimal text
+    /// (0x004C2B10), 0 for an entry in no group; sets `LastSelectedQuestGroup` (+0x198) from `LastSelectedQuest` (+0x170)
+    /// and `LastSelectedCompletedQuestGroup` (+0x1E8) from `LastSelectedCompletedQuest` (+0x1C0); stores
+    /// `LastSelectedCodexGroup` (+0x238) as the int itself (0x00708351), 0 for no group. It only reads what the groups are
+    /// of: the notices, the completed flag, the selection, the PRC tab and the content id stay.
+    #[test]
+    fn on_show_0x00708280_writes_only_the_five_groups() {
+        let (journal, codex) = show_data();
+        let mut s = Scene {
             notification_quest: "q".into(),
             notification_codex: "c".into(),
             last_selected_quest: "lq".into(),
@@ -819,76 +655,9 @@ mod tests {
             last_selected_quest_group: "old".into(),
             last_selected_completed_quest_group: "old".into(),
             last_selected_codex_group: 99,
-            ..Default::default()
-        }
-    }
-
-    /// `OnShow` (0x00708280) sets `NotificationQuestGroup` (+0xE8) to the notified quest's plot group, the old text replaced.
-    #[test]
-    fn on_show_sets_the_quest_notices_group() {
-        let (journal, codex) = show_data();
-        let mut s = stale();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.notification_quest_group, "g1");
-        // A quest the journal has not: GetPlotGroup's empty text, not the old group.
-        s.notification_quest = "nowhere".into();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.notification_quest_group, "");
-    }
-
-    /// `OnShow` (0x00708280) writes the notified codex entry's group into `NotificationCodexGroup` (+0x148) as decimal
-    /// text (0x004C2B10), 0 for an entry in no group.
-    #[test]
-    fn on_show_writes_the_codex_notices_group_as_text() {
-        let (journal, codex) = show_data();
-        let mut s = stale();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.notification_codex_group, "4");
-        s.notification_codex = "nowhere".into();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.notification_codex_group, "0");
-    }
-
-    /// `OnShow` (0x00708280) sets `LastSelectedQuestGroup` (+0x198) from `LastSelectedQuest` (+0x170).
-    #[test]
-    fn on_show_sets_the_last_quests_group() {
-        let (journal, codex) = show_data();
-        let mut s = stale();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.last_selected_quest_group, "g2");
-    }
-
-    /// `OnShow` (0x00708280) sets `LastSelectedCompletedQuestGroup` (+0x1E8) from `LastSelectedCompletedQuest` (+0x1C0).
-    #[test]
-    fn on_show_sets_the_last_completed_quests_group() {
-        let (journal, codex) = show_data();
-        let mut s = stale();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.last_selected_completed_quest_group, "g3");
-    }
-
-    /// `OnShow` (0x00708280) stores `LastSelectedCodexGroup` (+0x238) as the int itself (0x00708351), 0 for no group.
-    #[test]
-    fn on_show_stores_the_last_codexs_group_as_an_int() {
-        let (journal, codex) = show_data();
-        let mut s = stale();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.last_selected_codex_group, 6);
-        s.last_selected_codex = "nowhere".into();
-        s.on_show(&journal, &codex);
-        assert_eq!(s.last_selected_codex_group, 0);
-    }
-
-    /// `OnShow` (0x00708280) only reads what the groups are of: the notices, the completed flag, the selection, the PRC tab
-    /// and the content id stay.
-    #[test]
-    fn on_show_writes_only_the_five_groups() {
-        let (journal, codex) = show_data();
-        let mut s = Scene {
             notification_quest_is_completed: true,
             notification_open_prc_tab: true,
             notification_content_id: "id".into(),
-            ..stale()
         };
         let before = s.clone();
         s.on_show(&journal, &codex);
@@ -901,6 +670,14 @@ mod tests {
             ..before
         };
         assert_eq!(s, expected);
+        // A quest or entry the journal has not: GetPlotGroup's empty text and group 0, not the old groups.
+        s.notification_quest = "nowhere".into();
+        s.notification_codex = "nowhere".into();
+        s.last_selected_codex = "nowhere".into();
+        s.on_show(&journal, &codex);
+        assert_eq!(s.notification_quest_group, "");
+        assert_eq!(s.notification_codex_group, "0");
+        assert_eq!(s.last_selected_codex_group, 0);
     }
 
     /// `OnShow` (0x00708280) fills every group in the one call, before the base show (0x00A55820) lets the movie read them:
@@ -915,24 +692,6 @@ mod tests {
         s.go_to_quest("lc".into(), true);
         s.on_show(&journal, &codex);
         assert_eq!(s.notification_quest_group, "g3");
-    }
-
-    /// Each GoTo clears the others' notices (0x00707DB0, 0x00707E30, 0x00707EA0).
-    #[test]
-    fn each_notice_clears_the_others() {
-        let mut s = Scene::default();
-        s.go_to_quest("q".into(), true);
-        s.go_to_codex("c".into());
-        assert_eq!(s.notification_quest, "");
-        assert!(!s.notification_quest_is_completed);
-        assert_eq!(s.notification_codex, "c");
-        s.go_to_journal_prc_tab("id".into());
-        assert_eq!(s.notification_codex, "");
-        assert!(s.notification_open_prc_tab);
-        assert_eq!(s.notification_content_id, "id");
-        s.go_to_quest("q".into(), false);
-        assert!(!s.notification_open_prc_tab);
-        assert_eq!(s.notification_content_id, "");
     }
 
     /// The constructor's ten string members, in the order it names them (0x00708732 to 0x00708BEE).
@@ -996,7 +755,6 @@ mod tests {
     /// `JournalEntry` 0x006EBD60's AreaTag and OfferId]
     #[test]
     fn the_movie_reads_a_groups_priority_and_flags_and_the_active_quests_area() {
-        use crate::gui::tree::Tree;
         use crate::gui::views::{GroupView, JournalView, QuestView};
         let t = Tree {
             journal: JournalView {

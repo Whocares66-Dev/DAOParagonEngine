@@ -89,8 +89,6 @@ pub fn get(tree: &Tree, path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::abilities::held::SKILL;
-    use crate::gui::views::Member;
 
     fn member(class_has_mana: bool) -> Member {
         Member {
@@ -101,68 +99,44 @@ mod tests {
     }
 
     /// `GUISkills::OnShow` (0x0072FBB0) writes 3, the skills, to the GUI system's +0x248 (`GUI.AbilityScene`; the PUSH 0x3
-    /// at 0x0072FC2C to its setter, slot +0x54): the Skills screen reads it as the skills' list.
+    /// at 0x0072FC2C to its setter, slot +0x54): the Skills screen reads it as the skills' list. The show ends in the
+    /// common `GUIScene::OnShow` (0x00A55820 at 0x0072FC32): the Skills screen is the one up, an abilities screen, and the
+    /// list it reads is there from the show on; no other screen reads `GUI.AbilityScene`. Skills' show writes its 3 with
+    /// no test of the creature the party controls, unlike SpellsTalents' (0x0072FF10, `ClassHasMana`): a mage, a warrior
+    /// or no creature at all all read the skills. The skills and the spells share the movie, and the movie tells them
+    /// apart only by `GUI.AbilityScene`: Skills' 3 is never what the spells' scene writes for the same creature (2 or 1).
     #[test]
     fn gui_skills_on_show_0x0072fbb0_sets_ability_scene_to_skills() {
-        let mut tree = Tree::default();
-        tree.full_screens.show_only(Screen::Skills);
-        assert_eq!(kind(&tree), Some(SKILL));
-        assert_eq!(tree.get("GUI.AbilityScene"), Some(SKILL.to_string()));
-    }
-
-    /// The show gives the scene the file `abilities` (0xB1A0B0, pushed at 0x0072FBD6 and set at 0x0072FBFA) before the
-    /// common show: the Skills scene plays the movie the spells' scene plays, and no `skills` movie.
-    #[test]
-    fn gui_skills_on_show_0x0072fbb0_gives_the_scene_the_abilities_file() {
-        assert_eq!(Screen::Skills.movie(), "abilities");
-        assert_eq!(Screen::Skills.movie(), Screen::SpellsTalents.movie());
-        assert_eq!(Screen::of_movie("skills"), Screen::None);
-    }
-
-    /// The show ends in the common `GUIScene::OnShow` (0x00A55820 at 0x0072FC32): the Skills screen is the one up, an
-    /// abilities screen, and the list it reads is there from the show on; no other screen reads `GUI.AbilityScene`.
-    #[test]
-    fn gui_skills_on_show_0x0072fbb0_shows_the_scene() {
-        let mut tree = Tree::default();
-        assert_eq!(get(&tree, "GUI.AbilityScene"), None);
-        tree.full_screens.show_only(Screen::Skills);
-        assert_eq!(tree.full_screens.base(), Screen::Skills);
-        assert!(tree.abilities_up());
-        assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
-    }
-
-    /// Skills' show writes its 3 with no test of the creature the party controls, unlike SpellsTalents' (0x0072FF10,
-    /// `ClassHasMana`): a mage, a warrior or no creature at all all read the skills.
-    #[test]
-    fn gui_skills_on_show_0x0072fbb0_skills_whatever_the_creature() {
+        assert_eq!(get(&Tree::default(), "GUI.AbilityScene"), None);
         for members in [vec![], vec![member(true)], vec![member(false)]] {
             let mut tree = Tree {
                 members: members.clone(),
+                last_controlled: 7,
                 selected: 0,
                 ..Tree::default()
             };
             tree.full_screens.show_only(Screen::Skills);
+            assert_eq!(tree.full_screens.base(), Screen::Skills);
+            assert!(tree.abilities_up());
             assert_eq!(kind(&tree), Some(SKILL), "{} members", members.len());
-            assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
+            assert_eq!(tree.get("GUI.AbilityScene"), Some(SKILL.to_string()));
+            if !members.is_empty() {
+                tree.full_screens.show_only(Screen::SpellsTalents);
+                assert!(kind(&tree).is_some());
+                assert_ne!(kind(&tree), Some(SKILL));
+            }
         }
     }
 
-    /// The skills and the spells share the movie, and the movie tells them apart only by `GUI.AbilityScene`: Skills' 3
-    /// is never what the spells' scene writes for the same creature (2 or 1).
+    /// Each show gives the scene the file `abilities` (0xB1A0B0; Skills' pushed at 0x0072FBD6 and set at 0x0072FBFA,
+    /// SpellsTalents' pushed at 0x0072FF6F and set at 0x0072FF93) before the common show: the two scenes play the one
+    /// movie, and no `skills` or `spellstalents` movie.
     #[test]
-    fn gui_skills_on_show_0x0072fbb0_differs_from_the_spells_scene() {
-        for mana in [true, false] {
-            let mut tree = Tree {
-                members: vec![member(mana)],
-                last_controlled: 7,
-                ..Tree::default()
-            };
-            tree.full_screens.show_only(Screen::Skills);
-            let skills = kind(&tree);
-            tree.full_screens.show_only(Screen::SpellsTalents);
-            assert!(kind(&tree).is_some());
-            assert_ne!(kind(&tree), skills, "class has mana: {mana}");
-        }
+    fn gui_skills_and_spells_talents_on_show_give_the_scene_the_abilities_file() {
+        assert_eq!(Screen::Skills.movie(), "abilities");
+        assert_eq!(Screen::SpellsTalents.movie(), "abilities");
+        assert_eq!(Screen::of_movie("skills"), Screen::None);
+        assert_eq!(Screen::of_movie("spellstalents"), Screen::None);
     }
 
     fn party(controlled_has_mana: bool, other_has_mana: bool) -> Tree {
@@ -185,23 +159,23 @@ mod tests {
         }
     }
 
-    /// `GUISpellsTalents::OnShow` (0x0072FF10): the controlled creature's class uses mana (`ClassHasMana` 0x0071A060 true,
-    /// the `JZ` at 0x0072FFBA not taken), so it writes 2, the spells (PUSH 0x2 at 0x0072FFC0).
+    /// `GUISpellsTalents::OnShow` (0x0072FF10), the choice for one creature (0x0072FFA6 to 0x0072FFC8): the controlled
+    /// creature's class uses mana (`ClassHasMana` 0x0071A060 true, the `JZ` at 0x0072FFBA not taken), so it writes 2, the
+    /// spells (PUSH 0x2 at 0x0072FFC0); a class without mana: 1, the talents (PUSH 0x1 at 0x0072FFC8). The show ends in the
+    /// common `GUIScene::OnShow` (0x00A55820 at 0x0072FFDD): the SpellsTalents screen is the one up, an abilities screen,
+    /// and the list it reads is there from the show on, not before.
     #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_mana_class_reads_spells() {
-        let mut tree = party(true, false);
-        tree.full_screens.show_only(Screen::SpellsTalents);
-        assert_eq!(kind(&tree), Some(SPELL));
-        assert_eq!(tree.get("GUI.AbilityScene"), Some(SPELL.to_string()));
-    }
-
-    /// A class without mana: 1, the talents (PUSH 0x1 at 0x0072FFC8).
-    #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_class_without_mana_reads_talents() {
-        let mut tree = party(false, true);
-        tree.full_screens.show_only(Screen::SpellsTalents);
-        assert_eq!(kind(&tree), Some(TALENT));
-        assert_eq!(tree.get("GUI.AbilityScene"), Some(TALENT.to_string()));
+    fn gui_spells_talents_on_show_0x0072ff10_reads_spells_or_talents_by_class_has_mana() {
+        for (mana, want) in [(true, SPELL), (false, TALENT)] {
+            assert_eq!(spells_or_talents(&member(mana)), want);
+            let mut tree = party(mana, !mana);
+            assert_eq!(get(&tree, "GUI.AbilityScene"), None);
+            tree.full_screens.show_only(Screen::SpellsTalents);
+            assert_eq!(tree.full_screens.base(), Screen::SpellsTalents);
+            assert!(tree.abilities_up());
+            assert_eq!(kind(&tree), Some(want), "class has mana: {mana}");
+            assert_eq!(tree.get("GUI.AbilityScene"), Some(want.to_string()));
+        }
     }
 
     /// The creature tested is the controlled one (`GetControlledCreatureId` 0x005D5CA0 at 0x0072FF58), not the screens'
@@ -216,34 +190,6 @@ mod tests {
             assert_eq!(kind(&tree), Some(want), "controlled has mana: {controlled}");
             assert_eq!(get(&tree, "GUI.AbilityScene"), Some(want.to_string()));
         }
-    }
-
-    /// The show gives the scene the file `abilities` (0xB1A0B0, pushed at 0x0072FF6F and set at 0x0072FF93) before the
-    /// common show: the spells' scene plays the movie the Skills scene plays.
-    #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_gives_the_scene_the_abilities_file() {
-        assert_eq!(Screen::SpellsTalents.movie(), "abilities");
-        assert_eq!(Screen::SpellsTalents.movie(), Screen::Skills.movie());
-        assert_eq!(Screen::of_movie("spellstalents"), Screen::None);
-    }
-
-    /// The show ends in the common `GUIScene::OnShow` (0x00A55820 at 0x0072FFDD): the SpellsTalents screen is the one up,
-    /// an abilities screen, and the list it reads is there from the show on, not before.
-    #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_shows_the_scene() {
-        let mut tree = party(true, false);
-        assert_eq!(get(&tree, "GUI.AbilityScene"), None);
-        tree.full_screens.show_only(Screen::SpellsTalents);
-        assert_eq!(tree.full_screens.base(), Screen::SpellsTalents);
-        assert!(tree.abilities_up());
-        assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SPELL.to_string()));
-    }
-
-    /// The choice the show makes for one creature (0x0072FFA6 to 0x0072FFC8): 2 for a class with mana, 1 without.
-    #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_spells_or_talents_by_class_has_mana() {
-        assert_eq!(spells_or_talents(&member(true)), SPELL);
-        assert_eq!(spells_or_talents(&member(false)), TALENT);
     }
 
     /// The chains made ahead of the movie's read follow the creature its arrows select, by the same choice (the movie's

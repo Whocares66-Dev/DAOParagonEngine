@@ -83,35 +83,29 @@ mod tests {
         assert_eq!(ids(&listed(items, 0)), [4, 3, 2, 5, 1]);
     }
 
-    // Two entries go through the insertion sort, which moves the second before the first exactly when
-    // `EntryOrder(second, first)` answers true: the pair's order out of `sorted` is that one answer.
-
-    /// Within one subgroup the dearer comes first: a cheaper `a` answers false (0x007F8477), a dearer true.
+    /// `EntryOrder::operator()` (0x007F8410) over two entries, (sub_group, cost) each: two entries go through the
+    /// insertion sort, which moves the second before the first exactly when `EntryOrder(second, first)` answers true,
+    /// so the pair's order out of `sorted` is that one answer. Each row a rule: (rule, first, second, ids out).
     #[test]
-    fn by_type_within_a_subgroup_the_dearer_first() {
-        assert_eq!(ids(&sorted(vec![item(1, 7, 3, ""), item(2, 7, 9, "")], 0)), [2, 1]);
-        assert_eq!(ids(&sorted(vec![item(1, 7, 9, ""), item(2, 7, 3, "")], 0)), [1, 2]);
-    }
-
-    /// Two alike answer true both ways (0x007F847A falls to BL = 1), so the sort swaps them.
-    #[test]
-    fn by_type_two_alike_answer_true_and_swap() {
-        assert_eq!(ids(&sorted(vec![item(1, 7, 5, ""), item(2, 7, 5, "")], 0)), [2, 1]);
-        assert_eq!(ids(&sorted(vec![item(1, 0, 0, ""), item(2, 0, 0, "")], 0)), [2, 1]);
-    }
-
-    /// `a`'s subgroup the lower: true, unless it is 0, which answers false (0x007F8485).
-    #[test]
-    fn by_type_a_lower_subgroup_comes_first_unless_it_is_none() {
-        assert_eq!(ids(&sorted(vec![item(1, 9, 0, ""), item(2, 5, 50, "")], 0)), [2, 1]);
-        assert_eq!(ids(&sorted(vec![item(1, 9, 0, ""), item(2, 0, 50, "")], 0)), [1, 2]);
-    }
-
-    /// `a`'s subgroup the higher: true only when `b` has none (0x007F8490).
-    #[test]
-    fn by_type_a_higher_subgroup_comes_first_only_over_none() {
-        assert_eq!(ids(&sorted(vec![item(1, 5, 0, ""), item(2, 9, 50, "")], 0)), [1, 2]);
-        assert_eq!(ids(&sorted(vec![item(1, 0, 50, ""), item(2, 9, 0, "")], 0)), [2, 1]);
+    fn entry_order_0x007f8410_on_a_pair() {
+        let cases = [
+            // Within one subgroup the dearer comes first: a cheaper `a` answers false (0x007F8477), a dearer true.
+            ("the dearer second", (7, 3), (7, 9), [2, 1]),
+            ("the dearer first", (7, 9), (7, 3), [1, 2]),
+            // Two alike answer true both ways (0x007F847A falls to BL = 1), so the sort swaps them.
+            ("two alike", (7, 5), (7, 5), [2, 1]),
+            ("two alike of no subgroup", (0, 0), (0, 0), [2, 1]),
+            // `a`'s subgroup the lower: true, unless it is 0, which answers false (0x007F8485).
+            ("a lower subgroup second", (9, 0), (5, 50), [2, 1]),
+            ("no subgroup second", (9, 0), (0, 50), [1, 2]),
+            // `a`'s subgroup the higher: true only when `b` has none (0x007F8490).
+            ("a higher subgroup second", (5, 0), (9, 50), [1, 2]),
+            ("a subgroup second over none", (0, 50), (9, 0), [2, 1]),
+        ];
+        for (rule, (g1, c1), (g2, c2), want) in cases {
+            let pair = vec![item(1, g1, c1, ""), item(2, g2, c2, "")];
+            assert_eq!(ids(&sorted(pair, SORT_BY_TYPE)), want, "{rule}");
+        }
     }
 
     #[test]
@@ -149,37 +143,24 @@ mod tests {
         assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [2, 1, 3]);
     }
 
-    /// `wstring::compare` (0x00414170) answers -1 when the common units match and the first is shorter: a name before
-    /// a longer one it begins.
+    /// `EntryNameLess::operator()` (0x007F8DD0) over two entries' names, each row a rule: (rule, first, second, ids out).
     #[test]
-    fn by_name_the_shorter_of_a_prefix_first() {
-        assert_eq!(
-            ids(&sorted(vec![item(1, 0, 0, "Sword"), item(2, 0, 0, "Swor")], 1)),
-            [2, 1]
-        );
-        assert_eq!(
-            ids(&sorted(vec![item(1, 0, 0, "Swor"), item(2, 0, 0, "Sword")], 1)),
-            [1, 2]
-        );
-    }
-
-    /// Equal names compare 0, and SETL (0x007F8E5B) answers false: the insertion sort leaves them as they came.
-    #[test]
-    fn by_name_equal_names_answer_false_and_stay() {
-        assert_eq!(
-            ids(&sorted(vec![item(1, 0, 0, "Ring"), item(2, 0, 0, "Ring")], 1)),
-            [1, 2]
-        );
-    }
-
-    /// The units are UTF-16's, compared unsigned: a character past the BMP (its high surrogate 0xD83D) comes before
-    /// U+FF01, though its code point is the greater.
-    #[test]
-    fn by_name_compares_utf16_units_not_code_points() {
-        assert_eq!(
-            ids(&sorted(vec![item(1, 0, 0, "\u{FF01}"), item(2, 0, 0, "\u{1F600}")], 1)),
-            [2, 1]
-        );
+    fn entry_name_less_0x007f8dd0_on_a_pair() {
+        let cases = [
+            // `wstring::compare` (0x00414170) answers -1 when the common units match and the first is shorter: a name
+            // before a longer one it begins.
+            ("the shorter second", "Sword", "Swor", [2, 1]),
+            ("the shorter first", "Swor", "Sword", [1, 2]),
+            // Equal names compare 0, and SETL (0x007F8E5B) answers false: the insertion sort leaves them as they came.
+            ("equal names", "Ring", "Ring", [1, 2]),
+            // The units are UTF-16's, compared unsigned: a character past the BMP (its high surrogate 0xD83D) comes
+            // before U+FF01, though its code point is the greater.
+            ("UTF-16 units, not code points", "\u{FF01}", "\u{1F600}", [2, 1]),
+        ];
+        for (rule, first, second, want) in cases {
+            let pair = vec![item(1, 0, 0, first), item(2, 0, 0, second)];
+            assert_eq!(ids(&sorted(pair, SORT_BY_NAME)), want, "{rule}");
+        }
     }
 
     /// A list long enough to spend `std::sort`'s depth allowance (its length, three quarters of it at each split) has the
