@@ -12,8 +12,8 @@
 //! - the followed creature's id (+8, resolved by `FindCreature` 0x007EE810) is the host's, which calls [`CameraController::target_changed`] when it changes and
 //!   hands the creature's facts each frame ([`Target`]); the list of objects asked for a different height (+0x30) is
 //!   the world's, read by the host for [`Target::height`];
-//! - the roof fade's switch (+0x9C, +0xA0, `UpdateRoofFade` 0x0076F5A0) is the roof fade's own test of the rig's place
-//!   against the focus, told of a reset by [`Told::reset`];
+//! - the roof fade's switch and height (+0x9C, +0xA0, `UpdateRoofFade` 0x0076F5A0) are the host's roof fade's, which
+//!   compares the rises the update tells ([`Told::reset`], [`Told::rise`]) with the area's cutoff height;
 //! - the chunk viewer (+0xB0) and the usage counters (+0x1B0 on, `UpdateUsageStats` 0x0076F750): an area is loaded
 //!   whole, and no telemetry is sent.
 //!
@@ -112,12 +112,19 @@ struct Read {
 }
 
 /// What a controller's update tells the host: the tutorial's zoom-in event is to be sent (`TutorialControl::SendEvent(0x429,
-/// 0)`, from `OnZoomChanged` 0x007EE680), and the view was reset behind the creature, at which the roof fade is set at
-/// once (`UpdateRoofFade(true)`, from `ResetBehind` 0x00770FF0).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 0)`, from `OnZoomChanged` 0x007EE680), and the roof fade's two tests of the camera's height over the focus
+/// (`UpdateRoofFade` 0x0076F5A0, by `IsCameraAboveRoofCutoff` 0x0076F6E0: the rig's final place less the focus, its z).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Told {
     pub zoom_in: bool,
-    pub reset: bool,
+    /// The view was reset behind the creature (`ResetBehind` 0x00770FF0), with the rise its `UpdateRoofFade(true)` tested,
+    /// at which the roof fade is set at once: the final place the rig's last update left over the focus as it stood
+    /// before the reset (the call comes before `ResetBehind` sets the focus).
+    pub reset: Option<f32>,
+    /// The rise `UpdateRoofFade(false)` tests after `ApplyOrbit` (`CameraControllerExplore::Update` 0x007714B0), where a
+    /// change of its answer starts the fade: the final place the rig's last update left, the rig's own update coming after
+    /// the controller's, over the focus this update set.
+    pub rise: f32,
     /// `TacticalStep` (0x00771060) read the input a second time (`ReadInput` 0x007EDC60, the call through its member
     /// pointer): the look latch, which the host steps once before the update, is stepped again with the frame's mouse, so
     /// an unlatched act button's travel counts the frame's mickeys twice in the tactical view.
@@ -316,6 +323,8 @@ impl CameraController {
         let mut told = self.base_update(rig, frame, dt);
         told.read_again = self.update_focus(rig, frame, dt);
         self.apply_orbit(rig);
+        // `UpdateRoofFade(false)` (0x0076F5A0), the host's fade comparing it.
+        told.rise = self.roof_rise(rig);
         self.update_collision_mode(rig);
         if self.tactical_blocked && self.is_tactical_view_clear(rig, frame, true) {
             // `ReleaseBlockedTactical` (0x0076FBC0).
@@ -323,6 +332,12 @@ impl CameraController {
             self.setting = -1.0;
         }
         told
+    }
+
+    /// `IsCameraAboveRoofCutoff` (0x0076F6E0)'s difference: the rig's final place (+0x70) less the focus, its z alone, which
+    /// the roof fade compares with the area's cutoff height.
+    fn roof_rise(&self, rig: &CameraRig) -> f32 {
+        rig.place[2] - self.focus.z
     }
 
     /// The rig's tactical sphere test hit this frame (`CameraRig::FlagControllerBlocked` 0x006C2930).
@@ -395,8 +410,8 @@ impl CameraController {
     fn base_update(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) -> Told {
         let mut told = Told::default();
         if std::mem::take(&mut self.reset_pending) {
+            told.reset = Some(self.roof_rise(rig));
             self.reset_behind(rig, frame);
-            told.reset = true;
         }
         self.update_target_height(frame.target.as_ref().map_or(0.0, |t| t.height), dt);
         let read = self.read_input(rig, frame, dt, false);
@@ -3831,6 +3846,34 @@ mod tests {
             assert_eq!((c.focus_ease, c.height_ramp), (ease, ramp));
         }
 
+        /// `CameraControllerExplore::Update` (0x007714B0) calls `UpdateRoofFade(false)` (0x0076F5A0) after `ApplyOrbit`, and
+        /// the rig's update comes after the controller's (`GameModeExplore::UpdateCamera` 0x0070B6C0): the rise it tests
+        /// (`IsCameraAboveRoofCutoff` 0x0076F6E0) is the final place the rig's last update left over the focus this update
+        /// set. A reset's test (`ResetBehind` 0x00770FF0, `UpdateRoofFade(true)`) is made before the reset, over the focus
+        /// as it stood.
+        #[test]
+        fn update_0x007714b0_tests_the_roof_with_the_place_before_the_rigs_update() {
+            /// Fixture: the final place's height before the frame, and the focus's before the reset.
+            const PLACE_Z: f32 = 9.0;
+            const FOCUS_Z: f32 = -3.0;
+            let stage = Stage::default();
+            let mut c = CameraController {
+                focus: Vec3::new(0.0, 0.0, FOCUS_Z),
+                ..CameraController::default()
+            };
+            c.request_reset();
+            let mut rig = CameraRig::default();
+            rig.place = [0.0, 0.0, PLACE_Z, 0.0];
+            let told = crate::camera::update(&mut c, &mut rig, &stage.frame(), STEP);
+            assert_eq!(told.reset, Some(PLACE_Z - FOCUS_Z));
+            assert_eq!(told.rise, PLACE_Z - c.focus().z);
+            assert_ne!(c.focus().z, FOCUS_Z, "the update set the focus");
+            let before = rig.place[2];
+            let told = crate::camera::update(&mut c, &mut rig, &stage.frame(), STEP);
+            assert_eq!(told.reset, None);
+            assert_eq!(told.rise, before - c.focus().z);
+        }
+
         /// `GameModeController::RequestCameraReset` (0x006949C0) sets a byte (+0x25): asked twice before an update it is
         /// one reset, which the next base update runs and clears, in either view.
         #[test]
@@ -3853,7 +3896,7 @@ mod tests {
                     (c, rig, first, second)
                 };
                 let (once, twice) = (run(1), run(2));
-                assert!(once.2 && !once.3, "tactical {tactical}");
+                assert!(once.2.is_some() && once.3.is_none(), "tactical {tactical}");
                 assert_eq!(once, twice, "tactical {tactical}");
             }
         }

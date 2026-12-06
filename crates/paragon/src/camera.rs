@@ -192,9 +192,14 @@ pub enum CameraTarget {
     ClearPullIn,
 }
 
-/// The view was reset behind a creature this frame: the roof fade is set at once (0x00770FF0).
+/// A test of the roof cutoff the explore controller's update made (`UpdateRoofFade` 0x0076F5A0), sent in the order the
+/// update made them: the camera's height over the focus it compares with the area's cutoff height (core's `Told::reset`
+/// and `Told::rise`), and whether it is a reset's (`ResetBehind` 0x00770FF0), which sets the roofs' fade at once.
 #[derive(Message, Clone, Copy, Debug)]
-pub struct CameraReset;
+pub struct RoofTest {
+    pub rise: f32,
+    pub reset: bool,
+}
 
 /// The explore controller's update asked for the tutorial's zoom-in event (`TutorialControl::SendEvent(0x429, 0)`).
 #[derive(Message, Clone, Copy, Debug)]
@@ -223,7 +228,7 @@ impl Plugin for GameCameraPlugin {
             .init_resource::<projection::SplitBlend>()
             .add_systems(PostUpdate, projection::apply_clip.before(TransformSystems::Propagate))
             .add_message::<CameraTarget>()
-            .add_message::<CameraReset>()
+            .add_message::<RoofTest>()
             .add_message::<CameraZoomedIn>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
             .configure_sets(

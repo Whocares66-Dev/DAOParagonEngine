@@ -10,7 +10,7 @@
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
-use super::{CameraReset, CameraTarget, CameraZoomedIn, GameCamera};
+use super::{CameraTarget, CameraZoomedIn, GameCamera, RoofTest};
 use crate::input::KeyMessage;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::rules;
@@ -20,7 +20,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
-use paragon_core::camera::{Around, CollisionMode, Frame, Input, Member, Options, Party, Target, wheel_notch};
+use paragon_core::camera::{Around, CollisionMode, Frame, Input, Member, Options, Party, Target, Told, wheel_notch};
 use paragon_core::input::bindings::NO_CURSOR_POINT;
 use paragon_core::input::tables::NumberedInput;
 
@@ -128,7 +128,7 @@ pub(super) fn update_camera(
     (cutoff, clip): (Res<super::cutoff::Cutoff>, Res<super::projection::SceneClip>),
     mut free: Query<&mut FreeCameraState>,
     mut targets: MessageReader<CameraTarget>,
-    (mut resets, mut zoomed): (MessageWriter<CameraReset>, MessageWriter<CameraZoomedIn>),
+    (mut roofs, mut zoomed): (MessageWriter<RoofTest>, MessageWriter<CameraZoomedIn>),
     mut waiting: Local<Vec<CameraTarget>>,
 ) {
     // What happened to the target waits for a creature to be followed; the pull-in's clear is the rig's alone
@@ -303,7 +303,6 @@ pub(super) fn update_camera(
         around,
         ground_under: &under,
     };
-    let mut reset = false;
     if let Some(target) = &frame.target {
         for message in waiting.drain(..) {
             match message {
@@ -316,8 +315,9 @@ pub(super) fn update_camera(
                 // A creature is followed that none was (an area entered, a load): the load-time placing behind it
                 // (`GameModeLoading::Enter` 0x006C5950, `BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0).
                 CameraTarget::Entered => {
-                    reset |=
-                        paragon_core::camera::settle(&mut game.controller, &mut game.rig, &frame, cutoff.rooms()).reset;
+                    let told =
+                        paragon_core::camera::settle(&mut game.controller, &mut game.rig, &frame, cutoff.rooms());
+                    tell_roof(&mut roofs, &told);
                     game.placed = true;
                     game.written = true;
                 }
@@ -326,7 +326,7 @@ pub(super) fn update_camera(
     }
     if explore {
         let told = paragon_core::camera::update(&mut game.controller, &mut game.rig, &frame, dt);
-        reset |= told.reset;
+        tell_roof(&mut roofs, &told);
         if told.read_again {
             // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the frame's
             // mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
@@ -348,9 +348,18 @@ pub(super) fn update_camera(
         // rig itself, in its running phase alone (ui/picker_stage.rs).
         game.rig.update_around(dt, &frame.around);
     }
-    if reset {
-        resets.write(CameraReset);
+}
+
+/// The roof cutoff's tests a controller's update made (`UpdateRoofFade` 0x0076F5A0), in its order: a reset's
+/// (`ResetBehind` 0x00770FF0), then the frame's, after `ApplyOrbit` (`CameraControllerExplore::Update` 0x007714B0).
+fn tell_roof(roofs: &mut MessageWriter<RoofTest>, told: &Told) {
+    if let Some(rise) = told.reset {
+        roofs.write(RoofTest { rise, reset: true });
     }
+    roofs.write(RoofTest {
+        rise: told.rise,
+        reset: false,
+    });
 }
 
 /// `GameModeController::SwitchMode` (0x00641D30) on the rig, before the frame's camera work: the rig's behaviours are
@@ -454,7 +463,7 @@ mod tests {
             .init_resource::<super::super::projection::SceneClip>()
             .add_message::<KeyMessage>()
             .add_message::<CameraTarget>()
-            .add_message::<CameraReset>()
+            .add_message::<RoofTest>()
             .add_message::<CameraZoomedIn>()
             .add_plugins(crate::modes::ModesPlugin)
             .add_systems(

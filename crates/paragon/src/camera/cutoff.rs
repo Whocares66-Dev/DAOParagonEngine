@@ -79,13 +79,19 @@ impl Default for Cutoff {
 }
 
 impl Cutoff {
-    /// The explore controller's slot 0x38 (0x0076F6E0), the test the cutoff's fade follows: whether the camera is more
-    /// than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick, controls.rs,
-    /// takes a null controller as true).
+    /// `IsCameraAboveRoofCutoff` (0x0076F6E0)'s comparison: the camera's height over the focus (`rise`) more than the
+    /// cutoff height (+0xA0), strictly; a NaN is not above.
+    pub fn above(&self, rise: f32) -> bool {
+        rise > self.height
+    }
+
+    /// The explore controller's slot 0x38 (0x0076F6E0) asked of the camera as it stands ([`Self::above`]): whether it is
+    /// more than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick,
+    /// controls.rs, takes a null controller as true).
     pub fn camera_above(&self, camera: &crate::camera::GameCamera) -> bool {
         camera
             .eye_and_focus()
-            .is_none_or(|(eye, focus)| eye.z - focus.z > self.height)
+            .is_none_or(|(eye, focus)| self.above(eye.z - focus.z))
     }
 
     /// The level's, from its layout (none: off). A chunked layout has no rooms (`CCObject::IsInChunkedArea` 0x00695150 is its
@@ -115,14 +121,15 @@ impl Cutoff {
 #[derive(Resource, Default, Deref, DerefMut)]
 pub(crate) struct RoofFade(paragon_core::game_modes::roof_fade::RoofFade);
 
-/// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes. The fade
-/// runs on the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame +0xB4),
-/// not the world timer.
+/// The cutoff: the explore controller's tests as its update made them (`UpdateRoofFade` 0x0076F5A0, before the rig's
+/// update: [`crate::camera::RoofTest`]) and the game-mode controller's fade, given to the cut-away meshes. The fade runs on
+/// the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame +0xB4), not
+/// the world timer.
 pub(super) fn fade_roofs(
     mut commands: Commands,
     time: Res<Time<crate::frame::Frame>>,
     game: Res<crate::camera::GameCamera>,
-    mut resets: MessageReader<crate::camera::CameraReset>,
+    mut tests: MessageReader<crate::camera::RoofTest>,
     mut scenes: MessageReader<paragon_core::game_modes::roof_fade::ShowRoofsForScene>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     cutoff: Res<Cutoff>,
@@ -132,21 +139,29 @@ pub(super) fn fade_roofs(
     added: Query<(), Added<CutAway>>,
     mut assets: FadeAssets,
 ) {
-    let reset = resets.read().count() > 0;
+    // The frame's tests (`IsCameraAboveRoofCutoff` 0x0076F6E0 against the area's height): a reset's and the update's own,
+    // the last of each.
+    let (mut reset, mut above) = (None, None);
+    for test in tests.read() {
+        let answer = cutoff.above(test.rise);
+        if test.reset {
+            reset = Some(answer);
+        } else {
+            above = Some(answer);
+        }
+    }
     // `ShowRoofsForScene` (0x006403F0), as the scene modes called it (core's `ShowRoofsForScene`).
     for shown in scenes.read() {
         fade.show_roofs_for_scene(shown.restore);
     }
-    match game.eye_and_focus() {
-        Some((eye, focus)) => {
-            // In explore and combat, whose camera controller makes the test (0x0076F5A0): the fade started as the test's
-            // answer changes, at once on a reset; in any other mode it only advances.
-            let above = eye.z - focus.z > cutoff.height;
-            let explore = controller.mode().is_explore_or_combat();
-            fade.update(explore, above, reset, time.delta_secs());
-        }
+    if game.eye_and_focus().is_some() {
+        // In explore and combat, whose camera controller makes the tests (0x0076F5A0): the fade set at once by a reset's,
+        // started as the frame's answer changes; in any other mode it only advances.
+        let explore = controller.mode().is_explore_or_combat();
+        fade.update(explore, above, reset, time.delta_secs());
+    } else {
         // Another camera: the fade let go, the meshes shown again below.
-        None => *fade = RoofFade(paragon_core::game_modes::roof_fade::RoofFade::released(fade.shown)),
+        *fade = RoofFade(paragon_core::game_modes::roof_fade::RoofFade::released(fade.shown));
     }
     let given = fade.value;
     if scene_cutoff.0 != given {
@@ -194,7 +209,7 @@ mod tests {
         world.init_resource::<Assets<DaoStatic>>();
         world.init_resource::<Assets<DaoCharacter>>();
         world.init_resource::<Time<crate::frame::Frame>>();
-        world.init_resource::<Messages<crate::camera::CameraReset>>();
+        world.init_resource::<Messages<crate::camera::RoofTest>>();
         crate::scripting::rules::rules_into(&mut world, paragon_core::world::World::default());
         world.init_resource::<RoofFade>();
         world.init_resource::<SceneCutoff>();
@@ -207,7 +222,10 @@ mod tests {
         camera.set_on(true);
         camera.put(Vec3::new(0.0, 0.0, OVER), Vec3::ZERO);
         world.insert_resource(camera);
-        world.write_message(crate::camera::CameraReset);
+        world.write_message(crate::camera::RoofTest {
+            rise: OVER,
+            reset: true,
+        });
         world
     }
 
@@ -286,16 +304,23 @@ mod tests {
         (m.params.misc.x, m.state)
     }
 
-    /// The camera put `over` its focus, the view reset behind the leader or not: a reset takes the cutoff to 0 (above the
-    /// cutoff's height) or 1 at once.
+    /// The camera put `over` its focus, the controller's update testing it so, after the view was reset behind the leader
+    /// or not: a reset takes the cutoff to 0 (above the cutoff's height) or 1 at once.
     fn view(world: &mut World, over: f32, reset: bool) {
         world
             .resource_mut::<crate::camera::GameCamera>()
             .put_eye(Vec3::new(0.0, 0.0, over));
-        world.resource_mut::<Messages<crate::camera::CameraReset>>().clear();
+        world.resource_mut::<Messages<crate::camera::RoofTest>>().clear();
         if reset {
-            world.write_message(crate::camera::CameraReset);
+            world.write_message(crate::camera::RoofTest {
+                rise: over,
+                reset: true,
+            });
         }
+        world.write_message(crate::camera::RoofTest {
+            rise: over,
+            reset: false,
+        });
     }
 
     /// The cutoff halfway down: a fade toward 0 over 1 s, stepped half of it, the camera kept above and not reset.
