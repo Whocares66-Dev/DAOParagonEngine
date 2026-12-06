@@ -419,6 +419,22 @@ mod tests {
         app
     }
 
+    /// A mesh drawn on the vanilla path in `app`, a character mesh's material where `character`, else a standard one.
+    fn spawn_mesh(app: &mut App, character: bool) -> Entity {
+        use crate::render::render_path::{PathMaterials, Vanilla};
+        let vanilla = if character {
+            Vanilla::Character(Handle::default())
+        } else {
+            Vanilla::Standard(Handle::default())
+        };
+        app.world_mut()
+            .spawn(PathMaterials {
+                vanilla,
+                instance: None,
+            })
+            .id()
+    }
+
     /// [`gore_app_with`] a cut of one actor with a SetGore action. The actor names a creature template and no model, as
     /// one `Actor::Bind` (0x007E36B0) assembles a figure for.
     fn gore_app(world: paragon_core::world::World) -> App {
@@ -479,7 +495,6 @@ mod tests {
     /// (0x007CF410) does not answer (the JZ at 0x007CFCE5): what it draws takes no gore, template or not.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_drawn_from_a_model_name_takes_no_gore() {
-        use crate::render::render_path::{PathMaterials, Vanilla};
         let mut app = gore_app(paragon_core::world::World::default());
         app.world_mut()
             .resource_mut::<Cutscenes>()
@@ -489,13 +504,7 @@ mod tests {
             .cut
             .actors[0]
             .model = "model".into();
-        let mesh = app
-            .world_mut()
-            .spawn(PathMaterials {
-                vanilla: Vanilla::Character(Handle::default()),
-                instance: None,
-            })
-            .id();
+        let mesh = spawn_mesh(&mut app, true);
         let figure = app.world_mut().spawn_empty().add_child(mesh).id();
         gore_actor(&mut app, 0).figure = true;
         gore_actor(&mut app, 0).entity = Some(figure);
@@ -509,24 +518,11 @@ mod tests {
     /// the `ShowGore` option off does not hide it, and only the character meshes of its tree carry it.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actors_model_takes_the_level_straight() {
-        use crate::render::render_path::{PathMaterials, Vanilla};
         let mut world = paragon_core::world::World::default();
         world.interface_mut().show_gore = false;
         let mut app = gore_app(world);
-        let mesh = app
-            .world_mut()
-            .spawn(PathMaterials {
-                vanilla: Vanilla::Character(Handle::default()),
-                instance: None,
-            })
-            .id();
-        let other = app
-            .world_mut()
-            .spawn(PathMaterials {
-                vanilla: Vanilla::Standard(Handle::default()),
-                instance: None,
-            })
-            .id();
+        let mesh = spawn_mesh(&mut app, true);
+        let other = spawn_mesh(&mut app, false);
         let figure = app.world_mut().spawn_empty().add_children(&[mesh, other]).id();
         gore_actor(&mut app, 0).figure = true;
         gore_actor(&mut app, 0).entity = Some(figure);
@@ -557,15 +553,8 @@ mod tests {
     /// action has not updated.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_without_a_model_or_a_level_changes_nothing() {
-        use crate::render::render_path::{PathMaterials, Vanilla};
         let mut app = gore_app(paragon_core::world::World::default());
-        let mesh = app
-            .world_mut()
-            .spawn(PathMaterials {
-                vanilla: Vanilla::Character(Handle::default()),
-                instance: None,
-            })
-            .id();
+        let mesh = spawn_mesh(&mut app, true);
         let figure = app.world_mut().spawn_empty().add_child(mesh).id();
         gore_actor(&mut app, 0).figure = true;
         gore_actor(&mut app, 0).gore = Some(0.5);

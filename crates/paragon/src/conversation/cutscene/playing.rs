@@ -1424,18 +1424,20 @@ mod tests {
         );
     }
 
+    /// The heights of the stage camera tests' actors, by id: actor 1 at A 1 m over the 1.75 the look-at counts from,
+    /// actor 2 at B 2 m over.
+    fn two_actors_heights() -> [f32; 3] {
+        use paragon_core::conversation::cutscene::actor::LOOK_AT_HEIGHT;
+        [DEFAULT_HEIGHT, LOOK_AT_HEIGHT + 1.0, LOOK_AT_HEIGHT + 2.0]
+    }
+
     /// 0x007DEC2C..0x007DEC47: LookingAtType 1 and 3 lift the stage-placed pose by `ApplyLookAtHeight` (0x007DE060),
     /// the primary LookingAt then the secondaries; the orientation stays the stage's.
     #[test]
     fn place_stage_camera_0x007deaf0_lifts_types_1_and_3_from_the_stage_placed_pose() {
         let stage = turned_stage();
         let (placed, turn) = stage_placed(stage, [1.0, 0.0, 0.0], Quat::IDENTITY);
-        // Actor 1 at A is 1 m over the 1.75 the look-at counts from, actor 2 at B 2 m over.
-        let heights = [
-            DEFAULT_HEIGHT,
-            paragon_core::conversation::cutscene::actor::LOOK_AT_HEIGHT + 1.0,
-            paragon_core::conversation::cutscene::actor::LOOK_AT_HEIGHT + 2.0,
-        ];
+        let heights = two_actors_heights();
         let pose_of = |kind: u8, second: &str| {
             let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
             camera.looking_at_type = kind;
@@ -1468,11 +1470,7 @@ mod tests {
     fn place_stage_camera_0x007deaf0_leaves_other_looking_at_types_at_the_stage_placed_pose() {
         let stage = turned_stage();
         let (placed, turn) = stage_placed(stage, [1.0, 0.0, 0.0], Quat::IDENTITY);
-        let heights = [
-            DEFAULT_HEIGHT,
-            paragon_core::conversation::cutscene::actor::LOOK_AT_HEIGHT + 1.0,
-            paragon_core::conversation::cutscene::actor::LOOK_AT_HEIGHT + 2.0,
-        ];
+        let heights = two_actors_heights();
         for kind in [0u8, 4] {
             let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
             camera.looking_at_type = kind;

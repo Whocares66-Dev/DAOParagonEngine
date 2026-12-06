@@ -644,6 +644,15 @@ mod tests {
         world.add(ObjectType::Area, tag, tag, module, Vec3::ZERO.core())
     }
 
+    /// Fixture: a world of two areas, the player's `area` (the stage's) and `other`: (world, area, other).
+    fn staged_areas() -> (paragon_core::world::World, u32, u32) {
+        let mut world = paragon_core::world::World::default();
+        let area = area_of(&mut world, "area");
+        let elsewhere = area_of(&mut world, "other");
+        world.module_lists_mut().stage_area = Some(area);
+        (world, area, elsewhere)
+    }
+
     fn release_now(
         ecs: &mut World,
         playing: Playing,
@@ -730,10 +739,7 @@ mod tests {
     #[test]
     fn teardown_0x007e10a0_gives_each_bound_object_its_automatic_showing_back() {
         let mut ecs = World::new();
-        let mut world = paragon_core::world::World::default();
-        let area = area_of(&mut world, "area");
-        let elsewhere = area_of(&mut world, "other");
-        world.module_lists_mut().stage_area = Some(area);
+        let (mut world, _, elsewhere) = staged_areas();
         let (playing, bound) = bound_cut(&mut ecs, &mut world, elsewhere, &[ObjectType::Creature], None);
         world.model_state_mut(bound[0].1).unwrap().shown_automatic = false;
         release_now(&mut ecs, playing, &mut world, None);
@@ -746,10 +752,7 @@ mod tests {
     #[test]
     fn teardown_0x007e10a0_resumes_the_current_area() {
         let mut ecs = World::new();
-        let mut world = paragon_core::world::World::default();
-        let area = area_of(&mut world, "area");
-        let elsewhere = area_of(&mut world, "other");
-        world.module_lists_mut().stage_area = Some(area);
+        let (mut world, area, elsewhere) = staged_areas();
         let here = world.add(ObjectType::Creature, "here", "here", area, Vec3::ZERO.core());
         let away = world.add(ObjectType::Creature, "away", "away", elsewhere, Vec3::ZERO.core());
         for o in [here, away] {
@@ -863,10 +866,7 @@ mod tests {
     /// shown, and filed for its throttle's wake; one of another area is not touched.
     #[test]
     fn start_suspends_the_current_area_showing_its_objects() {
-        let mut world = paragon_core::world::World::default();
-        let area = area_of(&mut world, "area");
-        let elsewhere = area_of(&mut world, "other");
-        world.module_lists_mut().stage_area = Some(area);
+        let (mut world, area, elsewhere) = staged_areas();
         let here = world.add(ObjectType::Creature, "here", "here", area, Vec3::ZERO.core());
         let away = world.add(ObjectType::Creature, "away", "away", elsewhere, Vec3::ZERO.core());
         for o in [here, away] {
@@ -888,10 +888,7 @@ mod tests {
     /// again.
     #[test]
     fn start_shows_each_object_the_player_bound() {
-        let mut world = paragon_core::world::World::default();
-        let area = area_of(&mut world, "area");
-        let elsewhere = area_of(&mut world, "other");
-        world.module_lists_mut().stage_area = Some(area);
+        let (mut world, _, elsewhere) = staged_areas();
         let hidden = world.add(ObjectType::Creature, "hidden", "hidden", elsewhere, Vec3::ZERO.core());
         let shown = world.add(ObjectType::Creature, "shown", "shown", elsewhere, Vec3::ZERO.core());
         world.model_state_mut(hidden).unwrap().shown_in_room = false;
