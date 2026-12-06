@@ -60,5 +60,12 @@ pub(crate) fn look(target: i32, tag: char) -> Act {
 }
 
 pub(crate) fn apply(actors: &mut [Vec<Act>], henchman: usize, template: &[Act]) {
-    apply_henchman_actions(actors, henchman, HENCHMAN_ID, template, |a| a.kind, |a| &mut a.target);
+    apply_henchman_actions(
+        actors,
+        henchman,
+        HENCHMAN_ID,
+        template,
+        |a| a.kind,
+        |a| Some(&mut a.target),
+    );
 }

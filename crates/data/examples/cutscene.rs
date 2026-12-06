@@ -89,11 +89,7 @@ fn main() {
                 Kind::FrameBufferEffect(effect) => extra.push_str(&format!(" effect {:?}", effect.effect)),
                 Kind::Sound { event } => extra.push_str(&format!(" sound {event:?}")),
                 Kind::MakeActiveCamera { camera: Some(id) } => extra.push_str(&format!(" actor {id}")),
-                Kind::Headtracking(look) => {
-                    if let Some(id) = look.target {
-                        extra.push_str(&format!(" actor {id}"));
-                    }
-                }
+                Kind::Headtracking(look) if look.target != -1 => extra.push_str(&format!(" actor {}", look.target)),
                 Kind::LinkToActor(link) => extra.push_str(&format!(" actor {} node {}", link.target, link.node)),
                 _ => {}
             }

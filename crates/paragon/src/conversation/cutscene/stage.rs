@@ -225,62 +225,23 @@ pub(super) fn set_stage_by_tag(
 /// bound), whole, as core's [`paragon_core::conversation::cutscene::actor_list::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
 /// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
 /// [`paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
-///
-/// Core's rule reads and writes a head tracking's target as the exe holds it, a signed id (-1 for none): each action goes
-/// to it beside that id ([`TrackedAction`]) and comes back with the target it was given.
+/// A head tracking's target is the exe's signed id in the file's reading, so the rule works on the actions themselves.
 pub(super) fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let id = i32::try_from(cut.actors[henchman].id).unwrap_or(-1);
-    let mut lists: Vec<Vec<TrackedAction>> = cut
-        .actors
-        .iter_mut()
-        .map(|a| {
-            std::mem::take(&mut a.actions)
-                .into_iter()
-                .map(TrackedAction::of)
-                .collect()
-        })
-        .collect();
-    let template: Vec<TrackedAction> = cut.henchman_actions.iter().cloned().map(TrackedAction::of).collect();
+    let mut lists: Vec<Vec<Action>> = cut.actors.iter_mut().map(|a| std::mem::take(&mut a.actions)).collect();
     paragon_core::conversation::cutscene::actor_list::apply_henchman_actions(
         &mut lists,
         henchman,
         id,
-        &template,
-        |x| x.action.kind.number(),
-        |x| &mut x.target,
+        &cut.henchman_actions,
+        |x| x.kind.number(),
+        |x| match &mut x.kind {
+            Kind::Headtracking(look) => Some(&mut look.target),
+            _ => None,
+        },
     );
     for (actor, list) in cut.actors.iter_mut().zip(lists) {
-        actor.actions = list.into_iter().map(TrackedAction::into_action).collect();
-    }
-}
-
-/// An action with its head tracking's target (+0x28) as the exe holds it, a signed id, -1 for none (and for an action that
-/// is no head tracking, whose target nothing reads).
-#[derive(Clone)]
-struct TrackedAction {
-    action: Action,
-    target: i32,
-}
-
-/// The id a head tracking's target of none is held as (+0x28): the -1 the exe compares against.
-const NO_TARGET: i32 = -1;
-
-impl TrackedAction {
-    fn of(action: Action) -> Self {
-        let target = match &action.kind {
-            Kind::Headtracking(look) => look.target.map_or(NO_TARGET, u32::cast_signed),
-            _ => NO_TARGET,
-        };
-        Self { action, target }
-    }
-
-    /// The action with the target it was given, a head tracking's put back as the file's id (none for -1).
-    fn into_action(self) -> Action {
-        let mut action = self.action;
-        if let Kind::Headtracking(look) = &mut action.kind {
-            look.target = (self.target != NO_TARGET).then_some(self.target.cast_unsigned());
-        }
-        action
+        actor.actions = list;
     }
 }
 
@@ -292,13 +253,13 @@ mod tests {
     };
     use crate::conversation::cutscene::{ANIMATION, HEADTRACKING};
     use paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET;
-    use paragon_formats::cutscene::{Actor, Headtracking};
+    use paragon_formats::cutscene::Actor;
     use paragon_formats::stage::{Camera, Place};
 
     /// A head tracking's target as the exe holds it, a signed id (-1 for none); -1 for an action of another type.
     fn target_of(x: &Action) -> i32 {
         match &x.kind {
-            Kind::Headtracking(look) => look.target.map_or(-1, u32::cast_signed),
+            Kind::Headtracking(look) => look.target,
             _ => -1,
         }
     }
@@ -329,13 +290,8 @@ mod tests {
         const SECOND: f32 = 2.0;
         /// Fixture: the start of the template's animation.
         const TEMPLATE: f32 = 3.0;
-        // The exe's target is a signed id: the henchman target is a negative one, kept as its bits.
-        let look = |target: i32| {
-            blank_action(Kind::Headtracking(Headtracking {
-                target: Some(target.cast_unsigned()),
-                ..look_at(0)
-            }))
-        };
+        // The exe's target is a signed id: the henchman target is a negative one.
+        let look = |target: i32| blank_action(Kind::Headtracking(look_at(target)));
         let animation = |start: f32| Action {
             start,
             ..action_of(ANIMATION)

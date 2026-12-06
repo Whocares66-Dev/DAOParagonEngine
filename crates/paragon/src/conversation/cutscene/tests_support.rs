@@ -181,10 +181,10 @@ pub(super) fn blank_animation() -> PlayAnimation {
     }
 }
 
-/// Fixture: a head tracking of a target (an actor's id, none for a negative one) with every other field blank.
+/// Fixture: a head tracking of a target (an actor's id, -1 for none) with every other field blank.
 pub(super) fn look_at(target: i32) -> Headtracking {
     Headtracking {
-        target: u32::try_from(target).ok(),
+        target,
         speed: 0.0,
         realign_start: false,
         realign_continue: false,

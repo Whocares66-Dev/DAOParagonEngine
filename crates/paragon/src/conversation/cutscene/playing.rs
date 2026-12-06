@@ -194,7 +194,7 @@ fn plain_action(x: &Action, kind_type: u8) -> step::Action {
     };
     let (actor, node) = match &x.kind {
         Kind::MakeActiveCamera { camera } => (actor_id(*camera), NO_NODE),
-        Kind::Headtracking(look) => (actor_id(look.target), NO_NODE),
+        Kind::Headtracking(look) => (look.target, NO_NODE),
         Kind::LinkToActor(link) => (link.target.cast_signed(), link.node),
         _ => (NO_ACTOR, NO_NODE),
     };
@@ -723,9 +723,10 @@ impl Playing {
                         _ => None,
                     })
                     .max_by(|a, b| a.0.start.total_cmp(&b.0.start))?;
-                let target = look
-                    .target
-                    .filter(|&id| id != actor.id)
+                // -1 for none finds no actor: one of id -1 is dropped as the cut is made (`AddActor` 0x007E0D20).
+                let id = look.target.cast_unsigned();
+                let target = (id != actor.id)
+                    .then_some(id)
                     .and_then(|id| self.cut.actors.iter().position(|a| a.id == id))
                     .and_then(|i| self.actors[i].entity);
                 let track = Headtrack {

@@ -234,8 +234,8 @@ pub fn keep_created_actions<A>(actions: &mut Vec<A>, kind: impl Fn(&A) -> u8) {
 
 /// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120), whole, over the actors' action lists (`actors[a]`, the player's +0x1CC
 /// vector) with the henchman actor's index and its id (`Actor+0x1C`, the value 0x007DF2C3 stores). `template` is the cut's own
-/// henchman list (CutsceneHenchmanActions, +0x230). `kind` reads an action's type byte (+0xC) and `target` its head-tracking
-/// target (+0x28). No henchman actor (+0x22C null, 0x007DF12E) does nothing. In order:
+/// henchman list (CutsceneHenchmanActions, +0x230). `kind` reads an action's type byte (+0xC) and `target` a head tracking's
+/// target (+0x28), none for another kind. No henchman actor (+0x22C null, 0x007DF12E) does nothing. In order:
 /// 1. the henchman's animation actions (type 4, [`ActionKind::PlayAnimation`], the compare at 0x007DF193) are removed from the last
 ///    down to index 1: the first action is never examined (the loop ends at 0x007DF1AC, and is skipped at 0x007DF155 with fewer
 ///    than two), whatever its type;
@@ -251,7 +251,7 @@ pub fn apply_henchman_actions<A: Clone>(
     henchman_id: i32,
     template: &[A],
     kind: impl Fn(&A) -> u8,
-    target: impl Fn(&mut A) -> &mut i32,
+    target: impl Fn(&mut A) -> Option<&mut i32>,
 ) {
     let Some(own) = actors.get_mut(henchman) else {
         return;
@@ -269,13 +269,16 @@ pub fn apply_henchman_actions<A: Clone>(
     );
     for (a, list) in actors.iter_mut().enumerate() {
         for i in (0..list.len()).rev() {
-            if kind(&list[i]) != ActionKind::Headtracking as u8 || *target(&mut list[i]) != HENCHMAN_TARGET {
+            if kind(&list[i]) != ActionKind::Headtracking as u8 {
                 continue;
             }
+            let Some(aimed) = target(&mut list[i]).filter(|t| **t == HENCHMAN_TARGET) else {
+                continue;
+            };
             if a == henchman {
                 list.remove(i);
             } else {
-                *target(&mut list[i]) = henchman_id;
+                *aimed = henchman_id;
             }
         }
     }

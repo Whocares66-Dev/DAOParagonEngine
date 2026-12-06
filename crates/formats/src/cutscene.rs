@@ -562,8 +562,8 @@ pub struct LinkToActor {
 /// A look at another actor (type 28).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Headtracking {
-    /// 5620: the actor looked at; none for -1.
-    pub target: Option<u32>,
+    /// 5620: the actor looked at, the signed id the action holds (+0x28): -1 for none, as where the action names none.
+    pub target: i32,
     /// 5621: the look-at multiplier set on its first frame; 1 where it names none.
     pub speed: f32,
     /// 5628: the creature's facing refreshed on its first frame.
@@ -834,7 +834,7 @@ impl Kind {
                 use_offset: flag(LINK_USE_OFFSET),
             }),
             HEADTRACKING => Self::Headtracking(Headtracking {
-                target: slot_word(bytes, s, HEADTRACK_TARGET).filter(|&t| t != NO_ACTOR),
+                target: slot_word(bytes, s, HEADTRACK_TARGET).unwrap_or(NO_ACTOR).cast_signed(),
                 speed: float(HEADTRACK_SPEED, UNCHANGED),
                 realign_start: flag(HEADTRACK_REALIGN_START),
                 realign_continue: flag(HEADTRACK_REALIGN_CONTINUE),
@@ -1509,7 +1509,7 @@ mod tests {
         assert_eq!(
             actions[4].kind,
             Kind::Headtracking(Headtracking {
-                target: None,
+                target: -1,
                 speed: 2.0,
                 realign_start: true,
                 realign_continue: false
@@ -1634,7 +1634,7 @@ mod tests {
         assert_eq!(
             action.kind,
             Kind::Headtracking(Headtracking {
-                target: None,
+                target: -1,
                 speed: 1.0,
                 realign_start: false,
                 realign_continue: false
