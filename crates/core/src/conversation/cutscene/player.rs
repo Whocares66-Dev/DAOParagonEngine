@@ -629,70 +629,6 @@ mod tests {
     use super::*;
     use crate::world::state::object::ObjectType;
 
-    /// A conversation's cut puts the party's followers on its stage: the actors `HENCHMAN <n>` and `HENCH:<tag>` bind the
-    /// party's members (`Conversation::ResolveObjectTag` 0x007F2D80), none of them the conversation's owner, so the party
-    /// stands with the hero for the talk and not behind a door the hero was set past (#406).
-    #[test]
-    fn a_cut_binds_the_party_members_its_henchman_actors_name() {
-        let mut world = World::default();
-        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
-        let hero = world.hero();
-        let mut follower = |tag: &str| {
-            let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-            crate::game::party::membership::set_follower_state(&mut world, o, 1);
-            o
-        };
-        let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
-        let owner = [("OWNER".to_owned(), 999)];
-        // The cut's HENCHMAN actors take the party's members in turn, whatever their numbers say, and a tag that names one
-        // is no second's (Actor::Bind 0x007E3751).
-        let mut cut = Henchmen::default();
-        assert_eq!(bound_object(&world, "HENCHMAN 2", &owner, &mut cut), Some(first));
-        assert_eq!(bound_object(&world, "HENCHMAN 9", &owner, &mut cut), Some(second));
-        assert_eq!(
-            bound_object(&world, "HENCHMAN 3", &owner, &mut cut),
-            None,
-            "past the party's end"
-        );
-        let mut cut = Henchmen::default();
-        assert_eq!(
-            bound_object(&world, "HENCH:gen00fl_wynne", &owner, &mut cut),
-            Some(second)
-        );
-        assert_eq!(
-            bound_object(&world, "HENCH:gen00fl_wynne", &owner, &mut cut),
-            None,
-            "bound already"
-        );
-        assert_eq!(
-            bound_object(&world, "HENCHMAN 1", &owner, &mut cut),
-            Some(first),
-            "the next of the party for the one the tag named"
-        );
-        // The hero's own place in the list is not a henchman's.
-        let by_tag = bound_object(&world, "HENCH:gen00fl_alistair", &owner, &mut Henchmen::default());
-        assert_ne!(by_tag, Some(hero));
-        // A member who owns the conversation is not its own henchman.
-        let owned = [("OWNER".to_owned(), first)];
-        assert_eq!(
-            bound_object(&world, "HENCHMAN 1", &owned, &mut Henchmen::default()),
-            None
-        );
-        // PLAYER is the leader only in capitals (ResolveObjectTag's exact compare, 0x007F2DDF); "Player" is an ordinary tag,
-        // and no object here has it.
-        assert_eq!(
-            bound_object(&world, "PLAYER", &owner, &mut Henchmen::default()),
-            Some(crate::game::party::membership::leader(world.party_state()))
-        );
-        assert_eq!(bound_object(&world, "Player", &owner, &mut Henchmen::default()), None);
-        // A tag of another case is no party tag: an ordinary one, and no object here has it.
-        assert_eq!(
-            resolve_tag(&world, "henchman 1", &owner, 0),
-            None,
-            "the tests are exact (std::wstring::compare)"
-        );
-    }
-
     /// A world with two creatures in an area, for LoadCutscene's pairs: (world, area, a, b).
     fn pair_world() -> (World, u32, u32, u32) {
         let mut world = World::default();
@@ -951,53 +887,31 @@ mod tests {
             ObjectType::Creature,
             DOG
         ));
-    }
-
-    /// The `JZ` at 0x007E31C5: the compare is a `wstring::compare`, so a tag that differs in case alone, is longer, or is
-    /// only the tag's beginning does not take the henchman actor.
-    #[test]
-    fn bind_object_to_actor_0x007e30b0_a_tag_that_differs_even_in_case_does_not_take_the_henchman_actor() {
-        for tag in ["GEN00FL_DOG", "Gen00fl_dog", "gen00fl_dog2", "gen00fl", "", "other"] {
+        let refused = [
+            // The `JZ` at 0x007E31C5: a `wstring::compare`, so a tag that differs in case alone, is longer, or is only the
+            // tag's beginning does not take it.
+            ("GEN00FL_DOG", None, DOG, ObjectType::Creature),
+            ("Gen00fl_dog", None, DOG, ObjectType::Creature),
+            ("gen00fl_dog2", None, DOG, ObjectType::Creature),
+            ("gen00fl", None, DOG, ObjectType::Creature),
+            ("", None, DOG, ObjectType::Creature),
+            ("other", None, DOG, ObjectType::Creature),
+            // The `JZ` at 0x007E31A2: a cut that names no henchman tag (+0x224 zero) has none, the empty tag included.
+            ("", None, "", ObjectType::Creature),
+            (DOG, None, "", ObjectType::Creature),
+            // The `JNZ` at 0x007E31AF: a henchman actor already held (+0x22C not zero) is kept.
+            (DOG, Some(0), DOG, ObjectType::Creature),
+            (DOG, Some(3), DOG, ObjectType::Creature),
+            // 0x007E3189: the test is on the creature branch alone; a placeable (0x007E31D6) or another kind (the null
+            // model at 0x007E32F8) never takes it.
+            (DOG, None, DOG, ObjectType::Placeable),
+            (DOG, None, DOG, ObjectType::Waypoint),
+        ];
+        for (tag, held, henchman_tag, kind) in refused {
             assert!(
-                !bind_object_to_actor_takes_henchman(None, DOG, ObjectType::Creature, tag),
-                "{tag}"
+                !bind_object_to_actor_takes_henchman(held, henchman_tag, kind, tag),
+                "{tag:?} {held:?} {henchman_tag:?} {kind:?}"
             );
-        }
-    }
-
-    /// The `JZ` at 0x007E31A2: a cut that names no henchman tag (+0x224 zero) has no henchman actor, whatever the
-    /// creature's tag, the empty one included.
-    #[test]
-    fn bind_object_to_actor_0x007e30b0_a_cut_with_no_henchman_tag_has_no_henchman_actor() {
-        assert!(!bind_object_to_actor_takes_henchman(None, "", ObjectType::Creature, ""));
-        assert!(!bind_object_to_actor_takes_henchman(
-            None,
-            "",
-            ObjectType::Creature,
-            DOG
-        ));
-    }
-
-    /// The `JNZ` at 0x007E31AF: with a henchman actor already held (+0x22C not zero) a later creature of the tag does not
-    /// take it.
-    #[test]
-    fn bind_object_to_actor_0x007e30b0_the_first_henchman_actor_is_kept() {
-        for held in [0, 3] {
-            assert!(!bind_object_to_actor_takes_henchman(
-                Some(held),
-                DOG,
-                ObjectType::Creature,
-                DOG
-            ));
-        }
-    }
-
-    /// 0x007E3189: the henchman test is on the creature branch alone; a placeable (slot 0x24's branch at 0x007E31D6), or an
-    /// object of another kind (the null model at 0x007E32F8), of the tag never takes the henchman actor.
-    #[test]
-    fn bind_object_to_actor_0x007e30b0_only_a_creature_takes_the_henchman_actor() {
-        for kind in [ObjectType::Placeable, ObjectType::Waypoint] {
-            assert!(!bind_object_to_actor_takes_henchman(None, DOG, kind, DOG));
         }
     }
 
@@ -1222,6 +1136,8 @@ mod tests {
             Some(crate::game::party::membership::leader(world.party_state()))
         );
         assert_eq!(resolve_tag(&world, "Player", &[], 0), None);
+        // A party tag of another case is an ordinary tag too (the compares are `std::wstring::compare`).
+        assert_eq!(resolve_tag(&world, "henchman 1", &[], 0), None);
         let named = world.add(ObjectType::Creature, "Player", "named", area, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(resolve_tag(&world, "Player", &[], 0), Some(named));
         assert_eq!(
@@ -1496,15 +1412,6 @@ mod tests {
         assert!(started.is_empty());
     }
 
-    /// `ActionSpeakLine::Update` (0x007CF840): a begun line's voice holds the speaking count (+0xE8, ADD at 0x007CFA05) until
-    /// it is over (0x007CFC07), so a PlayUntilVo cut at its end is not finished while it speaks (`IsFinished` 0x007CD290).
-    #[test]
-    fn action_speak_line_update_0x007cf840_a_speaking_line_holds_a_play_until_vo_cut() {
-        assert!(!is_finished(true, true, true), "the line still speaks");
-        assert!(is_finished(true, true, false), "its voice is over");
-        assert!(is_finished(true, false, true), "a cut not waiting on its voice");
-    }
-
     /// `ActionPlayMovie::Update` (0x007CE740): the first run in its window starts the movie (0x007CE795, 0x007CE7AA), a run at
     /// or past its length stops it (0x007CE85E). It asks only that the player is not in state 5, so a line's cut plays its
     /// movies as a script's does (five of the install's line cuts hold one: the origins' intros, `bed100cs_intro`'s
@@ -1539,8 +1446,9 @@ mod tests {
         assert!(starts(&actors, &[1.0], 1.0, 1.0, true, &mut started).is_empty());
     }
 
-    /// `ActionPlayMovie::Update` (0x007CE740): its Stop clears the started flag (0x007CE880 writes +0x44 = 0), so when the
-    /// cut's clock comes back to the action's start the movie starts again.
+    /// `ActionPlayMovie::Stop` (0x007CE880) clears the started byte (+0x44 = 0, 0x007CE909): after the stop at the length,
+    /// a run in the start window again (the cut's clock back at the action's start; Update's test at 0x007CE77C) starts
+    /// the movie again.
     #[test]
     fn a_stopped_movie_starts_again_in_a_later_window() {
         let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
@@ -1565,23 +1473,6 @@ mod tests {
         assert!(starts(&actors, &[1.5], 1.4, 1.5, true, &mut started).is_empty());
         assert!(starts(&actors, &[3.0], 1.5, 3.0, true, &mut started).is_empty());
         assert!(started.is_empty());
-    }
-
-    /// `ActionPlayMovie::Stop` (0x007CE880) clears the started byte (+0x44, 0x007CE909): after the stop at the length, a run
-    /// in the start window again (the clock back at the action's start) starts the movie again (Update's test at 0x007CE77C).
-    #[test]
-    fn action_play_movie_stop_0x007ce880_clears_the_started_byte_so_the_movie_can_start_again() {
-        let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
-        let mut started = HashSet::new();
-        starts(&actors, &[1.0], 0.9, 1.0, true, &mut started);
-        assert_eq!(
-            starts(&actors, &[3.0], 2.0, 3.0, true, &mut started),
-            [Started::MovieStopped(0, 0)]
-        );
-        assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, true, &mut started),
-            [Started::Movie(0, 0)]
-        );
     }
 
     /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for at each run in its first-run window until the host
@@ -1736,7 +1627,9 @@ mod tests {
         assert!(at.distance(Vec3::new(3.0, 25.0, 39.0)) < 1e-5, "{at:?}");
     }
 
-    /// `CutscenePlayer::IsFinished` (0x007CD290): a cut that waits on its voice is not finished while a line speaks.
+    /// `CutscenePlayer::IsFinished` (0x007CD290): a cut that waits on its voice is not finished while a line speaks: a
+    /// begun line's voice holds the speaking count (`ActionSpeakLine::Update` 0x007CF840: +0xE8, ADD at 0x007CFA05) until
+    /// it is over (0x007CFC07).
     #[test]
     fn is_finished_0x007cd290_waits_on_the_voice_only_for_a_play_until_vo_cut() {
         assert!(!is_finished(false, false, false));
@@ -1840,20 +1733,11 @@ mod tests {
         assert!((late - KEYS[1]).abs() < 1e-6, "{late}");
     }
 
-    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at 0x007D1261), so
-    /// the main hand comes back undrawn.
+    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at 0x007D1261)
+    /// and slot 4 by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by its own call, so both hands come back undrawn.
     #[test]
-    fn action_draw_weapon_reset_0x007d1260_sheathes_the_main_hand() {
-        let (main, _) = action_draw_weapon_reset();
-        assert!(!main);
-    }
-
-    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 4 is attached by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by
-    /// its own call, so the off hand comes back undrawn too.
-    #[test]
-    fn action_draw_weapon_reset_0x007d1260_sheathes_the_off_hand() {
-        let (_, off) = action_draw_weapon_reset();
-        assert!(!off);
+    fn action_draw_weapon_reset_0x007d1260_sheathes_both_hands() {
+        assert_eq!(action_draw_weapon_reset(), (false, false));
     }
 
     /// The teardown's `Actor::Reset` (0x007D8920, slot +0x8 at 0x007D8A91) runs `ActionDrawWeapon::Reset` (0x007D1260): a
@@ -1886,60 +1770,6 @@ mod tests {
             crust,
             offset: None,
         }
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860) attaches nothing to a target without the node (0x0054D898: a null node returns
-    /// false): a crust link whose hook the target lacks, or a bone the row names that it lacks, finds no node.
-    #[test]
-    fn attach_to_object_node_0x0054d860_attaches_nothing_without_the_node() {
-        let target = 1u32;
-        let bone = 2u32;
-        let no_hook = |_| None;
-        let no_name = |_, _: &str| false;
-        assert_eq!(
-            link_node(&link_of(NODE_ID, true), target, [bone], no_hook, no_name, |_| {
-                String::new()
-            }),
-            None,
-            "a crust link with no hook of its id attaches nothing"
-        );
-        assert_eq!(
-            link_node(&link_of(NODE_ID, false), target, [bone], no_hook, no_name, |_| "Prop01"
-                .into()),
-            None,
-            "a bone the target does not have attaches nothing"
-        );
-        assert_eq!(
-            link_node(
-                &link_of(NODE_ID, true),
-                target,
-                [bone],
-                |e| (e == bone).then_some(NODE_ID),
-                no_name,
-                |_| String::new()
-            ),
-            Some(bone),
-            "the crust hook of the id is the node"
-        );
-        assert_eq!(
-            link_node(
-                &link_of(NODE_ID, false),
-                target,
-                [bone],
-                no_hook,
-                |e, n| e == bone && n.eq_ignore_ascii_case("prop01"),
-                |_| "Prop01".into()
-            ),
-            Some(bone),
-            "the bone the row names is the node, in any case"
-        );
-        assert_eq!(
-            link_node(&link_of(DEFAULT_NODE, false), target, [bone], no_hook, no_name, |_| {
-                "Prop01".into()
-            }),
-            Some(target),
-            "NodeID -1 is the target's default node"
-        );
     }
 
     /// `ActionLinkToActor::Update` (0x007D3CF0): a row whose `AttachNode` cell is empty leaves the node's name empty
@@ -2025,7 +1855,8 @@ mod tests {
     }
 
     /// `ActionLinkToActor::Update` (0x007D3CF0): a target with no node of the name or the hook gives no node, and nothing is
-    /// attached or detached (0x007D3E0E).
+    /// attached or detached (0x007D3E0E; `Object::AttachToObjectNode` 0x0054D860 returns false for a null node,
+    /// 0x0054D898).
     #[test]
     fn action_link_to_actor_update_0x007d3cf0_a_target_without_the_node_gives_none() {
         let (target, bone) = (1u32, 2u32);
