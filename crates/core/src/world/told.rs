@@ -33,6 +33,9 @@ fn each_told(v: &mut impl EachTold) {
     // The camera's shakes and the projectiles stuck in a creature whose appearance changed.
     v.each::<crate::game::effects::CameraShakeApplied>();
     v.each::<crate::game::combat::projectile_manager::StuckRemoval>();
+    // The effects' pictures: the effects' visuals, the objects' activity, the objects destroyed and the engine's own
+    // placements, one stream in the order told.
+    v.each::<crate::game::effects::visuals::VisualOrder>();
     // The interface: the notices and alerts, the portraits to render again and the scripts' calls into movies.
     v.each::<crate::gui::ApprovalNotice>();
     v.each::<crate::gui::ItemsReceived>();

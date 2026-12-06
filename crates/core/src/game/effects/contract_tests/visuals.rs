@@ -127,8 +127,8 @@ enum Told {
 }
 
 fn told(w: &World) -> Told {
-    let shown = w.visuals.shown();
-    match (shown.as_slice(), w.visuals.played_once().len()) {
+    let shown = w.visuals().shown();
+    match (shown.as_slice(), w.visuals().played_once().len()) {
         ([], 0) => Told::Nothing,
         ([(_, _, row)], 0) => Told::Keep(*row),
         ([], 1) => Told::PlayOnce,
@@ -171,7 +171,7 @@ fn an_added_visual_effect_or_marker_has_its_visual_made() {
         add(&mut w, c, naming(kind, duration_type, ROW));
         let row = if kind == MARKER { SHIMMER_ROW } else { ROW };
         if host == Told::PlayOnce {
-            let played = w.visuals.played_once();
+            let played = w.visuals().played_once();
             assert_eq!(
                 (played[0].0, played[0].1.id),
                 (c, ID),
@@ -208,7 +208,11 @@ fn a_held_visual_is_told_to_the_host_only_at_its_start() {
         assert_eq!(told(&w), Told::Keep(ROW), "{name}: told at its start");
         assert_eq!(held_pictures(&w, c), [(ID, i64::from(ROW))], "{name}");
         start_held_visual_effect(&mut w, c, ID);
-        assert_eq!(w.visuals.shown().len(), 1, "{name}: a visual begun is not begun again");
+        assert_eq!(
+            w.visuals().shown().len(),
+            1,
+            "{name}: a visual begun is not begun again"
+        );
     }
     // Held is the engine integer 5 being 1: 0 or 2 is not held, and the visual is told at the add.
     for mode in [0, 2] {
@@ -273,15 +277,16 @@ fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal()
 
     // The death the creature's health reaching 0 made, the visual effects applied by a script, then the revive.
     const SECOND_VISUAL: i32 = 78;
-    let rows = |w: &World| w.visuals.shown().iter().map(|v| v.2).collect::<Vec<_>>();
+    let rows = |w: &World| w.visuals().shown().iter().map(|v| v.2).collect::<Vec<_>>();
     let (mut w, c) = holder("");
     write_health(&mut w, c, 20.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
     assert_eq!(rows(&w), [VISUAL]);
-    w.visuals.forget_shown();
+    w.visuals_mut().forget_shown();
     write_health(&mut w, c, 0.0);
     assert!(held_pictures(&w, c).is_empty(), "the death stops the innate visual");
-    w.visuals.take();
+    w.visuals_mut()
+        .take(|o| matches!(o, crate::game::effects::visuals::VisualOrder::Visual(_)));
     apply_visual(&mut w, c, SECOND_VISUAL, DURATION_INNATE);
     assert_eq!(told(&w), Told::Nothing, "the creature's own death");
     assert!(held_pictures(&w, c).is_empty(), "the creature's own death");
@@ -757,7 +762,10 @@ fn a_loaded_holder_makes_the_visuals_its_effects_name() {
             ..added(&w, c)
         };
         assert_eq!(loaded, saved, "{name}: nothing of the effect but its visual changes");
-        assert!(w.visuals.is_empty(), "{name}: the host is told nothing by a load");
+        assert!(
+            w.visuals().orders().next().is_none(),
+            "{name}: the host is told nothing by a load"
+        );
     }
 }
 
@@ -989,11 +997,11 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
     apply(&mut w, Some(&SHOWN), c, c, e, DURATION_PERMANENT, 0.0);
     let id = list_of(&w, c).with_invalid()[0].id;
     remove_kind(&mut w, c, SCRIPTED);
-    assert_eq!(w.visuals.stops(), [(c, id, false)], "a scripted type's");
+    assert_eq!(w.visuals().stops(), [(c, id, false)], "a scripted type's");
     assert!(held_pictures(&w, c).is_empty(), "a scripted type's");
     remove_kind(&mut w, c, SCRIPTED);
     assert_eq!(
-        w.visuals.stops(),
+        w.visuals().stops(),
         [(c, id, false)],
         "an ended effect is not ended again"
     );
@@ -1003,7 +1011,7 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
     apply_visual(&mut w, c, VISUAL, DURATION_PERMANENT);
     let id = list_of(&w, c).with_invalid()[0].id;
     remove_kind(&mut w, c, 0);
-    assert_eq!(w.visuals.stops(), [(c, id, false)], "a visual effect's");
+    assert_eq!(w.visuals().stops(), [(c, id, false)], "a visual effect's");
     assert!(held_pictures(&w, c).is_empty(), "a visual effect's");
 
     // An effect by its id, as the engine removes it.
@@ -1015,7 +1023,7 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
     })
     .1;
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT), "by its id");
-    assert_eq!(w.visuals.stops(), [(c, ID, false)], "by its id");
+    assert_eq!(w.visuals().stops(), [(c, ID, false)], "by its id");
     assert!(effect_on(&w, c).is_empty(), "by its id: ended");
 }
 
@@ -1033,7 +1041,7 @@ fn a_removed_effect_without_a_visual_stops_nothing() {
     })
     .1;
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT));
-    assert!(w.visuals.stops().is_empty());
+    assert!(w.visuals().stops().is_empty());
 }
 
 /// At each of its holder's updates, the effects manager shall hide a marker's visual while the LootShimmer option is
@@ -1131,7 +1139,7 @@ fn a_conversations_start_hides_the_markers_of_its_area() {
         let now: Vec<bool> = effects.iter().map(|e| !e.visual.is_made()).collect();
         assert_eq!(now, unmade, "{name}");
         let stops: Vec<(u32, i32, bool)> = stopped.into_iter().map(|id| (corpse, id, false)).collect();
-        assert_eq!(w.visuals.stops(), stops, "{name}");
+        assert_eq!(w.visuals().stops(), stops, "{name}");
     }
 }
 
@@ -1319,7 +1327,7 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
         );
         assert_eq!(on[0].script.ints(), [ROW], "{name}");
         if duration_type == DURATION_INSTANT {
-            let played = w.visuals.played_once();
+            let played = w.visuals().played_once();
             assert_eq!(
                 (played[0].1.script.ints(), played[0].1.ability),
                 (&[ROW][..], ABILITY),

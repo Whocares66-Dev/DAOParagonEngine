@@ -594,7 +594,7 @@ mod tests {
         let c = shown_creature(&mut s);
         s.raise(c, VFX_INSTANT, EFFECT_ROW);
         s.frame(FRAME_MS);
-        let made: Vec<u32> = s.w.visuals.played_once().iter().map(|(on, _)| *on).collect();
+        let made: Vec<u32> = s.w.visuals().played_once().iter().map(|(on, _)| *on).collect();
         assert_eq!(made, [c]);
     }
 
@@ -609,7 +609,7 @@ mod tests {
         s.raise(p, VFX_INSTANT, EFFECT_ROW);
         s.frame(FRAME_MS);
         assert!(s.heard.order.is_empty());
-        assert_eq!(s.w.visuals.played_once().len(), 1);
+        assert_eq!(s.w.visuals().played_once().len(), 1);
     }
 
     /// The creature's readers that change the game's own state (the cases of 0x006C0BF0's switch): a Decapitate mark

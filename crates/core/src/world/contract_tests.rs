@@ -134,6 +134,7 @@
 //! 19. variables.rs's VarTable requirements act on `Locals` directly (`read_vartable`, `area_locals`, `saved_locals`);
 //!     the boundary would be an area's load from its .are, which core reads through the host.
 
+use crate::game::effects::visuals::VisualOrder;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::{Dispatched, Scripts, dispatch_budgeted};
@@ -1192,19 +1193,28 @@ pub(super) fn effects_asked(w: &mut World) -> Vec<(u32, crate::world::state::eff
     std::mem::take(&mut w.effects_requests)
 }
 
-/// The changes of activity the host's pictures were told since the last look, taken: (object, active).
+/// The changes of activity the host's pictures were told since the last look, taken from the pictures' stream: (object,
+/// active).
 pub(super) fn activity_told(w: &mut World) -> Vec<(u32, bool)> {
-    std::mem::take(&mut w.pictures.activity)
+    w.visuals_mut()
+        .take(|o| matches!(o, VisualOrder::Activity(_)))
         .into_iter()
-        .map(|a| (a.object, a.active))
+        .filter_map(|o| match o {
+            VisualOrder::Activity(a) => Some((a.object, a.active)),
+            _ => None,
+        })
         .collect()
 }
 
 /// The objects whose visual effects the host was asked to stop since the last look, taken: (object, gracefully).
 pub(super) fn visuals_stopped(w: &mut World) -> Vec<(u32, bool)> {
-    std::mem::take(&mut w.vfx_removals)
+    w.visuals_mut()
+        .take(|o| matches!(o, VisualOrder::Removal(_)))
         .into_iter()
-        .map(|r| (r.object, r.gracefully))
+        .filter_map(|o| match o {
+            VisualOrder::Removal(r) => Some((r.object, r.gracefully)),
+            _ => None,
+        })
         .collect()
 }
 

@@ -7,8 +7,8 @@
 //! one it is told to stop.
 //!
 //! What this holds: one value on the effect, its [`Visual`] (made, or none), beside the effect's
-//! started mark ([`EffectData::started`]), which waits for the visual; and one list on the world, the [`Orders`] to
-//! the host (`World::visuals`), each put there in the order it was given.
+//! started mark ([`EffectData::started`]), which waits for the visual; and one message to the host, a [`VisualOrder`]
+//! told for each order (`World::tell`), which the host reads in the order given.
 //!
 //! What happens, in order:
 //! 1. **Made**, at the effect's apply. A visual effect and the interactive marker name their row themselves and have
@@ -90,56 +90,51 @@ pub enum Order {
     Stop { holder: u32, id: i32, immediate: bool },
 }
 
-/// The orders to the host since it last took them, in the order they were given: the one way the host hears of an
-/// effect's visual.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Orders(Vec<Order>);
+/// What the host's effect pictures are told, one message in the order told: the one way the host hears of an effect's
+/// visual, of an object's change of activity, of an object destroyed and of the engine's own placements. One type for
+/// the four, as the order across them is seen within a frame: an object made inactive and active again has its
+/// pictures taken off and made again, and a stop of a picture made in the same frame waits for it (#137).
+#[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
+pub enum VisualOrder {
+    /// A visual effect the engine places on an object itself, with no effect behind it, played once
+    /// ([`crate::game::effects::engine_adds::VfxPlace`]).
+    Place(crate::game::effects::engine_adds::VfxPlace),
+    /// What to do with an effect's visual.
+    Visual(Order),
+    /// An object's activity changed while the game runs (`CCObject::SetActive` 0x00698CD0): an object made inactive has
+    /// its effects' pictures taken off at once (slot +0x8C, 0x0079EC20, no cessation), one made active has them made
+    /// again (`ResumeEffects` 0x006978F0).
+    Activity(crate::world::state::effect_pictures::ActivityChange),
+    /// An object destroyed whose visual effects the host removes, told as it is destroyed
+    /// (`VfxManager::RemoveEffectsOfObject` 0x0079EC20): gracefully, each effect's cessation played (`~CCObject`
+    /// 0x0069A140 at 0x0069A440), but a creature's, destroyed at once (`~CCCreature` 0x006BAFE0 at 0x006BB37C).
+    Removal(crate::world::state::effect_pictures::VfxRemoval),
+}
 
-impl Orders {
-    /// Every order given since the last take, in the order given; none are left.
-    pub fn take(&mut self) -> Vec<Order> {
-        std::mem::take(&mut self.0)
+/// The order that tells the host of an effect's visual that has begun: played once for an instant visual effect, kept
+/// for any other. A held visual has not begun, and nothing is told of it.
+fn shown(holder: u32, e: &EffectData) -> Option<Order> {
+    if e.held() {
+        return None;
     }
-
-    /// Whether no order waits for the host.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Forgets the orders that wait.
-    pub fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    /// Tells the host of an effect's visual that has begun: played once for an instant visual effect, kept for any
-    /// other. A held visual has not begun, and nothing is told of it.
-    fn show(&mut self, holder: u32, e: &EffectData) {
-        if e.held() {
-            return;
+    Some(if e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INSTANT {
+        Order::PlayOnce {
+            holder,
+            effect: Box::new(e.clone()),
         }
-        if e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INSTANT {
-            self.0.push(Order::PlayOnce {
-                holder,
-                effect: Box::new(e.clone()),
-            });
-        } else {
-            self.0.push(Order::Show {
-                holder,
-                id: e.id,
-                row: e.visual_row_named(),
-            });
+    } else {
+        Order::Show {
+            holder,
+            id: e.id,
+            row: e.visual_row_named(),
         }
-    }
+    })
+}
 
-    /// A test forgets the visuals shown so far, or the stops.
-    #[cfg(test)]
-    pub(crate) fn forget_shown(&mut self) {
-        self.0.retain(|order| !matches!(order, Order::Show { .. }));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn forget_stops(&mut self) {
-        self.0.retain(|order| !matches!(order, Order::Stop { .. }));
+/// Tells the host of an effect's visual that has begun ([`shown`]).
+fn show(world: &mut World, holder: u32, e: &EffectData) {
+    if let Some(order) = shown(holder, e) {
+        world.tell(VisualOrder::Visual(order));
     }
 }
 
@@ -304,14 +299,14 @@ impl EffectData {
 pub(super) fn make(world: &mut World, holder: u32, e: &mut EffectData) -> VisualApplied {
     let applied = e.make_visual(holder, HolderNow::of(world, holder));
     if applied == VisualApplied::Made {
-        world.visuals.show(holder, e);
+        show(world, holder, e);
     }
     applied
 }
 
 /// Tells the host of the visual of an effect that was handed to this holder with its visual made already.
 pub(super) fn show_kept(world: &mut World, holder: u32, e: &EffectData) {
-    world.visuals.show(holder, e);
+    show(world, holder, e);
 }
 
 /// [`make`] for the valid effect of an id and a type that the holder lists: the marker's turn in its holder's update,
@@ -327,9 +322,9 @@ pub(super) fn make_listed(world: &mut World, holder: u32, id: i32, effect_type: 
     if e.make_visual(holder, onto) != VisualApplied::Made {
         return;
     }
-    let mut orders = Orders::default();
-    orders.show(holder, e);
-    world.visuals.0.extend(orders.0);
+    if let Some(order) = shown(holder, e) {
+        world.tell(VisualOrder::Visual(order));
+    }
 }
 
 /// Makes the visual an effect names in its engine arguments and tells the host of it
@@ -356,7 +351,7 @@ pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> 
         e.visual = Visual::Made;
     }
     if e.duration_type != DURATION_INSTANT {
-        world.visuals.show(holder, e);
+        show(world, holder, e);
     }
     Some(row)
 }
@@ -370,16 +365,18 @@ pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
     let Some(listed) = world.effects_mut(holder) else {
         return;
     };
-    let mut begun = Orders::default();
+    let mut begun = Vec::new();
     for e in listed.list.iter_mut().filter(|e| e.id == id) {
         if e.visual_row_named() != 0 && e.held() {
             e.engine.set(HELD, 0);
             if e.visual.is_made() {
-                begun.show(holder, e);
+                begun.extend(shown(holder, e));
             }
         }
     }
-    world.visuals.0.extend(begun.0);
+    for order in begun {
+        world.tell(VisualOrder::Visual(order));
+    }
 }
 
 /// Starts an effect at its holder's first update of it, and says whether it is started now: step 3 of the module's
@@ -470,7 +467,7 @@ pub(super) fn stop_listed(world: &mut World, holder: u32, id: i32, at: usize) {
 /// and for an effect the list has dropped with its visual still made.
 pub(super) fn stop_picture(world: &mut World, holder: u32, id: i32) {
     let immediate = world.effect_events.keeping.contains(&holder);
-    world.visuals.0.push(Order::Stop { holder, id, immediate });
+    world.tell(VisualOrder::Visual(Order::Stop { holder, id, immediate }));
 }
 
 /// Stops the visual of every valid effect a holder lists, the effects staying (`SEffectsHolder::StopAllEffectVisuals`
@@ -584,12 +581,40 @@ pub fn make_loaded(effects: &mut EffectList) {
 mod tests {
     use super::*;
 
-    /// What the orders that wait tell the host, kind by kind, for the tests of the crate.
-    impl Orders {
+    use crate::game::effects::engine_adds::VfxPlace;
+    use crate::world::state::effect_pictures::{ActivityChange, VfxRemoval};
+
+    /// What the rules told the host's pictures and the host has not taken ([`VisualOrder`]), kind by kind, for the
+    /// tests of the crate: read in place, in the order told.
+    pub(crate) struct VisualsTold<'a>(Vec<&'a VisualOrder>);
+
+    /// The orders told and kept, to forget some of them: what a test has read already.
+    pub(crate) struct VisualsKept<'a>(&'a mut World);
+
+    impl World {
+        /// What the rules told the host's pictures and the host has not taken, kind by kind.
+        pub(crate) fn visuals(&self) -> VisualsTold<'_> {
+            VisualsTold(self.told_iter::<VisualOrder>().collect())
+        }
+
+        /// The orders told and kept, some to be forgotten.
+        pub(crate) fn visuals_mut(&mut self) -> VisualsKept<'_> {
+            VisualsKept(self)
+        }
+    }
+
+    impl<'a> VisualsTold<'a> {
+        /// The effects' visual orders, in the order told.
+        pub(crate) fn orders(&self) -> impl Iterator<Item = &'a Order> {
+            self.0.iter().copied().filter_map(|told| match told {
+                VisualOrder::Visual(order) => Some(order),
+                _ => None,
+            })
+        }
+
         /// The visuals the host is told to make and keep: the holder, the effect's id, the row.
         pub(crate) fn shown(&self) -> Vec<(u32, i32, i32)> {
-            self.0
-                .iter()
+            self.orders()
                 .filter_map(|order| match *order {
                     Order::Show { holder, id, row } => Some((holder, id, row)),
                     _ => None,
@@ -598,9 +623,8 @@ mod tests {
         }
 
         /// The visuals the host is told to play once: the holder and the instant effect.
-        pub(crate) fn played_once(&self) -> Vec<(u32, &EffectData)> {
-            self.0
-                .iter()
+        pub(crate) fn played_once(&self) -> Vec<(u32, &'a EffectData)> {
+            self.orders()
                 .filter_map(|order| match order {
                     Order::PlayOnce { holder, effect } => Some((*holder, &**effect)),
                     _ => None,
@@ -610,13 +634,66 @@ mod tests {
 
         /// The visuals the host is told to stop: the holder, the effect's id, whether at once.
         pub(crate) fn stops(&self) -> Vec<(u32, i32, bool)> {
-            self.0
-                .iter()
+            self.orders()
                 .filter_map(|order| match *order {
                     Order::Stop { holder, id, immediate } => Some((holder, id, immediate)),
                     _ => None,
                 })
                 .collect()
+        }
+
+        /// The objects' changes of activity, in the order told.
+        pub(crate) fn activity(&self) -> Vec<ActivityChange> {
+            self.0
+                .iter()
+                .filter_map(|told| match told {
+                    VisualOrder::Activity(change) => Some(*change),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The objects destroyed whose visual effects the host removes, in the order told.
+        pub(crate) fn removals(&self) -> Vec<VfxRemoval> {
+            self.0
+                .iter()
+                .filter_map(|told| match told {
+                    VisualOrder::Removal(removal) => Some(*removal),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The engine's own placements, in the order told.
+        pub(crate) fn places(&self) -> Vec<VfxPlace> {
+            self.0
+                .iter()
+                .filter_map(|told| match told {
+                    VisualOrder::Place(place) => Some(*place),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    impl VisualsKept<'_> {
+        /// The orders of the kind `kind` picks taken out of those kept, in the order told; the others kept in theirs.
+        pub(crate) fn take(&mut self, kind: impl FnMut(&VisualOrder) -> bool) -> Vec<VisualOrder> {
+            let (taken, kept): (Vec<_>, Vec<_>) = self.0.take_told::<VisualOrder>().into_iter().partition(kind);
+            for order in kept {
+                self.0.tell(order);
+            }
+            taken
+        }
+
+        /// Forgets the visuals shown so far.
+        pub(crate) fn forget_shown(&mut self) {
+            self.take(|o| matches!(o, VisualOrder::Visual(Order::Show { .. })));
+        }
+
+        /// Forgets the stops so far.
+        pub(crate) fn forget_stops(&mut self) {
+            self.take(|o| matches!(o, VisualOrder::Visual(Order::Stop { .. })));
         }
     }
 }

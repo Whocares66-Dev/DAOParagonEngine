@@ -130,7 +130,7 @@ fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
     let (c, sword) = built(&mut g);
     let boots = g.create("boots", c, 1);
     shown_visual(&mut g.w, c, VISUAL_ROW);
-    g.w.visuals.forget_stops();
+    g.w.visuals_mut().forget_stops();
     for Step { case, step, filed } in STEPS {
         g.w.model_state_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
         let done = match step {
@@ -144,7 +144,7 @@ fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
         assert_eq!(class, if filed { LOD_CLASS_LEFT } else { LOD_CLASS_PARTY }, "{case}");
     }
     assert!(!crate::game::items::equipment::stuck_removals_told(&g.w).contains(&c));
-    assert!(!g.w.visuals.stops().iter().any(|stop| stop.0 == c));
+    assert!(!g.w.visuals().stops().iter().any(|stop| stop.0 == c));
 }
 
 /// A visual effect on `c` whose picture is made (its row in engine int 2, `ApplyVisualEffect` 0x007A00A0): what
@@ -210,11 +210,11 @@ fn a_change_of_appearance_stops_the_creatures_effect_visuals() {
         let mut g = Bench::new();
         let (c, _) = built(&mut g);
         shown_visual(&mut g.w, c, VISUAL_ROW);
-        g.w.visuals.forget_shown();
-        g.w.visuals.forget_stops();
+        g.w.visuals_mut().forget_shown();
+        g.w.visuals_mut().forget_stops();
         mode.enter(&mut g);
         g.call(c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
-        assert_eq!(g.w.visuals.stops(), [(c, VISUAL_EFFECT_ID, false)], "{case}");
+        assert_eq!(g.w.visuals().stops(), [(c, VISUAL_EFFECT_ID, false)], "{case}");
         let effect = &g.w.effects(c).unwrap()[0];
         assert!(!effect.invalid, "{case}: still valid");
     }
@@ -229,13 +229,13 @@ fn the_rebuild_after_a_change_makes_the_visuals_again_except_while_loading() {
         let mut g = Bench::new();
         let (c, _) = built(&mut g);
         shown_visual(&mut g.w, c, VISUAL_ROW);
-        g.w.visuals.forget_shown();
-        g.w.visuals.forget_stops();
+        g.w.visuals_mut().forget_shown();
+        g.w.visuals_mut().forget_stops();
         mode.enter(&mut g);
         g.call(c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
         assert_eq!(g.w.effects(c).unwrap()[0].visual.is_made(), made, "{case}");
         assert_eq!(
-            g.w.visuals.shown().contains(&(c, VISUAL_EFFECT_ID, VISUAL_ROW)),
+            g.w.visuals().shown().contains(&(c, VISUAL_EFFECT_ID, VISUAL_ROW)),
             made,
             "{case}"
         );
@@ -254,10 +254,10 @@ fn a_changed_rebuild_applies_the_items_effects_again_except_while_loading() {
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, sword);
             crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, sword);
         });
-        g.w.visuals.forget_shown();
+        g.w.visuals_mut().forget_shown();
         mode.enter(&mut g);
         g.with(|f| crate::game::items::equipment::build_model(&mut f.game, c, true));
-        let shown: Vec<u32> = g.w.visuals.shown().iter().map(|shown| shown.0).collect();
+        let shown: Vec<u32> = g.w.visuals().shown().iter().map(|shown| shown.0).collect();
         assert_eq!(shown, if made { vec![sword] } else { vec![] }, "{case}");
     }
 }
@@ -364,9 +364,9 @@ fn a_heraldry_change_applies_the_hand_items_effects_again() {
     // The row 0's model kind has its hand items left alone: the wearer has another humanoid row.
     g.w.model_state_mut(c).unwrap().appearance = OTHER_HUMANOID;
     g.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, sword));
-    g.w.visuals.forget_shown();
+    g.w.visuals_mut().forget_shown();
     make_change(&mut g, c, sword, Change::WornHeraldry);
-    let shown: Vec<u32> = g.w.visuals.shown().iter().map(|shown| shown.0).collect();
+    let shown: Vec<u32> = g.w.visuals().shown().iter().map(|shown| shown.0).collect();
     assert_eq!(shown, [sword]);
 }
 

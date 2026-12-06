@@ -978,8 +978,8 @@ mod commands_tests {
                 .clone();
             assert_eq!(e.script.ints().first(), Some(&SHIMMER_ROW));
             let handed = {
-                let shown = w.visuals.shown();
-                w.visuals.forget_shown();
+                let shown = w.visuals().shown();
+                w.visuals_mut().forget_shown();
                 shown
             };
             (

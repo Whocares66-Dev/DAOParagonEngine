@@ -82,7 +82,7 @@ fn a_creature_set_into_an_area_has_its_effects_applied_again() {
         } else {
             &[]
         };
-        assert_eq!(w.visuals.shown(), want, "{case}: the creature's, then the item's");
+        assert_eq!(w.visuals().shown(), want, "{case}: the creature's, then the item's");
         assert_eq!(w.effects(item).unwrap()[0].visual.is_made(), shown, "{case}");
         if let By::Class = by {
             assert_eq!(
@@ -119,7 +119,11 @@ fn a_creature_set_into_no_area_switches_its_items_effects_off_and_on() {
             ..stopped_visual(item, 1)
         });
         class_set_location(&mut p.w, c, OBJECT_INVALID, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
-        assert_eq!(p.w.visuals.stops(), [(item, 1, true)], "{case}: switched off, at once");
+        assert_eq!(
+            p.w.visuals().stops(),
+            [(item, 1, true)],
+            "{case}: switched off, at once"
+        );
         let effects = p.w.effects(item).unwrap();
         assert_eq!(effects.len(), 1, "{case}: kept");
         assert!(effects[0].visual.is_made(), "{case}: switched on again");

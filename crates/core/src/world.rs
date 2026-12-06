@@ -7,7 +7,6 @@ use crate::math::Vec3;
 use crate::random::Randoms;
 use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::state::effect_pictures::Pictures;
 use crate::world::state::effects_holder::HolderEffects;
 use crate::world::state::object::ObjectType;
 use crate::world::state::timer::WorldClock;
@@ -165,11 +164,6 @@ pub struct WorldState {
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
     /// are [`crate::conversation::ambient::AmbientDialogs`]'s, which ends each one a request takes, in order, and takes the list.
     pub bark_clears: Vec<crate::conversation::ambient::BarkClear>,
-    /// The objects destroyed whose visual effects the host removes (`VfxManager::RemoveEffectsOfObject` 0x0079EC20), each with
-    /// the call's `stopGracefully`: true has each effect stopped, its cessation played (`~CCObject` 0x0069A140 at 0x0069A440);
-    /// false has it destroyed at once, no cessation (`DestroyEffect` 0x0079DF10), which is a creature's (`~CCCreature`
-    /// 0x006BAFE0 at 0x006BB37C, before its `~CCObject` finds none left). Taken by the host that draws them.
-    pub vfx_removals: Vec<crate::world::state::effect_pictures::VfxRemoval>,
 
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
     pools: Vec<pool::AreaPool>,
@@ -195,14 +189,6 @@ pub struct WorldState {
     /// Every delivery at once as it was raised (the object, the event with its own script), for a test to read.
     #[cfg(test)]
     pub(crate) raised_now: Vec<(u32, Queued)>,
-    /// Visual effects the engine places on an object itself, with no effect behind them (`VfxManager::Get` 0x0079E820 then
-    /// `VfxManager::Place` 0x0079EDC0 on the object), played once. The host takes them.
-    pub vfx_places: Vec<crate::game::effects::engine_adds::VfxPlace>,
-    /// What the host is told to do with the visuals of effects, in the order told
-    /// ([`crate::game::effects::visuals::Orders`]). The host takes them.
-    pub visuals: crate::game::effects::visuals::Orders,
-    /// What the host's effect pictures follow as it happens ([`Pictures`]).
-    pub pictures: Pictures,
     /// The point in the controlled creature's area layout (`[area +0x658] + 0x550`) that the band pass measures from
     /// (`LodManager::UpdateOrigin` 0x006170B0) and `IsObjectNearCameraFocus` (0x007C4AE0) measures a floaty's range from: the
     /// explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever wrote it last. None: no layout
@@ -271,7 +257,6 @@ impl Default for WorldState {
             combat_body: Vec::new(),
             owed_updates: Vec::new(),
             bark_clears: Vec::new(),
-            vfx_removals: Vec::new(),
 
             pools: Vec::new(),
             pools_due: false,
@@ -283,9 +268,6 @@ impl Default for WorldState {
             notes: Vec::new(),
             #[cfg(test)]
             raised_now: Vec::new(),
-            vfx_places: Vec::new(),
-            visuals: crate::game::effects::visuals::Orders::default(),
-            pictures: Pictures::default(),
             layout_origin: None,
             game_load: None,
         }

@@ -70,6 +70,7 @@ impl Plugin for VfxPlugin {
             .init_resource::<Lcg>()
             .init_resource::<start::MoveMarkers>()
             .add_message::<PlaceTeleport>()
+            .add_message::<paragon_core::game::effects::visuals::VisualOrder>()
             .add_observer(ring_located)
             .add_systems(
                 Update,

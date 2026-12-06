@@ -39,16 +39,16 @@ fn a_weapon_model_rebuild_suspends_the_hand_items_and_resumes_an_active_creature
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, creature);
         });
         w.activity_mut(creature).unwrap().active = active;
-        w.visuals.forget_shown();
-        w.visuals.forget_stops();
+        w.visuals_mut().forget_shown();
+        w.visuals_mut().forget_stops();
         rule(&mut w, None, |f| {
             crate::game::effects::hand_items::reapply_hand_item_effects(&mut f.game, creature)
         });
         let mark = |w: &World, item| valid_ids(w, item)[0];
         let at_once: Vec<_> = items.iter().map(|&item| (item, mark(&w, item), true)).collect();
-        assert_eq!(w.visuals.stops(), at_once, "{case}: each hand item's, at once");
+        assert_eq!(w.visuals().stops(), at_once, "{case}: each hand item's, at once");
         let made: Vec<_> = items.iter().map(|&item| (item, mark(&w, item), GHOST_VFX)).collect();
-        assert_eq!(w.visuals.shown(), if active { made } else { Vec::new() }, "{case}");
+        assert_eq!(w.visuals().shown(), if active { made } else { Vec::new() }, "{case}");
         for item in items {
             assert_eq!(marks(&w, item), [GHOST_ABILITY], "{case}: kept");
             assert_eq!(list_of(&w, item)[0].visual.is_made(), active, "{case}");
@@ -151,10 +151,10 @@ fn a_model_build_resumes_a_combat_humanoids_hand_items_unless_its_model_type_is_
         rule(&mut w, Some(&rows), |f| {
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item)
         });
-        w.visuals.forget_shown();
+        w.visuals_mut().forget_shown();
         rule(&mut w, Some(&rows), |f| {
             crate::game::items::equipment::build_model(&mut f.game, creature, false)
         });
-        assert_eq!(!w.visuals.shown().is_empty(), resumed, "{case}");
+        assert_eq!(!w.visuals().shown().is_empty(), resumed, "{case}");
     }
 }

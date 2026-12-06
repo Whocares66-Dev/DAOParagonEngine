@@ -694,10 +694,10 @@ fn removing_a_property_takes_its_visual_off_the_item_at_once() {
         (ON_HIT, 3),
         "another property's removal keeps the shown one"
     );
-    b.w.visuals.forget_stops();
+    b.w.visuals_mut().forget_stops();
     b.call(hero, REMOVE_ITEM_PROPERTY, &[O(item), I(ON_HIT)]);
     assert!(shown(&b, item).is_empty());
-    assert_eq!(b.w.visuals.stops(), [(item, on_hit_id, true)], "stopped at once");
+    assert_eq!(b.w.visuals().stops(), [(item, on_hit_id, true)], "stopped at once");
     assert_eq!(current(&mut b, item), (NO_PROPERTY_VFX, 0));
 }
 
@@ -888,7 +888,7 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
             Placed::Stowed => assert!(b.equip(c, item, MAIN, 1)),
             Placed::Worn => assert!(b.equip(c, item, MAIN, ACTIVE)),
         }
-        b.w.visuals.forget_shown();
+        b.w.visuals_mut().forget_shown();
         assert!(
             b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(item), I(row)]).is_empty(),
             "{case}"
@@ -903,14 +903,14 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
         );
         if matches!(placed, Placed::Worn) {
             assert_eq!((e.script.objects().to_vec(), e.invalid), (vec![item], false), "{case}");
-            assert_eq!(b.w.visuals.shown(), [(item, e.id, row)], "{case}");
+            assert_eq!(b.w.visuals().shown(), [(item, e.id, row)], "{case}");
             assert!(
                 b.w.effects(c).unwrap().iter().all(|e| e.kind != TYPE_VISUAL_EFFECT),
                 "{case}: none on the wearer"
             );
         } else {
             assert!(
-                e.script.objects().is_empty() && b.w.visuals.shown().is_empty(),
+                e.script.objects().is_empty() && b.w.visuals().shown().is_empty(),
                 "{case}: stored, not started"
             );
         }
@@ -923,11 +923,11 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
 fn a_visual_effect_added_to_what_is_no_item_is_made_nowhere() {
     let mut b = bench();
     let c = b.stranger();
-    b.w.visuals.forget_shown();
+    b.w.visuals_mut().forget_shown();
     for o in [c, ABSENT_ID] {
         b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(o), I(77)]);
     }
-    assert!(b.w.effects(c).unwrap().is_empty() && b.w.visuals.shown().is_empty());
+    assert!(b.w.effects(c).unwrap().is_empty() && b.w.visuals().shown().is_empty());
 }
 
 /// When an item with stored visual effects is put on, the item shall immediately start them again, and keep them when it is taken
@@ -940,7 +940,7 @@ fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
     let boots = b.create("boots", c, 1);
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
     let first = b.w.effects(boots).unwrap()[0].id;
-    assert!(b.w.effects(boots).unwrap()[0].script.objects().is_empty() && b.w.visuals.shown().is_empty());
+    assert!(b.w.effects(boots).unwrap()[0].script.objects().is_empty() && b.w.visuals().shown().is_empty());
     assert!(b.equip(c, boots, BOOTS_SLOT, ACTIVE));
     assert_eq!(b.w.effects(boots).unwrap().len(), 1);
     assert_eq!(
@@ -948,13 +948,13 @@ fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
         [boots],
         "the item the effect's holder"
     );
-    assert_eq!(b.w.visuals.shown(), [(boots, first, 77)]);
-    b.w.visuals.forget_shown();
+    assert_eq!(b.w.visuals().shown(), [(boots, first, 77)]);
+    b.w.visuals_mut().forget_shown();
     assert!(b.unequip(c, boots));
     assert_eq!(b.w.effects(boots).unwrap().len(), 1, "kept on its record");
     assert_eq!(b.w.effects(boots).unwrap()[0].id, first);
     assert!(b.equip(c, boots, BOOTS_SLOT, ACTIVE));
-    assert_eq!(b.w.visuals.shown(), [(boots, first, 77)], "played again");
+    assert_eq!(b.w.visuals().shown(), [(boots, first, 77)], "played again");
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
     let second = b.w.effects(boots).unwrap()[1].id;
     b.call(c, REMOVE_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
@@ -1194,7 +1194,7 @@ fn a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds() {
     let mut b = bench();
     let (hero, item) = hand_item(&mut b, LONGSWORD, &[]);
     b.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item));
-    b.w.visuals.forget_shown();
+    b.w.visuals_mut().forget_shown();
     b.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item));
     let effects = b.w.effects(item).unwrap().clone();
     assert_eq!(effects.len(), 2, "beside what the item holds");
@@ -1205,6 +1205,6 @@ fn a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds() {
         );
         assert_eq!((e.ability, e.creator), (GHOST_ABILITY, item));
     }
-    assert_eq!(b.w.visuals.shown(), [(item, effects[1].id, GHOST_VFX)]);
+    assert_eq!(b.w.visuals().shown(), [(item, effects[1].id, GHOST_VFX)]);
     assert!(b.w.effects(hero).unwrap().is_empty());
 }

@@ -325,7 +325,10 @@ fn removing_by_creator_stops_the_visuals_holder_by_holder_in_x_order() {
         REMOVE_EFFECTS_BY_CREATOR,
         &[Value::Object(c), Value::Int(0)],
     );
-    assert_eq!(w.visuals.stops(), [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
+    assert_eq!(
+        w.visuals().stops(),
+        [(left, SECOND_ID, false), (right, FIRST_ID, false)]
+    );
     assert!(effect_on(&w, left).is_empty() && effect_on(&w, right).is_empty());
 }
 
@@ -437,7 +440,7 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
                 held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3),
             )
         });
-        w.visuals.forget_stops();
+        w.visuals_mut().forget_stops();
         cmd(
             &mut w,
             None,
@@ -451,7 +454,7 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
         } else {
             Vec::new()
         };
-        assert_eq!(w.visuals.stops(), stops, "{case}");
+        assert_eq!(w.visuals().stops(), stops, "{case}");
     }
     for duration in [DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH] {
         let mut w = World::default();
@@ -482,7 +485,7 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
         );
     }
     assert_eq!(listed_ids(&w, c), [FIRST_ID]);
-    assert!(w.visuals.stops().is_empty());
+    assert!(w.visuals().stops().is_empty());
 }
 
 /// When a script removes all of an item's visual effects, the effects holder shall immediately end each of its
@@ -504,7 +507,7 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
             .unwrap()
             .push(held(TYPE_VISUAL_EFFECT, duration, 0, item, id));
     }
-    w.visuals.forget_stops();
+    w.visuals_mut().forget_stops();
     cmd(
         &mut w,
         None,
@@ -518,7 +521,7 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
         "another type and the protected ones stay"
     );
     assert!(list_of(&w, item).iter().all(|e| !e.invalid));
-    let mut stops = w.visuals.stops();
+    let mut stops = w.visuals().stops();
     stops.sort();
     assert_eq!(
         stops,
@@ -533,7 +536,7 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
         cmd(&mut w, None, c, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(o)]);
     }
     assert_eq!(listed_ids(&w, c), [FIRST_ID, SECOND_ID]);
-    assert!(w.visuals.stops().is_empty());
+    assert!(w.visuals().stops().is_empty());
 }
 
 /// The cells of an item visual removal's script before its call, the last on top.
@@ -579,7 +582,7 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
     {
         let mut w = World::default();
         let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID]);
-        w.visuals.forget_stops();
+        w.visuals_mut().forget_stops();
         let mut ops: Vec<Op> = cells(item).into_iter().map(Op::Const).collect();
         ops.extend([Op::Action { command, args }, Op::Retn]);
         let script = Arc::new(Script::assemble("test", ops));
@@ -589,7 +592,7 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
         assert_eq!(ran.is_err(), fails, "{case}");
         assert_eq!(listed_ids(&w, item), left, "{case}");
         if fails {
-            assert!(w.visuals.stops().is_empty(), "{case}");
+            assert!(w.visuals().stops().is_empty(), "{case}");
         } else {
             let pushed: Vec<Value> = stack.iter().map(|&i| Value::Int(i)).collect();
             assert_eq!(machine.stack(), &pushed[..], "{case}");
@@ -617,12 +620,12 @@ fn an_items_visual_removal_stops_at_once() {
     rule(&mut w, None, |f| {
         crate::game::effects::property_vfx::remove_item_visual_effects(&mut f.game, item, Some(1))
     });
-    assert_eq!(w.visuals.stops(), [(item, 1, true)], "an item's by its id");
-    w.visuals.forget_stops();
+    assert_eq!(w.visuals().stops(), [(item, 1, true)], "an item's by its id");
+    w.visuals_mut().forget_stops();
     rule(&mut w, None, |f| {
         crate::game::effects::property_vfx::remove_item_visual_effects(&mut f.game, item, None)
     });
-    assert_eq!(w.visuals.stops(), [(item, 2, true)], "all an item's");
+    assert_eq!(w.visuals().stops(), [(item, 2, true)], "all an item's");
 }
 
 /// After an item's visual removal returns, the effects manager shall tell the host to stop a visual removed later with
@@ -634,9 +637,9 @@ fn after_an_items_visual_removal_a_stop_fades_again() {
     rule(&mut w, None, |f| {
         crate::game::effects::property_vfx::remove_item_visual_effects(&mut f.game, item, Some(1))
     });
-    w.visuals.forget_stops();
+    w.visuals_mut().forget_stops();
     rule(&mut w, None, |f| {
         crate::game::effects::life::remove_effect(&mut f.game, item, 2)
     });
-    assert_eq!(w.visuals.stops(), [(item, 2, false)], "an item's later removal");
+    assert_eq!(w.visuals().stops(), [(item, 2, false)], "an item's later removal");
 }

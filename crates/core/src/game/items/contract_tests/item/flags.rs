@@ -334,7 +334,7 @@ fn an_item_command_short_of_its_int_fails_and_touches_nothing() {
         assert!(!stack.iter().any(|v| matches!(v, F(_))), "{case}: no float pushed");
         assert_eq!(b.data(boots).clone(), before, "{case}");
         assert!(b.w.effects(boots).unwrap().is_empty(), "{case}");
-        assert!(b.w.visuals.shown().is_empty(), "{case}");
+        assert!(b.w.visuals().shown().is_empty(), "{case}");
         assert_eq!(
             b.w.creature_data(c).slot_looks.heraldry,
             [None; crate::animation::character::APPEARANCE_SLOTS]

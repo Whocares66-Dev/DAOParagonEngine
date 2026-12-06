@@ -1,5 +1,6 @@
 //! `CCObject`, the base of every placed object: [`Object`], its kinds, and the methods asked of one object.
 
+use crate::game::effects::visuals::VisualOrder;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effect_pictures::ActivityChange;
@@ -400,8 +401,8 @@ impl World {
 }
 
 /// An object's activity set while the game runs: the byte's write of `CCObject::SetActive` (0x00698CD0; `CMP` at 0x00698CFC,
-/// `MOV` at 0x00698D02), and a change handed to the host's pictures (`Pictures::activity`). Whether it changed. The whole
-/// function is [`World::set_active`].
+/// `MOV` at 0x00698D02), and a change told to the host's pictures (`VisualOrder::Activity`). Whether it changed. The
+/// whole function is [`World::set_active`].
 pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     let Some(o) = world.activity_mut(id) else {
         return false;
@@ -409,7 +410,7 @@ pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     let changed = o.active != active;
     o.active = active;
     if changed {
-        world.pictures.activity.push(ActivityChange { object: id, active });
+        world.tell(VisualOrder::Activity(ActivityChange { object: id, active }));
     }
     changed
 }

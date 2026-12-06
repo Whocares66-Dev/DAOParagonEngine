@@ -439,7 +439,7 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
             look(&w, p),
             interactive_byte(&w, p),
             o.active,
-            w.pictures.activity.len(),
+            w.visuals().activity().len(),
         );
         assert_eq!(after, case.after, "{}", case.name);
         assert!(

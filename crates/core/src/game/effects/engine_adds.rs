@@ -2,7 +2,7 @@
 //! deathblow and of a decapitation, and the conjure's removal at the use's end. Each is another class's (the commands',
 //! the creature's animation events) handing an effect to a holder through the area's ordinary apply ([`super::life`]).
 
-use super::visuals::{HELD, HELD_MARK, VFX_ROW};
+use super::visuals::{HELD, HELD_MARK, VFX_ROW, VisualOrder};
 use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
 use crate::game::data_arrays::{DataArrays, Lists};
@@ -10,7 +10,7 @@ use crate::world::World;
 use crate::world::game::Data;
 
 /// A visual effect the engine places on an object itself, with no effect behind it (`VfxManager::Get` 0x0079E820 then
-/// `VfxManager::Place` 0x0079EDC0 on the object), played once: what [`crate::world::WorldState::vfx_places`] hands the host.
+/// `VfxManager::Place` 0x0079EDC0 on the object), played once: what [`VisualOrder::Place`] tells the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VfxPlace {
     /// The object it is placed on.
@@ -123,10 +123,10 @@ pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>
     if tables.is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance)) {
         return;
     }
-    world.vfx_places.push(VfxPlace {
+    world.tell(VisualOrder::Place(VfxPlace {
         object,
         row: DECAPITATE_BLOOD_VFX,
-    });
+    }));
 }
 
 /// The visual effects row of a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: `MOV dword ptr [ESP + 8], 8`
@@ -147,10 +147,10 @@ pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
         .get(object)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if creature && world.get_model_lod_level(object) <= WEAPON_BLOCKED_FARTHEST_LEVEL {
-        world.vfx_places.push(VfxPlace {
+        world.tell(VisualOrder::Place(VfxPlace {
             object,
             row: WEAPON_BLOCKED_VFX,
-        });
+        }));
     }
 }
 

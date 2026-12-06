@@ -549,10 +549,10 @@ fn creature_destructor_0x006bafe0_destroys_its_visual_effects_at_once() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.vfx_removals.clear();
+    world.forget_told::<crate::game::effects::visuals::VisualOrder>();
     world.destroy(c);
     assert_eq!(
-        world.vfx_removals,
+        world.visuals().removals(),
         [crate::world::state::effect_pictures::VfxRemoval {
             object: c,
             gracefully: false,
@@ -1990,12 +1990,12 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
         let mut f = crate::scripting::delivery::functions(&mut world);
         crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "0");
         crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "1514");
-        assert!(f.game.world.visuals.played_once().is_empty());
+        assert!(f.game.world.visuals().played_once().is_empty());
         f.game.world.insert_model_level(c, 0);
         crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "1514");
     }
-    assert_eq!(world.visuals.played_once().len(), 1);
-    let (target, e) = &world.visuals.played_once()[0];
+    assert_eq!(world.visuals().played_once().len(), 1);
+    let (target, e) = &world.visuals().played_once()[0];
     assert_eq!((*target, e.script.ints(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
     crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut world));

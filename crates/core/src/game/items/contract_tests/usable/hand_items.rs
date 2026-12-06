@@ -122,7 +122,7 @@ fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {
             .map(|e| e.id)
             .collect();
     assert_eq!(ghosts.len(), 1);
-    let started = g.w.visuals.shown();
+    let started = g.w.visuals().shown();
     let started = started
         .iter()
         .filter(|(holder, id, _)| *holder == sword && *id == ghosts[0]);

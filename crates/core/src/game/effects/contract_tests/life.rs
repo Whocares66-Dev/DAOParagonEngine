@@ -787,14 +787,14 @@ fn a_refused_effect_has_no_visual_and_no_animation() {
         (w, c)
     };
     let (w, c) = shown("keeper");
-    assert_eq!(w.visuals.shown().len(), 1, "a standing effect's visual is made");
+    assert_eq!(w.visuals().shown().len(), 1, "a standing effect's visual is made");
     assert!(
         animation_queued(&w, c) && top(&w, c).is_some(),
         "a standing effect's animation"
     );
     let (w, c) = shown("rejecter");
     assert!(
-        w.visuals.shown().is_empty() && held_pictures(&w, c).is_empty(),
+        w.visuals().shown().is_empty() && held_pictures(&w, c).is_empty(),
         "refused: no visual"
     );
     assert!(
@@ -1166,7 +1166,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
 fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
-    w.visuals.forget_shown();
+    w.visuals_mut().forget_shown();
     rule(&mut w, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))
     });
@@ -1175,12 +1175,12 @@ fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
         w.orders(c).unwrap().current.is_none() && w.orders(c).unwrap().commands.is_empty(),
         "no command"
     );
-    assert!(w.visuals.shown().is_empty(), "no visual");
+    assert!(w.visuals().shown().is_empty(), "no visual");
     rule(&mut w, None, |f| {
         crate::game::effects::life::remove_effect(&mut f.game, c, 1)
     });
     assert!(effect_on(&w, c).is_empty(), "removed");
-    assert!(w.visuals.stops().is_empty(), "no visual to stop");
+    assert!(w.visuals().stops().is_empty(), "no visual to stop");
 }
 
 // The camera's follow.
@@ -1833,9 +1833,9 @@ fn an_effect_whose_visual_has_not_begun_waits() {
         Some((false, 0)),
         "an instant one held is not dropped"
     );
-    assert!(w.visuals.played_once().is_empty());
+    assert!(w.visuals().played_once().is_empty());
     crate::game::effects::start_held_visual_effect(&mut w, c, 1);
-    assert_eq!(w.visuals.played_once().len(), 1, "played once from its start");
+    assert_eq!(w.visuals().played_once().len(), 1, "played once from its start");
     update(&mut w, None, c);
     assert_eq!(started_and_elapsed(&w, c, 1), None, "started, so over at this update");
 }
@@ -2145,7 +2145,11 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
             Notify::Quiet,
         )
     });
-    assert_eq!(w.visuals.shown(), [(c, 1, VISUAL)], "the death's end showed the crust");
+    assert_eq!(
+        w.visuals().shown(),
+        [(c, 1, VISUAL)],
+        "the death's end showed the crust"
+    );
     assert_eq!(ids_valid(&w, c), [(1, true)], "so the crust no longer passed: it stays");
 }
 

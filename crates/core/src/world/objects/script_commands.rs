@@ -691,8 +691,8 @@ mod tests {
             aoe,
             "7",
         );
-        assert_eq!(w.visuals.played_once().len(), 1);
-        assert_eq!(w.visuals.played_once()[0].1.creator, owner);
+        assert_eq!(w.visuals().played_once().len(), 1);
+        assert_eq!(w.visuals().played_once()[0].1.creator, owner);
     }
 
     /// 0x004C0950 (`wcstol` base 0) and the JZ at 0x00696E39: the row is the string's number as wcstol reads it (hex
@@ -708,7 +708,7 @@ mod tests {
                 text,
             );
         }
-        assert!(w.visuals.played_once().is_empty());
+        assert!(w.visuals().played_once().is_empty());
         crate::world::objects::script_commands::anim_event_vfx_instant(
             &mut crate::scripting::delivery::functions(&mut w).game,
             c,
@@ -719,7 +719,7 @@ mod tests {
             c,
             "12abc",
         );
-        let rows: Vec<&[i32]> = w.visuals.played_once().iter().map(|(_, e)| e.script.ints()).collect();
+        let rows: Vec<&[i32]> = w.visuals().played_once().iter().map(|(_, e)| e.script.ints()).collect();
         assert_eq!(rows, [&[16][..], &[12][..]]);
     }
 
@@ -737,14 +737,14 @@ mod tests {
             c,
             "5",
         );
-        assert!(w.visuals.played_once().is_empty());
+        assert!(w.visuals().played_once().is_empty());
         w.insert_model_level(c, crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL);
         crate::world::objects::script_commands::anim_event_vfx_instant(
             &mut crate::scripting::delivery::functions(&mut w).game,
             c,
             "5",
         );
-        assert_eq!(w.visuals.played_once().len(), 1);
+        assert_eq!(w.visuals().played_once().len(), 1);
     }
 
     /// `SETLE` at 0x007C49A2 is signed: an object with no model (`GetModelLodLevel`'s -1) passes and gets its effect.
@@ -762,7 +762,7 @@ mod tests {
             c,
             "5",
         );
-        assert_eq!(w.visuals.played_once().len(), 1);
+        assert_eq!(w.visuals().played_once().len(), 1);
     }
 
     /// 0x00696E67, 0x00696E80, 0x00696E87, 0x00696E8F: a type-4 effect, duration type 1 (instant), duration 0, int 0 the row.
@@ -775,7 +775,7 @@ mod tests {
             c,
             "1514",
         );
-        let (target, e) = &w.visuals.played_once()[0];
+        let (target, e) = &w.visuals().played_once()[0];
         assert_eq!(*target, c);
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, crate::game::effects::DURATION_INSTANT);
@@ -793,7 +793,7 @@ mod tests {
             c,
             "3",
         );
-        assert_eq!(w.visuals.played_once()[0].1.creator, c);
+        assert_eq!(w.visuals().played_once()[0].1.creator, c);
     }
 
     /// `AddEffect` 0x007A1A20 on the object's own holder: the visual is played once on it and, instant, not kept after the
@@ -808,8 +808,8 @@ mod tests {
             c,
             "3",
         );
-        assert_eq!(w.visuals.played_once().len(), 1);
-        assert_eq!(w.visuals.played_once()[0].0, c);
+        assert_eq!(w.visuals().played_once().len(), 1);
+        assert_eq!(w.visuals().played_once()[0].0, c);
         crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w));
         assert!(w.effects(c).unwrap().is_empty());
         assert!(w.effects(other).unwrap().is_empty());
@@ -1599,7 +1599,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let effects = w.effects(c).unwrap();
         assert_eq!(effects.len(), 1);
         assert!(!effects[0].visual.is_made() && !effects[0].invalid);
-        assert_eq!(w.visuals.stops(), [(c, 1, false)]);
+        assert_eq!(w.visuals().stops(), [(c, 1, false)]);
     }
 
     /// `JZ` at 0x007F30A1: a creature whose slot 0x94 answers false (a live one, 0x006BA85B) keeps its visual.
@@ -1612,7 +1612,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         *w.effects_mut(live).unwrap() = vec![shimmer(1)].into();
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, live), [false]);
-        assert!(w.visuals.stops().is_empty());
+        assert!(w.visuals().stops().is_empty());
     }
 
     /// A placeable's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) answering true, for a primary action
@@ -1628,7 +1628,7 @@ mod clear_type2_effect_visuals_in_area_tests {
             assert!(w.effects_requests.is_empty(), "action {action}");
             let e = &w.effects(p).unwrap()[0];
             assert!(!e.visual.is_made() && !e.invalid, "action {action}");
-            assert_eq!(w.visuals.stops(), [(p, 1, false)], "action {action}");
+            assert_eq!(w.visuals().stops(), [(p, 1, false)], "action {action}");
         }
     }
 
@@ -1648,7 +1648,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for p in [empty, inert, door] {
             assert_eq!(stopped(&w, p), [false]);
         }
-        assert!(w.visuals.stops().is_empty());
+        assert!(w.visuals().stops().is_empty());
     }
 
     /// Any other class's slot 0x94 is `CCObject`'s `ReturnFalse` (0x005C5E80): an item keeps its type 2 visual and has
@@ -1660,7 +1660,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         *w.effects_mut(item).unwrap() = vec![shimmer(1)].into();
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, item), [false]);
-        assert!(w.visuals.stops().is_empty());
+        assert!(w.visuals().stops().is_empty());
     }
 
     /// The matcher is `TypeIs` 2 (0x651810 with 2, pushed at 0x007F30CE): a visual effect, type 4, on a holder whose type 2
@@ -1693,7 +1693,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, c), [false, true]);
         assert_eq!(stopped(&w, p), [false, true]);
-        assert_eq!(w.visuals.stops().len(), 2);
+        assert_eq!(w.visuals().stops().len(), 2);
     }
 
     /// `RemoveVisualEffect` (0x007A0150) leaves an effect with no visual made alone (the handle's test at 0x007A0162): nothing
@@ -1710,7 +1710,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         // Neither has a visual, before or after.
         assert_eq!(stopped(&w, c), [true]);
         assert_eq!(stopped(&w, p), [true]);
-        assert!(w.visuals.stops().is_empty());
+        assert!(w.visuals().stops().is_empty());
     }
 
     /// The list walked is the current area's (+0x690 of `CurrentArea` 0x005FE470, 0x007F3040 to 0x007F3045): an object of

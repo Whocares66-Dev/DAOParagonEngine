@@ -1620,7 +1620,16 @@ mod tests {
             (item.with_invalid()[0].id, item.with_invalid()[0].script.ints().to_vec()),
             (900, vec![77])
         );
-        assert!(again.visuals.is_empty());
+        let visual_orders = |w: &mut paragon_core::world::World| -> Vec<paragon_core::game::effects::visuals::Order> {
+            w.take_told::<paragon_core::game::effects::visuals::VisualOrder>()
+                .into_iter()
+                .filter_map(|told| match told {
+                    paragon_core::game::effects::visuals::VisualOrder::Visual(order) => Some(order),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(visual_orders(&mut again).is_empty());
 
         // Worn in the boots' slot: the on-equip replays it.
         let hero = again.hero();
@@ -1637,7 +1646,7 @@ mod tests {
         )
         .expect("worn");
         assert_eq!(
-            again.visuals.take(),
+            visual_orders(&mut again),
             [paragon_core::game::effects::visuals::Order::Show {
                 holder: w,
                 id: 900,

@@ -15,6 +15,7 @@
 use crate::game::abilities::held::Abilities;
 use crate::game::cast::SubActionProgress;
 use crate::game::commands::queue::Orders;
+use crate::game::effects::visuals::VisualOrder;
 use crate::game::end_shared::LoadedShots;
 use crate::game::items::list_item_location::Holdings;
 use crate::math::Vec3;
@@ -503,10 +504,10 @@ impl World {
         // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object gone), and its
         // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20, ~CCObject's at 0x0069A440). A
         // creature's are destroyed at once before that (`~CCCreature` passes false, `PUSH EBX` at 0x006BB373, CALL 0x006BB37C).
-        self.vfx_removals.push(VfxRemoval {
+        self.tell(VisualOrder::Removal(VfxRemoval {
             object: id,
             gracefully: o.kind != ObjectType::Creature,
-        });
+        }));
         // A creature that has a sound set (+0x980, its name's length, tested at 0x006BB3CD) lets its project go
         // (`SoundManager::UnloadProject` 0x005B8630, CALL 0x006BB3E4).
         if let Some(set) = creature.as_ref().map(|c| &c.voice.sound_set)

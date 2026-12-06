@@ -1476,7 +1476,7 @@ fn a_standing_death_stops_the_innate_visuals() {
         *w.effects_mut(c).unwrap() = vec![e].into();
         give_death(&mut w, c, vec![3, 1]);
         let faded: &[(u32, i32, bool)] = if stops { &[(c, 1, false)] } else { &[] };
-        assert_eq!(w.visuals.stops(), faded, "{case}: stopped with its fade");
+        assert_eq!(w.visuals().stops(), faded, "{case}: stopped with its fade");
         let first = &list_of(&w, c)[0];
         assert_eq!((first.id, first.invalid), kept, "{case}: kept listed as it was");
     }
@@ -1490,7 +1490,7 @@ fn a_standing_death_stops_the_innate_visuals() {
         panic!("{ids:?}")
     };
     write_health(&mut w, c, 0.0);
-    assert_eq!(w.visuals.stops(), [(c, innate, false)], "the innate one's, faded");
+    assert_eq!(w.visuals().stops(), [(c, innate, false)], "the innate one's, faded");
     let kept: Vec<(i32, bool, bool)> = list_of(&w, c)
         .with_invalid()
         .iter()
@@ -1547,7 +1547,7 @@ fn a_deaths_removal_makes_the_innate_visuals_again() {
             *w.effects_mut(c).unwrap() = vec![death, beside(c)].into();
             remove(&mut w, c);
             let expected = if made { vec![(c, 1, CRUST)] } else { Vec::new() };
-            assert_eq!(w.visuals.shown(), expected, "{removal}, {case}");
+            assert_eq!(w.visuals().shown(), expected, "{removal}, {case}");
         }
     }
 }
@@ -1874,9 +1874,9 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
         } else {
             Vec::new()
         };
-        assert_eq!(w.vfx_places, places, "{case}");
+        assert_eq!(w.visuals().places(), places, "{case}");
         assert!(
-            w.visuals.played_once().is_empty() && effect_on(&w, c).is_empty(),
+            w.visuals().played_once().is_empty() && effect_on(&w, c).is_empty(),
             "{case}: no effect"
         );
     }
@@ -1903,7 +1903,7 @@ fn a_blocked_weapon_sparks_on_a_creature_drawn_near() {
         } else {
             Vec::new()
         };
-        assert_eq!(w.vfx_places, places, "level {level:?}");
+        assert_eq!(w.visuals().places(), places, "level {level:?}");
     }
 }
 
@@ -1944,7 +1944,7 @@ fn a_deathblows_blood_is_an_instant_visual_of_the_creatures_own() {
             crate::game::effects::engine_adds::on_anim_event_deathblow_damage(&mut f.game, c, text)
         });
         let played: Vec<_> = w
-            .visuals
+            .visuals()
             .played_once()
             .iter()
             .map(|(o, e)| (*o, e.script.ints()[0]))
@@ -1955,7 +1955,7 @@ fn a_deathblows_blood_is_an_instant_visual_of_the_creatures_own() {
             assert!(effect_on(&w, c).is_empty(), "{case}: nothing listed");
             continue;
         }
-        let (_, e) = &w.visuals.played_once()[0];
+        let (_, e) = &w.visuals().played_once()[0];
         let shape = (e.kind, e.duration_type, e.duration_ms, e.creator);
         assert_eq!(shape, (TYPE_VISUAL_EFFECT, DURATION_INSTANT, 0, c), "{case}");
         let listed: Vec<_> = effect_on(&w, c).iter().map(|e| (e.kind, e.creator)).collect();

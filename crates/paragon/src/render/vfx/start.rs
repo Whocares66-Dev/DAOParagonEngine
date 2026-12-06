@@ -23,6 +23,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::effects::held_pictures;
+use paragon_core::game::effects::visuals::VisualOrder;
 use paragon_core::game::items::model_object::{ItemModelObject, WearerModel, get_model_object};
 use paragon_core::rendering::lights::effect::LightSim;
 use paragon_core::rendering::visual_effect::ending::{EffectObjects, Ending, Endings};
@@ -82,10 +83,10 @@ pub(crate) struct OwnerParts<'w, 's> {
     markers: Res<'w, MoveMarkers>,
 }
 
-/// What [`plan_effects`] reads for [`start_effects`] besides the world's own lists: the objects whose graphics are placed this frame
-/// (0x00697830 makes the pictures of the effects an object holds as its graphics are placed: a drawing come to draw its
-/// object), the figures whose weapons
-/// changed, the area shown last frame, and the stops of pictures spawned this frame, which wait a frame for their entity.
+/// What [`plan_effects`] reads for [`start_effects`] besides the rules' orders ([`VisualOrder`]): the objects whose
+/// graphics are placed this frame (0x00697830 makes the pictures of the effects an object holds as its graphics are
+/// placed: a drawing come to draw its object), the figures whose weapons changed, the area shown last frame, and the stops
+/// of pictures spawned this frame, which wait a frame for their entity.
 #[derive(SystemParam)]
 pub(crate) struct PictureEvents<'w, 's> {
     placed: Query<'w, 's, &'static Draws, Added<Draws>>,
@@ -365,48 +366,51 @@ fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8)
         .collect()
 }
 
-/// What core told of the effects' visuals since the last frame (`paragon_core::game::effects::visuals::Orders`), taken from
-/// the rules' lists by [`take_effect_orders`]: by kind, the visuals to make and keep, the ones to stop, and the instant
-/// effects' to play once; the objects made active or inactive and the objects removed, as the endings take them (object,
-/// active) and (object, gracefully); and the engine's own placements.
+/// What core told the effects' pictures since the last frame ([`VisualOrder`]), read by [`take_effect_orders`] and
+/// split by kind: the visuals to make and keep, the ones to stop, and the instant effects' to play once; the objects
+/// made active or inactive and the objects removed, as the endings take them (object, active) and (object, gracefully);
+/// and the engine's own placements. Within a kind, in the order told. Of the order across kinds, what the frame needs:
+/// the stops told after a show of their effect, which are for the picture that show makes.
 #[derive(Default)]
 pub(crate) struct EffectOrders {
     applied: Vec<(u32, i32, i32)>,
     stops: Vec<(u32, i32, bool)>,
+    stops_after_show: Vec<(u32, i32)>,
     asked: Vec<(u32, paragon_core::game::effects::EffectData)>,
     actives: Vec<(u32, bool)>,
     removals: Vec<(u32, bool)>,
     engine_placed: Vec<paragon_core::game::effects::engine_adds::VfxPlace>,
 }
 
-/// The effects' lists the rules filled since the last frame, taken for [`start_effects`]: drained every frame, nearly always
-/// empty. None while no level is drawn, whose frame leaves them for the next.
+/// What the rules told the effects' pictures since the last frame ([`VisualOrder`]), read for [`start_effects`]: read
+/// every frame, so that none is read twice or let go unread, nearly always nothing. None while no level is drawn: what
+/// is told then waits for the frame that draws one, as the orders wait in the rules' world for the host.
 pub(crate) fn take_effect_orders(
-    mut state: rules::StateMut,
+    mut told: MessageReader<VisualOrder>,
+    mut waiting: Local<Vec<VisualOrder>>,
     roots: Query<Entity, With<LevelRoot>>,
 ) -> Option<EffectOrders> {
+    waiting.extend(told.read().cloned());
     if roots.single().is_err() {
         return None;
     }
-    let queued = &mut *state;
     let mut orders = EffectOrders::default();
-    for order in queued.visuals.take() {
+    for order in waiting.drain(..) {
         use paragon_core::game::effects::visuals::Order;
         match order {
-            Order::Show { holder, id, row } => orders.applied.push((holder, id, row)),
-            Order::Stop { holder, id, immediate } => orders.stops.push((holder, id, immediate)),
-            Order::PlayOnce { holder, effect } => orders.asked.push((holder, *effect)),
+            VisualOrder::Visual(Order::Show { holder, id, row }) => orders.applied.push((holder, id, row)),
+            VisualOrder::Visual(Order::Stop { holder, id, immediate }) => {
+                if orders.applied.iter().any(|&(h, i, _)| (h, i) == (holder, id)) {
+                    orders.stops_after_show.push((holder, id));
+                }
+                orders.stops.push((holder, id, immediate));
+            }
+            VisualOrder::Visual(Order::PlayOnce { holder, effect }) => orders.asked.push((holder, *effect)),
+            VisualOrder::Activity(a) => orders.actives.push((a.object, a.active)),
+            VisualOrder::Removal(r) => orders.removals.push((r.object, r.gracefully)),
+            VisualOrder::Place(p) => orders.engine_placed.push(p),
         }
     }
-    orders.actives = std::mem::take(&mut queued.pictures.activity)
-        .into_iter()
-        .map(|a| (a.object, a.active))
-        .collect();
-    orders.removals = std::mem::take(&mut queued.vfx_removals)
-        .into_iter()
-        .map(|r| (r.object, r.gracefully))
-        .collect();
-    orders.engine_placed = std::mem::take(&mut queued.vfx_places);
     Some(orders)
 }
 
@@ -448,6 +452,7 @@ pub(crate) fn plan_effects(
     let EffectOrders {
         applied,
         stops,
+        stops_after_show,
         asked,
         actives,
         removals,
@@ -517,15 +522,20 @@ pub(crate) fn plan_effects(
     let drawn = |id: u32| held.get(&id).copied().or_else(|| index.entity(id));
     // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)`
     // 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C passes false:
-    // `World::vfx_removals`); an effect's picture stopped plays its cessation (0x007A0150); an object made
+    // `VisualOrder::Removal`); an effect's picture stopped plays its cessation (0x007A0150); an object made
     // inactive has its pictures taken off at once, no cessation (slot +0x8C); the area left takes its located effects with it.
     // A stop for a picture spawned this very frame (applied and taken off before it was drawn: a conjure's effect of 0 s, an
     // Instant ability's, issue #137) waits a frame for the entity, then plays its cessation as the engine's effect object does.
+    // Only a stop told after the effect's show is that picture's: one told before it was the earlier picture's, as when
+    // an object made inactive is made active again (`SetActive` 0x00698CD0: the pictures taken off by slot +0x8C, made
+    // anew by `ResumeEffects` 0x006978F0), and the picture made again stays.
     let removed_owners: Vec<(Entity, bool)> = removals
         .iter()
         .filter_map(|&(id, gracefully)| drawn(id).map(|owner| (owner, gracefully)))
         .collect();
     // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no cessation).
+    // The stops carried from the last frame may wait again.
+    let carried_before: Vec<(u32, i32)> = seen.carried.iter().map(|&(key, _)| key).collect();
     let mut endings = Endings::new(
         removals,
         &actives,
@@ -575,7 +585,7 @@ pub(crate) fn plan_effects(
             // or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the hide's
             // slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C again. The effect's
             // placing (0x00697830) makes no picture unless the owner's graphics object (+0x154) is placed (0x00694FC0) or its
-            // slot +0x14 answers; its activation makes them (`Pictures::activity`). An owner with no area makes none
+            // slot +0x14 answers; its activation makes them (`VisualOrder::Activity`). An owner with no area makes none
             // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
             let located = object == area;
             let graphics_placed = drawn(object).is_some();
@@ -624,11 +634,10 @@ pub(crate) fn plan_effects(
         }
     }
     // A stop for a picture made this frame waits for its entity (above).
-    seen.carried.extend(
-        endings
-            .unclaimed_stops()
-            .filter(|(key, _)| starts.iter().any(|s| (s.0, s.1) == (key.0, Some(key.1)))),
-    );
+    seen.carried.extend(endings.unclaimed_stops().filter(|(key, _)| {
+        (stops_after_show.contains(key) || carried_before.contains(key))
+            && starts.iter().any(|s| (s.0, s.1) == (key.0, Some(key.1)))
+    }));
     let instants: Vec<(u32, i64, Option<(paragon_core::math::Vec3, f32)>, VisualLook)> = asked
         .into_iter()
         .filter_map(|(target, e)| {
@@ -1499,6 +1508,204 @@ mod tests {
             app.world().get_entity(owner_drawing).is_err(),
             "the drawing gone at the frame's end"
         );
+    }
+
+    /// Fixture: the visual effects row of the effect a placeable holds, and the effect's id.
+    const PICTURE_ROW: i32 = 77;
+    const PICTURE_ID: i32 = 1;
+
+    /// What the effects' plan ended and started in each frame: the ends by entity, the starts by (object, effect id).
+    #[derive(Resource, Default)]
+    struct Planned(Vec<(Vec<(Entity, Ending)>, Vec<(u32, Option<i32>)>)>);
+
+    /// An app whose frames plan the effects and record the plan ([`Planned`]) without drawing it: a level, and a
+    /// placeable in its area holding a lasting visual effect of [`PICTURE_ID`] whose visual is made, drawn by a
+    /// drawing; the drawing's first frame, which makes the pictures of what its object holds, run and forgotten. The
+    /// placeable and its drawing.
+    fn planned_frames() -> (App, u32, Entity) {
+        use paragon_core::game::effects::{EffectData, TYPE_VISUAL_EFFECT, Visual};
+        use paragon_core::world::state::object::ObjectType;
+        let mut world = paragon_core::world::World::default();
+        let area = world.add(
+            ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let c = world.add(ObjectType::Placeable, "c", "", area, paragon_core::math::Vec3::ZERO);
+        let mut held = EffectData {
+            id: PICTURE_ID,
+            kind: TYPE_VISUAL_EFFECT,
+            ..Default::default()
+        };
+        held.script.set_ints(vec![PICTURE_ROW]);
+        held.engine.set_ints(vec![0, 0, PICTURE_ROW]);
+        held.visual = Visual::Made;
+        *world.effects_mut(c).unwrap() = vec![held].into();
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), world);
+        app.add_message::<VisualOrder>()
+            .init_resource::<MoveMarkers>()
+            .init_resource::<crate::world::level::ShownArea>()
+            .init_resource::<Planned>();
+        app.world_mut().spawn(LevelRoot);
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), c, ());
+        let record = |In(plan): In<Option<EffectPlan>>, mut planned: ResMut<Planned>| {
+            let (mut ends, starts) = match plan {
+                Some(plan) => (plan.ends, plan.starts.iter().map(|s| (s.object, s.id)).collect()),
+                None => (Vec::new(), Vec::new()),
+            };
+            ends.sort();
+            planned.0.push((ends, starts));
+        };
+        app.add_systems(Update, take_effect_orders.pipe(plan_effects).pipe(record));
+        app.update();
+        app.world_mut().resource_mut::<Planned>().0.clear();
+        (app, c, drawing)
+    }
+
+    /// A picture of the placeable's effect [`PICTURE_ID`] on its drawing, as [`start_effects`] spawns it.
+    fn spawn_picture(app: &mut App, c: u32, drawing: Entity) -> Entity {
+        let mut picture = VisualEffect::bare([None, None, None, None], drawing);
+        picture.key = Some((c, PICTURE_ID));
+        picture.objects = EffectObjects::create(c, false, None);
+        app.world_mut().spawn(picture).id()
+    }
+
+    /// The rules' orders to the effects' pictures told, in this order, before the next frame.
+    fn tell(app: &mut App, orders: impl IntoIterator<Item = VisualOrder>) {
+        let w = rules::rules_mut(app.world_mut());
+        for order in orders {
+            w.tell(order);
+        }
+    }
+
+    /// When the rules stop an effect's picture and make it again in one frame, the host shall end the picture drawn and
+    /// start a new one in that frame: the frame's stops are taken before its starts. [RemoveVisualEffect 0x007A0150,
+    /// then ApplyVisualEffect 0x007A00A0, each acting at its call]
+    #[test]
+    fn a_picture_stopped_and_made_again_in_one_frame_is_ended_and_started_in_it() {
+        use paragon_core::game::effects::visuals::Order;
+        let (mut app, c, drawing) = planned_frames();
+        let drawn = spawn_picture(&mut app, c, drawing);
+        tell(
+            &mut app,
+            [
+                VisualOrder::Visual(Order::Stop {
+                    holder: c,
+                    id: PICTURE_ID,
+                    immediate: false,
+                }),
+                VisualOrder::Visual(Order::Show {
+                    holder: c,
+                    id: PICTURE_ID,
+                    row: PICTURE_ROW,
+                }),
+            ],
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<Planned>().0,
+            [(vec![(drawn, Ending::Stop)], vec![(c, Some(PICTURE_ID))])]
+        );
+    }
+
+    /// When the rules make an effect's picture and stop it in one frame, before it is drawn, the host shall start the
+    /// picture in that frame and end it, its cessation played, in the next, once its entity exists. [#137;
+    /// ApplyVisualEffect 0x007A00A0, then RemoveVisualEffect 0x007A0150]
+    #[test]
+    fn a_stop_of_a_picture_made_in_its_frame_waits_a_frame_for_it() {
+        use paragon_core::game::effects::visuals::Order;
+        let (mut app, c, drawing) = planned_frames();
+        tell(
+            &mut app,
+            [
+                VisualOrder::Visual(Order::Show {
+                    holder: c,
+                    id: PICTURE_ID,
+                    row: PICTURE_ROW,
+                }),
+                VisualOrder::Visual(Order::Stop {
+                    holder: c,
+                    id: PICTURE_ID,
+                    immediate: false,
+                }),
+            ],
+        );
+        app.update();
+        let made = spawn_picture(&mut app, c, drawing);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Planned>().0,
+            [
+                (Vec::new(), vec![(c, Some(PICTURE_ID))]),
+                (vec![(made, Ending::Stop)], Vec::new())
+            ]
+        );
+    }
+
+    /// When an object is made inactive and active again in one frame, the host shall take its pictures off at once and
+    /// make them again in that frame, and keep the pictures made again: the stop its deactivation told was for the
+    /// pictures taken off. [CCObject::SetActive 0x00698CD0: slot +0x8C at 0x00698E35 (`RemoveVisualEffects`
+    /// 0x006978C0), then `ResumeEffects` 0x006978F0 at 0x00698E22]
+    #[test]
+    fn an_object_made_inactive_and_active_in_one_frame_has_its_pictures_made_again() {
+        use paragon_core::game::effects::visuals::Order;
+        use paragon_core::world::state::effect_pictures::ActivityChange;
+        let (mut app, c, drawing) = planned_frames();
+        let drawn = spawn_picture(&mut app, c, drawing);
+        // As SetActive tells them: the change, its effects' visuals stopped, the change back, the resume's visual made.
+        tell(
+            &mut app,
+            [
+                VisualOrder::Activity(ActivityChange {
+                    object: c,
+                    active: false,
+                }),
+                VisualOrder::Visual(Order::Stop {
+                    holder: c,
+                    id: PICTURE_ID,
+                    immediate: false,
+                }),
+                VisualOrder::Activity(ActivityChange {
+                    object: c,
+                    active: true,
+                }),
+                VisualOrder::Visual(Order::Show {
+                    holder: c,
+                    id: PICTURE_ID,
+                    row: PICTURE_ROW,
+                }),
+            ],
+        );
+        app.update();
+        // The picture made again, as start_effects spawns it.
+        spawn_picture(&mut app, c, drawing);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Planned>().0,
+            [
+                (vec![(drawn, Ending::Destroy)], vec![(c, Some(PICTURE_ID))]),
+                (Vec::new(), Vec::new())
+            ]
+        );
+    }
+
+    /// When the engine places a visual on an object itself, the host shall start its picture in the frame it was told.
+    /// [VfxManager::Place 0x0079EDC0]
+    #[test]
+    fn an_engine_placement_is_started_in_the_frame_told() {
+        let (mut app, c, _) = planned_frames();
+        tell(
+            &mut app,
+            [VisualOrder::Place(paragon_core::game::effects::engine_adds::VfxPlace {
+                object: c,
+                row: PICTURE_ROW,
+            })],
+        );
+        app.update();
+        assert_eq!(app.world().resource::<Planned>().0, [(Vec::new(), vec![(c, None)])]);
     }
 
     fn item(parent: Option<usize>, hook: Option<u8>) -> EffectItem {
