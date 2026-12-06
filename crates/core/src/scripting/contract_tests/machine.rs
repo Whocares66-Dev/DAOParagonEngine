@@ -399,7 +399,7 @@ fn the_instructions_leave_what_their_cases_compute() {
             case: "a loop counting down from 3",
             ops: [
                 vec![i(3), Op::CpTopSp { offset: -4, size: 4 }, Op::Jz(jz_to_end)],
-                print_counter.clone(),
+                print_counter,
                 vec![Op::Jmp(jmp_to_test), Op::MovSp(-4)],
             ]
             .concat(),

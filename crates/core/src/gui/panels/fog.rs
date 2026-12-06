@@ -1761,7 +1761,7 @@ mod tests {
         assert_eq!(g.bytes(), &[0; 9]);
         assert_eq!(g.count(), 0);
         // A save of 8 bytes is not the grid's size; one of 9 is.
-        let mut kept = g.clone();
+        let mut kept = g;
         assert!(!kept.load(&[0xFF; 8]));
         assert!(kept.load(&[0; 9]));
     }

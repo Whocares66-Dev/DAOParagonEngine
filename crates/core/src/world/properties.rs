@@ -272,7 +272,7 @@ const TABLE_CLASSES: i32 = 3;
 
 /// One row of the classes table as `CCCreature::CanLevelUp` (0x006ACBC0) reads it, a cell that gives no value none:
 /// BaseClass (hash 0x37760E31), StartingAbility1 (0x4D8C23AB) and Achievement (0x1E6721D3).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpecialisationRow {
     pub base_class: Option<i32>,
     pub starting_ability: Option<i32>,
@@ -468,7 +468,7 @@ mod level_up_tests {
                 true,
             ),
             ("another class's specialisation", full.clone(), 2, false, false),
-            ("the starting ability already held", full.clone(), WARRIOR, true, false),
+            ("the starting ability already held", full, WARRIOR, true, false),
             (
                 "the achievement locked",
                 row(Some(WARRIOR), Some(START), Some("OTHER")),

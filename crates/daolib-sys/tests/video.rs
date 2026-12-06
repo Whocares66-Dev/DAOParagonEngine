@@ -6,9 +6,10 @@ use std::path::PathBuf;
 
 #[test]
 fn a_movie_is_found_by_its_name_and_read_as_frames_and_sound() {
-    let game = std::env::var("PARAGON_GAME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+    let game = std::env::var("PARAGON_GAME").map_or_else(
+        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+        PathBuf::from,
+    );
     if !game.join("bin_ship").exists() {
         return;
     }

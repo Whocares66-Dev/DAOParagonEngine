@@ -422,7 +422,7 @@ mod audio_tests {
         assert_eq!(channel_group_position_ms(Some(&group)), Some(40));
         let children = ChannelGroup {
             channels: vec![],
-            groups: group.groups.clone(),
+            groups: group.groups,
         };
         assert_eq!(channel_group_position_ms(Some(&children)), Some(7));
     }

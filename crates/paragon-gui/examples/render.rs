@@ -37,9 +37,10 @@ fn main() {
         args.get(3).map_or(1024, |s| s.parse().unwrap()),
         args.get(4).map_or(768, |s| s.parse().unwrap()),
     );
-    let game = std::env::var("PARAGON_GAME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins".into());
+    let game = std::env::var("PARAGON_GAME").map_or_else(
+        |_| r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins".into(),
+        PathBuf::from,
+    );
     let cache = std::env::temp_dir().join("paragon-index");
     let index = std::sync::Arc::new(daolib_sys::Index::build(&game, None, Some(&cache)).expect("install"));
     let mut atlases = Atlases::new(index.clone());

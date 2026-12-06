@@ -79,7 +79,7 @@ impl Tree {
             ["Stats", "AutoLevelUp"] => Some(u8::from(m.auto_level).to_string()),
             ["Stats", "Race"] => Some(m.race.to_string()),
             ["Stats", "RaceName"] => Some(m.race_name.clone()),
-            ["HeroicStats", _, "Total"] | ["HeroicPartyStats", _, "Total"] => Some("0".into()),
+            ["HeroicStats" | "HeroicPartyStats", _, "Total"] => Some("0".into()),
             ["Stats", "ClassHasMana"] => Some(u8::from(m.class_has_mana).to_string()),
             ["Stats", "ClassName"] => Some(m.class_name.clone()),
             // The member's own bar lock (its party data's +0, LockQuickslotBar's flag; 0x0071AB10 registers it).

@@ -37,7 +37,7 @@ impl Default for GammaOption {
 }
 
 /// The ramp on a camera, present only while the gamma is not 1.
-#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, ShaderType, Debug)]
+#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, Eq, ShaderType, Debug)]
 #[extract_app(RenderApp)]
 pub struct DisplayGamma {
     /// The ramp's entries four to a vector (a uniform array's elements are 16 bytes apart): entry i is `ramp[i / 4][i % 4]`.

@@ -3743,7 +3743,7 @@ mod tests {
             )
         };
         assert_eq!(met(&g), (true, true), "as made, each shape its own");
-        let model = (phy.clone(), Vec::new());
+        let model = (phy, Vec::new());
         #[rustfmt::skip]
         let steps = [(Shapes::Door { blocks: true }, (true, true)), (Shapes::Door { blocks: false }, (false, false)), (Shapes::Door { blocks: true }, (true, true)), (Shapes::Dead, (false, false)), (Shapes::Own, (true, true)), (Shapes::Off, (false, false))];
         for (shapes, wanted) in steps {

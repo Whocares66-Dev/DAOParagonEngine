@@ -2518,7 +2518,7 @@ pub const SAMPLER_STAGES: usize = 16;
 
 /// A pass's effective render state (DAOLib #295, `sta::Effective`): the defaults' values with the pass's named ones over
 /// them, each in the engine's own code (`sta::DeviceValue`, `sta::SamplerValue`), `None` where nothing sets it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderState {
     /// By `sta::DeviceState`: 0 ZEnable, 3 ZWriteEnable, 5 SrcBlend, 6 DestBlend, 7 CullMode, 8 ZFunc, 11 AlphaBlendEnable,
     /// 32 ColorWriteMask, 33 BlendOp, 47 SeparateAlphaBlendEnable, 48 SrcBlendAlpha, 49 DestBlendAlpha, 50 BlendOpAlpha.
@@ -6496,9 +6496,10 @@ mod load_material_tests {
     const LONG_ONE: &str = "DistortionMaskDiffuse.mat";
 
     fn materials() -> Option<Materials> {
-        let game = std::env::var("PARAGON_GAME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+        let game = std::env::var("PARAGON_GAME").map_or_else(
+            |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+            PathBuf::from,
+        );
         game.join("bin_ship")
             .exists()
             .then(|| Materials::open(&game).expect("materials.erf"))
@@ -6787,9 +6788,10 @@ mod find_semantic_tests {
     const WATER: &str = "Water.mat";
 
     fn materials() -> Option<Materials> {
-        let game = std::env::var("PARAGON_GAME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+        let game = std::env::var("PARAGON_GAME").map_or_else(
+            |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+            PathBuf::from,
+        );
         game.join("bin_ship")
             .exists()
             .then(|| Materials::open(&game).expect("materials.erf"))
@@ -6862,7 +6864,7 @@ mod gff4_has_field_tests {
             b.extend_from_slice(&(list.len() as u32).to_le_bytes());
             b.extend_from_slice(&(fields_at as u32).to_le_bytes());
             b.extend_from_slice(&size.to_le_bytes());
-            for (id, kind, offset) in list.iter() {
+            for (id, kind, offset) in *list {
                 for v in [id, kind, offset] {
                     fields.extend_from_slice(&v.to_le_bytes());
                 }
@@ -7329,7 +7331,7 @@ mod gff4_get_list_element_dword_tests {
             b.extend_from_slice(&(list.len() as u32).to_le_bytes());
             b.extend_from_slice(&(fields_at as u32).to_le_bytes());
             b.extend_from_slice(&size.to_le_bytes());
-            for (id, kind, offset) in list.iter() {
+            for (id, kind, offset) in *list {
                 for v in [id, kind, offset] {
                     fields.extend_from_slice(&v.to_le_bytes());
                 }
@@ -7459,7 +7461,7 @@ mod gff4_read_list_by_id_tests {
             b.extend_from_slice(&(list.len() as u32).to_le_bytes());
             b.extend_from_slice(&(fields_at as u32).to_le_bytes());
             b.extend_from_slice(&size.to_le_bytes());
-            for (id, kind, offset) in list.iter() {
+            for (id, kind, offset) in *list {
                 for v in [id, kind, offset] {
                     fields.extend_from_slice(&v.to_le_bytes());
                 }
@@ -7575,7 +7577,7 @@ mod gff4_list_element_byte_tests {
             b.extend_from_slice(&(list.len() as u32).to_le_bytes());
             b.extend_from_slice(&(fields_at as u32).to_le_bytes());
             b.extend_from_slice(&size.to_le_bytes());
-            for (id, kind, offset) in list.iter() {
+            for (id, kind, offset) in *list {
                 for v in [id, kind, offset] {
                     fields.extend_from_slice(&v.to_le_bytes());
                 }

@@ -35,7 +35,7 @@ pub const EVENT_BLEND_START: i32 = 11;
 pub const BLEND_START_WEIGHT: f32 = 1e-6;
 
 /// The clip that ended, as the body knows it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EndedClip {
     /// Its Animations row (the event's clip name made a row, `AnimationEvent::GetAnimationId` 0x00694C40).
     pub row: i32,

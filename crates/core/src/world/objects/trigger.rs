@@ -16,7 +16,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::query::With;
 
 /// A trigger's own fields: the class it was made as, its key and its first-entry flag.
-#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct Trigger {
     /// The class it was made as, with that class's own fields.
     pub class: TriggerClass,
@@ -36,7 +36,7 @@ pub struct TriggerOutline(pub Vec<Vec2>);
 
 /// The class `CCTrigger::Create` (0x0067A690) makes a trigger as, by the type an area's list or a save gives (the .are's
 /// Type, a save's SavegameAreaTriggerType 16112), with the fields that class adds where this port keeps them.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum TriggerClass {
     /// `CCTrigger` (type 0, and any type past 5: the switch's default case).
     #[default]

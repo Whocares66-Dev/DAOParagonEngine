@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 /// The achievements the player has, as the script world's sets hold them (core's `Interface`), sorted so the file is
 /// the same for the same state.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnProfile {
     /// The names unlocked (the Achievements table's `AchievementID`; `UnlockAchievement`, `HasAchievement`).
     #[serde(default)]

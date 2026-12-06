@@ -78,7 +78,7 @@ const NO_DRAG_START: [i32; 2] = [-1, -1];
 /// The explore mode's box select between frames (`GameModeExplore`'s statics): the drag's start (`s_dragSelectStart`
 /// 0x00C36010), the dragging flag (`s_dragSelecting` 0x00C35E75), the list (`s_dragSelection` 0x00C36018) and whether
 /// its members' drag-select byte (+0x430, `SetDragSelectHighlight` 0x0070C900) is set.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DragSelect {
     start: [i32; 2],
     dragging: bool,

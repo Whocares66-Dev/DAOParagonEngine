@@ -244,7 +244,7 @@ pub fn resolve_tag(world: &World, tag: &str, replacements: &[(String, u32)], ind
 }
 
 /// What a step's times start of a cut's actions ([`starts`]), each by its actor and its action.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Started {
     /// A face animation is asked for (`ActionAnimateFace::Update` 0x007CE9A0); the host marks it begun once the face plays.
     Face(usize, usize),

@@ -6,7 +6,7 @@ use crate::gui::views::CodexGroupView;
 use crate::world::plots::journal::Journal;
 
 /// `GUIJournal`'s thirteen attributes (the constructor 0x007083F0: +0xC0 to +0x258).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scene {
     pub notification_quest: String,
     pub notification_quest_group: String,

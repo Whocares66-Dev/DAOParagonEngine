@@ -396,7 +396,7 @@ pub fn update_no_motion(
 
 /// A transition clip under way: its kind, its anim_base row (`MovementAnimController` +0x5C) and `node`, where the app's
 /// animation graph plays it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Held<N = ()> {
     pub kind: Kind,
     pub row: i32,

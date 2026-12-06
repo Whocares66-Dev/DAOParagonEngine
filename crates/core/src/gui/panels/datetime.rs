@@ -37,7 +37,7 @@ pub fn read_column<R: Copy>(
 }
 
 /// The locale's patterns and the words they use.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dates {
     pub locale: String,
     pub date_time: String,

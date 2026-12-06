@@ -143,7 +143,7 @@ pub fn write_record(world: &mut World, entity: Entity, write: impl FnOnce(&mut R
 
 /// A creature's record as a system that queues its writes ([`with_record`]) reads it within the frame: what the world
 /// held when the system took it, kept up to date with the writes the system queued since.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecordView {
     runs: bool,
     clip_held: bool,
@@ -304,7 +304,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
         // never held): it ends with its flags, at its command's end.
         let stepped = rules::rules_mut(world).creature_mut(object).and_then(|c| {
             let record = &mut c.root_motion;
-            for request in requests.iter() {
+            for request in &requests {
                 match request {
                     SyncRequest::ClearRootMotionFlags(id) if *id == object => record.clear_flags(),
                     SyncRequest::RebaseRootMotion(id) if *id == object => record.rebase(transform.translation.core()),

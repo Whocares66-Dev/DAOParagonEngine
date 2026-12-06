@@ -1008,7 +1008,7 @@ mod tests {
         assert_eq!(ask.own_script(), Some("tag"));
         let plain = ScriptTarget {
             text: String::new(),
-            ..ask.clone()
+            ..ask
         };
         assert!(plain.own_script().is_none());
         assert!(plain.build_target_event(&w, foe, Vec3::ZERO).data.strings().is_empty());

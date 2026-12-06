@@ -988,9 +988,9 @@ fn a_script_command_pops_its_arguments_and_pushes_its_return_alone() {
         ("SetCommandInt pushes nothing", below.to_vec(), SET_COMMAND_INT, vec![wait.clone(), I(1), I(0)], 3, vec![]),
         ("SetCommandInt at index -1 pushes nothing", below.to_vec(), SET_COMMAND_INT, vec![wait.clone(), I(1), I(-1)],
             3, vec![]),
-        ("SetCommandFloat pushes one command", below.to_vec(), SET_COMMAND_FLOAT, vec![to.clone(), F(5.0), I(0)], 3,
+        ("SetCommandFloat pushes one command", below.to_vec(), SET_COMMAND_FLOAT, vec![to, F(5.0), I(0)], 3,
             vec![Cell::Command]),
-        ("SetCommandObject pushes one command", below.to_vec(), SET_COMMAND_OBJECT, vec![attack.clone(), O(u), I(1)], 3,
+        ("SetCommandObject pushes one command", below.to_vec(), SET_COMMAND_OBJECT, vec![attack, O(u), I(1)], 3,
             vec![Cell::Command]),
         ("GetCommandIsPlayerIssued pushes one int", below.to_vec(), GET_COMMAND_IS_PLAYER_ISSUED, vec![wait.clone()], 1,
             vec![Cell::Is(I(0))]),
@@ -1020,7 +1020,7 @@ fn a_script_command_pops_its_arguments_and_pushes_its_return_alone() {
             vec![Cell::Command]),
         ("CommandJumpToLocation pops one location", below.to_vec(), COMMAND_JUMP_TO_LOCATION, vec![jump], 1,
             vec![Cell::Command]),
-        ("CommandMoveToLocation pops three", below.to_vec(), COMMAND_MOVE_TO_LOCATION, vec![place.clone(), I(1), I(0)],
+        ("CommandMoveToLocation pops three", below.to_vec(), COMMAND_MOVE_TO_LOCATION, vec![place, I(1), I(0)],
             3, vec![Cell::Command]),
         ("CommandMoveToMultiLocations pops four", below.to_vec(), COMMAND_MOVE_TO_MULTI_LOCATIONS,
             vec![array, I(1), I(0), I(0)], 4, vec![Cell::Command]),
@@ -1036,7 +1036,7 @@ fn a_script_command_pops_its_arguments_and_pushes_its_return_alone() {
             vec![Cell::Is(F(1.5)), Cell::Is(F(-2.25)), Cell::Is(F(1e7))]),
         ("GetLocalCommand pushes one command", below.to_vec(), GET_LOCAL_COMMAND, vec![O(c), s("x")], 2,
             vec![Cell::Command]),
-        ("SetLocalCommand pushes nothing", vec![I(7)], SET_LOCAL_COMMAND, vec![O(c), s("CMD"), wait.clone()], 3,
+        ("SetLocalCommand pushes nothing", vec![I(7)], SET_LOCAL_COMMAND, vec![O(c), s("CMD"), wait], 3,
             vec![]),
         ("GetCurrentScriptName pops nothing", vec![I(7)], GET_CURRENT_SCRIPT_NAME, vec![], 0,
             vec![Cell::Is(s(SCRIPT))]),
@@ -1098,7 +1098,7 @@ fn a_script_command_with_a_wrong_or_missing_argument_fails_the_script() {
         ("Vector's y no float", VECTOR, vec![F(1.0), I(7), F(3.0)], 3),
         ("Vector's z no float", VECTOR, vec![F(1.0), F(2.0), I(7)], 3),
         ("Vector short of z", VECTOR, vec![F(1.0), F(2.0)], 3),
-        ("IsCommandPlayerIssued of a location", GET_COMMAND_IS_PLAYER_ISSUED, vec![place.clone()], 1),
+        ("IsCommandPlayerIssued of a location", GET_COMMAND_IS_PLAYER_ISSUED, vec![place], 1),
         ("IsCommandPlayerIssued of an int", GET_COMMAND_IS_PLAYER_ISSUED, vec![I(1)], 1),
         ("IsCommandPlayerIssued of an object", GET_COMMAND_IS_PLAYER_ISSUED, vec![O(c)], 1),
         ("IsCommandPlayerIssued of nothing", GET_COMMAND_IS_PLAYER_ISSUED, vec![], 1),
@@ -1221,7 +1221,7 @@ fn a_local_command_is_a_copy_both_ways() {
     made(&mut f.w, c, SET_COMMAND_FLOAT, &[v, F(9.0), I(0)]);
     assert_eq!(local_record(&f.w, c, "CMD"), stored, "the script's command changed");
     let got = get_local(&mut f.w, c, c, "CMD");
-    let changed = made(&mut f.w, c, SET_COMMAND_FLOAT, &[got.clone(), F(9.0), I(0)]);
+    let changed = made(&mut f.w, c, SET_COMMAND_FLOAT, &[got, F(9.0), I(0)]);
     assert_eq!(made(&mut f.w, c, GET_COMMAND_FLOAT, &[changed, I(0)]), F(9.0));
     assert_eq!(local_record(&f.w, c, "CMD"), stored, "the copy changed");
     let again = get_local(&mut f.w, c, c, "CMD");

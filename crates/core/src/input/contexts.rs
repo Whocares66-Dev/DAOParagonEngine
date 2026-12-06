@@ -159,7 +159,7 @@ pub fn update_input_context(modes: &mut InputModes, over_gui: bool) {
 }
 
 /// What the explore mode's cursor context is chosen from, each frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExploreCursor {
     /// The camera's look latched (the explore camera controller's +0x10 is 1, 0x0071015D).
     pub look: bool,
@@ -919,7 +919,10 @@ mod tests {
         );
         assert_eq!(
             enable(" MenuContext OpenMenuMessage"),
-            Some(ContextCommand::Enable("".into(), "MenuContext OpenMenuMessage".into()))
+            Some(ContextCommand::Enable(
+                String::new(),
+                "MenuContext OpenMenuMessage".into()
+            ))
         );
     }
 
@@ -999,7 +1002,10 @@ mod tests {
         );
         assert_eq!(
             block(" PopupContext OpenMenuMessage"),
-            Some(ContextCommand::Block("".into(), "PopupContext OpenMenuMessage".into()))
+            Some(ContextCommand::Block(
+                String::new(),
+                "PopupContext OpenMenuMessage".into()
+            ))
         );
     }
 

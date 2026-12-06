@@ -30,7 +30,7 @@ pub const PARKING: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
 /// A creature's pool reference (`CCCreature` +0xB60, a `CreaturePool`): its pool's name, the pool's key as `CreatePool`
 /// made it ([`pool_key`], `arl101cr_undead.utc`; a save keeps it, 0x405E, and so does `GetResRef` of a pooled creature,
 /// whose +0x1CC is the resref `CreatePoolCreatures` made it from, 0x006A27B0), and whether it may be taken (+0x1C).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolRef {
     pub name: String,
     pub available: bool,

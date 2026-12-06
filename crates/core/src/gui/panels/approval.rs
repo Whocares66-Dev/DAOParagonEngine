@@ -37,7 +37,7 @@ pub const ALERT_AREA_UNLOCKED: i32 = 10;
 pub const ALERT_SPEC_UNLOCKED: i32 = 11;
 
 /// A follower's approval record (`Party.Approval.<n>`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ApprovalView {
     pub id: u32,
     pub approval: i32,
@@ -47,7 +47,7 @@ pub struct ApprovalView {
 
 /// One of the party's alerts (`Party.Alerts.<n>` or `Party.UberAlerts.<n>`): the engine's `Alert` record (0x180 bytes,
 /// `Alert::Alert` 0x00627DD0), of whose eleven members these are the ones Paragon raises.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlertView {
     pub kind: i32,
     /// The creature it is about (`.ObjectID`, 0xFFFFFFFF in a new record, 0x00627E40) and its name (`.ObjectID.Name`).

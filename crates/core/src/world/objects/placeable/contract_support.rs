@@ -469,7 +469,7 @@ impl Data for FourStates {
     fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
         self.placeable_state_count(appearance)?;
         let loops = match (from, to) {
-            (0, 1) | (0, 3) => false,
+            (0, 1 | 3) => false,
             (1, 0) => true,
             _ => return None,
         };

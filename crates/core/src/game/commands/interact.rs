@@ -231,7 +231,7 @@ pub(crate) fn interact_with_object_clips(
 }
 
 /// What sub-action 53's step asks of the host.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// The phase playing is not over.
     Wait,
@@ -243,7 +243,7 @@ pub enum Step {
 
 /// Sub-action 53's state between steps: its ints 0 and 1 (the interaction and pose it plays), int 3 (the phase) and
 /// flag 0 (begun).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Interaction {
     id: i32,
     pose: i32,

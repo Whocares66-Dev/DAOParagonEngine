@@ -302,7 +302,7 @@ impl Loader<'_> {
                 Some(Arc::new(MaterialObject {
                     definition,
                     material: mao.material(),
-                    semantic: semantic.clone(),
+                    semantic,
                     vertex_shader,
                     pixel_shader,
                     state,

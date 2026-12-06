@@ -180,7 +180,7 @@ pub(crate) fn spawn_stage_set(
             light_vis,
         },
     );
-    for (room_name, room) in rooms.iter() {
+    for (room_name, room) in &rooms {
         let room_id = id_of(room_name);
         let (at, turn) = room.transform();
         let room_matrix =

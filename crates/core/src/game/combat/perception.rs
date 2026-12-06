@@ -529,7 +529,7 @@ fn stealthed(world: &World, id: u32) -> bool {
 /// 0x006B8B4F): `other` is no active party member and either is a non-combatant (the template's `Combatant`, +0xBD4,
 /// 1).
 fn non_combatant_outside_party(world: &World, perceiver: u32, other: u32) -> bool {
-    let combatant = |id: u32| world.creature(id).map(|x| x.profile.combatant).unwrap_or(0);
+    let combatant = |id: u32| world.creature(id).map_or(0, |x| x.profile.combatant);
     !membership::is_active_party_member(world, other) && (combatant(perceiver) == 1 || combatant(other) == 1)
 }
 

@@ -55,7 +55,7 @@ const COIN_BAG_MODEL: &str = "plc_bagcoin03_0";
 
 /// What a take did: the items it moved (the item as it was, one that merged into a stack too), and whether
 /// any failed, for which the creature's takes tell the GUI `Inventory.FlashFullOverlay` (the host's).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Loot {
     pub moved: Vec<u32>,
     pub failed: bool,

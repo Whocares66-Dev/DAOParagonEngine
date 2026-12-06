@@ -186,7 +186,7 @@ impl Body {
 
 /// The rooms' light lists: each room's `EnvRoomLightVisList` (field 3164, `CRoom` +0xC0, read at 0x005D3C73), the other
 /// rooms its lights reach. A room with no list reaches none but its own; a list of the one entry -1 reaches every room.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoomLights(HashMap<i32, Vec<i32>>);
 
 /// The one entry of a room's list that reaches every room (`CMP dword ptr [...], -1` in 0x0053D210).

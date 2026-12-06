@@ -438,7 +438,7 @@ mod tests {
         let wisp = paragon_data::templates::template_script(&install, "bhm600cr_wispwraith.utc").expect("wisp");
         // Which it holds, not the order: the order among the lists is core's `load_template_ability_lists`, pinned
         // by its own tests.
-        let mut abilities = wisp.abilities.clone();
+        let mut abilities = wisp.abilities;
         abilities.sort_unstable();
         assert_eq!(abilities, [11131, 150012]);
         let area = Area::read(&install, "bhm600ar_fade_harrowing").expect("area");

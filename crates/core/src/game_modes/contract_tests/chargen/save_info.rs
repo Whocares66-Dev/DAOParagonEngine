@@ -75,7 +75,7 @@ fn the_save_shows_the_scene_makes_the_folder_writes_pictures_and_file_then_close
     #[rustfmt::skip]
     let cases = [
         row("the folder made", Folder::Made, vec![SaveInfoStep::ShowScene(0x24), SaveInfoStep::RefreshPaperdoll, SaveInfoStep::WriteCharFile(file.clone()), SaveInfoStep::CloseScene(0x24)]),
-        row("the folder not made", Folder::NotMade, vec![SaveInfoStep::ShowScene(0x24), SaveInfoStep::WriteCharFile(file.clone()), SaveInfoStep::CloseScene(0x24)]),
+        row("the folder not made", Folder::NotMade, vec![SaveInfoStep::ShowScene(0x24), SaveInfoStep::WriteCharFile(file), SaveInfoStep::CloseScene(0x24)]),
     ];
     for Case { case, made, steps } in cases {
         assert_eq!(save_info(&w, CreationMode::Up, Some("Ana"), made).0, steps, "{case}");

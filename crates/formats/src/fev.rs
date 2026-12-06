@@ -46,7 +46,7 @@ const MAX_DEPTH: usize = 64;
 const INSTANCE_SIZE: usize = 58;
 
 /// A wave bank the project's sound definitions name.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bank {
     /// 0x80 stream from disk, 0x200 load into memory.
     pub flags: u32,

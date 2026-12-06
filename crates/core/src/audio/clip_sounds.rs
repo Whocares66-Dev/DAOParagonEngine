@@ -69,7 +69,7 @@ mod clip_sound_tests {
         let walk: std::sync::Arc<str> = clip_name("mh_walk.ani");
         let idle: std::sync::Arc<str> = clip_name("mh_idle");
         assert_eq!(&*walk, "mh_walk");
-        let mut attached = vec![(walk.clone(), 1), (idle.clone(), 2), (walk.clone(), 3)];
+        let mut attached = vec![(walk.clone(), 1), (idle.clone(), 2), (walk, 3)];
         assert_eq!(release_named(&mut attached, "mh_walk"), vec![1, 3]);
         assert_eq!(attached, vec![(idle, 2)]);
         assert!(release_named(&mut attached, "mh_walk").is_empty());

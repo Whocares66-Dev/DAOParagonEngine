@@ -70,7 +70,7 @@ impl NamedFollower {
 /// One row (`PartyTacticEntry`). The table rows (`Target` 140, `Condition` 137, `Command` 141) and the ability are the
 /// scripts' and the screen's ints; the item, its name and icon are the screen's, its tag and resref what a save keeps
 /// of the item.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TacticRow {
     /// `Enabled` +0x58.
     pub(super) enabled: bool,

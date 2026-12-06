@@ -1379,12 +1379,7 @@ mod tests {
         let kind = Value::Int(BASE.number());
         for cells in [
             // The value and the property swapped: the int pop meets a float.
-            [
-                kind.clone(),
-                Value::Int(ATTRIBUTE),
-                Value::Float(20.0),
-                Value::Object(c),
-            ],
+            [kind, Value::Int(ATTRIBUTE), Value::Float(20.0), Value::Object(c)],
             // The kind no int.
             [
                 Value::Float(2.0),

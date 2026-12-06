@@ -437,7 +437,7 @@ impl World {
 /// run before an area is shown). Dropped by a switch into the pregame mode or a load that is not a saved game's. One
 /// resource of the Bevy world under [`World`] (#532), reached through [`World::cutscenes_asked`] and
 /// [`World::cutscenes_asked_mut`]; a world moved in or a module unloaded brings its own.
-#[derive(Debug, Clone, Default, PartialEq, bevy_ecs::resource::Resource)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, bevy_ecs::resource::Resource)]
 pub struct CutscenesAsked(pub Vec<(String, Vec<(String, u32)>)>);
 
 impl World {

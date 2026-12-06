@@ -24,7 +24,7 @@ pub const MAX_ITEMS: Handle<i32> = Handle::saved(labels::MAX_ITEMS, Width::I32);
 /// The rules reach it by the object's id ([`World::holdings`], [`World::holdings_mut`]); a host through
 /// `Query<&Holdings>` on the object's entity, which a drawing's `Draws` names. A write marks this component changed,
 /// not the object.
-#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct Holdings {
     /// A creature's equipped items by slot (`INVENTORY_SLOT_*`): its active weapon set's.
     pub equipped: BTreeMap<i32, u32>,

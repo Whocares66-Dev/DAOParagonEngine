@@ -237,8 +237,8 @@ pub fn door_of(
     model: &crate::world::state::object::model_state::ModelState,
     mut blocks_in: impl FnMut(i32, i32) -> Option<bool>,
 ) -> Option<(i32, i32)> {
-    let a = placeable.map(|h| h.rooms.room_1).unwrap_or(-1);
-    let b = placeable.map(|h| h.rooms.room_2).unwrap_or(-1);
+    let a = placeable.map_or(-1, |h| h.rooms.room_1);
+    let b = placeable.map_or(-1, |h| h.rooms.room_2);
     if (a == -1 && b == -1) || a == b || model.appearance <= 0 {
         return None;
     }

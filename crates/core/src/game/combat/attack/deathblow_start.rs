@@ -32,7 +32,7 @@ pub const DEATHBLOW_REFUSED: i32 = -1;
 /// A deathblow's start as `Commands::DeathblowStart` (0x00745E10) decides it: the row of table 102 its attacker plays
 /// (0: the attacker plays animation 107 and a victim dies table 103's plain row 1; [`DEATHBLOW_REFUSED`]: nothing at
 /// all), the placement, and the creature it kills.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeathblowChoice {
     pub row: i32,
     /// The large creature's spot (1 to 5), 0 for none: [`script_placement`] for a script's type, else the Position

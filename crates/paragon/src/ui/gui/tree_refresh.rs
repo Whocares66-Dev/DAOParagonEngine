@@ -310,7 +310,7 @@ pub(super) fn refresh_tree(
             .collect();
         paragon_core::gui::panels::upgrade::UpgradeView { backpack, inactive }
     });
-    tree.money = w.holdings(w.party()).map(|p| p.purse.money).unwrap_or(0);
+    tree.money = w.holdings(w.party()).map_or(0, |p| p.purse.money);
     if fake_loot() {
         tree.money = 50_425;
     }

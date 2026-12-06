@@ -34,7 +34,7 @@ pub struct Check {
 }
 
 /// A line of the file, the fields the rules and the host read.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileLine {
     /// The player says it (an `RPLY`), else an NPC (an `NTRY`).
     pub player: bool,
@@ -119,7 +119,7 @@ impl Switch {
 }
 
 /// A conversation's file: its name, its lines, where it may open, its voice bank and its end action.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConversationFile {
     /// The resource's name without its extension, as a save keeps a bark's.
     pub name: String,

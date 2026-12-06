@@ -491,7 +491,7 @@ pub(crate) fn run_now_in(
     let mut machine = paragon_core::scripting::machine::Machine::default();
     machine.caller = caller;
     let result = machine.run(&script, &mut functions);
-    for line in functions.game.take_printed().into_iter() {
+    for line in functions.game.take_printed() {
         info!("script: {line}");
     }
     result.map_err(|e| e.to_string())?;
@@ -604,7 +604,7 @@ pub(crate) fn with_world_functions<T>(
     functions.game.scripts = Some(&mut scripts);
     functions.game.tables = Some(&data);
     let answer = call(&mut functions);
-    for line in functions.game.take_printed().into_iter() {
+    for line in functions.game.take_printed() {
         info!("script: {line}");
     }
     answer

@@ -279,7 +279,7 @@ fn the_partys_inventory_is_loaded_backpack_first_then_plot_items() {
         };
         b.with(|f| crate::game::items::saved::inventory_load(&mut f.game, party, &list));
         let held = b.w.holdings(b.w.pack_of(party)).unwrap().inventory.clone();
-        let tags: Vec<String> = held.iter().map(|&i| b.w.get(i).unwrap().tag.to_string()).collect();
+        let tags: Vec<String> = held.iter().map(|&i| b.w.get(i).unwrap().tag.clone()).collect();
         assert_eq!(tags, pack, "{case}");
     }
 }

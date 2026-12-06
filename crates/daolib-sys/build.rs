@@ -219,9 +219,7 @@ fn prebuilt(root: &Path, part: &str, configure: &[String], daolib: &Path, source
 /// pin without the copies.
 fn pinned_worktree(root: &Path, pin: &str) -> PathBuf {
     let projects = root.parent().unwrap();
-    let repo = env::var("DAOLIB_REPO")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| projects.join("DAOLib-paragon"));
+    let repo = env::var("DAOLIB_REPO").map_or_else(|_| projects.join("DAOLib-paragon"), PathBuf::from);
     let dir = projects.join("daolib-pins").join(pin);
     if dir.join("src").exists() {
         return dir;

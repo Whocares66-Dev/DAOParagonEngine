@@ -70,7 +70,7 @@ impl Version {
 
 /// An add-in a save was made with: its uid and its name in each language, in the order English, French, Italian,
 /// German, Spanish, Polish, Russian, Pseudo, Czech, Hungarian (the fields' order).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedAddIn {
     pub uid: String,
     pub names: Vec<String>,
@@ -117,7 +117,7 @@ pub(super) fn id_pools(top: &Struct<'_>) -> Vec<(u32, u32)> {
 }
 
 /// A save's metadata (`.das.met`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
     /// The area's name where it was saved (16800).
     pub area: String,

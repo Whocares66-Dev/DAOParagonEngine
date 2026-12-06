@@ -62,7 +62,7 @@ impl PresetKind {
 }
 
 /// A party member's tactics.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartyTactics {
     /// The creature it belongs to (+0x58).
     owner: u32,

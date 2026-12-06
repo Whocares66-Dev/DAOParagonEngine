@@ -50,7 +50,7 @@ impl Default for ArrivalPoint {
 
 /// What a request for the loading mode carries (`GameModeLoadingData`, 0x110 bytes, vtable 0x00B1082C), by the family of
 /// its constructor; its kind is the loading mode's state once it is taken ([`LoadKind`]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadingRequest {
     /// A game's load (`GameModeLoadingData_load` 0x006C5510, made by `CClientExoApp::LoadModule` 0x005D95C0): kind 2 from a
     /// save, the from-a-save flag set; kind 8 a new game's module.
@@ -102,7 +102,7 @@ pub struct GameModeLoading {
 
 /// The routine the loading mode's update runs this frame (`GameModeLoading::Update` 0x006C9680, its switch on the kind),
 /// for the host to carry out what needs the install and the picture.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadRoutine {
     /// Kinds 2 and 8, `UpdateGameLoad` (0x006C76F0): the game unloaded, the save read, its areas built, the party placed.
     GameLoad,

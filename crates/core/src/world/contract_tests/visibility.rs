@@ -182,7 +182,7 @@ fn a_made_object_is_listed_at_its_first_show() {
 #[test]
 fn open_8_a_faded_out_object_leaves_the_shown_list_after_the_walk() {
     let (mut w, ids) = shown_placeables(4);
-    for &p in [ids[0], ids[2]].iter() {
+    for &p in &[ids[0], ids[2]] {
         show(&mut w, p, false);
     }
     fade_frame(&mut w, 200);

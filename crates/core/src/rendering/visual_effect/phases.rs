@@ -759,7 +759,7 @@ mod tests {
             ..crate::game::effects::EffectData::default()
         };
         assert!(!visual.keeps_its_duration());
-        let mut held = visual.clone();
+        let mut held = visual;
         held.engine.set(crate::game::effects::HELD_MARK, 1);
         assert!(held.keeps_its_duration());
         let other = crate::game::effects::EffectData {

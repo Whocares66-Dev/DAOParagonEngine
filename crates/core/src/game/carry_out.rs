@@ -153,7 +153,7 @@ pub(crate) const FLY_TURN_CLIP: i32 = 0xFB;
 
 /// What a flight clip's events say (`AnimBase::ClipEventsEntry::GetEventTimeMs`, events 35 and 36), in milliseconds, -1
 /// for none, and the clip's length.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FlyClip {
     pub collision_ms: i32,
     pub impact_ms: i32,

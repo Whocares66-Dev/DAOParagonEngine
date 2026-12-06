@@ -84,10 +84,7 @@ impl ReverbInstance {
             }
         }
         self.head.store(head + BLOCK as u64, Ordering::Relaxed);
-        self.design
-            .lock()
-            .map(|d| *d)
-            .unwrap_or(ReverbDesign::of(&ReverbProps::OFF))
+        self.design.lock().map_or(ReverbDesign::of(&ReverbProps::OFF), |d| *d)
     }
 }
 

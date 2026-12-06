@@ -168,8 +168,7 @@ pub(crate) fn controlled_look(
         let globals = figures
             .iter()
             .find(|(of, _)| of.0 == lead_entity)
-            .map(|(_, look)| *look.look.globals())
-            .unwrap_or_else(Globals::shipped);
+            .map_or_else(Globals::shipped, |(_, look)| *look.look.globals());
         // Whether the cursor's choice (0x0070F600) reaches the hover this frame, read as `input::cursor::choose` reads
         // it.
         let panning = inputs

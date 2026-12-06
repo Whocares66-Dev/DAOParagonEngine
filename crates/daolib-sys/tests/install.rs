@@ -6,9 +6,10 @@ use paragon_formats::gda;
 use std::path::PathBuf;
 
 fn game() -> Option<PathBuf> {
-    let path = std::env::var("PARAGON_GAME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+    let path = std::env::var("PARAGON_GAME").map_or_else(
+        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+        PathBuf::from,
+    );
     path.join("bin_ship").exists().then_some(path)
 }
 

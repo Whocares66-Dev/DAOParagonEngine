@@ -12,9 +12,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 fn sibling(variable: &str, name: &str) -> PathBuf {
-    std::env::var(variable)
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").join(name))
+    std::env::var(variable).map_or_else(
+        |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").join(name),
+        PathBuf::from,
+    )
 }
 
 /// A git command's output in DAOLib, where it succeeds.
@@ -71,9 +72,10 @@ fn address(text: &str) -> Option<u32> {
 }
 
 fn main() {
-    let game = std::env::var("PARAGON_GAME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+    let game = std::env::var("PARAGON_GAME").map_or_else(
+        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+        PathBuf::from,
+    );
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let functions = ldf_functions(&index.read("script.ldf").unwrap()).unwrap();
     let lib = sibling("DAOLIB_DIR", "DAOLib");

@@ -227,22 +227,22 @@ pub trait Slot: Copy {
 }
 
 /// An integer's place: what `GetInteger` (0x00A5A220) reads, 0 past the end.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Int(usize);
 /// A float's place: what `GetFloat` (0x00A5A250) reads, 0.0 past the end.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Float(usize);
 /// A flag's place: what `GetFlag` (0x00A5A280) reads, the word itself, 0 past the end.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Flag(usize);
 /// An object's place: what `GetObject` (0x00A5A2B0) reads, -1 past the end.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Object(usize);
 /// A vector's place: what `GetVector` (0x00A59F10) reads, the zero vector past the end.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Vector(usize);
 /// The objects from a place to the list's end, set one by one from it (an impact's ids struck).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObjectsFrom(usize);
 
 impl Int {

@@ -37,7 +37,7 @@ pub const CODEX_GROUP_SET_COLUMN: u32 = 0xEB84_EE4D;
 pub const CODEX_GROUP_NAME_COLUMN: u32 = 0xA422_7C06;
 
 /// A codex entry (0x100 bytes in the exe).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodexEntry {
     /// The key (+0x58); `CodexGroup::FindEntry` compares it exactly.
     pub resref: String,
@@ -81,7 +81,7 @@ impl CodexEntry {
 }
 
 /// A codex group (a row of the codex groups table) and its entries.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodexGroup {
     /// The group's id (+0xB8, the `CodexGroup` attribute), the one `AddCodexEntry` is given.
     pub id: i32,
@@ -120,7 +120,7 @@ pub enum CodexAlert {
 }
 
 /// The result of `UpdateCodexEntry` for the host, which reads it as a message.
-#[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct CodexUpdate {
     pub resref: String,
     /// Whether the entry was locked before.
@@ -131,7 +131,7 @@ pub struct CodexUpdate {
 }
 
 /// The journal's codex.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Codex {
     pub groups: Vec<CodexGroup>,
     /// The journal's own Updated (+0xAC): some group is.

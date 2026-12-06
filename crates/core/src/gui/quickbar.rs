@@ -12,7 +12,7 @@ use std::collections::HashMap;
 /// A creature's quickbars as its stats' party data keeps them (DAOLib dev/script_commands/inventory.md, SetQuickslot 748 to
 /// LockQuickslotBar 329): five bars of 50 slots, each an ability and the item it is used from (OBJECT_INVALID for none),
 /// the current bar (+0x1B0) and the lock (the party data's own attribute).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quickbar {
     /// (bar, slot) to the slot's one record.
     pub slots: HashMap<(i32, i32), QuickSlot>,

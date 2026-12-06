@@ -570,7 +570,7 @@ fn a_pins_activated_flag_round_trips() {
     // Unchanged it reads back the same.
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_activated.as_ref(), Some(&before));
-    let mut flipped = before.clone();
+    let mut flipped = before;
     match flipped.iter().position(|(m, t)| *m == map && *t == tag) {
         Some(at) => _ = flipped.remove(at),
         None => flipped.push((map, tag)),

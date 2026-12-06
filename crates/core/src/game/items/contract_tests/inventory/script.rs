@@ -451,7 +451,7 @@ fn a_script_with_no_valid_self_makes_and_finds_no_item() {
     let mut g = Bench::new();
     let c = g.stranger();
     let sword = g.create("sword", c, 1);
-    let tag = g.w.get(sword).unwrap().tag.to_string();
+    let tag = g.w.get(sword).unwrap().tag.clone();
     let found = g.call(c, GET_ITEM_POSSESSED_BY, &[O(c), s(&tag)]);
     assert_eq!(found, [O(sword)], "a script with a self finds it");
     let found = g.call(OBJECT_INVALID, GET_ITEM_POSSESSED_BY, &[O(c), s(&tag)]);

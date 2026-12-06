@@ -148,7 +148,7 @@ pub struct Slot {
 
 /// The conversation shown, as the movie reads it (`Conversation.*`): the NPC line, the replies with their icons, whether the
 /// replies are offered yet.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConversationView {
     pub line: String,
     /// Each reply's text (empty for a lone "continue") and icon (0 none).
@@ -245,9 +245,7 @@ impl ChainView {
             ["AbilityTemplate", "RequiresCombatTraining"] => Some("0".into()),
             ["AbilityTemplate", c] => column(c).or_else(|| Some("0".into())),
             ["DisplayState"] => Some(self.entry.state.to_string()),
-            ["IsError"] | ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Warning"] | ["Status"] => {
-                Some("0".into())
-            }
+            ["IsError" | "IsWarning" | "PendingActivation" | "Error" | "Warning" | "Status"] => Some("0".into()),
             ["CooldownPercentage"] => Some("0".into()),
             _ => None,
         }
@@ -290,7 +288,7 @@ pub struct PaperdollView {
 }
 
 /// A world map pin (`WorldMap.PrimaryMap.Locations.<n>.*`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PinView {
     pub name: String,
     pub tooltip: String,
@@ -307,7 +305,7 @@ pub struct PinView {
 }
 
 /// A quest as the journal lists it (`Journal.PlotList.<n>.*`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuestView {
     pub resref: String,
     pub parent: String,
@@ -325,7 +323,7 @@ pub struct QuestView {
 
 /// A quest group (`Journal.PlotGroups.<n>.*`), a plot of the group type: the journal's own record
 /// (`PlotGroup::PlotGroup` 0x006EC420 names ResRef, Name, the two Expanded flags and Priority).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GroupView {
     pub resref: String,
     pub name: String,
@@ -339,7 +337,7 @@ pub struct GroupView {
 }
 
 /// A codex entry (`...CodexList.<n>.*`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodexView {
     pub resref: String,
     pub name: String,
@@ -350,7 +348,7 @@ pub struct CodexView {
 }
 
 /// A codex group (`Journal.CodexGroups.<n>.*`), a row of plottypes.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodexGroupView {
     pub group: i32,
     pub name: String,
@@ -358,7 +356,7 @@ pub struct CodexGroupView {
 }
 
 /// What the journal screen reads (`Journal.*`), made while it is up.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JournalView {
     pub plots: Vec<QuestView>,
     pub completed: Vec<QuestView>,
@@ -378,7 +376,7 @@ impl QuestView {
             ["ResRef"] => Some(self.resref.clone()),
             ["ParentPlot"] => Some(self.parent.clone()),
             ["PlotGroup"] => Some(self.group.clone()),
-            ["Name"] | ["Title"] => Some(self.name.clone()),
+            ["Name" | "Title"] => Some(self.name.clone()),
             ["Description"] => Some(self.description.clone()),
             ["Completed"] => flag(self.completed),
             ["Updated"] => flag(self.updated),
@@ -899,7 +897,7 @@ pub fn hud_closed_on_mode(mode: super::GameMode, hud: Hud) -> bool {
 
 /// A call the engine makes into a movie: `object.method` on the movie named, with its arguments. The scripts' calls are
 /// told to the host ([`crate::world::World::tell`]).
-#[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct Invoke {
     pub movie: String,
     pub object: String,

@@ -253,7 +253,7 @@ impl Drop for TimedPart {
 }
 
 /// One level of a frame's pass, for the profile ([`SliceState::report`]).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LevelReport {
     /// The creatures in the level's list.
     pub listed: usize,
@@ -266,7 +266,7 @@ pub struct LevelReport {
 }
 
 /// One creature of a frame's pass, for the profile.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatureReport {
     pub id: u32,
     pub level: usize,
@@ -279,7 +279,7 @@ pub struct CreatureReport {
 }
 
 /// A frame's pass, for the profile (`PARAGON_SLICE_PROFILE`): per level, then per listed creature.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameReport {
     /// Level 0 first.
     pub levels: [LevelReport; LEVELS],

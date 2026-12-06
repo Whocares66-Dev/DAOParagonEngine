@@ -17,9 +17,10 @@ use paragon_formats::{gda, talk_tables, tlk};
 
 /// The install's folder; none where the game is not installed.
 fn game() -> Option<PathBuf> {
-    let game = std::env::var("PARAGON_GAME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+    let game = std::env::var("PARAGON_GAME").map_or_else(
+        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+        PathBuf::from,
+    );
     game.join("bin_ship").exists().then_some(game)
 }
 

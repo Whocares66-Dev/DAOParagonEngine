@@ -792,7 +792,7 @@ fn turning_to_an_angle_re_aims_the_first_queued_turn_or_queues_one() {
         Case { name: "only the first queued turn", current: None, queued: vec![wait(), command_turn(10.0), command_turn(20.0)], after: vec![wait(), aimed(way), command_turn(20.0)] },
         Case { name: "behind a command under way: re-aimed", current: Some(wait()), queued: vec![command_turn(10.0)], after: vec![aimed(way)] },
         Case { name: "a turn under way: left, and none queued", current: Some(to.clone()), queued: vec![], after: vec![] },
-        Case { name: "a turn under way: the turn behind it kept", current: Some(to.clone()), queued: vec![command_turn(10.0)], after: vec![command_turn(10.0)] },
+        Case { name: "a turn under way: the turn behind it kept", current: Some(to), queued: vec![command_turn(10.0)], after: vec![command_turn(10.0)] },
         Case { name: "a command under way, no turn: nothing", current: Some(wait()), queued: vec![wait()], after: vec![wait()] },
     ];
     for case in cases {

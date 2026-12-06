@@ -817,7 +817,7 @@ pub struct SavedSubaction {
 }
 
 /// One row of a party member's tactics (`PTE1`).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedTacticEntry {
     pub target_object: u32,
     pub condition_object: u32,
@@ -831,7 +831,7 @@ pub struct SavedTacticEntry {
 }
 
 /// A party member's tactics (`PTT1`): the rows, the preset in use and the custom presets.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedTactics {
     pub enabled: bool,
     pub dirty: bool,
@@ -950,7 +950,7 @@ pub struct Stat {
 /// (`SavegameQuickslotNumber`, the bar's map key; none for a slot without one, which the load 0x0062C3D0 keys by its
 /// index in its list, DAOLib #248; the game's writer 0x0062B1E0 always writes one) and its bar (0 to 4: the list it was in, SavegameQuickslots and
 /// SavegameQuickslots1 to 4; the load 0x0062C3D0).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Quickslot {
     pub ability: i32,
     pub item_tag: String,
@@ -1448,7 +1448,7 @@ impl SavedArea {
 }
 
 /// The plot manager's flags of one plot: its GUID and the four words of 32 flags.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedPlot {
     pub guid: String,
     pub words: [u32; 4],
@@ -1527,7 +1527,7 @@ pub struct SavedStoredItem {
 }
 
 /// A journal entry (`QEST`).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedQuest {
     pub resref: String,
     pub parent: String,
@@ -1564,7 +1564,7 @@ pub struct SavedWorldMapMap {
 pub(crate) const NO_STRREF: u32 = u32::MAX;
 
 /// A group of the journal's PlotGroups as a save keeps it (16526 to 16529).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedJournalGroup {
     pub resref: String,
     /// The group's Priority (+0xD4, 0x4091).
@@ -1682,7 +1682,7 @@ pub struct SavedBark {
 }
 
 /// A save's metadata (`.das.met`): what the load screen shows.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
     pub area: String,
     pub character: String,
@@ -1771,7 +1771,7 @@ fn has_party_by_default() -> bool {
 
 /// An add-in a save was made with (core's `AddIn`): its uid and its name in each of the ten languages, in core's
 /// `AddInLanguage` order (English, French, Italian, German, Spanish, Polish, Russian, Pseudo, Czech, Hungarian).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedAddIn {
     pub uid: String,
     pub names: Vec<String>,

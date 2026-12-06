@@ -172,7 +172,7 @@ impl Participants {
 
 /// A creature let go: whether its release gives its update back (a script's cut's actor, which nothing else holds; a
 /// conversation's participant stays frozen while it is listed, so never).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Released {
     pub id: u32,
     pub froze: bool,

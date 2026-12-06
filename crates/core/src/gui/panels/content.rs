@@ -26,7 +26,7 @@ pub const WALLET_BALANCE_DEFAULT: i32 = -2;
 pub const NEW_CONTENT_DIRTY_FLAGS: i32 = 3;
 
 /// An installed add-in as the list holds it (`PRCInstalledContent`, 0x2DC bytes, made by 0x004ACB90 from a record).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledContent {
     /// `UniqueId` (+0x58): the content's number, from `PRCContent::s_nextId`, counted up from 0 by every content made.
     pub unique_id: i32,
@@ -117,7 +117,7 @@ impl InstalledContent {
 }
 
 /// The content manager's attributes (`ContentManager`, 0x004AE9B0).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentManager {
     /// `PRCInstalledContentList` (+0x88).
     pub installed: Vec<InstalledContent>,

@@ -72,7 +72,7 @@ pub fn facing_direction(degrees: f32) -> Vec2 {
 /// the instance's Health replaces, below 1. `Placeable_HandleSpawned` (placeable_h.nss) raises only the maximum
 /// (`SetMaxHealth` leaves the health), so a placeable of a removed-when-dead type whose health is 0 is never stamped.
 pub fn patch_lost_dead(placeable: Option<&Placeable>, removed_when_dead: impl FnOnce() -> bool) -> bool {
-    placeable.map(|h| h.durability.health).unwrap_or(0) < 1 && removed_when_dead()
+    placeable.map_or(0, |h| h.durability.health) < 1 && removed_when_dead()
 }
 
 /// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's
@@ -95,12 +95,7 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32,
     if world.get(bag).is_none() {
         return;
     }
-    if world
-        .placeable(bag)
-        .map(|h| h.container.body_bag_appearance)
-        .unwrap_or(0)
-        != 0
-    {
+    if world.placeable(bag).map_or(0, |h| h.container.body_bag_appearance) != 0 {
         return;
     }
     let appearance = creature
@@ -135,10 +130,7 @@ pub fn get_body_bag_model_name(
     creature: Option<u32>,
 ) -> String {
     cache_body_bag_appearance_type(world, bag, creature);
-    let appearance = world
-        .placeable(bag)
-        .map(|h| h.container.body_bag_appearance)
-        .unwrap_or(0);
+    let appearance = world.placeable(bag).map_or(0, |h| h.container.body_bag_appearance);
     data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| BONE_PILE_MODEL.to_owned())
@@ -181,7 +173,7 @@ pub fn use_circle_radius(
         .as_ref()
     {
         Some(_) => {
-            let appearance = target.map(|h| h.container.body_bag_appearance).unwrap_or(0);
+            let appearance = target.map_or(0, |h| h.container.body_bag_appearance);
             body_bag_radius(get_body_bag_personal_space(data, appearance), personal_space)
         }
         None => no_patch_radius(personal_space),

@@ -229,7 +229,7 @@ struct StoredState {
 }
 
 /// Why a script stopped: the script, the instruction's offset, and what went wrong.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     pub script: String,
     pub offset: u32,

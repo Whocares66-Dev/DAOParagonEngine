@@ -141,7 +141,7 @@ impl SavedAoe {
 
 /// A waypoint's map note, as `CCWayPoint`'s load (CCWayPoint.cpp:220) reads it where SavegameWaypointMapNote (16710)
 /// is not 0: each value the struct lacks is 0, the loader's own default.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedMapNote {
     /// 16711.
     pub enabled: bool,

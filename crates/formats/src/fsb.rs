@@ -617,7 +617,7 @@ mod tests {
             Bank::parse(&good[..good.len() - 1]).unwrap_err().what,
             "a sample's bytes within the file"
         );
-        let mut many = good.clone();
+        let mut many = good;
         many[4] = 2;
         assert!(Bank::parse(&many).is_err());
     }

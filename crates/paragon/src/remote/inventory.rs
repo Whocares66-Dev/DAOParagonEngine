@@ -210,7 +210,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     "template": copies.map(|c| c.template.clone()),
                 });
                 if b == bar.current {
-                    let usable = usable.get(&n).cloned().unwrap_or(Err(None));
+                    let usable = usable.get(&n).copied().unwrap_or(Err(None));
                     let reason = usable.err().flatten();
                     v["usable"] = json!(usable.is_ok());
                     v["reason"] = json!(reason);

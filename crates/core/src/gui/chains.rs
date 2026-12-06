@@ -22,7 +22,7 @@ const APPEARANCE: i32 = 2;
 const GUI_TYPES: i32 = 111;
 
 /// One listed ability, as `GetAbilityAttributes` and the screen read it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChainEntry {
     pub id: i32,
     pub use_type: i32,

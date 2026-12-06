@@ -847,7 +847,7 @@ mod tests {
             Case { name: "a tail past one far point: the zero vector to it bends", points: pts(&[(10.0, 0.0)]), tail: 3, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
             Case { name: "a straight tail: one chain", points: line.clone(), tail: 0, run_end: 5, done: false, collapsible: false, run_end_after: 2 },
             Case { name: "done short of the end: at once", points: line.clone(), tail: 0, run_end: 0, done: true, collapsible: true, run_end_after: 2 },
-            Case { name: "done at the end: the length test", points: line.clone(), tail: 2, run_end: 7, done: true, collapsible: false, run_end_after: 2 },
+            Case { name: "done at the end: the length test", points: line, tail: 2, run_end: 7, done: true, collapsible: false, run_end_after: 2 },
             Case { name: "a diagonal then a straight: one chain", points: pts(&[(0.0, 0.0), (1.0, 1.0), (3.0, 1.0)]), tail: 0, run_end: 0, done: false, collapsible: false, run_end_after: 2 },
             Case { name: "the octile distance over the length: bends", points: pts(&[(0.0, 0.0), (4.0, 2.0)]), tail: 0, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
             Case { name: "the octile distance under the length: bends", points: pts(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]), tail: 0, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
@@ -856,7 +856,7 @@ mod tests {
             Case { name: "a float over the tolerance: bends", points: pts(&[(over_tolerance, 0.0)]), tail: 1, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
             Case { name: "a NaN length bends", points: pts(&[(0.0, 0.0), (f32::NAN, 0.0), (1.0, 0.0)]), tail: 0, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
             Case { name: "the bounds kept as doubles: under 2^22 + 0.25", points: pts(&[(0.0, 0.0), (big, 0.0), (big, 0.5)]), tail: 0, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
-            Case { name: "the legs from the tail on, heights not counted", points: climbing.clone(), tail: 1, run_end: 1, done: false, collapsible: false, run_end_after: 3 },
+            Case { name: "the legs from the tail on, heights not counted", points: climbing, tail: 1, run_end: 1, done: false, collapsible: false, run_end_after: 3 },
             Case { name: "a detour from the tail on bends", points: detour, tail: 1, run_end: 1, done: false, collapsible: true, run_end_after: 1 },
             Case { name: "a tail at the last point: 0 against 0", points: pts(&[(1.0, 1.0), (5.0, 5.0)]), tail: 1, run_end: 0, done: false, collapsible: false, run_end_after: 1 },
             Case { name: "a tail past the last point: from the zero vector", points: pts(&[(1.0, 1.0), (5.0, 5.0)]), tail: 3, run_end: 3, done: false, collapsible: true, run_end_after: 3 },
@@ -1061,14 +1061,14 @@ mod tests {
         let cases = [
             Case { name: "a range of one step", grid: open_30, points: bend.clone(), lo: 0, hi: 1, removed: 0, after: bend.clone() },
             Case { name: "a range of no step", grid: open_30, points: bend.clone(), lo: 1, hi: 1, removed: 0, after: bend.clone() },
-            Case { name: "a range backward", grid: open_30, points: bend.clone(), lo: 2, hi: 1, removed: 0, after: bend.clone() },
+            Case { name: "a range backward", grid: open_30, points: bend.clone(), lo: 2, hi: 1, removed: 0, after: bend },
             Case { name: "a clear short line: its ends", grid: open_30, points: pts(&[(2.0, 2.0), (2.5, 2.3), (3.0, 2.0), (3.5, 2.1), (4.0, 2.0)]), lo: 0, hi: 4, removed: 3, after: pts(&[(2.0, 2.0), (4.0, 2.0)]) },
             Case { name: "a clear line under 4 m: its ends", grid: open_30, points: pts(&[(2.0, 2.0), (3.5, 2.0), (5.0, 2.0), (5.5, 2.0)]), lo: 0, hi: 3, removed: 2, after: pts(&[(2.0, 2.0), (5.5, 2.0)]) },
             Case { name: "ends exactly twice the smooth size apart: not re-spaced", grid: open_30, points: pts(&[(2.0, 2.0), (3.0, 2.2), (twice, 2.0)]), lo: 0, hi: 2, removed: 1, after: pts(&[(2.0, 2.0), (twice, 2.0)]) },
             Case { name: "ends far apart only in height: not re-spaced", grid: open_30, points: raised.clone(), lo: 0, hi: 2, removed: 1, after: vec![raised[0], raised[2]] },
             Case { name: "the points outside the range alone", grid: open_30, points: pts(&[(1.0, 1.0), (2.0, 2.0), (2.5, 2.2), (3.0, 2.0), (5.0, 5.0)]), lo: 1, hi: 3, removed: 1, after: pts(&[(1.0, 1.0), (2.0, 2.0), (3.0, 2.0), (5.0, 5.0)]) },
             Case { name: "a level line 1 m short of a wall: its ends", grid: wall_past_the_end, points: level.clone(), lo: 0, hi: 2, removed: 1, after: vec![level[0], level[2]] },
-            Case { name: "the line climbing 3 m reaches the wall: its bend kept", grid: wall_past_the_end, points: climbing.clone(), lo: 0, hi: 2, removed: 0, after: climbing.clone() },
+            Case { name: "the line climbing 3 m reaches the wall: its bend kept", grid: wall_past_the_end, points: climbing.clone(), lo: 0, hi: 2, removed: 0, after: climbing },
             Case { name: "a blocked range of three: halves under two steps, its bend kept", grid: wall_at_three, points: blocked.clone(), lo: 0, hi: 2, removed: 0, after: blocked.clone() },
         ];
         for case in cases {
@@ -1221,7 +1221,7 @@ mod tests {
             Case { name: "a range of one step: nothing", points: zigzag.clone(), lo: 0, hi: 1, removed: 0, after: zigzag.clone() },
             Case { name: "a range of one step later on: nothing", points: zigzag.clone(), lo: 1, hi: 2, removed: 0, after: zigzag.clone() },
             Case { name: "a range of no step: nothing", points: zigzag.clone(), lo: 2, hi: 2, removed: 0, after: zigzag.clone() },
-            Case { name: "a range backward: nothing", points: zigzag.clone(), lo: 2, hi: 0, removed: 0, after: zigzag.clone() },
+            Case { name: "a range backward: nothing", points: zigzag.clone(), lo: 2, hi: 0, removed: 0, after: zigzag },
             Case { name: "a whole octile chain in one", points: pts(&[(1.0, 1.0), (1.5, 1.5), (2.0, 2.0), (2.5, 2.0), (3.0, 2.0)]), lo: 0, hi: 4, removed: 3, after: pts(&[(1.0, 1.0), (3.0, 2.0)]) },
             Case { name: "a run off the octile directions breaks over the tolerance", points: vec![a, b, c, flat(4.0, 3.0), flat(4.0, 3.5)], lo: 0, hi: 4, removed: 2, after: vec![a, c, flat(4.0, 3.5)] },
             Case { name: "a detour breaks under the tolerance", points: pts(&[(1.0, 1.0), (2.0, 2.0), (3.0, 1.0), (3.0, 2.0), (3.0, 3.0)]), lo: 0, hi: 4, removed: 2, after: pts(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0)]) },
@@ -1316,7 +1316,7 @@ mod tests {
         assert!(!wall_on_an_obtuse_cut().direct(a2.xy(), c2.xy(), small()) && is_obtuse_turn(a2, b, c2));
         // A larger mover drops and cuts the same.
         let mut s = Smoother::new(Mover { size: 1.0, ..small() }, true);
-        s.points = right.clone();
+        s.points = right;
         assert_eq!(s.corner_pass(&open(40), 0, 1, 2, CORNER), (2, true));
         assert!(distance_2d(s.points[1], flat(4.0, 1.0)) < 1e-4 && distance_2d(s.points[2], flat(7.0, 4.0)) < 1e-4);
     }
@@ -1888,7 +1888,7 @@ mod tests {
         assert_eq!((s.points.clone(), s.tail, s.settled), (line.clone(), 9, 6));
         let mut s = at_tail(line.clone(), 9, 9, 6);
         assert!(!s.step(&g, 1, true, false), "done: the 3");
-        assert_eq!((s.points.clone(), s.tail, s.settled), (line.clone(), 9, 6));
+        assert_eq!((s.points.clone(), s.tail, s.settled), (line, 9, 6));
         assert_eq!(s.iterations, 0, "no corner pass");
     }
 

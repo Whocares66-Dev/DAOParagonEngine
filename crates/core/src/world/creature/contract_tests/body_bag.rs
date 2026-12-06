@@ -128,11 +128,7 @@ fn an_unlooted_corpse_decays_into_its_shown_bag() {
     );
     assert!(w.backpack(bag).contains(&loot), "the loot in the bag");
     let b_place = w.place(bag).unwrap();
-    assert_eq!(
-        w.placeable(bag).map(|h| h.container.is_body_bag).unwrap_or(0),
-        0,
-        "shown"
-    );
+    assert_eq!(w.placeable(bag).map_or(0, |h| h.container.is_body_bag), 0, "shown");
     assert_eq!((b_place.position.x, b_place.position.y), (at.x, at.y));
 }
 

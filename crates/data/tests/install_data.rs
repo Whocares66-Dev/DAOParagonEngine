@@ -14,9 +14,10 @@ fn install() -> Option<Arc<Index>> {
     static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
     INSTALL
         .get_or_init(|| {
-            let game = std::env::var("PARAGON_GAME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+            let game = std::env::var("PARAGON_GAME").map_or_else(
+                |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+                PathBuf::from,
+            );
             if !game.join("bin_ship").exists() {
                 return None;
             }
@@ -119,7 +120,7 @@ fn is_animation_looping_0x00a5e940_takes_the_sets_node_before_the_table() {
         !body_animation_loops(&data, Some(&humanoid), LOOK_BODY_CENTER),
         "no tree of the appearance has it: the table's once"
     );
-    let mut with_bow = humanoid.clone();
+    let mut with_bow = humanoid;
     with_bow.apply(APPLY, BOW_OVERLAY, None);
     assert!(
         body_animation_loops(&data, Some(&with_bow), LOOK_BODY_CENTER),

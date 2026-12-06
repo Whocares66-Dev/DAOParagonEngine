@@ -54,7 +54,7 @@ pub const PAUSE_ROW: i32 = 1;
 pub use paragon_core::ai::movement::transition::MOVEMENT_ANIMATION;
 
 /// What a clip hands to when it is done: a node, its row where known, whether it loops.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Next {
     pub node: AnimationNodeIndex,
     pub row: i32,
@@ -571,7 +571,7 @@ impl ClipSet {
 fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds, dt: f32) {
     let main = set.main;
     let mut main_weight = 1.0;
-    for (&node, tween) in set.tweens.iter_mut() {
+    for (&node, tween) in &mut set.tweens {
         let weight = tween.update(dt);
         if Some(node) == main {
             main_weight = weight;

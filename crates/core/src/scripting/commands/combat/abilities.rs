@@ -148,7 +148,7 @@ impl Functions<'_> {
         // The exe walks the list in the order the modes were switched on (0x0071DD20), which `modal` keeps.
         let o = m.pop_object()?;
         let conditions = m.pop_int()?;
-        let mut modes: Vec<i32> = self.game.world.creature(o).map_or(Vec::new(), |c| c.modal.to_vec());
+        let mut modes: Vec<i32> = self.game.world.creature(o).map_or(Vec::new(), |c| c.modal.clone());
         modes.retain(|&a| !combat::conditions_met(self.game.world, self.game.tables(), o, a, conditions));
         m.push(Value::array(INTS, modes.into_iter().map(Value::Int).collect()));
         Ok(())

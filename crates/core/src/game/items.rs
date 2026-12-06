@@ -206,7 +206,7 @@ pub struct ItemTemplate {
 /// `INVENTORY_SLOT_*`; 255 in the backpack's list), its weapon set (SetNumber, -1 where absent),
 /// the entry's StackSize, Droppable, Stealable and Infinite, each over the item's own where the entry has it (none where
 /// it has not: `CCItem::ReadEntryFields` 0x00753710 reads each with the item's own value as the default).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TemplateItem {
     pub resref: String,
     /// The entry's StackSize.
@@ -220,7 +220,7 @@ pub struct TemplateItem {
 }
 
 /// A creature template's items: its Equip_ItemList and its ItemList (the backpack).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TemplateItems {
     pub equipped: Vec<TemplateItem>,
     pub backpack: Vec<TemplateItem>,

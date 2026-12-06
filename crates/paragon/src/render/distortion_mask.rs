@@ -156,7 +156,7 @@ fn extract_draws(
             continue;
         };
         let world_from_local = transform.to_matrix();
-        let local = bounds.map(|b| Vec3::from(b.center)).unwrap_or(Vec3::ZERO);
+        let local = bounds.map_or(Vec3::ZERO, |b| Vec3::from(b.center));
         draws.0.push(ExtractedDraw {
             mesh: mesh.0.id(),
             world_from_local,

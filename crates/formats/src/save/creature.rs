@@ -52,7 +52,7 @@ impl Stat {
 }
 
 /// A quick bar's slot (`CQS1`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Quickslot {
     pub ability: i32,
     /// The item it is used from, by tag and template; empty for none.
@@ -139,7 +139,7 @@ impl SavedPortrait {
 
 /// One row of a party member's tactics (`PTE1`), read by 0x007ADD20. A value the row lacks is the row's default:
 /// -1 for the objects, 0 or empty for the rest (DAOLib `TacticEntry`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedTacticEntry {
     pub target_object: u32,
     pub condition_object: u32,
@@ -173,7 +173,7 @@ impl SavedTacticEntry {
 }
 
 /// A party member's tactics (`PTT1`, 16822), read by 0x007AFBF0: the rows, the preset in use and the custom presets.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedTactics {
     pub enabled: bool,
     pub dirty: bool,

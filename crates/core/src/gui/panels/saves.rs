@@ -766,7 +766,7 @@ mod tests {
         )
         .expect("taken");
         assert_eq!(read.hero, "Ana");
-        assert_eq!(read.picture, Some((wrote.picture.1.clone(), wrote.picture.0.clone())));
+        assert_eq!(read.picture, Some((wrote.picture.1.clone(), wrote.picture.0)));
     }
 
     fn hero(folder: &str) -> crate::gui::views::HeroEntry {

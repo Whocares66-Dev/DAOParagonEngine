@@ -778,7 +778,7 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
     let commands: [(&str, u16, Vec<Value>, Answer); 10] = [
         ("ClearAllCommands", CLEAR_ALL_COMMANDS, vec![I(1)], Answer::Zero),
         ("ClearCurrentCommand", CLEAR_CURRENT_COMMAND, vec![], Answer::Nothing),
-        ("RemoveCommand", REMOVE_COMMAND, vec![wait.clone()], Answer::Nothing),
+        ("RemoveCommand", REMOVE_COMMAND, vec![wait], Answer::Nothing),
         ("RemoveCommand of a null command", REMOVE_COMMAND, vec![null], Answer::Nothing),
         ("RemoveCommandByIndex", REMOVE_COMMAND_BY_INDEX, vec![I(0)], Answer::Nothing),
         ("GetCommandByIndex", GET_COMMAND_BY_INDEX, vec![I(0)], Answer::NullCommand),

@@ -3,7 +3,7 @@
 //! [`crate::gui::tutorials`].
 
 /// A tutorial as the movie reads it: its strings resolved.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
     pub title: String,
     pub text: String,
@@ -11,7 +11,7 @@ pub struct Entry {
 }
 
 /// The tutorial control as the movie reads it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct View {
     pub enabled: bool,
     pub entries: Vec<Entry>,

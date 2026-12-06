@@ -321,7 +321,7 @@ pub struct BarkSave {
 /// A line the host is to play over its speaker (the rest of `CAmbientDialogManager::PlayLine` 0x006FE4A0): its voice (unless
 /// the line is NoVOIngame), its floating text and its gesture. The host answers a voice started with
 /// [`AmbientDialogs::voice_started`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BarkPlay {
     pub owner: u32,
     pub speaker: u32,
@@ -336,7 +336,7 @@ pub struct BarkPlay {
 }
 
 /// What the manager tells the host, in the order it happened.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BarkEvent {
     /// A line armed and played now.
     Play(BarkPlay),

@@ -807,7 +807,7 @@ mod tests {
         wait_more.extend(calling(COMMAND_WAIT, 1, &[F(1.0)]));
         wait_more.extend([Op::SelfObject, action(ADD_COMMAND, 5), Op::Retn]);
         crate::test_support::install_scripts(&mut world, Book::default().with("wait_more", wait_more), None);
-        world.add_command(gossip, leaving.clone());
+        world.add_command(gossip, leaving);
         world.start_next(gossip, &crate::game::NoTables);
         world.complete(&crate::game::NoTables, gossip, SUCCESSFUL);
         crate::scripting::events::end_finished_commands(&mut world, &crate::game::NoTables);

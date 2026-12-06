@@ -1488,7 +1488,7 @@ pub(crate) mod tests {
     fn an_event_sends_to_the_listeners_reverb_unless_its_group_is_gui_music_or_master() {
         let mut g = paragon_core::audio::reverb_groups::ReverbGroups::default();
         g.set_reverb("hall", 0.0);
-        g.set_reverb_presets(&["hall".into(), "cave".into(), "".into()]);
+        g.set_reverb_presets(&["hall".into(), "cave".into(), String::new()]);
         // No preset of its own: group 1, FMOD instance 0.
         assert_eq!(send_of("bhm100/amb/wind", "", false, &g), 0);
         // A preset a group holds: that group's instance (group 2 holds "cave" after the listener's "hall"... by name).
@@ -2045,7 +2045,7 @@ pub(crate) mod tests {
         use paragon_core::audio::reverb_groups::reverb_dry;
         use paragon_core::audio::reverb_groups::reverb_send;
         let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["hall".into(), "cave".into(), "".into()]);
+        g.set_reverb_presets(&["hall".into(), "cave".into(), String::new()]);
         let mut m = test_mixer();
         let v = test_voice(&mut m, "ambient");
         m.voices.get_mut(&v).unwrap().spec.reverb_path = "bhm100/amb/drip".into();

@@ -30,7 +30,7 @@ use crate::world::worldmap::NO_STRING;
 pub type TalkText<'a> = &'a dyn Fn(u32) -> String;
 
 /// A journal entry: one quest's line.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JournalEntry {
     pub resref: String,
     /// The parent quest's resref, "" for none or when the parent is a heading (then it is the group).
@@ -491,7 +491,7 @@ impl Journal {
 
 /// A journal entry as `Journal::WriteToSave` (0x006ED770) writes it: the fields every list writes, and the two only the
 /// quests in progress write, Updated (0x409C) and the offer (0x409D): `None` in the other two lists.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JournalWritten<'a> {
     pub entry: &'a JournalEntry,
     pub updated: Option<bool>,

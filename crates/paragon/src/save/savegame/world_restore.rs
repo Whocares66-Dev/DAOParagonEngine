@@ -341,7 +341,7 @@ fn read_party(
         // f437faf). Paragon restores members and abilities directly, so the one refresh comes here, after both.
         paragon_core::game::combat::perception::refresh_survival(f.game.world, f.game.tables());
         // Before the window's log is up (a load at start): said on the console.
-        for line in f.game.take_printed().into_iter() {
+        for line in f.game.take_printed() {
             eprintln!("load: {line}");
         }
     });
@@ -783,9 +783,10 @@ mod tests {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| std::path::PathBuf::from(crate::GOG_INSTALL));
+        let game = std::env::var("PARAGON_GAME").map_or_else(
+            |_| std::path::PathBuf::from(crate::GOG_INSTALL),
+            std::path::PathBuf::from,
+        );
         // On EQUIP: SetLocalInt(OBJECT_SELF, SEEN, GetPartyPlotFlag(OBJECT_SELF, PLOT, FLAG) + 1).
         let body = vec![
             Op::Const(Value::Int(FLAG)),

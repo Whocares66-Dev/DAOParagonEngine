@@ -13,7 +13,7 @@ pub fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid:
 pub const FOLLOWER_ANI_HACK_DEFAULT_IDLE: &str = "pause";
 
 /// What `ApplyFollowerAniHack` does to an actor it strips: which of its actions it takes off the list, and the loop it plays.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FollowerAniHack {
     /// For each action in the list's order, whether it is taken off (`RemoveAt` 0x004A62E0 at 0x007E35E6).
     pub removed: Vec<bool>,
@@ -295,7 +295,7 @@ pub const FOLLOWER_ANI_HACK_TABLE: i32 = 289;
 /// One row of [`FOLLOWER_ANI_HACK_TABLE`] as `FindFollowerAniHackEntry` (0x007E2210) reads it: its Tag (column 0x88578372),
 /// AllowedList (0x30420C44, the name of the table of animations) and IdleAnimation (0x60B54BC5), each as the row writes it,
 /// none where the row's cell gives no string (the slot +0x30 read false).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AniHackRow {
     pub tag: Option<String>,
     pub allowed_list: Option<String>,
@@ -462,10 +462,7 @@ mod tests {
                 allowed_list: None,
                 ..full.clone()
             },
-            AniHackRow {
-                idle: None,
-                ..full.clone()
-            },
+            AniHackRow { idle: None, ..full },
         ];
         for row in missing {
             let map = hacks(vec![row.clone()], &[("list", &["sit"])]);

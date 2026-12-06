@@ -51,7 +51,7 @@ use std::collections::{HashMap, HashSet};
 /// Button1 to Button4 are its buttons' labels), its owner, and the input field. The host shows it and, on a press, sends
 /// the module EVENT_TYPE_POPUP_RESULT (76): object 0 the owner, int 0 the row, int 1 the button (1 to 4), string 0 the
 /// input field's text (module_core.nss and sp_module.nss read it so; module_core sends a row-1 result on to the owner).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Popup {
     pub message: i32,
     pub kind: i32,
@@ -79,7 +79,7 @@ impl Popup {
 }
 
 /// The one button of a box the engine builds itself: its label's string id and the message the button sends.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub label: i32,
     pub callback: String,
@@ -88,7 +88,7 @@ pub struct Notice {
 /// A request on the game-mode controller's stack (`GameModeRequest`, 16 bytes: the mode, the mode it was asked in, the
 /// force, the mode's data; `GameModeController::SetGameMode` 0x006414A0). The request owns its one datum until the take
 /// hands it to the mode (`AcceptData`, slot 0x14, in `TakeRequest` 0x00640C60) or drops it with the request.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModeRequest {
     pub mode: GameMode,
     pub force: bool,
@@ -98,7 +98,7 @@ pub struct ModeRequest {
 
 /// What a request for a mode that takes data carries (`GameModeData` and its derived records): a request for one of
 /// the four modes whose slot 9 answers true ([`ModeSlots::takes_data`]) is dropped by the take where it carries none.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModeData {
     /// `GameModeCutsceneData` (made by 0x00692150): the cut's name and LoadCutscene's replacements, which the host plays.
     Cutscene {
@@ -122,7 +122,7 @@ pub enum ModeData {
 /// scene is to show, which `ReturnToStartMenu` writes into the credits scene in its call (0x005DD440 to 0x005DD4CF); here
 /// it goes with the scene, and the host's enter names the file by it, having the resources
 /// ([`mode_effects::return_to_start_menu_credits_name`]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PregameData {
     /// The scene pushed (+4): 62, the credits, or none.
     pub scene: i32,
@@ -146,7 +146,7 @@ impl Default for PregameData {
 
 /// A conversation asked for: its owner, its other party (`Conversation::Open`'s second id, 0x007EF310: +0x2C), the owner's
 /// tag, the conversation's file and whether it is forced (a slideshow's).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConversationRequest {
     pub owner: u32,
     pub other: u32,
@@ -263,7 +263,7 @@ pub enum FloatyRequest {
 }
 
 /// A row of the general scoreboard (`AddGeneralScoreboardEntry` 0x00663210, scene 0x18's entry of 0xD0 bytes).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScoreboardEntry {
     pub name: String,
     pub victories: i32,
@@ -276,7 +276,7 @@ pub struct ScoreboardEntry {
 /// A slot of the championship or tournament bracket (`SetChampionshipScoreboardEntry` 0x00663380,
 /// `SetTournamentScoreboardEntry` 0x006634B0): the name, whether it won (championship) or was defeated (tournament), and
 /// whether it is the player.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BracketEntry {
     pub name: String,
     pub flag: bool,

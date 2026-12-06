@@ -163,7 +163,7 @@ mod tests {
                 "a death's",
                 EffectData {
                     duration_type: DURATION_DEATH,
-                    ..e.clone()
+                    ..e
                 },
                 999,
             ),

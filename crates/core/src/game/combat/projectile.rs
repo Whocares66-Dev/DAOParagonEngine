@@ -26,7 +26,7 @@ pub const ARROW_MASK: u32 = 0x1024;
 /// impact the sweep plays there (0x007E67F0, from 0x007E8CCE): the hit record's +0x28, which the world's ray
 /// (0x00648C60) copies from 0x0081C4F0 (the level actor record's fourth word); none when the shape's mask has 0x1000
 /// (the record's +0x24, the shape's groups mask), which plays nothing.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Struck {
     Wall { surface: Option<i32> },
     Object(u32),

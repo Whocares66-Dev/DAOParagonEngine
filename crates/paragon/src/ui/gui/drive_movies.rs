@@ -644,7 +644,7 @@ fn drive_movies(
             movie.elapsed += dt;
             // The manager's moves for this movie (`SendMouseMoves`), before it is stepped as the update does (0x00516760).
             if gui.is_ready() {
-                for call in moves.iter() {
+                for call in &moves {
                     if let Call::Move { movie: m, to } = call
                         && *m == i
                     {
@@ -972,7 +972,7 @@ fn drive_movies(
                 }
             }
             // `SyncButtons` on the capture, brought to the input's buttons (`SendMouseMoves`' last step).
-            for call in moves.iter() {
+            for call in &moves {
                 if let Call::Sync { movie: m, down } = call
                     && *m == i
                 {

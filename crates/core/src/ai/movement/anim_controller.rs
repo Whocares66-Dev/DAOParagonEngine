@@ -52,7 +52,7 @@ pub(super) const ALL_OF_RUNF: f32 = 1.0;
 pub(super) const NO_LEAN: f32 = 0.0;
 
 /// The controller's mode (+0x54): the pause, the loops, or a start, stop or turn with the clip it plays (+0x5C).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode<N = ()> {
     /// 1: the pause, and nothing of the movement playing.
     #[default]

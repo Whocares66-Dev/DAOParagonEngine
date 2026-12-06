@@ -15,7 +15,7 @@ pub struct AgeKey {
 
 /// What an emitter's particles are born on (DAOLib's effect::Attachment): 1 the owner's physics shapes, 4 a
 /// scene-level source (read as the owner's, an inference).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Attachment {
     pub kind: u32,
     /// On the shapes' surface, else inside them.

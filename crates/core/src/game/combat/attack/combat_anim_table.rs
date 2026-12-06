@@ -218,7 +218,7 @@ impl CombatAnimTable {
 
     /// The rows `Load` filed under `key`, in their order; none for a key it filed nothing under (`Map::FindValue`).
     pub fn rows(&self, key: i32) -> &[i32] {
-        self.rows_by_key.get(&key).map(Vec::as_slice).unwrap_or(&[])
+        self.rows_by_key.get(&key).map_or(&[], Vec::as_slice)
     }
 
     /// `CombatAnimTable::PickRandomRow` (0x00A3A4A0): of `key`'s rows, none answers 0 (0x00A3A505); one, that row with

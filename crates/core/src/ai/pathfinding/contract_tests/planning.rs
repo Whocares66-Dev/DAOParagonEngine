@@ -138,7 +138,7 @@ fn a_second_level_route_over_five_nodes_keeps_the_first_level_to_its_corridor() 
         panic!("a route")
     };
     assert_eq!(cells.len(), 16);
-    let mut one = g.clone();
+    let mut one = g;
     Arc::make_mut(&mut one.levels).truncate(1);
     let Coarse::Route(free) = one.coarse_route((1, 1), strip_goal(8)) else {
         panic!("a route")
@@ -211,7 +211,7 @@ fn a_replan_drops_two_nodes_and_appends_the_rest_from_the_new_tail() {
         Replan { name: "a goal off the grid: the region test first", supers: all.clone(), nodes: upper(0..=3), goal: (-1, 2), answered: false, after: upper(0..=3) },
         Replan { name: "two lower nodes dropped, the upper chain appended", supers: all.clone(), nodes: vec![(0, 0), (1, 0), (9, 0), (10, 0)], goal: (1, 30), answered: true, after: upper(0..=7) },
         Replan { name: "a goal outside the corridor: 4 with nothing appended", supers: all.clone(), nodes: upper(0..=5), goal: (1, 1), answered: true, after: upper(0..=3) },
-        Replan { name: "the corridor the whole route: the goal's node appended", supers: all.clone(), nodes: upper(0..=3), goal: (1, 1), answered: true, after: vec![(0, 0), (1, 0), (0, 0)] },
+        Replan { name: "the corridor the whole route: the goal's node appended", supers: all, nodes: upper(0..=3), goal: (1, 1), answered: true, after: vec![(0, 0), (1, 0), (0, 0)] },
         Replan { name: "a tail parent off the route: the whole route the corridor", supers: (1..4).map(|k| (k, 0)).collect(), nodes: vec![(0, 0), (1, 0), (9, 0), (10, 0)], goal: (1, 30), answered: true, after: upper(0..=7) },
     ];
     let g = strip(4);

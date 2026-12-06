@@ -32,7 +32,7 @@ pub fn with_install_data<T>(
     let mut functions = paragon_core::scripting::delivery::functions(world);
     functions.game.tables = Some(&data);
     let answer = call(&mut functions);
-    for line in functions.game.take_printed().into_iter() {
+    for line in functions.game.take_printed() {
         info!("script: {line}");
     }
     answer

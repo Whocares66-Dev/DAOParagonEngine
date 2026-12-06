@@ -49,7 +49,7 @@ pub struct SavedMap {
 }
 
 /// A pin as a save holds it (`MAPL`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedPin {
     /// 16787.
     pub tag: String,

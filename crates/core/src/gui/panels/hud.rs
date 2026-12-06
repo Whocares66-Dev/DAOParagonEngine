@@ -29,7 +29,7 @@ impl Tree {
             // A list's own text is empty (lists.rs): the bar is told when its members change.
             ["Members"] => Some(String::new()),
             ["Members", n, tail @ ..] => self.member(n.parse().ok()?, tail),
-            ["Summons"] | ["PoolMembers"] => Some(String::new()),
+            ["Summons" | "PoolMembers"] => Some(String::new()),
             [list @ ("Summons" | "PoolMembers"), n, tail @ ..] => {
                 let m = self.party_list_member(list, n.parse().ok()?)?;
                 self.member_fields(m, self.screens_creature() == Some(m.id), tail)
@@ -55,7 +55,7 @@ impl Tree {
             ["QuickbarExpandValue"] => Some(self.quickbar_expand.to_string()),
             ["HoldPositions"] => Some(u8::from(self.hold).to_string()),
             ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
-            ["Approval", ..] | ["Alerts", ..] | ["UberAlerts", ..] => {
+            ["Approval" | "Alerts" | "UberAlerts", ..] => {
                 crate::gui::panels::approval::get(&self.approvals, &self.alerts, rest)
             }
             _ => None,

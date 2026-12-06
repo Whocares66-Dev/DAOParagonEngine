@@ -160,7 +160,7 @@ pub struct AgeKey {
 
 /// What an emitter's particles are born on (core's effect::Attachment): 1 the owner's physics shapes, 4 a
 /// scene-level source (read as the owner's, an inference).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Attachment {
     pub kind: u32,
     /// On the shapes' surface, else inside them.
@@ -303,7 +303,7 @@ pub struct EffectLight {
 /// A node's export: the name a clip's channel goes by and what it drives (core's
 /// effect::Parameter: 0 rotation, 1 translation, 6 life, 8 birth rate, 24 a light's colour, 25 its
 /// radius, 28 the age map's colour multiplier ...).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EffectExport {
     pub name: String,
     pub parameter: u32,

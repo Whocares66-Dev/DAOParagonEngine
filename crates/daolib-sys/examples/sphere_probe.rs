@@ -21,8 +21,7 @@ fn main() {
     println!("{level}: {shapes} shapes, {} triangles", collision.triangle_count());
     let ground = collision
         .cast([x, y, 500.0], [x, y, -500.0], 0x20)
-        .map(|h| h.point[2])
-        .unwrap_or(0.0);
+        .map_or(0.0, |h| h.point[2]);
     println!("ground at {ground:.2}");
     for step in 0..16 {
         let z = ground + 1.0 + step as f32 * 2.0;

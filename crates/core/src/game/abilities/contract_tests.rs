@@ -373,7 +373,7 @@ impl crate::scripting::events::Scripts for Scripts {
 impl Scripts {
     /// The scripts with `script` loaded under its name.
     pub(super) fn with(mut self, script: Arc<Script>) -> Self {
-        self.0.insert(script.name.to_string(), script);
+        self.0.insert(script.name.clone(), script);
         self
     }
 }

@@ -668,7 +668,7 @@ pub fn spawn_level(
         scene,
         lamps: loader.lamps.clone(),
         probes: loader.probes.clone(),
-        fills: fills.clone(),
+        fills,
         shadow_rooms,
         probe_cubes,
         black_cube: loader.defaults.black_cube.clone(),

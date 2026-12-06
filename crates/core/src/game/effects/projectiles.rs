@@ -478,7 +478,7 @@ pub fn drawn_projectile(world: &World, o: u32, shown: Option<u32>) -> Option<&Pr
 }
 
 /// What `CProjectile::Arrive` (0x007E90B0) does with the object a projectile ends on ([`arrival_on`]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectileArrival {
     /// It is made a child of the object's hook node (`StickInTarget` 0x007E79D0, [`stick_in_target`]).
     pub stick: bool,

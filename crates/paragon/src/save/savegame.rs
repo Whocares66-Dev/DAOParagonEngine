@@ -224,7 +224,7 @@ mod tests {
             tag: "TST100AR".into(),
             creatures: vec![SavedCreature {
                 commands: vec![command.clone()],
-                current_command: Some(command.clone()),
+                current_command: Some(command),
                 ..Default::default()
             }],
             ..Default::default()

@@ -16,9 +16,10 @@ fn install() -> Option<Arc<Index>> {
     static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
     INSTALL
         .get_or_init(|| {
-            let game = std::env::var("PARAGON_GAME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+            let game = std::env::var("PARAGON_GAME").map_or_else(
+                |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+                PathBuf::from,
+            );
             if !game.join("bin_ship").exists() {
                 return None;
             }

@@ -469,7 +469,7 @@ pub enum Step {
 
 /// A render target an effect names, sized by its attributes: a shared one is shared by name between effects
 /// (0x00458E50), any other is each instance's own (FBRenderTargetResource::Create 0x00461C00).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetSize {
     pub name: Arc<str>,
     pub width: String,

@@ -199,7 +199,7 @@ impl ClipEventKind {
 
 /// One mark crossed by a playhead (the exe's `AnimationEvent` record: its id at +0, its owner at +0x14, the clip's
 /// name at +0x18, its string at +0x1C).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipEvent {
     /// The object whose clip it is.
     pub owner: u32,

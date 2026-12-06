@@ -68,7 +68,7 @@ pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
 pub(super) const MS_TO_SECONDS: f32 = 0.001;
 
 /// A duck's stage (+0x40; the exe's idle stage 0 is not kept: a duck is made and started at once).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DuckStage {
     Attack,
     /// Held at the gain; the hold is counted only once the event has stopped.

@@ -110,7 +110,7 @@ const WHITE: u32 = 0x00FF_FFFF;
 /// What the stats floaty shows (`StatsFloaty::Update` 0x00764E40): the flags (`Floaty.FLOATY_STATS_*`), the name, the
 /// health's current and total, the rank. Sent when the flags, either health or the rank changed; never for the name
 /// alone.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub flags: i32,
     pub name: String,
@@ -4866,7 +4866,7 @@ mod tests {
             let b = layer.pass(0.1, &on);
             assert_eq!(b.show_ids.len(), 2, "fixture: both shown");
             let b = layer.pass(0.1, &Still { shows: false });
-            let mut hidden = b.hide_ids.clone();
+            let mut hidden = b.hide_ids;
             hidden.sort();
             let mut shown = layer.floaties.keys().copied().collect::<Vec<_>>();
             shown.sort();

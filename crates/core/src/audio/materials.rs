@@ -64,7 +64,7 @@ pub fn vegetation_of(sound_byte: u8) -> i32 {
 }
 
 /// What a creature's sounds are made of, from its appearance, its items and the ground.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Materials {
     /// apr_base's Sound_Footstep_Type (+0x950), a column of sound_movement_footsteps.
     pub footstep: String,

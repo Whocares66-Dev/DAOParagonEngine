@@ -482,7 +482,7 @@ mod tests {
             next += 12 * fields.len();
         }
         for (_, fields, _) in &templates {
-            for (label, word, offset) in fields.iter() {
+            for (label, word, offset) in *fields {
                 for v in [label, word, offset] {
                     out.extend_from_slice(&v.to_le_bytes());
                 }

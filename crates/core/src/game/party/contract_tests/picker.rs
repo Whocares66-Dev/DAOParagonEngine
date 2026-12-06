@@ -74,7 +74,7 @@ fn the_picker_lists_the_hero_then_a_seat_a_tag() {
     w.get_mut(b).unwrap().kind = ObjectType::Placeable;
     assert_eq!(
         party_picker_entries(&w, &tags(&["a"])),
-        [me.clone(), entry(a, "a", ACTIVE)],
+        [me, entry(a, "a", ACTIVE)],
         "a pool member that is no creature is passed over (`GetObjectById(id)->GetCreature()`)"
     );
     w.get_mut(hero).unwrap().kind = ObjectType::Placeable;

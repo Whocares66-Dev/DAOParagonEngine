@@ -182,7 +182,7 @@ pub fn map_view(
         .is_none_or(|(l, r, m)| *l != layout || *r != resref || m.is_none())
     {
         let map = area_map(&install.0, &layout, &resref);
-        *cache = Some((layout.clone(), resref.clone(), map));
+        *cache = Some((layout.clone(), resref, map));
     }
     let map = cache.as_ref().and_then(|(_, _, m)| m.clone()).unwrap_or_default();
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
@@ -192,7 +192,7 @@ pub fn map_view(
         let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
         fog.grid = Grid::of_area(world, saved, &tag, &map);
         fog.tag = tag.clone();
-        fog.layout = layout.clone();
+        fog.layout = layout;
         fog.version += 1;
     }
     let area = hero.map(|h| h.area);
@@ -299,7 +299,7 @@ pub fn map_view(
             .ok()
             .and_then(|b| daolib_sys::Area::parse(&b).ok())
             .map_or(0, |a| a.north);
-        batch.north = Some((tag.clone(), north));
+        batch.north = Some((tag, north));
     }
     let north = batch.north.as_ref().map_or(0, |(_, n)| *n);
     // The pivot and the turn the camera icon is given: the explore camera's focus and the way it looks

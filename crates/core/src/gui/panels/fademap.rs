@@ -6,7 +6,7 @@ use crate::gui::tree::{PinView, Tree};
 use crate::world::worldmap::{PinStatus, WorldMap};
 
 /// The Fade map as the movie reads it (`WorldMap.FadeMap.*`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FadeMapView {
     pub pins: Vec<PinView>,
     /// Each pin's `LastState`, by the pins' order: the status before its last change, which the movie animates from.

@@ -429,7 +429,7 @@ const STAGE_CLONE_BARE_SLOT: u8 = 5;
 const STAGE_CLONE_LOOK_SLOT: usize = 2;
 
 /// What `GameModePartyPicker::CreateStageClone` (0x007662A0) makes of a pool creature: the stage's own figure of it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageClone<T> {
     /// What the clone wears: the source's items but the one drawn in [`STAGE_CLONE_BARE_SLOT`].
     pub wears: Vec<T>,
@@ -497,7 +497,7 @@ pub fn create_stage_clone<T>(
 /// A stage entry as `SortAndPlaceEntries` (0x0076AE90) reads it: its creature (+0x0), its sort key (the `partypicker`
 /// row's ID, [`crate::game::party::picker_stage::STAGE_NO_ROW_KEY`] for none), the creature's tag (+0xB8; empty where
 /// the id is no creature) and its stature (+0x28: 0 short, 2 tall, anything else medium).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageEntry {
     pub creature: u32,
     pub key: i32,

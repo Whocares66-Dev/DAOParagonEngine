@@ -193,9 +193,7 @@ fn build_app() -> Result<App, String> {
         .map(|l| l.save.campaign.entry_area.clone())
         .or_else(|| std::env::args().nth(1))
         .unwrap_or_else(|| if start.front_end { "char_stage" } else { "den000d" }.into());
-    let game = std::env::var("PARAGON_GAME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| GOG_INSTALL.into());
+    let game = std::env::var("PARAGON_GAME").map_or_else(|_| GOG_INSTALL.into(), PathBuf::from);
     let began = std::time::Instant::now();
     let _ = PROCESS_START.set(began);
     let mut options = ui::options::load();

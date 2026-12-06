@@ -27,7 +27,7 @@ use paragon_core::save::ask::{SaveAsked, SaveKind};
 use std::sync::{Arc, Mutex};
 
 /// A save asked for: what the proxy began and the file it goes to among Paragon's saves.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveAsk {
     pub asked: SaveAsked,
     pub file: String,

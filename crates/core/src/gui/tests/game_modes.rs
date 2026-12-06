@@ -65,7 +65,7 @@ fn a_full_screen_screen_is_the_gui_mode() {
     told(&mut world);
     world.enter_gui_mode(false);
     let ask = vec![action(GET_GAME_MODE, 0), Op::Retn];
-    assert_eq!(run(&mut world, ask.clone()).1, [Value::Int(3)]);
+    assert_eq!(run(&mut world, ask).1, [Value::Int(3)]);
     world.enter_gui_mode(false);
     assert_eq!(told(&mut world), [(change, GameMode::Gui, vec![GameMode::Combat])]);
     assert_eq!(world.game_mode_controller().previous_mode(), GameMode::Combat);

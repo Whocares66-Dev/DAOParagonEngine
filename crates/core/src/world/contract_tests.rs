@@ -1886,7 +1886,7 @@ pub(super) fn set_tag(w: &mut World, o: u32, tag: &str) {
 
 /// `o`'s tag, as GetTag answers it.
 pub(super) fn tag_of(w: &World, o: u32) -> String {
-    w.get(o).expect("the object").tag.to_string()
+    w.get(o).expect("the object").tag.clone()
 }
 
 /// `o` of the character type `t` (`CCCreature` +0x7C4: 1 the hero's); an object of another class has none.
@@ -2292,12 +2292,12 @@ pub(super) fn state_of(w: &World, o: u32, key: &str) -> Option<i32> {
 
 /// An object's event script.
 pub(super) fn script_of(w: &World, o: u32) -> String {
-    w.script_state(o).expect("the object").script.to_string()
+    w.script_state(o).expect("the object").script.clone()
 }
 
 /// The ids listening to `o`'s events of `kind`, in their order.
 pub(super) fn listeners(w: &World, o: u32, kind: i32) -> Vec<u32> {
-    w.listeners_of(o, kind).to_vec()
+    w.listeners_of(o, kind)
 }
 
 /// `o`'s events of `kind` switched off or on behind any script's back, as its template or a save leaves them.
@@ -2345,7 +2345,7 @@ pub(super) fn ai_level_held(w: &mut World, o: u32, level: i32, locked: bool) {
 
 /// `o`'s template, the resource GetResRef answers.
 pub(super) fn resref_of(w: &World, o: u32) -> String {
-    w.get(o).expect("the object").resref.to_string()
+    w.get(o).expect("the object").resref.clone()
 }
 
 /// Whether `o` has events of `kind` switched off.

@@ -36,7 +36,7 @@ pub const PROGRAMMER_SELECTED: u32 = 5;
 const PICK_TRIES: usize = 8;
 
 /// How a part repeats once started.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Repeat {
     Once,
     /// The wave again from its start, without a gap.

@@ -6,7 +6,7 @@ use crate::scripting::value::OBJECT_INVALID;
 /// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`, 0 for no attack with
 /// the hand), the target (the attack command's object 0), and the id of its damage effect (-1 for none: a miss keeps
 /// the effect id the record held).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hand {
     pub result: i32,
     /// The target's object id; `AttackRecord::GetTarget` (0x006A0480) is the object by this id (none for no record),
@@ -42,7 +42,7 @@ pub struct AttackRecord {
 }
 
 /// What `COMMAND_PENDING` decided: each hand's record.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Swing {
     pub hands: [Hand; 2],
     /// The impact event's string has "|Left" in it

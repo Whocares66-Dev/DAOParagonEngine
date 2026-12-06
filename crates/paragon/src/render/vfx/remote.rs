@@ -119,7 +119,7 @@ pub(crate) fn remote_materials(
         }
     }
     let mut wanted: HashMap<Entity, ([Vec4; 2], Handle<Image>)> = HashMap::new();
-    for (&owner, &effect) in laid.iter() {
+    for (&owner, &effect) in &laid {
         let Some(r) = effects.get(effect).ok().and_then(|(_, e)| e.remote) else {
             continue;
         };

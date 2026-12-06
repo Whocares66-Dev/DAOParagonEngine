@@ -512,7 +512,7 @@ pub struct Shake {
 }
 
 /// A spoken line (type 23).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpeakLine {
     /// Text (22): the line; none where the action has no such field, which builds no voice's name.
     pub text: Option<LocalisedString>,
@@ -527,7 +527,7 @@ pub struct SpeakLine {
 }
 
 /// A cut to one of the stage's cameras (type 24).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JumpToCamera {
     /// Tag (1): the camera's, or with `place_default` a place's.
     pub tag: String,
@@ -538,7 +538,7 @@ pub struct JumpToCamera {
 }
 
 /// A move to one of the stage's places (type 25).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JumpToPlace {
     /// Tag (1): the place's.
     pub tag: String,
@@ -547,7 +547,7 @@ pub struct JumpToPlace {
 }
 
 /// A link to another actor (type 27).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkToActor {
     /// 5630: the target's id; 0 where it names none, as the constructor reads it.
     pub target: u32,
@@ -573,7 +573,7 @@ pub struct Headtracking {
 }
 
 /// A face played without a spoken line (type 44).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnimateFace {
     /// Text (22): the line whose face plays, `<strref>_m`; none where the action has no such field.
     pub text: Option<LocalisedString>,

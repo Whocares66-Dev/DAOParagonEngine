@@ -24,7 +24,7 @@ const IMAGE_EXTENSIONS: [&str; 2] = [".dds", ".png"];
 pub const EXECUTABLE_VERSION: &str = "1.05.13263.0";
 
 /// An add-in record (`AddInRecord`, 0x2A4 bytes): what the content manager and the rules read of it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AddInRecord {
     /// The module it extends (+0x00).
     pub module: String,

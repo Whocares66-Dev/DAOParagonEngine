@@ -58,7 +58,7 @@ pub const CURRENT_CLASS: i32 = 27;
 /// A refusal: the use command's status (−1, or −8 for a disabling effect), the talk-table line the exe leaves written
 /// (none where nothing was written: a cooldown, a missing caster; an item the creature may not use writes 0), and the
 /// refusal in words for the remote control.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub status: i32,
     pub reason: Option<i32>,

@@ -2688,7 +2688,7 @@ mod tests {
             kept.collision_mode = CollisionMode::Band;
             rig.set_collision_mode(CollisionMode::Band, false);
             assert_eq!(rig, kept);
-            let mut cleared = kept.clone();
+            let mut cleared = kept;
             cleared.collision_mode = CollisionMode::Close;
             cleared.pull_in = 0.0;
             cleared.release_speed = 0.0;

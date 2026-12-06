@@ -107,7 +107,7 @@ const CLOTH_MESH_GROUP: u32 = 6233;
 pub const NODES_DEEP: usize = 64;
 
 /// A mesh node's mesh: its chunk, its material, its id and its bones.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MeshRef {
     /// MMHMeshGroupName: the chunk's name in the model's `.msh`.
     pub chunk: String,

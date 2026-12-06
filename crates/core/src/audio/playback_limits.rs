@@ -150,9 +150,7 @@ mod tests {
         );
         assert!(orders.contains(&LimitOrder::Start(1)), "{orders:?}");
         assert!(
-            !orders
-                .iter()
-                .any(|o| matches!(o, LimitOrder::Stop(0) | LimitOrder::Stop(1))),
+            !orders.iter().any(|o| matches!(o, LimitOrder::Stop(0 | 1))),
             "{orders:?}"
         );
     }
