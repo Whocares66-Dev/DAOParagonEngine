@@ -40,7 +40,6 @@
 
 use super::tree::Tree;
 use crate::game::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
-use crate::game::combat;
 use crate::game::party::membership;
 use crate::game::party::selection;
 use crate::gui::FloatyRequest;
@@ -833,12 +832,6 @@ pub fn raised(f: &impl Frame, owner: u32) -> Option<Vec3> {
     in_world(f, owner).then(|| at.position + Vec3::Z * (height(f, o) + ABOVE))
 }
 
-/// The creature's cached IsHostile (+0x4E8): hostile to the party's group (`OnGroupChanged` 0x006B8250 sets it from the party's
-/// group, party+0x1E4, and the creature's; `QueuePerceivedOfGroup` 0x006B8470's tail from `IsCreatureHostileToGroup`).
-pub fn hostile(f: &impl Frame, id: u32) -> bool {
-    !f.members().contains(&id) && combat::hostile_to_group(f.world(), crate::game::party::membership::PARTY_GROUP, id)
-}
-
 /// [`plot_icon`] of an object as this frame has it: a destination by its tag in the journal's plot destinations, a giver
 /// by its `plot_giver`.
 pub fn plot_icon_of(f: &impl Frame, o: &Object, id: u32, plot_assist: bool) -> &'static str {
@@ -973,12 +966,14 @@ impl FloatyLayer {
                         continue;
                     }
                     let style = match o.kind {
+                        // `CCCreature::HandleMessage_DisplayFloatyMessage` (0x006A73E0): a hit or a critical is shown for a
+                        // party member with the party's numbers on, else for a creature whose cached IsHostile byte (+0x4E8,
+                        // [`explore_actions::is_hostile`]) is set with the hostiles' numbers on.
                         ObjectType::Creature => {
                             let party = f.members().contains(&object);
                             let damage = matches!(style, STYLE_HIT | STYLE_CRITICAL);
-                            if damage
-                                && !(party && options.party_numbers || hostile(f, object) && options.hostile_numbers)
-                            {
+                            let hostile = explore_actions::is_hostile(w, object);
+                            if damage && !(party && options.party_numbers || hostile && options.hostile_numbers) {
                                 continue;
                             }
                             style
@@ -4165,6 +4160,39 @@ mod tests {
             .filter(|f| f.owner == p && f.kind == Kind::Message)
             .count();
         assert_eq!(mine, 1, "one description at a time");
+    }
+
+    /// `CCCreature::HandleMessage_DisplayFloatyMessage` (0x006A73E0): with the hostiles' damage numbers on, a creature's hit
+    /// is shown by its cached IsHostile byte (+0x4E8, `if (!isHostile.Get()) return true;`), not by its group's hostility
+    /// worked out now: of a group hostile to the party's with the byte clear it is dropped, of the party's group with the
+    /// byte set it is shown.
+    #[test]
+    fn handle_message_display_floaty_message_0x006a73e0_the_cached_hostile_byte_decides() {
+        use crate::game::party::membership::PARTY_GROUP;
+        /// A group the test makes hostile to the party's.
+        const FOE_GROUP: i32 = 1;
+        let shown = |group: i32, cached: bool| {
+            let (mut h, c) = near_focus_host();
+            h.w.set_hostile(PARTY_GROUP, FOE_GROUP, true);
+            h.w.standing_mut(c).unwrap().allegiance.group = group;
+            h.w.creature_data_mut(c).hostility.is_hostile = cached;
+            let requests = vec![FloatyRequest::Message {
+                object: c,
+                text: "12".into(),
+                style: STYLE_HIT,
+                colour: 7,
+                duration: 3.0,
+            }];
+            let options = Choices {
+                hostile_numbers: true,
+                ..Choices::default()
+            };
+            let mut layer = FloatyLayer::default();
+            layer.requests_taken(&h, &options, requests);
+            layer.find(c, Kind::Message).is_some()
+        };
+        assert!(!shown(FOE_GROUP, false), "a hostile group, the byte clear");
+        assert!(shown(PARTY_GROUP, true), "the party's group, the byte set");
     }
 
     /// Where the damager of [`signal_damage_host`] stands: off the screen.
