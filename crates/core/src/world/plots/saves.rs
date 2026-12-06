@@ -26,8 +26,8 @@
 use std::sync::Arc;
 
 use crate::scripting::commands::Functions;
-use crate::world::plots::journal::{JournalEntry, UNSORTED_QUESTS_NAME};
-use crate::world::plots::plot::{FIRST_DEFINED, PlotData, PlotFile, is_codex_type};
+use crate::world::plots::journal::{Journal, JournalEntry, UNSORTED_QUESTS_NAME};
+use crate::world::plots::plot::{FIRST_DEFINED, PlotData, PlotFile, StoredFlags, is_codex_type};
 use crate::world::plots::told::talk;
 
 /// A heading as a save keeps it (the GROU list, 0x408D): no name.
@@ -73,7 +73,7 @@ impl Functions<'_> {
         let text = talk(self.game.tables);
         let journal = &mut self.game.world.plots_mut().journal;
         let plot_manager_groups = std::mem::take(&mut journal.groups);
-        *journal = crate::world::plots::journal::Journal {
+        *journal = Journal {
             codex: std::mem::take(&mut journal.codex),
             ..Default::default()
         };
@@ -104,7 +104,7 @@ impl Functions<'_> {
     pub fn load_plots_from_save(&mut self, saved: &[(String, [u32; 4])], unread: &[String]) {
         self.game.world.plots_mut().manager.load(saved);
         let data = self.game.tables;
-        let codex_plots: Vec<(Arc<PlotData>, crate::world::plots::plot::StoredFlags)> = self
+        let codex_plots: Vec<(Arc<PlotData>, StoredFlags)> = self
             .game
             .world
             .plots()
@@ -129,7 +129,7 @@ impl Functions<'_> {
     }
 }
 
-impl crate::world::plots::journal::Journal {
+impl Journal {
     /// The journal's part of `LoadPlotResources` (0x0075DB80): each plot taken, in turn, of a codex type gets a locked
     /// article in its type's section (`AddCodexEntry` 0x006F4150), and each heading plot its heading (`AddPlotGroup`); the
     /// two tests are made one after the other, neither skipping the other. After the last plot, the heading "" and the

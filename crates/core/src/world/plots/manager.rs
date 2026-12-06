@@ -41,7 +41,7 @@ pub struct PlotEntry {
 
 /// Where a plot of the table comes from.
 #[derive(Clone, Debug)]
-pub enum PlotSource {
+enum PlotSource {
     /// One of the install's files (the exe's entry with a resource index).
     File(Arc<PlotData>),
     /// A GUID a save brought that no file defines (the exe's resource index -1, 0x0075E300): its words are kept and written
@@ -81,7 +81,7 @@ impl PlotManager {
                 continue;
             }
             let flags = StoredFlags(plot.stored);
-            self.enter(&plot.guid.clone(), PlotSource::File(Arc::clone(&plot)), flags);
+            self.enter(&plot.guid, PlotSource::File(Arc::clone(&plot)), flags);
             taken.push(plot);
         }
         taken
@@ -90,12 +90,13 @@ impl PlotManager {
     /// A new party's table: every file's plot back at its file's words, the save-only plots gone (`CCParty::EnsurePlotManager`
     /// 0x0062EBC0 makes a new manager and loads the same files again).
     pub fn reset(&mut self) {
-        self.entries.retain(|e| matches!(e.source, PlotSource::File(_)));
-        for entry in &mut self.entries {
-            if let PlotSource::File(plot) = &entry.source {
+        self.entries.retain_mut(|entry| match &entry.source {
+            PlotSource::File(plot) => {
                 entry.flags = StoredFlags(plot.stored);
+                true
             }
-        }
+            PlotSource::SaveOnly => false,
+        });
         self.reindex();
     }
 

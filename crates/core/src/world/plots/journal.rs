@@ -73,14 +73,16 @@ pub const UNSORTED_QUESTS_NAME: u32 = 0x557F7;
 /// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x1E8, 0x006F6577).
 pub(crate) const JOURNAL_CONVERSATIONS: usize = 25;
 
-/// A new heading (`PlotGroup::PlotGroup` 0x006EC420): open in both lists, its Priority unset.
-pub fn plot_group(resref: &str, name: u32) -> PlotGroup {
-    PlotGroup {
-        resref: resref.to_owned(),
-        name,
-        priority: PLOT_GROUP_UNSET,
-        open_in_current: true,
-        open_in_completed: true,
+impl PlotGroup {
+    /// A new heading (`PlotGroup::PlotGroup` 0x006EC420): open in both lists, its Priority unset.
+    pub fn new(resref: &str, name: u32) -> Self {
+        Self {
+            resref: resref.to_owned(),
+            name,
+            priority: PLOT_GROUP_UNSET,
+            open_in_current: true,
+            open_in_completed: true,
+        }
     }
 }
 
@@ -292,7 +294,7 @@ impl Journal {
                 at
             }
             None => {
-                self.groups.push(plot_group(resref, name));
+                self.groups.push(PlotGroup::new(resref, name));
                 self.groups.len() - 1
             }
         };

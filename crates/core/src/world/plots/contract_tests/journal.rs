@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::test_support::{Fixture, Strings};
-use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, plot_group};
+use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, PlotGroup};
 use crate::world::worldmap::NO_STRING;
 
 /// A talk table for the names: ids 1 and 3 are both "Bandits", 2 is "Wolves", 8 is an empty string.
@@ -685,7 +685,7 @@ fn a_heading_is_added_once_and_renamed_after() {
     );
     assert!(made.open_in_current && made.open_in_completed);
     assert_eq!(made.priority, PLOT_GROUP_UNSET);
-    assert_eq!(made, plot_group("Cir_Plot_Group", 101));
+    assert_eq!(made, PlotGroup::new("Cir_Plot_Group", 101));
     j.groups[0].priority = 3;
     j.groups[0].open_in_current = false;
     j.add_plot_group(OTHER, 102);

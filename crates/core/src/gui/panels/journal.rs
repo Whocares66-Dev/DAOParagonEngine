@@ -277,7 +277,7 @@ mod tests {
     /// once, "true" or "1" opening and any other text closing; a write past the journal's groups is left in the tree.
     #[test]
     fn the_movies_expanded_writes_are_kept_on_the_group_and_its_view() {
-        let group = crate::world::plots::journal::plot_group;
+        let group = crate::world::plots::journal::PlotGroup::new;
         let mut journal = Journal {
             groups: vec![group("a", 1), group("b", 2)],
             ..Default::default()
