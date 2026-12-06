@@ -168,20 +168,22 @@ pub fn request_path(
         .walk_grid_of(object)
         .is_some_and(|grid| grid.ends_need_rays(search, from, to, mover));
     let probe = repairs.then(|| placement::safe_probe(world, tables, object, false));
-    let (Some(grid), random) = world.walk_grid_and_random(object) else {
+    let request = world.with_walk_grid_and_random(object, |grid, random| {
+        Some(grid?.request(
+            search,
+            from,
+            to,
+            mover,
+            Some(follower),
+            &|goal| crate::game::approach::goal_far_from_camera_focus(level.unwrap_or(-1), goal.extend(0.0), ctx.focus),
+            ctx.scene,
+            probe.as_ref(),
+            random,
+        ))
+    });
+    let Some(request) = request else {
         return Answer::NoPath;
     };
-    let request = grid.request(
-        search,
-        from,
-        to,
-        mover,
-        Some(follower),
-        &|goal| crate::game::approach::goal_far_from_camera_focus(level.unwrap_or(-1), goal.extend(0.0), ctx.focus),
-        ctx.scene,
-        probe.as_ref(),
-        random,
-    );
     let lift = world.slice().time_part(object, "lift");
     if let Some(grid) = world.walk_grid_of_mut(object) {
         for (id, stamp) in lifted {

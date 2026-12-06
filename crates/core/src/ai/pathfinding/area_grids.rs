@@ -106,22 +106,20 @@ impl World {
         self.walk_grids.get_mut(area)
     }
 
-    /// The walk grid of `object`'s area beside the scripts' random streams, for a search that draws from both (the away
-    /// goal's candidates).
-    pub(crate) fn walk_grid_and_random(&mut self, object: u32) -> (Option<&mut WalkGrid>, &mut crate::random::Randoms) {
+    /// `f` over the walk grid of `object`'s area beside the scripts' random streams, for a search that draws from both
+    /// (the away goal's candidates, a path's end repairs): the streams are held out of the world for the call
+    /// (`resource_scope`), so the grid, in the rules' state, is borrowed beside them.
+    pub(crate) fn with_walk_grid_and_random<R>(
+        &mut self,
+        object: u32,
+        f: impl FnOnce(Option<&mut WalkGrid>, &mut crate::random::Randoms) -> R,
+    ) -> R {
         let area = self.place(object).map(|o| o.area);
-        let cell = self.ecs_mut().as_unsafe_world_cell();
-        // SAFETY: the cell is made from the world's exclusive borrow, which the two answers live within, and it hands
-        // out two different resources, each once, so neither aliases the other or any other borrow of the world.
-        let (state, random) = unsafe {
-            (
-                cell.get_resource_mut::<crate::world::WorldState>(),
-                cell.get_resource_mut::<crate::random::Randoms>(),
-            )
-        };
-        let state = state.expect("the rules' state").into_inner();
-        let random = random.expect("the rules' random streams").into_inner();
-        (area.and_then(|a| state.walk_grids.get_mut(a)), random)
+        self.ecs_mut()
+            .resource_scope(|ecs, random: bevy_ecs::change_detection::Mut<crate::random::Randoms>| {
+                let state = ecs.resource_mut::<crate::world::WorldState>().into_inner();
+                f(area.and_then(|a| state.walk_grids.get_mut(a)), random.into_inner())
+            })
     }
 
     /// `area`'s layout read: its grid in place of the area left's, with the install's placeable `types`
@@ -131,5 +129,77 @@ impl World {
         self.walk_grids.insert(area, grid, types);
         self.restore_walk_patches(area);
         crate::game::combat::aoe::count_areas_of_effect_on_walk_grid(self, area);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::pathfinding::grid::Grid;
+    use crate::ai::pathfinding::placeable_patch::WalkPatch;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    /// No placeable types: the test's area has no placeables.
+    struct NoTypes;
+
+    impl PlaceableTypes for NoTypes {
+        fn walk_patches(&self, _: i32) -> Option<Arc<Vec<WalkPatch>>> {
+            None
+        }
+
+        fn removed_when_dead(&self, _: i32) -> bool {
+            false
+        }
+
+        fn is_door(&self, _: i32) -> bool {
+            false
+        }
+    }
+
+    /// A search that draws from both is handed the grid of the area its object is in beside the scripts' streams, and
+    /// what it draws is drawn from the world's streams: the next draw after the call follows the call's. An object in an
+    /// area with no grid is handed none, the streams still.
+    #[test]
+    fn a_search_has_its_areas_grid_beside_the_streams_and_its_draws_stay_drawn() {
+        const CELLS: usize = 4;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let grid = WalkGrid::new(Grid {
+            columns: 2,
+            rows: 2,
+            cell_size: 1.0,
+            cells: vec![0; CELLS],
+            heights: vec![0; CELLS],
+            sounds: vec![0; CELLS],
+            ..Grid::default()
+        });
+        w.set_walk_grid(area, grid, Arc::new(NoTypes));
+        let walker = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let elsewhere = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        let mut expected = *w.random();
+        let (first, second, third) = (
+            expected.away_goal_below(1000),
+            expected.away_goal_below(1000),
+            expected.away_goal_below(1000),
+        );
+        let drawn = w.with_walk_grid_and_random(walker, |grid, random| (grid.is_some(), random.away_goal_below(1000)));
+        assert_eq!(
+            drawn,
+            (true, first),
+            "the walker's area's grid, and the streams' next draw"
+        );
+        let drawn =
+            w.with_walk_grid_and_random(elsewhere, |grid, random| (grid.is_some(), random.away_goal_below(1000)));
+        assert_eq!(
+            drawn,
+            (false, second),
+            "no grid where the area has none, the streams still"
+        );
+        assert_eq!(
+            w.random_mut().away_goal_below(1000),
+            third,
+            "the draws in the calls stay drawn"
+        );
     }
 }

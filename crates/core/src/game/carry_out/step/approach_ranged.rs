@@ -234,29 +234,30 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     };
     let away = step.away;
     let mover = mover_of(cx.game.world, cx.game.tables(), object);
-    let (grid, random) = cx.game.world.walk_grid_and_random(object);
-    let goal = grid.and_then(|g| {
-        // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).
-        // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
-        // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3), in place; the target's is not lifted
-        // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
-        // (Direct 0x00A626F0) fails at its first sample.
-        g.with_lifted(object, |grid| {
-            away_goal::choose_away_goal(
-                here.xy(),
-                there,
-                away,
-                space,
-                // The function's own seed (`ChooseAwayGoal::s_randomSeed` 0x00C389D8), not the scripts' `Random`.
-                &mut |n| random.away_goal_below(n.max(0) as u32) as i32,
-                // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
-                &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
-                // `MovementPath::Direct(0, 1)` (0x00A626F0; PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): the creature stamps
-                // minded, the placeable counter not.
-                &|p| grid.direct_flagged(here, p.extend(here.z), mover, false, true),
-                // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
-                &|p| grid.ground(p),
-            )
+    let goal = cx.game.world.with_walk_grid_and_random(object, |grid, random| {
+        grid.and_then(|g| {
+            // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).
+            // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
+            // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3), in place; the target's is not lifted
+            // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
+            // (Direct 0x00A626F0) fails at its first sample.
+            g.with_lifted(object, |grid| {
+                away_goal::choose_away_goal(
+                    here.xy(),
+                    there,
+                    away,
+                    space,
+                    // The function's own seed (`ChooseAwayGoal::s_randomSeed` 0x00C389D8), not the scripts' `Random`.
+                    &mut |n| random.away_goal_below(n.max(0) as u32) as i32,
+                    // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
+                    &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
+                    // `MovementPath::Direct(0, 1)` (0x00A626F0; PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): the creature stamps
+                    // minded, the placeable counter not.
+                    &|p| grid.direct_flagged(here, p.extend(here.z), mover, false, true),
+                    // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
+                    &|p| grid.ground(p),
+                )
+            })
         })
     });
     let Some(goal) = goal else {
