@@ -704,13 +704,12 @@ fn a_heading_is_added_once_and_renamed_after() {
 /// 0x006EB5C0: 0x006EB5D2, ADD AX,0x1 at 0x006EB5DB; from UpdateEntry at 0x006F5200]
 #[test]
 fn a_heading_takes_the_next_number_when_first_filed_under() {
-    let grouped = |resref: &str, group: &str| child(resref, group);
     let mut w = World::default();
     w.plots_mut().journal.add_plot_group("first", 101);
     w.plots_mut().journal.add_plot_group("second", 102);
-    file(&mut w, grouped("b", "second"));
-    file(&mut w, grouped("a", "FIRST"));
-    file(&mut w, grouped("c", "second"));
+    file(&mut w, child("b", "second"));
+    file(&mut w, child("a", "FIRST"));
+    file(&mut w, child("c", "second"));
     let numbers: Vec<u16> = w.plots().journal.groups.iter().map(|g| g.priority).collect();
     assert_eq!(
         numbers,

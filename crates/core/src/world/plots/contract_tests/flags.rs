@@ -4,9 +4,10 @@
 use super::*;
 use crate::world::plots::plot::FIRST_DEFINED;
 
-/// What `plot_script` printed of the event it heard: its type, int 1 (the flag), int 2 (the new value) and int 3 (the old).
-fn heard(printed: &[String]) -> Option<[&str; 4]> {
-    (!printed.is_empty()).then(|| [&*printed[0], &*printed[1], &*printed[2], &*printed[3]])
+/// What `plot_script` printed of the event it heard, its first `N` lines: its type, int 1 (the flag), int 2 (the new
+/// value), int 3 (the old) and int 4 (whether the flag is defined).
+fn heard<const N: usize>(printed: &[String]) -> Option<[&str; N]> {
+    (!printed.is_empty()).then(|| std::array::from_fn(|i| printed[i].as_str()))
 }
 
 /// If a set names no plot, a plot known only from a save, or a flag its file does not list, then the plot manager shall
@@ -32,12 +33,12 @@ fn a_set_of_no_plot_or_an_unlisted_flag_changes_nothing() {
     for case in cases {
         let (mut w, mut scripts) = game();
         w.plots_mut().manager.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
-        let before = (w.plots().manager.write_to_save(), w.plots().journal.in_progress.clone());
+        let state = |w: &World| (w.plots().manager.write_to_save(), w.plots().journal.in_progress.clone());
+        let before = state(&w);
         let mut f = plot_game(&mut w, Some(&mut scripts));
         f.set_plot_flag(case.key, case.flag, true, OBJECT_INVALID, true);
         assert!(f.game.printed().is_empty(), "{}: {:?}", case.name, f.game.printed());
-        let after = (w.plots().manager.write_to_save(), w.plots().journal.in_progress.clone());
-        assert_eq!(after, before, "{}", case.name);
+        assert_eq!(state(&w), before, "{}", case.name);
     }
 }
 
@@ -262,9 +263,7 @@ fn a_defined_set_runs_the_script_always_and_stores_nothing() {
         let before = w.plots().manager.write_to_save();
         let mut f = plot_game(&mut w, Some(&mut scripts));
         f.set_plot_flag(case.key, case.flag, true, OBJECT_INVALID, case.asked);
-        let printed = f.game.take_printed();
-        let got = (!printed.is_empty()).then(|| std::array::from_fn(|i| printed[i].as_str()));
-        assert_eq!(got, case.heard, "{}", case.name);
+        assert_eq!(heard(&f.game.take_printed()), case.heard, "{}", case.name);
         assert_eq!(
             w.plots().manager.write_to_save(),
             before,

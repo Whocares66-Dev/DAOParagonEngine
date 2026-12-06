@@ -4,7 +4,7 @@
 use super::*;
 use crate::gui::GameMode;
 use crate::test_support::{ANY, Fixture, Strings, TableRows};
-use crate::world::codex::{Codex, CodexAlert};
+use crate::world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 use crate::world::plots::plot::{JOB_BOARD_TYPE, QUEST_TYPE};
 
 /// `jobboardplots`, the table SetPlotFlag asks for a board quest's VisibleFlag (0x0075FD41).
@@ -133,13 +133,13 @@ fn set_all(w: &mut World, sets: &[(&str, i32)]) {
     }
 }
 
-/// What the player has been told: the banners, the alerts, the three lists, the completions, the codex's alerts and the
-/// tutorial pages.
+/// What the player has been told: the banners, the alerts, the three lists, the completions, the codex's alerts and
+/// events queued, and the tutorial pages.
 fn told(w: &World) -> String {
-    let codex = w.told::<crate::world::codex::CodexUpdate>().len();
+    let codex = (w.told::<CodexUpdate>().len(), queued(w, CODEX_UPDATED_EVENT).len());
     let lists = (listed(w), done(w), waiting(w));
     format!(
-        "{:?} {:?} {lists:?} {:?} {codex} {}",
+        "{:?} {:?} {lists:?} {:?} {codex:?} {}",
         banners(w),
         notices(w),
         completions(w),
@@ -175,10 +175,9 @@ fn a_flag_already_true_tells_nothing_again() {
             .in_progress
             .iter_mut()
             .for_each(|e| e.updated = false);
-        let before = (told(&w), queued(&w, crate::world::codex::CODEX_UPDATED_EVENT).len());
+        let before = told(&w);
         set(&mut w, case.key, case.flag, true);
-        let after = (told(&w), queued(&w, crate::world::codex::CODEX_UPDATED_EVENT).len());
-        assert_eq!(after, before, "{}", case.name);
+        assert_eq!(told(&w), before, "{}", case.name);
         assert!(
             w.plots().journal.in_progress.iter().all(|e| !e.updated),
             "{}",
@@ -208,18 +207,9 @@ fn a_flag_set_false_tells_nothing() {
         let (mut w, _) = game();
         set(&mut w, QUEST, 0, true);
         set(&mut w, QUEST, 5, true);
-        let before = (
-            told(&w),
-            destinations(&w),
-            queued(&w, crate::world::codex::CODEX_UPDATED_EVENT).len(),
-        );
+        let before = (told(&w), destinations(&w));
         set(&mut w, case.key, case.flag, false);
-        let after = (
-            told(&w),
-            destinations(&w),
-            queued(&w, crate::world::codex::CODEX_UPDATED_EVENT).len(),
-        );
-        assert_eq!(after, before, "{}", case.name);
+        assert_eq!((told(&w), destinations(&w)), before, "{}", case.name);
     }
 }
 
@@ -503,7 +493,7 @@ fn a_plot_of_no_quest_or_codex_type_tells_nothing() {
     let mut w = quests();
     set_all(&mut w, &[("story", 0)]);
     assert!(listed(&w).is_empty() && waiting(&w).is_empty() && notices(&w).is_empty() && banners(&w).is_empty());
-    assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
+    assert!(w.told::<CodexUpdate>().is_empty());
     assert!(read_by(&mut w, &quest_tables("board_top"), "story", 0));
 }
 
@@ -663,7 +653,7 @@ fn a_codex_update_queues_event_100_to_the_module() {
     let (mut w, _) = game();
     set(&mut w, CODEX, 1, true);
     set(&mut w, CODEX, 0, true);
-    let events = queued(&w, crate::world::codex::CODEX_UPDATED_EVENT);
+    let events = queued(&w, CODEX_UPDATED_EVENT);
     let got: Vec<(&str, i32, u32)> = events
         .iter()
         .map(|e| (&*e.data.strings()[0], e.data.ints()[0], e.target))
@@ -675,7 +665,7 @@ fn a_codex_update_queues_event_100_to_the_module() {
         !article(&w, "cod_a").locked,
         "a tutorial codex plot unlocks its article"
     );
-    assert!(queued(&w, crate::world::codex::CODEX_UPDATED_EVENT).is_empty());
+    assert!(queued(&w, CODEX_UPDATED_EVENT).is_empty());
 }
 
 /// When a codex article that was locked is unlocked by a set of a plot of priority 0 or 1 and not of a tutorial type, the
@@ -695,11 +685,7 @@ fn a_newly_unlocked_article_raises_the_codex_banner() {
     for case in cases {
         let mut w = one_article(case.entry_type);
         set_by(&mut w, &codex_tables(), "cod_a", 2, true);
-        let alerts: Vec<_> = w
-            .told::<crate::world::codex::CodexUpdate>()
-            .iter()
-            .map(|u| u.alert)
-            .collect();
+        let alerts: Vec<_> = w.told::<CodexUpdate>().iter().map(|u| u.alert).collect();
         assert_eq!(alerts, case.alerts, "{}", case.name);
     }
 }

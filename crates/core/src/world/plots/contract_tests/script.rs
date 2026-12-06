@@ -15,50 +15,25 @@ const PROBE_TYPE: i32 = 7;
 /// `probe`: prints its event's type, creator, OBJECT_SELF, strings 0 and 1, ints 1 to 5 and object 0; returns nothing.
 fn probe() -> Script {
     let ev = || action(GET_CURRENT_EVENT, 0);
-    let mut ops = vec![
-        int(0),
-        ev(),
-        action(GET_EVENT_TYPE, 1),
-        action(INT_TO_STRING, 1),
-        action(PRINT_STRING, 2),
-    ];
-    ops.extend([
-        int(0),
-        ev(),
-        action(GET_EVENT_CREATOR, 1),
-        action(OBJECT_TO_STRING, 1),
-        action(PRINT_STRING, 2),
-    ]);
-    ops.extend([
-        int(0),
-        Op::SelfObject,
-        action(OBJECT_TO_STRING, 1),
-        action(PRINT_STRING, 2),
-    ]);
+    let (from_int, from_object) = (|| Some(action(INT_TO_STRING, 1)), || Some(action(OBJECT_TO_STRING, 1)));
+    // One line printed: the value got, turned to a string where it is not one.
+    let print = |get: Vec<Op>, to_string: Option<Op>| {
+        std::iter::once(int(0))
+            .chain(get)
+            .chain(to_string)
+            .chain([action(PRINT_STRING, 2)])
+    };
+    let mut ops: Vec<Op> = Vec::new();
+    ops.extend(print(vec![ev(), action(GET_EVENT_TYPE, 1)], from_int()));
+    ops.extend(print(vec![ev(), action(GET_EVENT_CREATOR, 1)], from_object()));
+    ops.extend(print(vec![Op::SelfObject], from_object()));
     for i in 0..2 {
-        ops.extend([
-            int(0),
-            int(i),
-            ev(),
-            action(GET_EVENT_STRING, 2),
-            action(PRINT_STRING, 2),
-        ]);
+        ops.extend(print(vec![int(i), ev(), action(GET_EVENT_STRING, 2)], None));
     }
     for i in 1..=5 {
-        let get = [int(0), int(i), ev(), action(GET_EVENT_INTEGER, 2)];
-        ops.extend(
-            get.into_iter()
-                .chain([action(INT_TO_STRING, 1), action(PRINT_STRING, 2)]),
-        );
+        ops.extend(print(vec![int(i), ev(), action(GET_EVENT_INTEGER, 2)], from_int()));
     }
-    ops.extend([
-        int(0),
-        int(0),
-        ev(),
-        action(GET_EVENT_OBJECT, 2),
-        action(OBJECT_TO_STRING, 1),
-        action(PRINT_STRING, 2),
-    ]);
+    ops.extend(print(vec![int(0), ev(), action(GET_EVENT_OBJECT, 2)], from_object()));
     ops.push(Op::Retn);
     Script::assemble("probe", ops)
 }

@@ -4,7 +4,7 @@
 use super::*;
 use crate::test_support::{Fixture, TableRows};
 use crate::world::codex::{CODEX_UPDATED_EVENT, Codex};
-use crate::world::plots::journal::{Journal, UNSORTED_QUESTS_NAME};
+use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, UNSORTED_QUESTS_NAME};
 use crate::world::plots::manager::PlotManager;
 use crate::world::plots::plot::{FIRST_DEFINED, PLOT_GROUP_TYPE, PLOT_RESOURCE_EXTENSION};
 use crate::world::plots::saves::SavedJournal;
@@ -14,6 +14,9 @@ use std::collections::BTreeSet;
 /// A codex type of the new games below, and another the journal has no section for.
 const CODEX_KIND: i32 = 5;
 const CODEX_NO_SECTION: i32 = 6;
+/// The heading type, and the heading "" a new game adds after the last plot.
+const HEAD: i32 = PLOT_GROUP_TYPE;
+const UNSORTED: (&str, u32) = ("", UNSORTED_QUESTS_NAME);
 
 /// A plot of `resref` of `entry_type` named `name`, its GUID "guid_" and its resref.
 fn typed(resref: &str, entry_type: i32, name: u32) -> Arc<PlotData> {
@@ -65,8 +68,6 @@ fn a_new_game_gives_codex_plots_articles_and_heading_plots_headings() {
         headings: &'static [(&'static str, u32)],
     }
     const KIND: i32 = CODEX_KIND;
-    const HEAD: i32 = PLOT_GROUP_TYPE;
-    const UNSORTED: (&str, u32) = ("", UNSORTED_QUESTS_NAME);
     #[rustfmt::skip]
     let cases = [
         Case { name: "a codex plot", sections: &[KIND], codex: &[KIND], plots: &[("cod_a", KIND, 77)], articles: &[("cod_a", 77)], headings: &[UNSORTED] },
@@ -103,9 +104,7 @@ fn a_new_games_headings_stand_in_the_plots_order_then_the_unsorted() {
         headings: &'static [(&'static str, u32)],
         priorities: &'static [u16],
     }
-    const HEAD: i32 = PLOT_GROUP_TYPE;
-    const UNSORTED: (&str, u32) = ("", UNSORTED_QUESTS_NAME);
-    const NONE: u16 = crate::world::plots::journal::PLOT_GROUP_UNSET;
+    const NONE: u16 = PLOT_GROUP_UNSET;
     #[rustfmt::skip]
     let cases = [
         Case { name: "no plots", saved: &[], plots: &[], headings: &[UNSORTED], priorities: &[NONE] },
@@ -497,13 +496,12 @@ fn a_saves_story_text_is_put_back() {
 /// 0x006EB5C0]
 #[test]
 fn a_saves_headings_raise_the_heading_counter() {
-    const NONE: u16 = crate::world::plots::journal::PLOT_GROUP_UNSET;
     let mut w = World::default();
     w.plots_mut().journal.read_plot_group_from_save("high", 7, false, true);
     w.plots_mut().journal.read_plot_group_from_save("low", 3, true, false);
     w.plots_mut()
         .journal
-        .read_plot_group_from_save("unset", NONE, true, true);
+        .read_plot_group_from_save("unset", PLOT_GROUP_UNSET, true, true);
     assert_eq!(w.plots().journal.plot_group_last_id, 7);
     w.plots_mut().journal.add_plot_group("new_group", 1);
     functions(&mut w, &Install, None).update_entry(child("new_quest", "new_group"));

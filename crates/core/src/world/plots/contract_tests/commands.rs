@@ -209,14 +209,16 @@ fn get_plot_guid_answers_the_guid_of_the_exact_resref() {
     ];
     let named = |guid: &str, resref: &str| quest_plot(guid, resref, u32::MAX, Vec::new());
     let mut w = plot_world([named(GUID, "plt_bears"), named("BBBB", "plt_two")]);
-    for case in cases {
-        let stack = run_command(
-            &mut functions(&mut w, &Install, None),
+    let guid_of = |w: &mut World, arg| {
+        run_command(
+            &mut functions(w, &Install, None),
             OBJECT_INVALID,
             GET_PLOT_GUID,
-            &[s(case.arg)],
-        );
-        assert_eq!(stack, [s(case.guid)], "{}", case.name);
+            &[s(arg)],
+        )
+    };
+    for case in cases {
+        assert_eq!(guid_of(&mut w, case.arg), [s(case.guid)], "{}", case.name);
     }
     assert!(command_fails(
         &mut functions(&mut w, &Install, None),
@@ -226,13 +228,7 @@ fn get_plot_guid_answers_the_guid_of_the_exact_resref() {
     ));
     let party = w.party();
     w.destroy(party);
-    let stack = run_command(
-        &mut functions(&mut w, &Install, None),
-        OBJECT_INVALID,
-        GET_PLOT_GUID,
-        &[s("plt_bears")],
-    );
-    assert_eq!(stack, [s("")], "no party: the empty string");
+    assert_eq!(guid_of(&mut w, "plt_bears"), [s("")], "no party: the empty string");
 }
 
 /// When GetPlotFlagRewardID runs, the script command shall pop the plot then the flag and push the reward of the first
