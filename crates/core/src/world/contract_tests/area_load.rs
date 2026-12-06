@@ -70,7 +70,7 @@ fn a_new_lists_scripts_run_between_the_load_exits() {
     let mut w = bare_world();
     let hero = w.hero();
     let area = area(&mut w, "a");
-    in_list_named(&mut w, area, "list_one");
+    w.get_mut(area).expect("the area").list = "list_one".into();
     with_script(&mut w, area, "area_script");
     crate::game::party::membership::join_new_game(&mut w);
     crate::world::area::enter_area(&mut w, area);

@@ -463,7 +463,9 @@ fn an_objects_timer_steps_by_the_milliseconds_since_its_last_step() {
             .iter()
             .map(|&(day, ms)| {
                 loaded_clock(&mut w, day, ms, 0.0);
-                step_timer(&mut w, p)
+                // The object's own timer stepped as its update steps it (`ObjectTimer::Update` 0x006FA1D0).
+                w.update_object_timer(p);
+                w.activity(p).expect("the object").timer.step_ms()
             })
             .collect();
         assert_eq!(steps, row.steps, "{}", row.name);
@@ -528,7 +530,8 @@ fn an_unpause_clears_the_tutorial_controls_pause_in_every_mode() {
         in_mode(&mut w, mode);
         assert!(pause(&mut w, true));
         set_tutorial_paused(&mut w, true);
-        tutorials_off(&mut w);
+        w.interface_mut().tutorials.enabled = false;
+        w.interface_mut().tutorials.show = false;
         let entries = tutorial_control(&w).entries.len();
         assert!(pause(&mut w, false), "{mode:?}");
         assert!(!tutorial_paused(&w), "{mode:?}");

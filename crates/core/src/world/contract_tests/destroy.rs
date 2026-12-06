@@ -153,7 +153,9 @@ fn a_destroyed_object_is_gone_from_every_list_when_its_event_returns() {
             exists(w, p),
             w.by_tag("doomed", 0) == Some(p),
             by_x(w, area, &[p]) == [p],
-            on_update_list(w, crate::world::objects::placeables::INITIAL_AI_LEVEL as usize, p),
+            w.slice()
+                .list(crate::world::objects::placeables::INITIAL_AI_LEVEL as usize)
+                .contains(&p),
         ]
     };
     assert_eq!(held(&w), [true; 4], "listed everywhere once made");

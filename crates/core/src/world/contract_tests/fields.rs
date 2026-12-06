@@ -25,7 +25,7 @@ fn get_area_answers_the_objects_area_id_as_held() {
         let (mut w, a) = world();
         let c = object(&mut w, a, ObjectType::Creature, "c", Vec3::ZERO);
         let named = (row.names)(&mut w, a);
-        area_id_names(&mut w, c, named);
+        w.put_in_area(c, named);
         assert_eq!(get_area(&mut w, c), Value::Object(named), "{}", row.name);
     }
 }

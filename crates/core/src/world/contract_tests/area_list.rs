@@ -60,7 +60,7 @@ fn with_no_list_or_an_empty_one_no_area_is_ever_stepped() {
         assert_eq!(list_cursor(&w), 0);
     }
     assert!(holds_effect(&w, a) && holds_effect(&w, b));
-    current_list_named(&mut w, "empty");
+    w.module_lists_mut().current_list = Some("empty".into());
     for frame in 0..2 {
         assert!(!list_step(&mut w), "an empty list, frame {frame}");
         assert_eq!(list_cursor(&w), 0);
@@ -282,7 +282,7 @@ fn a_swap_lets_go_each_built_area_of_the_list_in_its_order() {
     assert!(areas_to_let_go(&bare_world(), "d").is_empty(), "no list: none written");
     let (mut w, _) = campaign();
     let d = area(&mut w, "d");
-    assert_eq!(list_of_area(&w, d), "m");
+    assert_eq!(w.get(d).expect("the area").list, "m");
 }
 
 /// When a swap lets its list's areas go, the area list shall immediately destroy each with its objects, so none of them

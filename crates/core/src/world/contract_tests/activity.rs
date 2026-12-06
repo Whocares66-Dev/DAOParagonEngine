@@ -44,7 +44,14 @@ fn set_object_active_without_an_animation_changes_the_activity_at_once() {
         let c = creature(&mut w, area, "c", Vec3::ZERO);
         active_byte(&mut w, c, row.active_before);
         if row.outranked {
-            holding_effect(&mut w, c, animated_effect());
+            // An effect whose animation (priority 998, a paralysis's) is the top one (`GetTopEffectAnimationPriority`
+            // 0x0079F270).
+            let paralysis = crate::game::effects::EffectData {
+                kind: 2,
+                priority: 998,
+                ..Default::default()
+            };
+            holding_effect(&mut w, c, paralysis);
         }
         let held = effects_of(&w, c).len();
         set_object_active(&mut w, c, row.asked, row.animation, VFX);
@@ -255,7 +262,8 @@ fn an_engine_set_active_writes_the_byte_and_works_out_the_ai_level() {
     engine_set_active(&mut w, p, true, None);
     assert!(ai_levels(&w, p).0 >= 0);
     engine_set_active(&mut w, c, true, None);
-    stale_ai_level(&mut w, c, -1);
+    // Stored by a script (`SetAILevel`), stale against what `UpdateAILevel` chooses.
+    w.activity_mut(c).expect("the object").ai_level.level = -1;
     engine_set_active(&mut w, c, true, None);
     let (stored, chosen) = ai_levels(&w, c);
     assert_eq!(stored, chosen, "worked out on a call that changes nothing");
@@ -337,7 +345,8 @@ fn a_deactivated_object_is_drawn_until_its_fade_ends() {
         "the band pass shows it, not the activation"
     );
     let q = object(&mut w, here, ObjectType::Placeable, "q", Vec3::ZERO);
-    loaded_inactive(&mut w, q);
+    // Loaded inactive from its area's file (`CCObject::ReadFields` 0x0069AAD0's Active field).
+    w.set_loaded_active(q, false);
     assert!(!drawn(&w, q));
 }
 

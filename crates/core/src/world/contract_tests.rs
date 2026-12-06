@@ -407,13 +407,6 @@ pub(super) fn ask_conversation(w: &mut World) {
     crate::world::state::tests_support::ask_conversation(w);
 }
 
-/// `id`'s own timer stepped as its update steps it (`ObjectTimer::Update` 0x006FA1D0 at the world timer's reading); the
-/// milliseconds the step gave.
-pub(super) fn step_timer(w: &mut World, id: u32) -> u32 {
-    w.update_object_timer(id);
-    w.activity(id).expect("the object").timer.step_ms()
-}
-
 /// An event of `kind` from the hero to the hero, as an engine caller makes one.
 pub(super) fn event_of(w: &World, kind: i32) -> crate::scripting::events::EventData {
     let mut event = crate::scripting::events::EventData::new(kind);
@@ -576,11 +569,6 @@ pub(super) fn listed_as(w: &mut World, id: u32, level: i32) -> u32 {
     c
 }
 
-/// Whether `o` is on the AI master's update list of `level` (`AIMaster::levelLists`).
-pub(super) fn on_update_list(w: &World, level: usize, o: u32) -> bool {
-    w.slice().list(level).contains(&o)
-}
-
 /// One frame's level pass in which each object updated but the hero draws `Random(bound)` (0x0064EAB0) from the world's
 /// stream: the objects and their draws, in order.
 pub(super) fn level_pass_drawing(w: &mut World, bound: i32) -> Vec<(u32, i32)> {
@@ -713,18 +701,8 @@ pub(super) fn found_as_object(w: &World, id: u32) -> bool {
 
 /// A script command run by the module; what it leaves on the stack.
 pub(super) fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
-    use crate::scripting::machine::{Machine, Op};
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = w.module();
-    machine.run(&script, &mut functions(w)).expect("the command runs");
-    machine.stack().to_vec()
+    let module = w.module();
+    call(w, module, command, args)
 }
 
 /// A script command run by `caller` over an install whose every template loads ([`crate::test_support::EveryTemplate`]),
@@ -937,13 +915,6 @@ pub(super) fn tutorial_control(w: &World) -> &crate::gui::tutorials::TutorialCon
     &w.interface().tutorials
 }
 
-/// The tutorial control switched off and its tutorials not shown (`Enabled` +0x74, the `ShowTutorials` option), as the
-/// options leave it.
-pub(super) fn tutorials_off(w: &mut World) {
-    w.interface_mut().tutorials.enabled = false;
-    w.interface_mut().tutorials.show = false;
-}
-
 /// A creature whose template declares the local int COUNT (1) and UNTOUCHED (2) and the float RATE (1.5), in [`world`]'s
 /// area.
 pub(super) fn declared_creature() -> (World, u32) {
@@ -1088,11 +1059,6 @@ pub(super) fn fighting(w: &mut World, c: u32, target: Option<u32>) {
 /// The band pass's taking of the request `SetActive` made, as its frame does.
 pub(super) fn band_pass_taken(w: &mut World) {
     w.forget_band_pass();
-}
-
-/// An object loaded inactive from its area's file (`CCObject::ReadFields` 0x0069AAD0's Active field).
-pub(super) fn loaded_inactive(w: &mut World, o: u32) {
-    w.set_loaded_active(o, false);
 }
 
 /// `o` held by the conversation running in the dialogue mode (`Conversation::HasParticipant`), or by a cutscene.
@@ -1301,15 +1267,6 @@ pub(super) fn holding_effect(w: &mut World, o: u32, effect: crate::game::effects
     w.effects_mut(o).expect("the object").push(effect);
 }
 
-/// An effect whose animation (priority 998, a paralysis's) is the top one (`GetTopEffectAnimationPriority` 0x0079F270).
-pub(super) fn animated_effect() -> crate::game::effects::EffectData {
-    crate::game::effects::EffectData {
-        kind: 2,
-        priority: 998,
-        ..Default::default()
-    }
-}
-
 /// A temporary grab of `ability` with an animation and a priority, effect `id` (`TYPE_GRABBED`): sync where the ability
 /// has a row in the sync table.
 pub(super) fn grab(id: i32, ability: i32) -> crate::game::effects::EffectData {
@@ -1380,11 +1337,6 @@ pub(super) fn ai_levels(w: &World, o: u32) -> (i32, i32) {
         crate::ai::ai_level::ai_level(w, o),
         crate::ai::ai_level::chosen_ai_level(w, o),
     )
-}
-
-/// `o`'s AI level stored as `level` by a script (`SetAILevel`), stale against what `UpdateAILevel` chooses.
-pub(super) fn stale_ai_level(w: &mut World, o: u32, level: i32) {
-    w.activity_mut(o).expect("the object").ai_level.level = level;
 }
 
 /// The deaths under way the effects manager holds, as (creature, killer, due).
@@ -1628,11 +1580,6 @@ pub(super) fn get_area(w: &mut World, o: u32) -> Value {
     )
     .pop()
     .expect("GetArea pushes one")
-}
-
-/// `o`'s area id (`CCObject` +0x254) set to `id`, as a load or a move writes it.
-pub(super) fn area_id_names(w: &mut World, o: u32, id: u32) {
-    w.put_in_area(o, id);
 }
 
 /// The script's IsDestroyable(o) (215) and SetDestroyable(o, value) (216), run by the hero.
@@ -2419,11 +2366,6 @@ pub(super) fn events_switched_off(w: &World, o: u32) -> Vec<i32> {
         .collect();
     off.sort_unstable();
     off
-}
-
-/// `area` made part of the area list `list`, as the list's read leaves it.
-pub(super) fn in_list_named(w: &mut World, area: u32, list: &str) {
-    w.get_mut(area).expect("the area").list = list.into();
 }
 
 /// `o`'s dialog (its conversation's name), if it has one.
@@ -3227,11 +3169,6 @@ pub(super) fn list_cursor(w: &World) -> usize {
     w.module_lists().area_cursor
 }
 
-/// The current list made the one named `list` behind the module's back (a list of no entries).
-pub(super) fn current_list_named(w: &mut World, list: &str) {
-    w.module_lists_mut().current_list = Some(list.into());
-}
-
 /// The area of the list made as `CSAreaList::LoadAreas` (0x006FABB0) makes it: under the id asked for it, the save tree's
 /// id `saved` where it holds one.
 pub(super) fn list_area_made(w: &mut World, tag: &str, saved: Option<u32>) -> u32 {
@@ -3274,11 +3211,6 @@ pub(super) fn let_go(w: &mut World, areas: &[u32]) {
 /// The current list's entries' area tags.
 pub(super) fn list_entries(w: &World) -> Vec<String> {
     w.current_list_entries().into_iter().map(str::to_owned).collect()
-}
-
-/// The list `id`'s area belongs to.
-pub(super) fn list_of_area(w: &World, id: u32) -> String {
-    w.get(id).expect("the area").list.clone()
 }
 
 /// An Area_List element of a list's file: its Area_Name and Area_ID where it has them.
