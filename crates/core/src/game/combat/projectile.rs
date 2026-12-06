@@ -1,8 +1,6 @@
 //! `CProjectile`: an arrow's ray and stop, the flight, the launch angle, a miss's scatter.
 
 use crate::game::combat::ability::Flight;
-use crate::game::combat::attack::RESULT_MISS;
-use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::reach;
 use crate::game::effects::projectiles;
 use crate::math::Quat;
@@ -14,7 +12,7 @@ use crate::world::game::Data;
 pub const RESULT_BLOCKED: i32 = 5;
 
 /// The fourth of the results `CProjectile`'s arrival (0x007E90B0) strikes no target for, beside none (0), a miss
-/// ([`RESULT_MISS`]) and a block ([`RESULT_BLOCKED`]); an impact sounds nothing for it either
+/// ([`RESULT_MISS`](crate::game::combat::attack::RESULT_MISS)) and a block ([`RESULT_BLOCKED`]); an impact sounds nothing for it either
 /// (`crate::audio::materials`).
 pub const RESULT_NO_TARGET: i32 = 8;
 
@@ -53,8 +51,9 @@ pub fn struck_by_static_ray(bits0: u32, owner: Option<u32>, sound: i32) -> Optio
 }
 
 /// Where an arrow stopped, the game's coordinates, and what it stuck in: the host draws it there for `ImpactTimeout` (3 s).
-/// `object` is none for a wall: the engine's wall hit writes no id (a defect, see [`block_arrow`]). `surface` is the wall's
-/// sound row when it plays one ([`Struck::Wall`]).
+/// `object` is none for a wall. Deliberate departure: the engine's wall hit writes no id, so the projectile's target
+/// becomes the float bits of the step's length (0x007E94AB); here a wall strikes no object and the target is kept.
+/// `surface` is the wall's sound row when it plays one ([`Struck::Wall`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrowStop {
     /// Where the ray met the shape: the surface sound's place (0x007E8CCE).
@@ -557,19 +556,4 @@ pub fn scatter_miss_aim(
     let way = miss_way(arrow.at, a, angle, unit);
     arrow.heading = way;
     arrow.at + way * MISS_DISTANCE
-}
-
-/// A stop applied to the swing the arrow carries (0x007E94AB): each hand's result becomes BLOCKED unless it is a miss (3); a
-/// roll of 0 (no attack with that hand) stays 0. So only a would-be hit turns BLOCKED, and the scripts then turn it into a
-/// miss with the floating "Blocked" (combat_h.nss:1062-1079). No facing or stance test exists.
-/// Deliberate departure: the engine's wall hit writes no id, so the projectile's target becomes the float bits of the
-/// step's length; here a wall strikes no object (`ArrowStop::object` none) and the target is kept.
-pub fn block_arrow(swing: &mut Swing) {
-    for h in swing
-        .hands
-        .iter_mut()
-        .filter(|h| h.result != 0 && h.result != RESULT_MISS)
-    {
-        h.result = RESULT_BLOCKED;
-    }
 }

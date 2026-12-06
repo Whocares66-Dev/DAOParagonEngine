@@ -46,22 +46,6 @@ pub fn has_ranged_weapon(game: &mut Game<'_>, creature: u32) -> bool {
     crate::game::items::equipment::has_ranged_weapon(game.world, game.tables(), creature)
 }
 
-/// Whether a ranged attacker stands within its range of the target: the distance on the ground (x and y) at most
-/// the weapon's `range` and at least both personal spaces (the approach's arrival, `0x007AA200`: the spaces are a
-/// least distance, not added to the range). A target that is not a creature has no space of its own: `PersonalSpaces`
-/// `CCObject::PersonalSpaces` (`0x00695320`) is the plain sum of the two objects' slot 39, and `CCObject`'s slot 39 is `0x0083A430` (`fldz`: 0.0), which
-/// items, triggers and placeables inherit; only `CCCreature::PersonalSpace` (`0x006A21A0`) reads apr_base (DAOLib dev/TURN_BASED.md,
-/// "PersonalSpaces(a, b)"). Line of sight, which the exe also
-/// asks (`0x0067C750`), is not asked here: the host's.
-pub fn in_ranged_reach(world: &World, tables: &dyn Data, attacker: u32, target: u32, range: f32) -> bool {
-    let (Some(a), Some(t)) = (world.place(attacker), world.place(target)) else {
-        return false;
-    };
-    let spaces = ranged_spaces(world, tables, attacker, target);
-    let d = (a.position.x - t.position.x).hypot(a.position.y - t.position.y);
-    (spaces..=range).contains(&d)
-}
-
 /// How long a ranged attack's projectile flies from the shooter to the target: prj_base's flight of the weapon's
 /// projectile (`Flight`, ability.rs; the ammunition's row) over the distance on the ground; 0 where the weapon has no projectile row or no
 /// tables are at hand. The engine's own shot is a projectile object (`0x007E87C0` makes the impact), so the blow lands

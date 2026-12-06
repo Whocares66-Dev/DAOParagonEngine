@@ -4,7 +4,7 @@
 use super::*;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::Hand;
-use crate::game::combat::projectile::{Flying, LONGEST_FLIGHT, RESULT_BLOCKED, Struck, block_arrow};
+use crate::game::combat::projectile::{Flying, LONGEST_FLIGHT, RESULT_BLOCKED, Struck};
 use crate::game::combat::projectile_manager::pick_target_hook;
 use crate::game::effects::projectiles::{Arrived, Projectile, ProjectileHost};
 use crate::scripting::events::EventData;
@@ -257,23 +257,6 @@ fn a_stopped_arrow_is_blocked_unless_it_missed() {
             wanted,
             "{case}"
         );
-    }
-}
-
-/// When a stop blocks an arrow, the projectile shall immediately make each hand's result 5, a miss's 3 and a hand of no
-/// result's 0 kept. [UpdateFlying 0x007E94AB]
-#[test]
-fn a_stop_blocks_each_hand_that_would_have_hit() {
-    // (case, the hand's result, after the stop)
-    let cases = [
-        ("a hit", 1, RESULT_BLOCKED),
-        ("a miss", RESULT_MISS, RESULT_MISS),
-        ("no attack with that hand", 0, 0),
-    ];
-    for (case, result, after) in cases {
-        let mut swing = crate::game::combat::attack::tests_support::swing_of(result);
-        block_arrow(&mut swing);
-        assert_eq!(swing.hands[0].result, after, "{case}");
     }
 }
 

@@ -1,7 +1,6 @@
 //! The creature's attack records (`AttackRecordList`, behind `CCCreature` +0xB54): each hand's result, target and damage
 //! effect as `SetAttackResult` leaves them for the swing under way.
 
-use crate::game::combat::attack::RESULT_MISS;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`, 0 for no attack with
@@ -54,16 +53,6 @@ impl AttackRecord {
     /// The records a command's end leaves (`Commands::EndShared` 0x00746900, 0x00746A97-0x00746AB5): both hands reset.
     pub fn end_command(&mut self) {
         self.hands = [Hand::RESET; 2];
-    }
-}
-
-impl Swing {
-    /// Whether every hand that attacks misses (the swing animation of a miss).
-    pub fn missed(&self) -> bool {
-        self.hands
-            .iter()
-            .filter(|h| h.result != 0)
-            .all(|h| h.result == RESULT_MISS)
     }
 }
 

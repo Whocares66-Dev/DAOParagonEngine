@@ -4,8 +4,8 @@
 use super::*;
 use crate::TABLE_APPEARANCE;
 use crate::game::combat::attack::reach::{
-    APPEARANCE_RADIUS, MELEE_REACH, STRIKING_EXTRA, in_ranged_reach, in_striking_reach, per_space, per_space_of,
-    ranged_run, ranged_spaces, reach,
+    APPEARANCE_RADIUS, MELEE_REACH, STRIKING_EXTRA, in_striking_reach, per_space, per_space_of, ranged_run,
+    ranged_spaces, reach,
 };
 use crate::game::combat::attack::tests_support::{Appearances, PLAIN, fight as scripted};
 use crate::game::combat::melee_ring::{create_melee_rings, in_melee_reach};
@@ -270,45 +270,6 @@ fn a_swings_striking_reach_is_measured_to_the_rings_centre() {
             "{case}"
         );
     }
-}
-
-/// When a ranged attack asks its reach, the attack command shall immediately answer true for a target whose ground
-/// distance is at least both spaces and at most the weapon's range. [the ranged approach's arrival 0x007AA200;
-/// PersonalSpaces 0x00695320]
-#[test]
-fn a_ranged_reach_is_a_band_on_the_ground() {
-    /// Fixture: the weapon's range.
-    const RANGE: f32 = 45.0;
-    // (case, the target's place, in reach)
-    let cases = [
-        ("2 m out", Vec3::new(2.0, 0.0, 0.0), true),
-        ("45 m out, high above", Vec3::new(45.0, 0.0, 9.0), true),
-        ("46 m out", Vec3::new(46.0, 0.0, 0.0), false),
-        ("inside both spaces", Vec3::new(0.5, 0.0, 0.0), false),
-    ];
-    for (case, at, expected) in cases {
-        let (mut w, _, a, t) = scripted(HIT, 0);
-        w.place_mut(t).unwrap().position = at;
-        let f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(
-            in_ranged_reach(f.game.world, f.game.tables(), a, t, RANGE),
-            expected,
-            "{case}"
-        );
-    }
-    // A placeable's space is 0, whichever end it is.
-    let (mut w, _, a, t) = scripted(HIT, 0);
-    w.model_state_mut(t).unwrap().appearance = WOLF;
-    let area = w.place(a).unwrap().area;
-    let at = w.place(t).unwrap().position;
-    let lever = w.add(ObjectType::Placeable, "l", "l", area, Vec3::new(at.x + 0.6, at.y, at.z));
-    w.model_state_mut(lever).unwrap().appearance = WOLF;
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&WOLVES);
-    assert!(
-        in_ranged_reach(f.game.world, f.game.tables(), lever, t, 10.0)
-            && in_ranged_reach(f.game.world, f.game.tables(), t, lever, 10.0)
-    );
 }
 
 /// While a ranged attacker's approach is in its band, the attack command shall at each update stop when it sees the

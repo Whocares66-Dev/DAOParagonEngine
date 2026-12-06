@@ -43,7 +43,7 @@
 //!    (`QueueAbilityCastImpact` 0x007E722D); Paragon's ability projectile is no world object and gives the caster
 //!    (`ability.rs`, `queue_ability_cast_impact`'s doc). Its requirement states every field but the creator.
 //! 2. A wall's stop: the exe's wall hit writes no id, so the projectile's target becomes the float bits of the step's
-//!    length (0x007E94AB); Paragon strikes no object and keeps the target (`projectile.rs`, `block_arrow`'s doc). The
+//!    length (0x007E94AB); Paragon strikes no object and keeps the target (`projectile.rs`, `ArrowStop`'s doc). The
 //!    requirement states the results, not the target after.
 //! 3. A projectile flown past 1000 m: the exe fades it over its cessation (state 4, `UpdateCessation` 0x007E6CB0) and
 //!    cuts an arrived one's stay short (state 3, `UpdateImpactTimer` 0x007E6C60); Paragon's manager removes it at once

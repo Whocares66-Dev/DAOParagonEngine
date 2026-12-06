@@ -305,7 +305,7 @@ fn draw_arrows(
                     // Its place and turn in the hook (`paragon_core::game::effects::projectiles::stick_in_target`, 0x007E79D0). The model's spawnhook and
                     // impacthook as world places where the arrow stands this frame: their places in the arrow's model, turned
                     // and moved by its place (its transform is written this frame, its GlobalTransform not yet). `kept` is the
-                    // attack's result 5 or 3: a stop blocks the shot (`block_arrow`), a miss keeps its 3.
+                    // attack's result 5 or 3: a stop blocks the shot (core's projectile step), a miss keeps its 3.
                     let rotation = along(heading);
                     let arrow_at = globals.get(entity).ok().map(|g| g.affine().inverse());
                     let model_place = |name: &str| {
