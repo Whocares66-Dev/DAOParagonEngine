@@ -30,17 +30,15 @@
 
 use crate::ai::ai_level;
 use crate::ai::in_way::Blocked;
-use crate::ai::move_update::{PathCall, PathContext, plain_goal, request_path};
+use crate::ai::move_update::{PathCall, PathContext, decide_running, plain_goal, request_path};
 use crate::ai::movement;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::ai::pathfinding::request_path::PathSearch;
 use crate::game::Game;
 use crate::game::approach;
-use crate::game::approach::{decides_run_or_walk, fighting};
 use crate::game::combat::melee_ring::within_band;
 use crate::game::commands::queue;
-use crate::game::performing::runs;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::World;
@@ -518,14 +516,7 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                     walk.searching = !done;
                     if points.len() > 1 {
                         // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
-                        let moving = self.walker.is_moving(
-                            self.game.world.movement_enabled(self.object),
-                            crate::world::objects::scene::controller_drawn(self.game.world, self.object),
-                        );
-                        if decides_run_or_walk(false, moving) {
-                            self.walker.running =
-                                runs(flag, fighting(self.game.world, self.object), points[0], goal, &points);
-                        }
+                        decide_running(self.walker, self.game.world, self.object, (false, flag), &points, goal);
                         let first = PathSearch::first_waypoint(slot.search.as_ref());
                         slot.next = movement::grown_path_next(slot.next, points.len(), first);
                         slot.path = points;
@@ -536,17 +527,8 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                     walk.searching = !done;
                     // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not moving: a path
                     // given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the follower's +0x88, which a new
-                    // path starts at), so run or walk is decided on every fresh path (#277, `crate::game::performing::runs`).
-                    // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
-                    // `RequestPath` 0x0073EA80), the goal the search's.
-                    let moving = self.walker.is_moving(
-                        self.game.world.movement_enabled(self.object),
-                        crate::world::objects::scene::controller_drawn(self.game.world, self.object),
-                    );
-                    if decides_run_or_walk(true, moving) {
-                        self.walker.running =
-                            runs(flag, fighting(self.game.world, self.object), points[0], goal, &points);
-                    }
+                    // path starts at), so run or walk is decided on every fresh path, the goal the search's.
+                    decide_running(self.walker, self.game.world, self.object, (true, flag), &points, goal);
                     slot.next = PathSearch::first_waypoint(slot.search.as_ref()).min(points.len());
                     slot.path = points;
                 }
@@ -633,13 +615,10 @@ pub fn first_goals(
     places: &[Vec3],
     range: (f32, f32),
 ) -> Vec<Vec3> {
-    if world.walk_grid_of(object).is_none() {
-        return places.to_vec();
-    }
-    let probe = placement::safe_probe(world, tables, object, false);
     let Some(grid) = world.walk_grid_of(object) else {
         return places.to_vec();
     };
+    let probe = placement::safe_probe(world, tables, object, false);
     places
         .iter()
         .map(|&p| plain_goal(ctx, grid, &probe, p, here, range))

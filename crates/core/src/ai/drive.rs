@@ -119,7 +119,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
     command.set_flag(FLAG_STARTED, false);
     command.set_flag(FLAG_RUN, steer.run);
     command.player_issued = true;
-    crate::game::commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
+    commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
 }
 
 /// What a frame's drive asks of the host.
@@ -181,7 +181,7 @@ pub struct Apply {
 }
 
 /// `CSSubActionHandler::Drive` (0x007A8C20), for the creature whose current command is a drive under way; none otherwise.
-/// - A creature whose moves are held back (`MoveBlockedByHoldPosition` 0x007A2AE0, at 0x007A8C89: [`crate::game::commands::queue::move_blocked_by_hold_position`];
+/// - A creature whose moves are held back (`MoveBlockedByHoldPosition` 0x007A2AE0, at 0x007A8C89: [`commands::queue::move_blocked_by_hold_position`];
 ///   the drive's row has `RespectHoldPosition` 0, so for it only the effects' bit 0 holds) fails the command with -8.
 /// - The direction is given on a refresh (flag 2, cleared here), the first run (flag 0 clear: it is set, the modes whose
 ///   AutoCancel has bit 0 are switched off, the party asked to replan) and each frame the controller is moving (state 1 or 2),
@@ -195,22 +195,22 @@ pub struct Apply {
 pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
     let live = game.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
     let tables = game.tables();
-    if crate::game::commands::queue::move_blocked_by_hold_position(game.world, tables, object) {
+    if commands::queue::move_blocked_by_hold_position(game.world, tables, object) {
         game.world
             .complete(tables, object, crate::game::combat::ability::DISABLED);
         return None;
     }
     let started = live.flag(FLAG_STARTED);
     let refreshed = live.flag(FLAG_REFRESHED);
+    let in_party = membership::in_party(game.world, object);
     let mut apply = refreshed || !started || matches!(mover, Mover::Moving);
-    if membership::in_party(game.world, object) {
+    if in_party {
         apply &= selection::controlled(game.world.party_state()) == object;
     }
     if let Some(c) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) {
         c.set_flag(FLAG_REFRESHED, false);
         c.set_flag(FLAG_STARTED, true);
     }
-    let in_party = membership::in_party(game.world, object);
     let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
     if !started {
         modal::cancel_auto_modals(game, object);
@@ -259,8 +259,9 @@ pub fn steering_input(keys: Vec3, analog: Vec3) -> Vec3 {
     if keys == Vec3::ZERO { analog } else { keys }
 }
 
-/// The creature standing turns to the camera's way when it faces farther than this from it, degrees (0x00B00618).
-pub const IDLE_TURN: f32 = 90.0;
+/// The creature standing turns to the camera's way when it faces farther than this from it, degrees (0x00B00618, the float
+/// [`FLIP_SIDE_ANGLE`] is).
+pub const IDLE_TURN: f32 = FLIP_SIDE_ANGLE;
 
 /// A length above this runs (0x007636A0's test of +0x20).
 pub const RUN_LENGTH: f32 = 0.95;
@@ -294,16 +295,8 @@ pub fn turn_to_angle(game: &mut Game<'_>, o: u32, angle: f32) {
     let Some(object) = game.world.orders_mut(o) else {
         return;
     };
-    let turning = object
-        .current
-        .as_ref()
-        .is_some_and(|c| c.kind == crate::game::commands::TURN);
-    if !turning
-        && let Some(queued) = object
-            .commands
-            .iter_mut()
-            .find(|c| c.kind == crate::game::commands::TURN)
-    {
+    let turning = object.current.as_ref().is_some_and(|c| c.kind == commands::TURN);
+    if !turning && let Some(queued) = object.commands.iter_mut().find(|c| c.kind == commands::TURN) {
         match queued.vectors.first_mut() {
             Some(v) => *v = way,
             None => queued.vectors.push(way),
@@ -323,11 +316,11 @@ pub fn queue_turn_command(game: &mut Game<'_>, o: u32, angle: f32) -> bool {
         return false;
     }
     let command = CommandData {
-        kind: crate::game::commands::TURN,
+        kind: commands::TURN,
         vectors: vec![Vec3::from_angle(angle)],
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_new_command(game, o, command, -1, false);
+    commands::queue::queue_new_command(game, o, command, -1, false);
     true
 }
 

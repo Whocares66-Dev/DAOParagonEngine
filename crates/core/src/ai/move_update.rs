@@ -7,6 +7,7 @@
 use crate::ai::in_way;
 use crate::ai::in_way::Blocked;
 use crate::ai::movement;
+use crate::ai::movement::creature_stamps::is_ghost;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::search_block;
 use crate::ai::pathfinding::CreatureStamp;
@@ -41,11 +42,6 @@ pub struct PathContext<'a> {
     /// The camera rig's focus, which with a creature's model level gives a call's far-goal byte.
     pub focus: Option<Vec3>,
     pub safe_spot: SafeSpot<'a>,
-}
-
-/// The ghost flag a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-fn is_ghost(world: &World, creature: u32) -> bool {
-    world.creature(creature).is_some_and(|c| c.controller.is_ghost())
 }
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
@@ -491,14 +487,14 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
                 if path.len() > 1 {
                     // A path that grows keeps the follower's index; the run or walk is decided again only when the controller
                     // is not moving (0x007A935F).
-                    let moving = cx.walker.is_moving(
-                        cx.game.world.movement_enabled(cx.object),
-                        crate::world::objects::scene::controller_drawn(cx.game.world, cx.object),
+                    decide_running(
+                        cx.walker,
+                        cx.game.world,
+                        cx.object,
+                        (false, flag),
+                        &path,
+                        goal.extend(0.0),
                     );
-                    if decides_run_or_walk(false, moving) {
-                        let (start, goal) = (path[0], goal.extend(0.0));
-                        cx.walker.running = runs(flag, fighting(cx.game.world, cx.object), start, goal, &path);
-                    }
                     let first = PathSearch::first_waypoint(cx.walker.search.as_ref());
                     cx.walker.next = movement::grown_path_next(cx.walker.next, path.len(), first);
                     cx.walker.path = path;
@@ -512,17 +508,15 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
                 // A path a search gives for the first time is decided on whatever the walker was doing: the settling search block
                 // freed and reset the path (`MovementPath::Reset` 0x00A62890, the follower's index 0), and a begun walk's held
                 // waypoints are cancelled as the path comes (`MovementPath::Cancel` 0x00A62960 sets the index 0), so
-                // `NextWaypoint()` is 0 at 0x007A935F, a retarget's among them.
-                // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
-                // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
-                let moving = cx.walker.is_moving(
-                    cx.game.world.movement_enabled(cx.object),
-                    crate::world::objects::scene::controller_drawn(cx.game.world, cx.object),
+                // `NextWaypoint()` is 0 at 0x007A935F, a retarget's among them. A path still growing ends short of its goal.
+                decide_running(
+                    cx.walker,
+                    cx.game.world,
+                    cx.object,
+                    (true, flag),
+                    &path,
+                    goal.extend(0.0),
                 );
-                if decides_run_or_walk(true, moving) {
-                    let (start, requested) = (path[0], goal.extend(0.0));
-                    cx.walker.running = runs(flag, fighting(cx.game.world, cx.object), start, requested, &path);
-                }
                 started = Some(Started {
                     first: approach.goal.is_none(),
                     fresh: walked,
@@ -587,4 +581,25 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
         return Walk::Ended(-4);
     }
     Walk::Going(started)
+}
+
+/// The run or walk decided where the walk starts or the controller is not moving (0x007A935F,
+/// [`decides_run_or_walk`]): `fresh` a path a search gives for the first time, `flag` the command's flag 1
+/// ([`crate::game::performing::run_flag`], #277). `IsLongPath`'s first test is of the walk's own start and requested goal
+/// (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80), not the path's ends.
+pub(crate) fn decide_running<N>(
+    walker: &mut MovementController<N>,
+    world: &World,
+    object: u32,
+    (fresh, flag): (bool, bool),
+    path: &[Vec3],
+    goal: Vec3,
+) {
+    let moving = walker.is_moving(
+        world.movement_enabled(object),
+        crate::world::objects::scene::controller_drawn(world, object),
+    );
+    if decides_run_or_walk(fresh, moving) {
+        walker.running = runs(flag, fighting(world, object), path[0], goal, path);
+    }
 }

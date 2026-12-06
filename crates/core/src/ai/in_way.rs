@@ -11,8 +11,11 @@
 //!   reaction (0x007A8FF0).
 //! - **The reaction** (0x007A3A20): the walker waits 200 to 399 ms or searches its way again, by a roll or, between two
 //!   active party members, by control and formation slot ([`react`]); its clock is the creature's movement tick
-//!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
+//!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]). A ghost (+0xC90, SetCreatureIsGhost) neither is in anyone's
+//!   way nor minds anyone in its own.
 
+use crate::ai::movement::creature_stamps::is_ghost;
+use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
 use crate::game::Game;
 use crate::game::combat::attack::reach;
 use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
@@ -141,7 +144,7 @@ pub enum Verdict {
 
 /// A creature's stamp radius, what 0x0073F230 reads at `[[c+0xA40]+0x10]+4`: max(0.6 x PerSpace, 0.1) (0x00A62730).
 fn radius(world: &World, tables: &dyn Data, o: u32) -> f32 {
-    (0.6 * reach::per_space(world, tables, o)).max(0.1)
+    (RADIUS_FACTOR * reach::per_space(world, tables, o)).max(MIN_RADIUS)
 }
 
 /// The point of the line through `a` and `b` nearest `p`: `Geometry::ProjectOnLine` (0x004EE610), t not clamped.
@@ -323,11 +326,6 @@ pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, 
         .collect()
 }
 
-/// A creature's ghost flag (+0xC90, SetCreatureIsGhost): a ghost neither is in anyone's way nor minds anyone in its own.
-fn ghost(world: &World, o: u32) -> bool {
-    world.creature(o).is_some_and(|o| o.controller.is_ghost())
-}
-
 /// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column
 /// hash 0x744DFB70).
 fn bump_level(world: &World, tables: &dyn Data, o: u32) -> i32 {
@@ -426,7 +424,7 @@ pub fn judge(
     let controlled = selection::controlled(game.world.party_state());
     let mut blocked = false;
     for &b in list {
-        if ghost(game.world, b) {
+        if is_ghost(game.world, b) {
             continue;
         }
         let b_in_party = creature_update::party_byte(game.world, b);
@@ -459,7 +457,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
     let Some(&b) = list.first() else {
         return;
     };
-    if ghost(world, mover) || ghost(world, b) || *blocked != Blocked::Clear {
+    if is_ghost(world, mover) || is_ghost(world, b) || *blocked != Blocked::Clear {
         return;
     }
     let wait = |world: &mut World| Blocked::Waiting(world.random_mut().random_wait_ms());
@@ -502,12 +500,10 @@ pub fn step(
     in_combat: &dyn Fn(&World, u32) -> bool,
     view: &dyn Fn(&World, u32, u32) -> bool,
 ) -> Verdict {
-    if !fighting && ghost(game.world, mover) {
+    if !fighting && is_ghost(game.world, mover) {
         return Verdict::Clear;
     }
-    let probe = probe(at, delta);
-    let near = near(game.world, game.tables(), mover, view);
-    let list = in_the_way(at, radius(game.world, game.tables(), mover), probe, &near);
+    let (probe, list) = ahead(game, mover, at, delta, view);
     if fighting {
         react(game.world, blocked, mover, &list);
         return if list.is_empty() {
@@ -536,11 +532,25 @@ pub fn drive(
     in_combat: &dyn Fn(&World, u32) -> bool,
     view: &dyn Fn(&World, u32, u32) -> bool,
 ) {
-    if ghost(game.world, mover) {
+    if is_ghost(game.world, mover) {
         return;
     }
-    let probe = probe(at, direction);
-    let near = near(game.world, game.tables(), mover, view);
-    let list = in_the_way(at, radius(game.world, game.tables(), mover), probe, &near);
+    let (probe, list) = ahead(game, mover, at, direction, view);
     judge(game, mover, at, probe, &list, false, in_combat);
+}
+
+/// The probe toward `delta` and the creatures in the way of it (0x007A3810's head, then 0x0073F230 over 0x0073F0E0's list).
+fn ahead(
+    game: &Game<'_>,
+    mover: u32,
+    at: Vec3,
+    delta: Vec3,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+) -> (Vec3, Vec<u32>) {
+    let probe = probe(at, delta);
+    let near = near(game.world, game.tables(), mover, view);
+    (
+        probe,
+        in_the_way(at, radius(game.world, game.tables(), mover), probe, &near),
+    )
 }
