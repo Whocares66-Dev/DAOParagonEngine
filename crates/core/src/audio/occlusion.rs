@@ -271,42 +271,59 @@ mod occlusion_tests {
         Occluder::Static { reach, angle, low }
     }
 
-    // 0x00A2C898: no shapes on the ray, the fold is never entered and the answer is the 0 it started from.
-    #[test]
-    fn query_0x00a2c700_with_no_shapes_is_zero() {
-        assert_eq!(direct_occlusion(&[]), 0.0);
+    fn tree(angle: f32) -> Occluder {
+        Occluder::Tree { angle }
     }
 
-    // 0x00A2CAAE..0x00A2CABE: occ + (1 - occ) f for each shape in the order met, worked wide and stored as a float.
+    /// `Query` 0x00A2C700's fold of what the ray meets, a row each:
+    /// - 0x00A2C898: no shapes on the ray, the fold is never entered and the answer is the 0 it started from;
+    /// - 0x00A2CAAE..0x00A2CABE: occ + (1 - occ) f for each shape in the order met, worked wide and stored as a float;
+    /// - 0x00A2C913: a placeable's factor is its OcclusionFactor; one with no object gives 0 and leaves the fold alone;
+    /// - 0x00A2C92B: a tree's factor is its edge angle over 45;
+    /// - 0x00A2CA5A..0x00A2CAA2: a static shape's angle over 45, times LowOcclusionFactor x 0.01 where the row is read;
+    /// - 0x00A2C9E2: a static reach strictly within 0.5 of an earlier one's is a factor of 1; at 0.5 or more it is scaled;
+    ///   any earlier static reach counts, not only the last; a tree or a placeable between has no reach;
+    /// - 0x00A2C93B: a shape of none of the three kinds is a factor of 0;
+    /// - 0x00A2CACF and 0x00A2CAEF: the walk stops at the first shape that brings it to 1 or more, and the answer is 1, a
+    ///   later shape counting for nothing;
+    /// - 0x00A2CAF6: an unordered compare takes the JP to the 1, so a fold that is not a number answers 1.
     #[test]
     fn query_0x00a2c700_folds_each_factor_into_what_is_left() {
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Placeable(0.5)]),
-            0.75
-        );
+        use Occluder::{Other, Placeable};
         let (a, b) = (0.1f32, 0.3f32);
         let wide = ((1.0 - f64::from(a)) * f64::from(b) + f64::from(a)) as f32;
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(a), Occluder::Placeable(b)]),
-            wide
-        );
-    }
-
-    // 0x00A2C913: a placeable's factor is its OcclusionFactor; one with no object gives 0 and leaves the fold alone.
-    #[test]
-    fn query_0x00a2c700_a_placeable_gives_its_occlusion_factor() {
-        assert_eq!(direct_occlusion(&[Occluder::Placeable(0.25)]), 0.25);
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Placeable(0.0)]),
-            0.5
-        );
-    }
-
-    // 0x00A2C92B: a tree's factor is its edge angle over 45.
-    #[test]
-    fn query_0x00a2c700_a_tree_gives_its_edge_angle_over_45() {
-        assert_eq!(direct_occlusion(&[Occluder::Tree { angle: 9.0 }]), 9.0 / 45.0);
-        assert_eq!(direct_occlusion(&[Occluder::Tree { angle: 22.5 }]), 0.5);
+        let slope = 30.0f32 / 45.0;
+        let scaled = (f64::from(40.0f32) * f64::from(LOW_FACTOR_SCALE) * f64::from(slope)) as f32;
+        let rows: [(&[Occluder], f32); 21] = [
+            (&[], 0.0),
+            (&[Placeable(0.5), Placeable(0.5)], 0.75),
+            (&[Placeable(a), Placeable(b)], wide),
+            (&[Placeable(0.25)], 0.25),
+            (&[Placeable(0.5), Placeable(0.0)], 0.5),
+            (&[tree(9.0)], 9.0 / 45.0),
+            (&[tree(22.5)], 0.5),
+            (&[wall(10.0, 22.5, None)], 0.5),
+            (&[wall(10.0, 30.0, Some(40.0))], scaled),
+            (&[wall(10.0, 30.0, Some(0.0))], 0.0),
+            (&[wall(10.0, 0.0, None), wall(10.4, 0.0, None)], 1.0),
+            (&[wall(10.0, 0.0, None), wall(9.6, 0.0, None)], 1.0),
+            (&[wall(10.0, 0.0, None), wall(10.5, 0.0, None)], 0.0),
+            (
+                &[wall(10.0, 0.0, None), wall(20.0, 0.0, None), wall(10.2, 0.0, None)],
+                1.0,
+            ),
+            (&[tree(0.0), wall(10.0, 0.0, None)], 0.0),
+            (&[Other], 0.0),
+            (&[Placeable(0.5), Other, Other], 0.5),
+            (&[Placeable(1.0), Placeable(-5.0)], 1.0),
+            (&[Placeable(2.0)], 1.0),
+            (&[Placeable(0.5), tree(90.0)], 1.0),
+            (&[Placeable(f32::NAN), Placeable(0.0)], 1.0),
+        ];
+        for (shapes, occlusion) in rows {
+            assert_eq!(direct_occlusion(shapes), occlusion, "{shapes:?}");
+        }
+        assert_eq!(direct_occlusion(&[Placeable(f32::NAN)]), 1.0);
     }
 
     // The doubles at 0x00AFEBC0 (SmoothOcclusion's rate) and 0x00AE7FF0 (Query's surface scale) are the floats 1.2 and
@@ -317,74 +334,14 @@ mod occlusion_tests {
         assert_eq!(f64::from(LOW_FACTOR_SCALE).to_bits(), 0x3F84_7AE1_4000_0000);
     }
 
-    // 0x00A2CA5A..0x00A2CAA2: a static shape's angle over 45, times LowOcclusionFactor x 0.01 where the row is read.
-    #[test]
-    fn query_0x00a2c700_a_static_shape_is_its_angle_scaled_by_its_surface() {
-        assert_eq!(direct_occlusion(&[wall(10.0, 22.5, None)]), 0.5);
-        let slope = 30.0f32 / 45.0;
-        let scaled = (f64::from(40.0f32) * f64::from(LOW_FACTOR_SCALE) * f64::from(slope)) as f32;
-        assert_eq!(direct_occlusion(&[wall(10.0, 30.0, Some(40.0))]), scaled);
-        assert_eq!(direct_occlusion(&[wall(10.0, 30.0, Some(0.0))]), 0.0);
-    }
-
-    // 0x00A2C9E2: a static reach strictly within 0.5 of an earlier one's is a factor of 1; at 0.5 or more it is scaled.
-    #[test]
-    fn query_0x00a2c700_a_static_shape_near_an_earlier_one_is_full() {
-        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(10.4, 0.0, None)]), 1.0);
-        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(9.6, 0.0, None)]), 1.0);
-        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(10.5, 0.0, None)]), 0.0);
-        // Any earlier static reach counts, not only the last.
-        assert_eq!(
-            direct_occlusion(&[wall(10.0, 0.0, None), wall(20.0, 0.0, None), wall(10.2, 0.0, None)]),
-            1.0
-        );
-        // A tree or a placeable between has no reach.
-        assert_eq!(
-            direct_occlusion(&[Occluder::Tree { angle: 0.0 }, wall(10.0, 0.0, None)]),
-            0.0
-        );
-    }
-
     // 0x00A2C941..0x00A2C98D: a static reach is the length of the hit's position, summed once and rooted once.
     #[test]
     fn query_0x00a2c700_a_static_reach_is_the_length_of_the_hits_position() {
-        assert_eq!(occluder_reach(Vec3 { x: 3.0, y: 4.0, z: 0.0 }), 5.0);
-        assert_eq!(
-            occluder_reach(Vec3 {
-                x: 0.0,
-                y: -12.0,
-                z: 5.0
-            }),
-            13.0
-        );
+        assert_eq!(occluder_reach(Vec3::new(3.0, 4.0, 0.0)), 5.0);
+        assert_eq!(occluder_reach(Vec3::new(0.0, -12.0, 5.0)), 13.0);
         let (x, y, z) = (1.1f32, 2.2f32, 3.3f32);
         let sum = (f64::from(x) * f64::from(x) + f64::from(y) * f64::from(y) + f64::from(z) * f64::from(z)) as f32;
         assert_eq!(occluder_reach(Vec3 { x, y, z }), f64::from(sum).sqrt() as f32);
-    }
-
-    // 0x00A2C93B: a shape of none of the three kinds is a factor of 0.
-    #[test]
-    fn query_0x00a2c700_another_shape_leaves_the_fold() {
-        assert_eq!(direct_occlusion(&[Occluder::Other]), 0.0);
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Other, Occluder::Other]),
-            0.5
-        );
-    }
-
-    // 0x00A2CACF and 0x00A2CAEF: the walk stops at the first shape that brings it to 1 or more, and the answer is 1.
-    #[test]
-    fn query_0x00a2c700_stops_at_one_and_never_passes_it() {
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(1.0), Occluder::Placeable(-5.0)]),
-            1.0,
-            "a later shape counts for nothing"
-        );
-        assert_eq!(direct_occlusion(&[Occluder::Placeable(2.0)]), 1.0);
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Tree { angle: 90.0 }]),
-            1.0
-        );
     }
 
     // 0x00A2C560 (called each pass by SoundManager::Update 0x005BD880): every cached ray is marked empty, so the next
@@ -410,14 +367,11 @@ mod occlusion_tests {
         assert_eq!(state.applied(), back);
     }
 
-    // 0x00A2CAF6: an unordered compare takes the JP to the 1, so a fold that is not a number answers 1.
-    #[test]
-    fn query_0x00a2c700_a_fold_that_is_not_a_number_is_one() {
-        assert_eq!(direct_occlusion(&[Occluder::Placeable(f32::NAN)]), 1.0);
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(f32::NAN), Occluder::Placeable(0.0)]),
-            1.0
-        );
+    /// [`inputs`] with `change` made.
+    fn given(change: impl FnOnce(&mut TestInputs)) -> TestInputs {
+        let mut t = inputs();
+        change(&mut t);
+        t
     }
 
     fn inputs() -> TestInputs {
@@ -472,72 +426,47 @@ mod occlusion_tests {
         assert_eq!(s.applied(), 0.8);
     }
 
-    // SmoothOcclusion 0x005B6F09..0x005B6F27: below the target it rises by dt x 1.2 (0x00AFEBC0) and stays short of it.
+    // SmoothOcclusion 0x005B6F09..0x005B6F27: below the target it rises by dt x 1.2 (0x00AFEBC0) and stays short of it;
+    // 0x005B6EE3..0x005B6F05: above the target it falls by dt x 1.2 and stays short of it.
     #[test]
-    fn below_its_target_the_occlusion_rises_at_1_2_a_second() {
-        let mut s = occlusion_at(0.0, 1.0);
-        s.smooth_occlusion(0.25);
-        let first = glided(0.0, 0.25, true);
-        assert_eq!(s.applied(), first);
-        assert!((first - 0.3).abs() < 1e-6);
-        s.smooth_occlusion(0.25);
-        assert_eq!(s.applied(), glided(first, 0.25, true));
-    }
-
-    // SmoothOcclusion 0x005B6EE3..0x005B6F05: above the target it falls by dt x 1.2 and stays short of it.
-    #[test]
-    fn above_its_target_the_occlusion_falls_at_1_2_a_second() {
-        let mut s = occlusion_at(0.8, 0.0);
-        s.smooth_occlusion(0.25);
-        let first = glided(0.8, 0.25, false);
-        assert_eq!(s.applied(), first);
-        assert!((first - 0.5).abs() < 1e-6);
-        s.smooth_occlusion(0.25);
-        assert_eq!(s.applied(), glided(first, 0.25, false));
+    fn the_occlusion_glides_toward_its_target_at_1_2_a_second() {
+        for (from, target, up, near) in [(0.0, 1.0, true, 0.3), (0.8, 0.0, false, 0.5)] {
+            let mut s = occlusion_at(from, target);
+            s.smooth_occlusion(0.25);
+            let first = glided(from, 0.25, up);
+            assert_eq!(s.applied(), first);
+            assert!((first - near).abs() < 1e-6);
+            s.smooth_occlusion(0.25);
+            assert_eq!(s.applied(), glided(first, 0.25, up));
+        }
     }
 
     // SmoothOcclusion 0x005B6F07, 0x005B6F29 → 0x005B6F2D: a step past the target lands on it, rising or falling.
+    // 0x005B6F05 (falling) and 0x005B6F27 (rising) keep a step that lands exactly on the target; then 0x005B6EBD holds it.
     #[test]
-    fn a_step_past_the_target_lands_on_it() {
-        let mut s = occlusion_at(0.0, 0.5);
-        s.smooth_occlusion(1.0);
-        assert_eq!(s.applied(), 0.5);
-        let mut s = occlusion_at(1.0, 0.25);
-        s.smooth_occlusion(1.0);
-        assert_eq!(s.applied(), 0.25);
-    }
-
-    // SmoothOcclusion 0x005B6F05 (falling) and 0x005B6F27 (rising) keep a step that lands exactly on the target; then
-    // 0x005B6EBD holds it.
-    #[test]
-    fn a_step_landing_on_the_target_is_kept_and_held() {
-        let target = glided(0.0, 0.5, true);
-        let mut s = occlusion_at(0.0, target);
-        s.smooth_occlusion(0.5);
-        assert_eq!(s.applied(), target);
-        s.smooth_occlusion(0.5);
-        assert_eq!(s.applied(), target);
-        let target = glided(1.0, 0.5, false);
-        let mut s = occlusion_at(1.0, target);
-        s.smooth_occlusion(0.5);
-        assert_eq!(s.applied(), target);
-        s.smooth_occlusion(0.5);
-        assert_eq!(s.applied(), target);
+    fn a_step_past_or_onto_the_target_lands_on_it_and_holds() {
+        for (from, target) in [(0.0, 0.5), (1.0, 0.25)] {
+            let mut s = occlusion_at(from, target);
+            s.smooth_occlusion(1.0);
+            assert_eq!(s.applied(), target);
+        }
+        for (from, up) in [(0.0, true), (1.0, false)] {
+            let target = glided(from, 0.5, up);
+            let mut s = occlusion_at(from, target);
+            for _ in 0..2 {
+                s.smooth_occlusion(0.5);
+                assert_eq!(s.applied(), target);
+            }
+        }
     }
 
     // 0x005B7261 and 0x005B72BF: the start's reach test, 1.25 times the max distance, the double at 0x00AFEBD0.
     #[test]
     fn at_its_start_a_sound_beyond_1_25_times_its_max_distance_is_not_tested() {
         let mut s = OcclusionState::default();
-        let far = TestInputs {
-            start_distance: 25.5,
-            ..inputs()
-        };
+        let far = given(|t| t.start_distance = 25.5);
         assert_eq!(s.test_occlusion(true, &far), Verdict::Return);
-        let edge = TestInputs {
-            start_distance: 25.0,
-            ..inputs()
-        };
+        let edge = given(|t| t.start_distance = 25.0);
         assert_eq!(s.test_occlusion(true, &edge), Verdict::Query);
         // Later frames have no reach test (0x005B7261: not at the start goes on).
         assert_eq!(s.test_occlusion(false, &far), Verdict::Query);
@@ -549,10 +478,7 @@ mod occlusion_tests {
     fn an_inaudible_sound_is_tested_at_its_start_and_later_only_when_fully_occluded() {
         let mut s = OcclusionState::default();
         s.store(0.4);
-        let quiet = TestInputs {
-            audibility: 0.0,
-            ..inputs()
-        };
+        let quiet = given(|t| t.audibility = 0.0);
         assert_eq!(
             s.test_occlusion(true, &quiet),
             Verdict::Query,
@@ -574,11 +500,7 @@ mod occlusion_tests {
         let mut t = OcclusionState::default();
         t.store(0.2);
         t.store(1.0);
-        let gliding = TestInputs {
-            audibility: 0.0,
-            occlusion: t.applied(),
-            ..inputs()
-        };
+        let gliding = given(|i| (i.audibility, i.occlusion) = (0.0, t.applied()));
         assert_eq!(t.test_occlusion(false, &gliding), Verdict::Return);
     }
 
@@ -587,19 +509,13 @@ mod occlusion_tests {
     #[test]
     fn a_ray_of_no_length_clears_and_the_roll_decides_the_cast() {
         let mut s = OcclusionState::default();
-        let near = TestInputs {
-            ray_length: 0.05,
-            ..inputs()
-        };
+        let near = given(|t| t.ray_length = 0.05);
         assert_eq!(s.test_occlusion(false, &near), Verdict::Clear);
-        let past = TestInputs {
-            ray_length: 0.051,
-            ..inputs()
-        };
+        let past = given(|t| t.ray_length = 0.051);
         assert_eq!(s.test_occlusion(false, &past), Verdict::Query);
-        let rolled_99 = TestInputs { roll: 99, ..inputs() };
+        let rolled_99 = given(|t| t.roll = 99);
         assert_eq!(s.test_occlusion(false, &rolled_99), Verdict::Query);
-        let over = TestInputs { roll: 101, ..inputs() };
+        let over = given(|t| t.roll = 101);
         assert_eq!(
             s.test_occlusion(false, &over),
             Verdict::Return,
@@ -612,16 +528,10 @@ mod occlusion_tests {
     #[test]
     fn a_roll_equal_to_s_test_percent_is_cast_for_and_every_roll_is() {
         let mut s = OcclusionState::default();
-        let equal = TestInputs {
-            roll: TEST_PERCENT,
-            ..inputs()
-        };
+        let equal = given(|t| t.roll = TEST_PERCENT);
         assert_eq!(s.test_occlusion(false, &equal), Verdict::Query);
         for roll in 0..ROLL_MODULUS {
-            assert_eq!(
-                s.test_occlusion(false, &TestInputs { roll, ..inputs() }),
-                Verdict::Query
-            );
+            assert_eq!(s.test_occlusion(false, &given(|t| t.roll = roll)), Verdict::Query);
         }
     }
 
@@ -629,11 +539,7 @@ mod occlusion_tests {
     #[test]
     fn an_inaudible_skip_leaves_the_target_where_it_was() {
         let mut s = occlusion_at(0.2, 0.6);
-        let quiet = TestInputs {
-            audibility: 0.0,
-            occlusion: s.applied(),
-            ..inputs()
-        };
+        let quiet = given(|t| (t.audibility, t.occlusion) = (0.0, s.applied()));
         assert_eq!(s.test_occlusion(false, &quiet), Verdict::Return);
         s.smooth_occlusion(-1.0);
         assert_eq!(s.applied(), 0.6, "the target the last store gave is still the target");
@@ -644,12 +550,7 @@ mod occlusion_tests {
     #[test]
     fn the_start_reach_test_returns_before_the_inaudible_test_and_sets_no_snap() {
         let mut s = occlusion_at(0.2, 0.2);
-        let far_and_quiet = TestInputs {
-            start_distance: 30.0,
-            audibility: 0.0,
-            occlusion: 0.2,
-            ..inputs()
-        };
+        let far_and_quiet = given(|t| (t.start_distance, t.audibility, t.occlusion) = (30.0, 0.0, 0.2));
         assert_eq!(s.test_occlusion(true, &far_and_quiet), Verdict::Return);
         s.store(0.7);
         assert_eq!(s.applied(), 0.2, "no snap was set: the result only becomes the target");
@@ -685,15 +586,9 @@ mod occlusion_tests {
         assert!(s.take_start(), "the start's own test, 0x005BAE11");
         let at_start = s.take_start();
         assert!(!at_start, "every call of the walk after it");
-        let far = TestInputs {
-            start_distance: 30.0,
-            ..inputs()
-        };
+        let far = given(|t| t.start_distance = 30.0);
         assert_eq!(s.test_occlusion(at_start, &far), Verdict::Query);
-        let quiet = TestInputs {
-            audibility: 0.0,
-            ..inputs()
-        };
+        let quiet = given(|t| t.audibility = 0.0);
         assert_eq!(s.test_occlusion(at_start, &quiet), Verdict::Return);
     }
 
