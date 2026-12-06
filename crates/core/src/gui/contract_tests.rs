@@ -364,6 +364,94 @@ fn a_box_in_explore_runs_the_gui_mode_until_it_closes() {
     assert!(w.mode_finished());
 }
 
+/// The popup layer's one call for a box, `PopupLayer.ShowDialogBoxFromGame` (0x0060BBAA).
+fn show_dialog_box_from_game() -> Invoke {
+    Invoke::new("popuplayer", "PopupLayer", "ShowDialogBoxFromGame")
+}
+
+/// Property 8 (0x0060BB60, 0x0060FB50): a movie's own box (`GUI.ShowDialogBox`) at the start menu, in character creation
+/// and in the game, the popup layer down (a pop closed it): its scene is shown, not pushed, its movie is up and the front
+/// (`popup`) and told to show the box, and no mode is asked for. The box's close leaves the scene up and the mode as it
+/// was, and lets the pointer and the keys go.
+#[test]
+fn a_movies_box_shows_the_popup_layer_in_every_front_end() {
+    for (front_end, mode) in [
+        (crate::gui::screens::START_MENU, GameMode::Pregame),
+        (crate::gui::screens::CREATION, GameMode::CharGen),
+        (IN_GAME, GameMode::Explore),
+    ] {
+        let mut w = world_in(mode);
+        let mut t = Tree {
+            front_end,
+            ..Default::default()
+        };
+        assert!(!t.screen_open("popuplayer"), "{mode:?}: down before");
+        assert!(t.handle_message_show_dialog_box_message(), "{mode:?}: handled");
+        assert!(
+            t.up(Screen::PopupLayer) && t.screen_open("popuplayer"),
+            "{mode:?}: shown"
+        );
+        assert!(t.popup, "{mode:?}: the box is up");
+        assert!(!t.any_screen(), "{mode:?}: not pushed");
+        assert_eq!(t.invokes, [show_dialog_box_from_game()], "{mode:?}");
+        assert!(
+            !w.interface().popup_up,
+            "{mode:?}: the box byte is ShowPendingDialogBox's alone"
+        );
+        t.handle_message_dialog_box_closed_message(&mut w);
+        assert!(!t.popup, "{mode:?}: the box is down");
+        assert!(t.screen_open("popuplayer"), "{mode:?}: the scene stays up");
+        assert!(t.full_screens.take_closed().is_empty(), "{mode:?}: nothing closed");
+        w.tick(0.0);
+        assert_eq!(w.game_mode_controller().mode(), mode, "{mode:?}: the mode as it was");
+    }
+}
+
+/// Property 8 (0x005DB7F0, 0x0060BB60): the popup layer's scene is up from the start in every front end
+/// (`CClientExoApp::Initialize` shows it, 0x005DC165) and on no stack, so it asks for no GUI mode and no scene is told
+/// to scripts; a box then shows nothing again (the shown byte tested at 0x0060BB73) and only tells the movie.
+#[test]
+fn the_popup_layer_is_up_from_the_start_and_asks_for_no_mode() {
+    for front_end in [crate::gui::screens::START_MENU, crate::gui::screens::CREATION, IN_GAME] {
+        let mut t = Tree {
+            front_end,
+            ..Default::default()
+        };
+        t.client_initialize_scenes();
+        assert!(t.screen_open("popuplayer") && !t.any_screen(), "front end {front_end}");
+        assert!(!t.popup, "front end {front_end}: no box");
+        assert!(!ids_up(&t).contains(&Screen::PopupLayer.id()), "front end {front_end}");
+        assert!(t.handle_message_show_dialog_box_message());
+        assert_eq!(t.invokes, [show_dialog_box_from_game()]);
+        assert!(t.full_screens.take_closed().is_empty());
+    }
+    let mut w = world_in(GameMode::Explore);
+    let mut t = in_game(&[]);
+    t.client_initialize_scenes();
+    let mut follow = GuiModeFollow::default();
+    t.follow_gui_mode(&mut w, &mut follow);
+    w.tick(0.0);
+    assert_eq!(
+        w.game_mode_controller().mode(),
+        GameMode::Explore,
+        "no GUI mode for the layer up"
+    );
+}
+
+/// Property 8 (0x0060F240, 0x0060BB60): the popup layer on the stack (a box shown in explore) is closed by a pop of every
+/// screen like any other, its movie told; the next box shows it again.
+#[test]
+fn a_popup_layer_popped_is_shown_again_by_the_next_box() {
+    let mut t = in_game(&[]);
+    t.client_initialize_scenes();
+    t.show_popup_layer_alone();
+    t.pop_full_screens();
+    assert!(!t.screen_open("popuplayer"));
+    assert_eq!(t.full_screens.take_closed(), [Screen::PopupLayer]);
+    assert!(t.handle_message_show_dialog_box_message());
+    assert!(t.screen_open("popuplayer") && t.popup && !t.any_screen());
+}
+
 /// Property 9 (0x0060ED40): `InvokeCallbackMessage movie function argument` calls the function in that movie with one
 /// trimmed string.
 #[test]

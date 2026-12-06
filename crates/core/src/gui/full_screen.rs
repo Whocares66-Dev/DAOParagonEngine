@@ -28,8 +28,15 @@
 
 use super::scenes;
 use super::tree::Tree;
+use super::views::Invoke;
 use crate::gui::GameMode;
 use crate::world::World;
+
+/// The object of the popup layer's movie the engine calls (`PopupLayer.ShowDialogBoxFromGame`, the string at 0x00B02C90
+/// pushed at 0x0060BBA3).
+const POPUP_LAYER_OBJECT: &str = "PopupLayer";
+/// The popup layer's method that shows the box the layer's attributes hold (0x00B02C90).
+const SHOW_DIALOG_BOX_FROM_GAME: &str = "ShowDialogBoxFromGame";
 
 /// The scenes that can be on the full-screen stack: the book's screens, the menus, and the popup layer a box shown
 /// outside the GUI mode puts there.
@@ -557,6 +564,39 @@ impl Tree {
         self.popup = false;
     }
 
+    /// `HandleMessage_ShowDialogBoxMessage` (0x0060BB60), where a movie's own box (`Popups.ShowDialogBox`'s
+    /// `GUI.ShowDialogBox`) and the engine's (`ShowPendingDialogBox` 0x0060BA80, its send at 0x0060BB2A) both come: the
+    /// popup layer's scene (0x1E, `Scene` through slot 0x60 at 0x0060BB6B) shown where it is not (its shown byte +0xBC
+    /// tested at 0x0060BB73, `GUIScene::OnShow` 0x00A55820 through slot 0x14 at 0x0060BB83), then its movie told
+    /// `PopupLayer.ShowDialogBoxFromGame` (0x0060BBAA). Nothing of the front end or the mode is read: the start menu's and
+    /// character creation's boxes are shown as the game's are. The scene is not pushed, no mode is asked for and the box
+    /// byte (+0x1FA) is left (only `ShowPendingDialogBox` sets it). The popup movie is the front, with the pointer and the
+    /// keys, until the box's close ([`Self::handle_message_dialog_box_closed_message`]). Always handled (AL = 1 at
+    /// 0x0060BBB0).
+    pub fn handle_message_show_dialog_box_message(&mut self) -> bool {
+        self.show_popup_layer(SHOW_DIALOG_BOX_FROM_GAME);
+        true
+    }
+
+    /// What the box's show (0x0060BB60) and the item split's (0x0060B960) both do: the popup layer's scene shown where it
+    /// is not, then its movie told to run `PopupLayer.<method>` with no argument; the box is up.
+    pub fn show_popup_layer(&mut self, method: &str) {
+        self.full_screens.show(Screen::PopupLayer);
+        self.popup = true;
+        self.invokes
+            .push(Invoke::new(Screen::PopupLayer.movie(), POPUP_LAYER_OBJECT, method));
+    }
+
+    /// `CClientExoApp::Initialize` (0x005DB7F0) ends by showing two scenes for the whole run (the GUI system's slot 0x34,
+    /// `ShowScene` 0x0060AEB0, called at 0x005DC150 with 0x2D and at 0x005DC165 with 0x1E): the tooltips, which
+    /// [`Tree::screen_open`] has up the whole run, and the popup layer, shown here. Only `ShutdownGame` (0x005D7180)
+    /// closes them by id (slot 0x38, `CloseScene` 0x00606650, at 0x005D71C7 and 0x005D71D2); the popup layer is otherwise
+    /// closed only by a pop while it is on the stack (a box shown outside the modes that show one as they are), and shown
+    /// again by the next box.
+    pub fn client_initialize_scenes(&mut self) {
+        self.full_screens.show(Screen::PopupLayer);
+    }
+
     /// `ShowPendingDialogBox` (0x0060BA80) outside the modes that show a box as they are (GUI, pregame, creation, dead):
     /// the GUI mode asked for with the popup layer as its screen, whose enter shows it alone (`GameModeGUI::SetScreen`
     /// 0x007183C0, `ShowOnlyFullScreen(0x1E)`).
@@ -577,8 +617,10 @@ impl Tree {
     pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) {
         let mode = world.game_mode_controller().mode();
         follow.over_death = crate::game_modes::screens::pushed_over_death(follow.over_death, mode, self.any_screen());
+        // The popup layer on the stack (a box shown outside the modes that show one, `SetScreen(0x1E)`), not merely shown:
+        // its scene is up the whole run (`CClientExoApp::Initialize`, [`Self::client_initialize_scenes`]).
         let asks = self.front_end == super::tree::IN_GAME
-            && (self.up(Screen::PopupLayer)
+            && (self.full_screens.ids().contains(&Screen::PopupLayer)
                 || (!matches!(self.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
                     && self.any_screen()
                     && !follow.over_death));

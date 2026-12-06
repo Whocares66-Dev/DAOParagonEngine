@@ -74,7 +74,6 @@ pub(crate) fn show(
     else {
         return;
     };
-    t.popup = true;
     let text = |id: i32| {
         u32::try_from(id)
             .ok()
@@ -119,11 +118,9 @@ pub(crate) fn show(
     }
     show_popup_layer(&mut t.written, &data);
     info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));
-    t.invokes.push(paragon_core::gui::tree::Invoke::new(
-        "popuplayer",
-        "PopupLayer",
-        "ShowDialogBoxFromGame",
-    ));
+    // `ShowDialogBoxMessage` sent to the GUI system (0x0060BB2A): the popup layer shown where it is not, then told to show
+    // the box.
+    t.handle_message_show_dialog_box_message();
 }
 
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the

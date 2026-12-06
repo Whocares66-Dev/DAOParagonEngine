@@ -253,6 +253,8 @@ impl Plugin for GuiPlugin {
             let mut tree = app.world().resource::<SharedTree>().lock();
             tree.front_end = front;
             tree.map_movie = plays("worldmap");
+            // The popup layer's scene, up from the start for the whole run (`CClientExoApp::Initialize` 0x005DB7F0).
+            tree.client_initialize_scenes();
         }
         if plays("load_town") || plays("load_light") {
             app.init_resource::<crate::ui::loadscreen::LoadScreen>()

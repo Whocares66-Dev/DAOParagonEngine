@@ -9,6 +9,9 @@ use crate::gui::tree::Tree;
 use crate::gui::views::{Invoke, ItemView, StoreView};
 use crate::world::World;
 
+/// The popup layer's method that shows the item split (`PopupLayer.ShowItemSplitDialogFromGame`, the string at 0x00B02C68 pushed at 0x0060B9A3).
+const SHOW_ITEM_SPLIT_DIALOG_FROM_GAME: &str = "ShowItemSplitDialogFromGame";
+
 /// The two views' paths, which the movie counts (`GetNumMembers`).
 pub const STORE_VIEW: &str = "GUIStore.StoreView";
 pub const BACKPACK_VIEW: &str = "GUIStore.PartyBackpackView";
@@ -90,13 +93,11 @@ impl Tree {
         true
     }
 
-    /// `GUI::DragonAgeGUISystem::HandleMessage_ShowItemSplitDialogMessage` 0x0060B960: the popup layer up (shown only
-    /// if it is not), then `PopupLayer.ShowItemSplitDialogFromGame` on its movie. Always handled (AL = 1 at
-    /// 0x0060B9B0).
+    /// `GUI::DragonAgeGUISystem::HandleMessage_ShowItemSplitDialogMessage` 0x0060B960: the popup layer's scene shown
+    /// where it is not (+0xBC tested at 0x0060B973), then `PopupLayer.ShowItemSplitDialogFromGame` on its movie, as the
+    /// box's show does (0x0060BB60, [`Tree::show_popup_layer`]). Always handled (AL = 1 at 0x0060B9B0).
     pub fn handle_message_show_item_split_dialog_message(&mut self) -> bool {
-        self.popup = true;
-        self.invokes
-            .push(Invoke::new("popuplayer", "PopupLayer", "ShowItemSplitDialogFromGame"));
+        self.show_popup_layer(SHOW_ITEM_SPLIT_DIALOG_FROM_GAME);
         true
     }
 }
@@ -104,6 +105,7 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::full_screen::Screen;
     use crate::gui::panels::item_list::{ItemFilter, refresh};
 
     /// `Store::BuyItem` 0x007ECF00: the refusal callback carries the (empty) text of the move's message.
@@ -279,10 +281,10 @@ mod tests {
     /// The tree after the item split's message, from a popup layer up or not; the message is handled (0x0060B9B0: AL =
     /// 1 on every path).
     fn split(popup: bool) -> Tree {
-        let mut t = Tree {
-            popup,
-            ..Default::default()
-        };
+        let mut t = Tree::default();
+        if popup {
+            t.client_initialize_scenes();
+        }
         assert!(t.handle_message_show_item_split_dialog_message());
         t
     }
@@ -294,7 +296,8 @@ mod tests {
     fn show_item_split_dialog_0x0060b960_brings_the_popup_layer_up_and_invokes_it_once() {
         for up in [false, true] {
             let t = split(up);
-            assert!(t.popup, "up before: {up}");
+            assert!(t.popup && t.up(Screen::PopupLayer), "up before: {up}");
+            assert!(!t.any_screen(), "not pushed, up before: {up}");
             let [invoke] = t.invokes.as_slice() else {
                 panic!("one invoke, up before: {up}")
             };

@@ -141,17 +141,11 @@ pub(super) fn screen_message(
             tree.lock().handle_message_hide_gui_screen_message(world, args);
         }
         "PopGUIScreenMessage" => tree.lock().handle_message_pop_gui_screen_message(world),
-        // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
-        // show it, and takes the pointer and the keys until a button is pressed (`HandleMessage_ShowDialogBoxMessage` 0x0060BB60:
-        // the popup layer made sure of, then `PopupLayer.ShowDialogBoxFromGame` if its movie is found). The handler does not
-        // set the box byte (+0x1FA, which only `ShowPendingDialogBox` 0x0060BA80 sets): a script's box asked meanwhile
-        // waits and is shown, as the exe's. Inventory, store, the main menu, the save screen, options and others send it
-        // (`Popups.ShowDialogBox` in their movies).
+        // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer), in the game, at the start
+        // menu and in creation alike: core's `HandleMessage_ShowDialogBoxMessage` (0x0060BB60). Inventory, store, the main
+        // menu, the save screen, options, the start menu and creation send it (`Popups.ShowDialogBox` in their movies).
         "ShowDialogBox" => {
-            let mut tree = tree.lock();
-            tree.popup = true;
-            tree.invokes
-                .push(Invoke::new("popuplayer", "PopupLayer", "ShowDialogBoxFromGame"));
+            tree.lock().handle_message_show_dialog_box_message();
         }
         // `<movie> <function path> <argument>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or
         // a movie's own call, made as HandleMessage_InvokeCallbackMessage (0x0060ED40) makes it (`Invoke::invoke_callback`).

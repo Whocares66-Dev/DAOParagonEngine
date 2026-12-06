@@ -312,16 +312,18 @@ fn drive_movies(
         }
     }
     let device = shared.0.device.lock().unwrap().clone();
-    // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up.
+    // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up, and
+    // never the popup layer's with none (its scene is up the whole run, core's `client_initialize_scenes`).
     let popup = tree.lock().popup;
+    let popup_layer = paragon_core::gui::full_screen::Screen::PopupLayer.movie();
     let front = if popup {
-        movies.0.iter().position(|m| m.name == "popuplayer")
+        movies.0.iter().position(|m| m.name == popup_layer)
     } else {
         let t = tree.lock();
         movies
             .0
             .iter()
-            .rposition(|m| !HUD.contains(&m.name.as_str()) && t.screen_open(&m.name))
+            .rposition(|m| !HUD.contains(&m.name.as_str()) && m.name != popup_layer && t.screen_open(&m.name))
     };
     // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
     let illegal = tree.lock().illegal.clone();

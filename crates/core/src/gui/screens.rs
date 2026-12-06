@@ -14,9 +14,9 @@ use super::tree::{Hud, HudCall, IN_GAME, Tree};
 use super::{GameMode, scenes};
 
 /// The front end's value at the start menu.
-const START_MENU: u8 = 0;
+pub(crate) const START_MENU: u8 = 0;
 /// The front end's value in character creation.
-const CREATION: u8 = 1;
+pub(crate) const CREATION: u8 = 1;
 
 /// The scenes up by a state of their own, not by the full-screen stack: the HUD's seven, the conversation's and the
 /// slideshow's, the death screen, the loading and saving screens, the book's back and front, and character creation's.
@@ -47,8 +47,8 @@ pub fn is_hud_movie(movie: &str) -> bool {
 
 /// Whether a movie's scene is hidden and kept rather than closed when it goes down (`HideScene` 0x006066F0, the scene's
 /// hide-keep 0x00A55990): the HUD's seven (`HideHud` 0x00606D50; `CloseHud` 0x00606CF0 closes them instead,
-/// [`crate::gui::views::hud_closed_on_mode`]), the slideshow (0x00610880 and its hide), and the tooltips, which no
-/// function of the exe shows, hides or closes by id: they are up the whole game. Not the conversation's: its show closes
+/// [`crate::gui::views::hud_closed_on_mode`]), the slideshow (0x00610880 and its hide), and the tooltips, which are up the
+/// whole run (shown by `CClientExoApp::Initialize` 0x005DB7F0 at 0x005DC150, closed only by `ShutdownGame` 0x005D7180). Not the conversation's: its show closes
 /// the old movie first (`GUIConversation::OnShow` 0x00733840 calls `GUISystem::CloseScreen("conversation")`), so each
 /// show is a fresh movie.
 pub fn hidden_not_closed(movie: &str) -> bool {
@@ -130,6 +130,11 @@ impl Tree {
             // `CloseHud` (0x00606CF0) closes the floaty layer with the rest of the seven in every mode but explore, combat,
             // the GUI, creation, loading and the party picker's.
             "floatylayer" => tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
+            // The popup layer's scene is shown for the whole run (`CClientExoApp::Initialize` 0x005DB7F0,
+            // [`Tree::client_initialize_scenes`]) and again by a box where a pop closed it (0x0060BB60), whatever the
+            // front end: the start menu's and character creation's boxes are its as the game's are. Up with no box, it
+            // takes the pointer only where its movie draws (`MoviesUnderPoint` 0x00515560 hit-tests visible shapes).
+            "popuplayer" => tree.up(Screen::PopupLayer),
             other => match Screen::of_movie(other) {
                 Screen::None => true,
                 screen => game && tree.up(screen),
@@ -139,8 +144,8 @@ impl Tree {
 
     /// Every scene up by its id (script.ldf's `GUI_*`), each with whether it is the inventory as a container's view: what
     /// `ShowScene` (0x0060AEB0) raises EVENT_TYPE_GUI_OPENED for as each comes up, with a module loaded (so not at the start
-    /// menu, whose pregame mode unloads the module, 0x0064CB9F). The popup layer is not counted (its scene is shown once
-    /// for the game), nor the tooltips (never shown by id).
+    /// menu, whose pregame mode unloads the module, 0x0064CB9F). The popup layer is not counted, nor the tooltips (both shown
+    /// for the whole run by `CClientExoApp::Initialize` 0x005DB7F0, with no module loaded).
     pub fn scenes_up(&self) -> Vec<(i32, bool)> {
         if self.front_end == START_MENU {
             return Vec::new();
