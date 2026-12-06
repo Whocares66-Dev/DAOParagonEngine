@@ -670,6 +670,67 @@ fn remove_items_by_tag_takes_a_placeables_and_a_stores_matches_whole() {
     }
 }
 
+/// One row of the walk over a stack of arrows: who holds it, the stack, whether it is infinite or made ammunition, and
+/// the stack left where it stays held.
+struct Stacked {
+    case: &'static str,
+    holder: fn(&mut Bench) -> u32,
+    stack: i32,
+    infinite: bool,
+    made: bool,
+    left: i32,
+}
+
+const STACKED: [Stacked; 2] = [
+    Stacked {
+        case: "made ammunition in a chest: two split off",
+        holder: |g| g.chest(),
+        stack: 5,
+        infinite: FINITE,
+        made: true,
+        left: 3,
+    },
+    Stacked {
+        case: "an infinite stack of one in a creature's backpack: two given, the stack kept",
+        holder: |g| g.stranger(),
+        stack: 1,
+        infinite: INFINITE,
+        made: false,
+        left: 1,
+    },
+];
+
+/// When RemoveItemsByTag with a count of 2 is run, the item location shall immediately take each match for what is left
+/// of the count, splitting it off a larger stack, an infinite one (which keeps its stack) and made ammunition alike: the
+/// walk asks an item nothing but its stack. [`ItemLocation::RemoveByTag` 0x00761B30, `ItemLocation::Remove` 0x007619E0
+/// at 0x00761A88, 0x00761AAE; made ammunition is passed over by RemoveItem's handler alone, 0x0066C496]
+#[test]
+fn remove_items_by_tag_splits_the_count_off_an_infinite_or_made_stack() {
+    for Stacked {
+        case,
+        holder,
+        stack,
+        infinite,
+        made,
+        left,
+    } in STACKED
+    {
+        let mut g = Bench::new();
+        let caller = g.stranger();
+        let holder = holder(&mut g);
+        let arrows = g.create("arrows", holder, stack);
+        g.w.get_mut(arrows).unwrap().tag = "arrows".into();
+        g.data(arrows).props.infinite = infinite;
+        g.data(arrows).made = made;
+        g.call(caller, REMOVE_ITEMS_BY_TAG, &[O(holder), s("arrows"), I(2)]);
+        assert_eq!(
+            (held(&g, holder).contains(&arrows), g.stack(arrows)),
+            (true, left),
+            "{case}"
+        );
+    }
+}
+
 /// When RemoveItemsByTag is run on a placeable, the item script commands shall immediately take each match out of the
 /// chest and destroy it by an event due now, delivered at the next drain. [`ScriptBackend::ForScript_RemoveItemsByTag`
 /// 0x007621E0 at 0x00762220, `CCItem::ForScript_DestroyObject` 0x00752C90]

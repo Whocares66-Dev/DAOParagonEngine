@@ -3,7 +3,6 @@
 use crate::game::effects::shimmer;
 use crate::game::items::inventory::InventoryList;
 use crate::game::items::script_commands::MAX_INVENTORY;
-use crate::game::items::stacking;
 use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, active_set};
 use crate::game::party::selection;
 use crate::game::party::stored_items::StoredItem;
@@ -177,130 +176,47 @@ impl Functions<'_> {
     }
 
     pub(crate) fn remove_items_by_tag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // RemoveItemsByTag (0x006660C0, inventory.md; `ForScript_RemoveItemsByTag` 0x007621E0 drops the collected
-        // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, `for_script_remove_items_by_tag`; each location's loop is `ItemLocation::RemoveByTag`
-        // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
-        // met; -1 is all): the backpack's first; the
-        // equipment's only for an n given (not -1) the backpack did not fill. Each taken
-        // as RemoveItem takes it.
-        //
-        // `CCCreature::RemoveItemsByTag` (0x006B3410): the backpack's `RemoveByTag` takes its matches out of
-        // the backpack into one move; where it gave fewer than `n`, the equipment's gives the rest into a second, and
-        // only the second is returned (0x006B34CF): the command destroys what it is returned, so the items taken from
-        // the backpack in that case are out of it and destroyed by no one (0x006B350F drops the first move).
+        // RemoveItemsByTag (0x006660C0): the possessor's `TakeItemsByTag`, and the move it answers destroyed
+        // (`ItemMove::DestroyDisplacedItems`, `for_script_remove_items_by_tag` 0x007621E0 at 0x006661AF).
         let o = m.pop_object()?;
         let tag = m.pop_string()?;
-        // RemoveItemsByTag 0x006660C0: the count is popped for 3 or more arguments alone, else it stays -1, all
-        // (`CMP argc,3 / JL` at 0x00666161 skips the StackPopInteger).
-        let mut n = if args >= 3 { m.pop_int()? } else { -1 };
-        // `ItemLocation::RemoveByTag` (0x00761B30): only a count of -1 means all (`local_81 = count == -1`, 0x00761B9D); any
-        // other negative count takes nothing, the loop ending at once as the count is not above the 0 taken (0x00761BFD).
-        let all = n == -1;
-        // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30, reached by the slot-8 call at 0x006661A1; `held_by_tag_in` ignores case.
+        // The count is popped for 3 or more arguments alone, else it stays -1, all (`CMP argc,3 / JL` at 0x00666161).
+        let n = if args >= 3 { m.pop_int()? } else { -1 };
+        // The tag match is exact (`std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30); `held_by_tag_in` ignores
+        // case.
         let exact = |f: &Self, option| {
             let mut items = crate::game::items::inventory::held_by_tag_in(f.game.world, o, &tag, option);
             items.retain(|&i| f.game.world.get(i).is_some_and(|i| *i.tag == *tag));
             items
         };
-        // `Inventory::RemoveByTag` (0x00740430), a creature's or the party's: the Backpack's (+0x8) `RemoveByTag` first
-        // (0x007404A1); the PlotItems' (+0x18) only where that one fell short or for all (0x007404A3..0x007404BE), asked
-        // the whole count again (EBX at 0x007404CF), its items appended to the move (0x007404ED) but not its count: the
-        // move's +0x34 the creature compares with `n` is the Backpack's alone. The Money (+0x28, copper) is never walked.
-        // A placeable's or a store's one list is all Backpack here.
-        let inventory = self.game.world.is_inventory(o);
-        let list_of = |f: &Self, i: u32| {
-            let kind = crate::game::items::inventory::item(f.game.world, i).map(InventoryList::of);
-            if inventory {
-                kind
-            } else {
-                kind.map(|_| InventoryList::Backpack)
-            }
-        };
         let matches = exact(self, OPTION_BACKPACK); // the slot-8 call at 0x006661A1
-        let (backpack, plot): (Vec<u32>, Vec<u32>) = matches
-            .into_iter()
-            .filter(|&i| list_of(self, i) != Some(InventoryList::Money))
-            .partition(|&i| list_of(self, i) == Some(InventoryList::Backpack));
-        let equipment = exact(self, OPTION_EQUIPPED);
-        let in_backpack: i32 = backpack
-            .iter()
-            .filter(|&&i| !crate::game::items::equipment::is_made(self.game.world, i))
-            .map(|&i| crate::game::items::inventory::item(self.game.world, i).map_or(0, |i| i.stack))
-            .sum();
-        let short = !all && in_backpack < n;
-        // The move the command is handed and destroys (0x007621E0 at 0x006661AF), its items taken from their
-        // holders by `ItemLocation::Remove` 0x007619E0 as they are gathered.
-        let mut moved: Vec<u32> = Vec::new();
-        if short {
-            // A creature drops the Inventory's move for its equipment's (0x006B350F): what the Inventory took is
-            // out of the pack and destroyed by no one. The party, a placeable and a store hand the move on as it
-            // is (`ItemPossessor::TakeItemsByTag` 0x00763070), and the command destroys every item in it.
-            let dropped = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-            let mut out = |f: &mut Self, item: u32| {
-                crate::game::items::inventory::take_item(&mut f.game, item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
-                if !dropped {
-                    moved.push(item);
-                }
-            };
-            let taken: Vec<u32> = backpack
-                .iter()
-                .copied()
-                .filter(|&i| !crate::game::items::equipment::is_made(self.game.world, i))
-                .collect();
-            for item in taken {
-                out(self, item);
+        let moved = if self.game.world.is_inventory(o) {
+            // `Inventory::RemoveByTag` (0x00740430), a creature's or the party's: the Backpack's (+0x8) first
+            // (0x007404A1); the PlotItems' (+0x18) where that one fell short or for all (0x007404A3..0x007404BE), asked the
+            // whole count again (0x007404CF), its items appended (0x007404ED) but not its count. The Money (+0x28) is never
+            // walked.
+            let list = |f: &Self, i: u32| crate::game::items::inventory::item(f.game.world, i).map(InventoryList::of);
+            let (backpack, plot): (Vec<u32>, Vec<u32>) = matches
+                .into_iter()
+                .filter(|&i| list(self, i) != Some(InventoryList::Money))
+                .partition(|&i| list(self, i) == Some(InventoryList::Backpack));
+            let (mut moved, taken, success) =
+                crate::game::items::inventory::remove_by_tag(&mut self.game, &backpack, n);
+            if !success || n == -1 {
+                moved.extend(crate::game::items::inventory::remove_by_tag(&mut self.game, &plot, n).0);
             }
-            // The PlotItems' pass (0x007404D8) with the count as given, its items appended to the same move.
-            let mut left = n;
-            for &item in &plot {
-                if left <= 0 {
-                    break; // 0x00761BFD
-                }
-                let Some((stack, infinite)) =
-                    crate::game::items::inventory::item(self.game.world, item).map(|i| (i.stack, i.props.infinite))
-                else {
-                    continue;
-                };
-                // `ItemLocation::Remove` 0x007619E0: an infinite item counts as 0x7FFFFFFF (0x00761A88); a count
-                // below the stack splits that many off (0x00761AAE), else the whole item is taken.
-                let have = if infinite { i32::MAX } else { stack };
-                if left < have {
-                    if let Some(copy) = stacking::split_off(&mut self.game, item, left) {
-                        out(self, copy);
-                    }
-                    left = 0;
-                } else {
-                    out(self, item);
-                    left -= stack;
-                }
+            // `CCCreature::TakeItemsByTag` (0x006B3410): short of `n`, the equipment's move for the rest is answered in
+            // place of the Inventory's (0x006B34CF), whose items are out of their lists and destroyed by no one.
+            if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) && taken < n {
+                let worn = exact(self, OPTION_EQUIPPED);
+                moved = crate::game::items::inventory::remove_by_tag(&mut self.game, &worn, n - taken).0;
             }
-            n -= in_backpack;
-        }
-        let destroyed = match (short, all) {
-            (true, _) => Vec::new(),
-            // For all the PlotItems' items follow the Backpack's (0x007404ED appends them).
-            (false, true) => backpack.into_iter().chain(plot).collect(),
-            // The Backpack filled the count: the PlotItems are not asked (JNZ at 0x007404BE).
-            (false, false) => backpack,
+            moved
+        } else {
+            // A placeable's or a store's one list (`ItemPossessor::TakeItemsByTag` 0x00763070).
+            crate::game::items::inventory::remove_by_tag(&mut self.game, &matches, n).0
         };
-        for (item, worn) in destroyed
-            .into_iter()
-            .map(|i| (i, false))
-            .chain(equipment.into_iter().map(|i| (i, true)))
-        {
-            // 0x00761BFD: `count <= taken` ends the walk (a count of 0 or any negative but -1).
-            if (n <= 0 && !all) || (worn && all) {
-                break;
-            }
-            let Some((taken, removed)) = crate::game::items::inventory::take_count(&mut self.game, item, n) else {
-                continue;
-            };
-            moved.extend(taken);
-            if n > 0 {
-                n -= removed;
-            }
-        }
-        crate::game::items::inventory::for_script_remove_items_by_tag(&mut self.game, moved); // 0x007621E0, CALL at 0x006661AF
+        crate::game::items::inventory::for_script_remove_items_by_tag(&mut self.game, moved);
         Ok(())
     }
 

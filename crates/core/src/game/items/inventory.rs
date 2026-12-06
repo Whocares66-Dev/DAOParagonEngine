@@ -511,6 +511,9 @@ pub(crate) fn stored_in(world: &World, chest: u32, owner: u32) -> Vec<u32> {
 /// item that is made ammunition (item +0x5D0, skipped by the handler before the take: `JNZ` at 0x0066C496). Answers how
 /// many were removed.
 pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
+    if equipment::is_made(game.world, item) {
+        return 0;
+    }
     let Some((taken, count)) = take_count(game, item, n) else {
         return 0;
     };
@@ -523,13 +526,11 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
 /// `ItemLocation::Remove` (0x007619E0) as [`remove_item`] asks it, without the destroy: 0 < n < the item's stack
 /// (0x7FFFFFFF for an infinite one, 0x00761A88) splits `n` off as a copy (0x00761AAE) and takes the copy, any other n the
 /// whole item; each is taken off its holder ([`take_item`]). Answers the item taken (none where the split made
-/// nothing) and the count removed; None for no item or made ammunition (item +0x5D0).
+/// nothing) and the count removed; None for no item. `Remove` takes made ammunition as any item: RemoveItem's handler
+/// leaves it before the take ([`remove_item`]).
 pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
     let (stack, infinite) =
         crate::game::items::inventory::item(game.world, item).map(|i| (i.stack, i.props.infinite))?;
-    if equipment::is_made(game.world, item) {
-        return None;
-    }
     if let Removal::Part(n) = Removal::of(stack, infinite, n) {
         // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
         let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
@@ -545,6 +546,29 @@ pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Opti
     }
     take_item(game, item);
     Some((Some(item), stack))
+}
+
+/// `ItemLocation::RemoveByTag` (0x00761B30) over one list's items of the tag (`items`, in the list's order): each taken
+/// for what is left of the count ([`take_count`], `ItemLocation::Remove` 0x007619E0) and counted where it was taken
+/// (`m.success`), the walk ending once the count is taken (0x00761BFD). A count of -1 is all (0x00761B9D): each item
+/// whole, as the count left, 0x7FFFFFFF, asks for it; any other count not above 0 takes nothing. Answers the move: the
+/// items taken, the count taken (+0x34) and whether it succeeded, all asked or the count taken exactly. Left: for all,
+/// the exe counts an infinite item as 0x7FFFFFFF where this counts its stack; only a creature's compare with -1 reads
+/// that count, and only two such items could wrap it.
+pub(crate) fn remove_by_tag(game: &mut Game<'_>, items: &[u32], count: i32) -> (Vec<u32>, i32, bool) {
+    let all = count == -1;
+    let (mut moved, mut taken) = (Vec::new(), 0);
+    for &item in items {
+        if !all && taken >= count {
+            break;
+        }
+        let Some((Some(out), n)) = take_count(game, item, if all { -1 } else { count - taken }) else {
+            continue;
+        };
+        moved.push(out);
+        taken += n;
+    }
+    (moved, taken, all || taken == count)
 }
 
 /// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): the items of a move (its list at +0x24..+0x28, already
