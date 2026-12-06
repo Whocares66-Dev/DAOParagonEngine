@@ -67,7 +67,7 @@ impl WalkGrid {
         if diagonals.iter().any(|&(dr, dc)| self.kind(r + dr, c + dc) == 7) {
             cost += 1.0;
         }
-        if self.placeable_counter(r, c) != 0 {
+        if self.placeable_count(r, c) != 0 {
             cost += 2.0;
         }
         cost
@@ -129,7 +129,7 @@ impl WalkGrid {
     /// (`neighbours`, 0x00A45A3E); the second level's has no neighbour scan (0x00A45670 to 0x00A457DD).
     fn coarse_penalty(&self, cost: f32, at: (i32, i32), side: f32, m: Mover, neighbours: bool) -> f32 {
         let mut cost = cost;
-        if self.placeable_counter(at.0, at.1) != 0 {
+        if self.placeable_count(at.0, at.1) != 0 {
             cost += side;
         }
         let kind = self.kind(at.0, at.1);

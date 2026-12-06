@@ -218,7 +218,7 @@ impl WalkGrid {
             .and_then(|p| {
                 // A door's spot was given its grid height for the sight test (0x0074F430); snap 1 puts it on the ground
                 // (`GetGroundHeight` 0x0073D520).
-                let z = if ring.door { self.grid_height_at(p) } else { z };
+                let z = if ring.door { self.cell_height(p) } else { z };
                 let z = scene.map_or(z, |s| s.ground_height(p.extend(z)));
                 safe_about(p, z, if ring.door { DOOR_SPOT_REACH } else { SPOT_REACH })
             })

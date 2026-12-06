@@ -98,22 +98,17 @@ fn the_grid_height_is_the_cells_clamped_only_below_the_base() {
     g.heights = Arc::new(vec![4, 0, 0, 0]);
     g.height_unit = 0.5;
     assert_eq!(
-        g.grid_height_at(Vec2::new(-3.0, -3.0)),
+        g.cell_height(Vec2::new(-3.0, -3.0)),
         2.0,
         "below the base: the first cell's"
     );
-    assert_eq!(
-        g.ground(Vec2::new(-3.0, -3.0)),
-        2.0,
-        "the ground by point is the same lookup"
-    );
     let g = placed_counted();
-    assert_eq!(g.grid_height_at(Vec2::new(101.3, 10.0)), 3.0, "the last column");
-    assert_eq!(g.grid_height_at(Vec2::new(101.4, 10.0)), 0.0, "past the last column");
-    assert_eq!(g.grid_height_at(Vec2::new(100.0, 10.9)), 0.0, "past the last row");
+    assert_eq!(g.cell_height(Vec2::new(101.3, 10.0)), 3.0, "the last column");
+    assert_eq!(g.cell_height(Vec2::new(101.4, 10.0)), 0.0, "past the last column");
+    assert_eq!(g.cell_height(Vec2::new(100.0, 10.9)), 0.0, "past the last row");
     for (rows, columns) in [(0, 2), (2, 0)] {
         assert_eq!(
-            heighted(rows, columns, vec![16; 4]).grid_height_at(Vec2::new(0.25, 0.25)),
+            heighted(rows, columns, vec![16; 4]).cell_height(Vec2::new(0.25, 0.25)),
             0.0,
             "{rows} by {columns}"
         );

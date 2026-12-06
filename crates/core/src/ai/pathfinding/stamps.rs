@@ -6,9 +6,7 @@
 //! death, a revive, activation, the ghost flag) come to the same two calls here, [`WalkGrid::place_creature`] and
 //! [`WalkGrid::lift_creature`].
 
-pub(crate) use crate::ai::movement::path_search::MIN_RADIUS;
-pub use crate::ai::movement::path_search::RADIUS_FACTOR;
-use crate::ai::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
+use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR, RECORD_MARGIN, get_stamp_record_size};
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::Vec2;
 use std::collections::HashMap;
@@ -21,9 +19,9 @@ const SOFT_BAND: f32 = 0.5;
 const RING_MAX: u8 = 3;
 
 /// A standing creature's core cell kind, which the stamper (`Pathfinding::World::StampCreature` 0x00A469C0) writes and skips.
-const KIND_STANDING: u8 = 6;
+pub(super) const KIND_STANDING: u8 = 6;
 /// A ghost's core cell kind: the stamper writes `!ghost + 5` (0x00A469C0).
-const KIND_GHOST: u8 = 5;
+pub(super) const KIND_GHOST: u8 = 5;
 /// The kind Lift gives a core cell back (`SetCellKind(.., 1)` in 0x00A469C0).
 const KIND_LIFTED: u8 = 1;
 /// The first kind the stamper never stamps: it stamps a cell whose kind is under 7 and not 6 (0x00A469C0).
@@ -49,9 +47,14 @@ pub struct CreatureStamp {
 }
 
 impl CreatureStamp {
-    /// The radius of the footprint: max(0.6 x PersonalSpace, 0.1) (0x006A2A40).
+    /// The radius of the footprint: [`Self::radius_of`] its PersonalSpace.
     pub fn radius(&self) -> f32 {
-        (RADIUS_FACTOR * self.personal_space).max(MIN_RADIUS)
+        Self::radius_of(self.personal_space)
+    }
+
+    /// The radius of a footprint of a PersonalSpace: max(0.6 x PersonalSpace, 0.1) (0x006A2A40).
+    fn radius_of(personal_space: f32) -> f32 {
+        (RADIUS_FACTOR * personal_space).max(MIN_RADIUS)
     }
 
     /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`,
@@ -221,7 +224,7 @@ impl WalkGrid {
     /// of the stamp it has ([`Self::unstamp_footprint`]), other creatures' kind-6 cells included. The placed stamp itself is not
     /// moved. A vanilla fault, kept for parity: issue #458.
     pub fn set_radius(&mut self, object: u32, personal_space: f32) {
-        let radius = (RADIUS_FACTOR * personal_space).max(MIN_RADIUS);
+        let radius = CreatureStamp::radius_of(personal_space);
         let size = get_stamp_record_size(Some(self), radius + RECORD_MARGIN); // CALL 0x00A62766
         let held = self.creatures.record_size.get(&object).copied().unwrap_or(0);
         if size <= held {

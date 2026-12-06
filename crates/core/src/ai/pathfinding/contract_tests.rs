@@ -53,19 +53,11 @@
 //!   gets none here, where the exe builds them.
 
 use super::contract_support::*;
+use super::grid::{KIND_DOOR as DOOR, KIND_WALL as WALL, OFF_GRID as OFF_THE_GRID};
+use super::stamps::{KIND_GHOST as GHOST, KIND_STANDING as STANDING};
 
-/// A door's cell kind (a shut door's patch), which bars a leg and blocks an end.
-const DOOR: u8 = 7;
-/// A wall's cell kind: no step onto it.
-const WALL: u8 = 8;
 /// The cell kind off the walkable ground: no step out of it either.
 const OUTSIDE: u8 = 9;
-/// The kind the walk grid answers for a cell off it (0x00A49070).
-const OFF_THE_GRID: u8 = 9;
-/// An ordinary creature's stamp kind.
-const STANDING: u8 = 6;
-/// A ghost's stamp kind.
-const GHOST: u8 = 5;
 /// The kind a lifted patch leaves.
 const OPENED: u8 = 1;
 

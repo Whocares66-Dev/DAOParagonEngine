@@ -6,10 +6,8 @@
 //! 0x00A4A8E0, `RestoreEntrancePlaces` 0x00A4A260, `RestoreSuperEntrancePlaces` 0x00A4A3B0).
 
 use super::*;
+use crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE;
 use crate::ai::pathfinding::pathfinder::Coarse;
-
-/// An entrance with no parent: the byte 0xFF (DAOLib's -1), read unsigned (0x00A49F54).
-const NO_PARENT: u8 = 0xFF;
 
 /// The cells of a coarse route, or `None` for no route.
 fn route_cells(g: &WalkGrid, start: (i32, i32), goal: (i32, i32)) -> Option<Vec<(i32, i32)>> {
@@ -77,12 +75,7 @@ fn an_entrances_place_is_the_cells_remainders_in_its_block_in_a_byte() {
     }
     // A block of 20 cells a side: (15, 3) is 303, the byte 47, read back as (2, 7); (12, 15) is 255, kept.
     let mut wide = make(vec![0u8; 400], 20);
-    wide.levels = Arc::new(vec![GridLevel {
-        block_cells: 20,
-        columns: 1,
-        rows: 1,
-        blocks: vec![Vec::new()],
-    }]);
+    wide.levels = Arc::new(vec![coarse_level(20, 1, 1, vec![Vec::new()])]);
     assert_eq!(
         wide.override_entrance_place(0, (15, 3)),
         Some((2, 7)),
@@ -262,7 +255,7 @@ fn a_super_entrances_child_is_the_first_match_top_left_bottom_left_top_right_bot
         Child { name: "entrance 4: none", level: (4, 2, 2), parents: &[&[2], &[0, 1], &[], &[], &[3, 0, 0], &[1]], node: (0, 4), goal_block: 0, child: None },
         Child { name: "a block's first matching entrance", level: (4, 2, 2), parents: &[&[5, 7, 6, 7, 7]], node: (0, 7), goal_block: 0, child: Some((0, 1)) },
         Child { name: "another's first", level: (4, 2, 2), parents: &[&[5, 7, 6, 7, 7]], node: (0, 6), goal_block: 0, child: Some((0, 2)) },
-        Child { name: "no parent is super entrance 255's", level: (4, 2, 2), parents: &[&[-1, 0]], node: (0, NO_PARENT), goal_block: 0, child: Some((0, 0)) },
+        Child { name: "no parent is super entrance 255's", level: (4, 2, 2), parents: &[&[-1, 0]], node: (0, NO_PARENT_ENTRANCE), goal_block: 0, child: Some((0, 0)) },
         Child { name: "parent 0", level: (4, 2, 2), parents: &[&[-1, 0]], node: (0, 0), goal_block: 0, child: Some((0, 1)) },
         Child { name: "other parents and a match under another super block", level: (4, 2, 2), parents: &[&[1], &[], &[0], &[], &[2, 3], &[]], node: (0, 0), goal_block: 0, child: None },
         Child { name: "super block 1's match", level: (4, 2, 2), parents: &[&[1], &[], &[0], &[], &[2, 3], &[]], node: (1, 0), goal_block: 0, child: Some((2, 0)) },
@@ -306,18 +299,8 @@ fn a_goal_in_the_last_odd_column_drops_the_right_children() {
     let mut first: Vec<Vec<Entrance>> = vec![Vec::new(); 6];
     first[1] = vec![entrance(0)];
     g.levels = Arc::new(vec![
-        GridLevel {
-            block_cells: 4,
-            columns: 3,
-            rows: 2,
-            blocks: first,
-        },
-        GridLevel {
-            block_cells: 8,
-            columns: 2,
-            rows: 1,
-            blocks: vec![vec![entrance(crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE)]; 2],
-        },
+        coarse_level(4, 3, 2, first),
+        coarse_level(8, 2, 1, vec![vec![entrance(NO_PARENT_ENTRANCE)]; 2]),
     ]);
     struct Goal {
         name: &'static str,
@@ -440,15 +423,7 @@ fn a_super_entrances_cell_is_its_place_on_its_blocks_corner() {
     let mut g = super_cost_grid();
     let first = g.levels[0].clone();
     assert_eq!(g.super_block_cells(), 2 * SUPER_TEST_BLOCK_CELLS);
-    g.levels = Arc::new(vec![
-        first,
-        GridLevel {
-            block_cells: 5,
-            columns: 2,
-            rows: 2,
-            blocks: Vec::new(),
-        },
-    ]);
+    g.levels = Arc::new(vec![first, coarse_level(5, 2, 2, Vec::new())]);
     assert_eq!(
         g.super_block_cells(),
         2 * SUPER_TEST_BLOCK_CELLS,
@@ -472,7 +447,7 @@ fn an_entrances_parent_is_its_own_byte_unsigned() {
         Parent { name: "block 0's", parents: [&[], &[3], &[7], &[], &[], &[], &[], &[]], entrance: (0, 0), parent: Some(0) },
         Parent { name: "block 1's", parents: [&[], &[3], &[7], &[], &[], &[], &[], &[]], entrance: (1, 0), parent: Some(3) },
         Parent { name: "block 2's", parents: [&[], &[3], &[7], &[], &[], &[], &[], &[]], entrance: (2, 0), parent: Some(7) },
-        Parent { name: "no parent is 0xFF", parents: [&[], &[-1], &[200], &[], &[], &[], &[], &[]], entrance: (1, 0), parent: Some(NO_PARENT) },
+        Parent { name: "no parent is 0xFF", parents: [&[], &[-1], &[200], &[], &[], &[], &[], &[]], entrance: (1, 0), parent: Some(NO_PARENT_ENTRANCE) },
         Parent { name: "200 stays 200", parents: [&[], &[-1], &[200], &[], &[], &[], &[], &[]], entrance: (2, 0), parent: Some(200) },
         Parent { name: "block -1", parents: [&[], &[3], &[], &[], &[], &[], &[], &[]], entrance: (u32::MAX, 0), parent: None },
         Parent { name: "entrance 0 of two", parents: [&[], &[], &[], &[], &[9], &[0, 4], &[], &[]], entrance: (5, 0), parent: Some(0) },

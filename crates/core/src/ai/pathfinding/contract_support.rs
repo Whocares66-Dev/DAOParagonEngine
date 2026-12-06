@@ -73,42 +73,49 @@ pub(crate) const EAST_CELL: (i32, i32) = (5, 6);
 /// Fixture: a padding of a whole cell.
 pub(crate) const WIDE_PADDING: f32 = 0.5;
 
+/// A `side` square grid of half-metre cells holding `bytes`, a cell a byte row by row, flat, padded by
+/// [`TEST_PADDING`], as the host hands one over ([`WalkGrid::new`]).
 pub(crate) fn make(bytes: Vec<u8>, side: i32) -> WalkGrid {
-    let count = (side * side) as usize;
-    WalkGrid {
+    WalkGrid::new(Grid {
         columns: side,
         rows: side,
-        cell: 0.5,
+        cell_size: 0.5,
         padding: TEST_PADDING,
-        base: Vec2::ZERO,
-        base_z: 0.0,
-        bytes,
-        sounds: Arc::new(Vec::new()),
-        light_subsets: Arc::new(Vec::new()),
-        heights: Arc::new(vec![0; count]),
-        height_unit: 0.0,
-        clearance: 0.0,
-        levels: Arc::new(Vec::new()),
-        areas_of_effect: HashMap::new(),
-        creatures: crate::ai::pathfinding::stamps::Creatures::default(),
-        clock: Clock::default(),
+        cells: bytes,
+        heights: vec![0; (side * side) as usize],
+        ..Grid::default()
+    })
+}
+
+/// An entrance at a cell (row, column) with its edges, under no second-level entrance.
+pub(crate) fn entrance((row, column): (i32, i32), edges: Vec<(u32, u8)>) -> Entrance {
+    Entrance {
+        column,
+        row,
+        edges,
+        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
+    }
+}
+
+/// A coarse level of `columns` by `rows` blocks of `block_cells` a side.
+pub(crate) fn coarse_level(block_cells: i32, columns: i32, rows: i32, blocks: Vec<Vec<Entrance>>) -> GridLevel {
+    GridLevel {
+        block_cells,
+        columns,
+        rows,
+        blocks,
     }
 }
 
 /// A grid of `rows` by `columns` whose cell i holds byte i, for `CellKind`'s (0x00A49070) tests.
 pub(crate) fn counted(rows: i32, columns: i32) -> WalkGrid {
-    let mut g = make((0..(rows * columns) as u8).collect(), rows);
-    g.rows = rows;
-    g.columns = columns;
-    g
+    grid_of(rows, columns, (0..(rows * columns) as u8).collect())
 }
 
 /// A grid of `rows` by `columns` whose cell i has stored height `heights[i]`, a stored unit being 0.0625 m (the
 /// double `CellHeight` multiplies by, 0x00B4A148).
 pub(crate) fn heighted(rows: i32, columns: i32, heights: Vec<i16>) -> WalkGrid {
-    let mut g = make(vec![0u8; (rows * columns) as usize], rows);
-    g.rows = rows;
-    g.columns = columns;
+    let mut g = grid_of(rows, columns, vec![0u8; (rows * columns) as usize]);
     g.heights = Arc::new(heights);
     g.height_unit = 0.0625;
     g
@@ -193,20 +200,10 @@ pub(crate) fn row_of_blocks() -> WalkGrid {
             } else {
                 Vec::new()
             };
-            vec![Entrance {
-                column,
-                row,
-                edges,
-                parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-            }]
+            vec![entrance((row, column), edges)]
         })
         .collect();
-    g.levels = Arc::new(vec![GridLevel {
-        block_cells: 5,
-        columns: 5,
-        rows: 5,
-        blocks,
-    }]);
+    g.levels = Arc::new(vec![coarse_level(5, 5, 5, blocks)]);
     g
 }
 
@@ -215,12 +212,6 @@ pub(crate) fn row_of_blocks() -> WalkGrid {
 /// The other blocks have none.
 pub(crate) fn three_blocks(middle: &[(i32, i32)], through: u8) -> WalkGrid {
     let mut g = make(vec![0u8; 225], 15);
-    let entrance = |(row, column): (i32, i32), edges: Vec<(u32, u8)>| Entrance {
-        column,
-        row,
-        edges,
-        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-    };
     let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
     blocks[0] = vec![entrance((2, 4), vec![(1, through)])];
     blocks[1] = middle
@@ -236,12 +227,7 @@ pub(crate) fn three_blocks(middle: &[(i32, i32)], through: u8) -> WalkGrid {
         })
         .collect();
     blocks[2] = vec![entrance((2, 10), vec![(1, through)])];
-    g.levels = Arc::new(vec![GridLevel {
-        block_cells: 5,
-        columns: 3,
-        rows: 3,
-        blocks,
-    }]);
+    g.levels = Arc::new(vec![coarse_level(5, 3, 3, blocks)]);
     g
 }
 
@@ -356,30 +342,12 @@ pub(crate) fn strip(n: i32) -> WalkGrid {
                         .flatten()
                         .map(|b| (b, e))
                         .collect();
-                    Entrance {
-                        column: 8 * k as i32 + 4,
-                        row: 4 * e as i32 + 1,
-                        edges,
-                        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-                    }
+                    entrance((4 * e as i32 + 1, 8 * k as i32 + 4), edges)
                 })
                 .collect()
         })
         .collect();
-    g.levels = Arc::new(vec![
-        GridLevel {
-            block_cells: 4,
-            columns: wide,
-            rows: 2,
-            blocks: first,
-        },
-        GridLevel {
-            block_cells: 8,
-            columns: n,
-            rows: 1,
-            blocks: second,
-        },
-    ]);
+    g.levels = Arc::new(vec![coarse_level(4, wide, 2, first), coarse_level(8, n, 1, second)]);
     g
 }
 
@@ -401,18 +369,8 @@ pub(crate) fn successors_grid(edges: Vec<(u32, u8)>, parents: [&[i32]; 8]) -> Wa
         .collect();
     first[0].insert(0, entrance(0, edges));
     g.levels = Arc::new(vec![
-        GridLevel {
-            block_cells: 4,
-            columns: 4,
-            rows: 2,
-            blocks: first,
-        },
-        GridLevel {
-            block_cells: 8,
-            columns: 2,
-            rows: 1,
-            blocks: vec![vec![entrance(-1, Vec::new()); 2]; 2],
-        },
+        coarse_level(4, 4, 2, first),
+        coarse_level(8, 2, 1, vec![vec![entrance(-1, Vec::new()); 2]; 2]),
     ]);
     g
 }
@@ -424,12 +382,7 @@ pub(crate) const SUPER_TEST_BLOCK_CELLS: i32 = 4;
 /// the side and the cells).
 pub(crate) fn super_cost_grid() -> WalkGrid {
     let mut g = make(vec![0u8; 100], 10);
-    g.levels = Arc::new(vec![GridLevel {
-        block_cells: SUPER_TEST_BLOCK_CELLS,
-        columns: 3,
-        rows: 3,
-        blocks: Vec::new(),
-    }]);
+    g.levels = Arc::new(vec![coarse_level(SUPER_TEST_BLOCK_CELLS, 3, 3, Vec::new())]);
     g
 }
 
@@ -444,20 +397,9 @@ pub(crate) const TWO_ENTRANCES: u32 = 1;
 /// entrance, the others with two.
 pub(crate) fn first_cost_grid() -> WalkGrid {
     let mut g = make(vec![0u8; 100], 10);
-    let entrance = Entrance {
-        column: 0,
-        row: 0,
-        edges: Vec::new(),
-        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-    };
-    let mut blocks = vec![vec![entrance.clone(); 2]; 4];
-    blocks[ONE_ENTRANCE as usize] = vec![entrance];
-    g.levels = Arc::new(vec![GridLevel {
-        block_cells: FIRST_TEST_BLOCK_CELLS,
-        columns: 2,
-        rows: 2,
-        blocks,
-    }]);
+    let mut blocks = vec![vec![entrance((0, 0), Vec::new()); 2]; 4];
+    blocks[ONE_ENTRANCE as usize].truncate(1);
+    g.levels = Arc::new(vec![coarse_level(FIRST_TEST_BLOCK_CELLS, 2, 2, blocks)]);
     g
 }
 
@@ -1320,12 +1262,6 @@ pub(crate) fn sized_grid(columns: i32, rows: i32, cell: f32) -> WalkGrid {
 /// at (2, 10) each have an edge to both of block 1's entrances, `upper` and `lower`, which have edges to both.
 pub(crate) fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
     let mut g = make(vec![0u8; 225], 15);
-    let entrance = |(row, column): (i32, i32), edges: Vec<(u32, u8)>| Entrance {
-        column,
-        row,
-        edges,
-        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-    };
     let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
     blocks[0] = vec![entrance((2, 4), vec![(1, 0), (1, 1)])];
     blocks[1] = vec![
@@ -1333,12 +1269,7 @@ pub(crate) fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
         entrance(lower, vec![(0, 0), (2, 0)]),
     ];
     blocks[2] = vec![entrance((2, 10), vec![(1, 0), (1, 1)])];
-    g.levels = Arc::new(vec![GridLevel {
-        block_cells: 5,
-        columns: 3,
-        rows: 3,
-        blocks,
-    }]);
+    g.levels = Arc::new(vec![coarse_level(5, 3, 3, blocks)]);
     g
 }
 
@@ -1357,19 +1288,9 @@ pub(crate) fn blocks_under_parent(columns: i32, rows: i32, second_columns: Optio
     };
     let mut first: Vec<Vec<Entrance>> = (0..count).map(|_| vec![entrance(Vec::new())]).collect();
     first[0][0].edges = (0..count).map(|b| (b, 0)).collect();
-    let mut levels = vec![GridLevel {
-        block_cells: 4,
-        columns,
-        rows,
-        blocks: first,
-    }];
+    let mut levels = vec![coarse_level(4, columns, rows, first)];
     if let Some(second_columns) = second_columns {
-        levels.push(GridLevel {
-            block_cells: 8,
-            columns: second_columns,
-            rows: (rows + 1) / 2,
-            blocks: Vec::new(),
-        });
+        levels.push(coarse_level(8, second_columns, (rows + 1) / 2, Vec::new()));
     }
     g.levels = Arc::new(levels);
     let mask = HashMap::from([(parent, 1)]);
@@ -1416,18 +1337,8 @@ pub(crate) fn child_grid(columns: i32, rows: i32, second_columns: i32, parents: 
         })
         .collect();
     g.levels = Arc::new(vec![
-        GridLevel {
-            block_cells: 4,
-            columns,
-            rows,
-            blocks: first,
-        },
-        GridLevel {
-            block_cells: 8,
-            columns: second_columns,
-            rows: (rows + 1) / 2,
-            blocks: Vec::new(),
-        },
+        coarse_level(4, columns, rows, first),
+        coarse_level(8, second_columns, (rows + 1) / 2, Vec::new()),
     ]);
     g
 }
@@ -1443,28 +1354,17 @@ pub(crate) fn super_grid(
     places: &[&[(i32, i32)]],
 ) -> WalkGrid {
     let mut g = make(vec![0u8; 32 * 32], 32);
-    let entrance = |(column, row): (i32, i32)| Entrance {
-        column,
-        row,
-        edges: Vec::new(),
-        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-    };
+    let blocks = places
+        .iter()
+        .map(|ps| {
+            ps.iter()
+                .map(|&(column, row)| entrance((row, column), Vec::new()))
+                .collect()
+        })
+        .collect();
     g.levels = Arc::new(vec![
-        GridLevel {
-            block_cells,
-            columns,
-            rows: 2,
-            blocks: vec![Vec::new(); (columns * 2) as usize],
-        },
-        GridLevel {
-            block_cells: second_cells,
-            columns: second_columns,
-            rows: 1,
-            blocks: places
-                .iter()
-                .map(|ps| ps.iter().copied().map(entrance).collect())
-                .collect(),
-        },
+        coarse_level(block_cells, columns, 2, vec![Vec::new(); (columns * 2) as usize]),
+        coarse_level(second_cells, second_columns, 1, blocks),
     ]);
     g
 }
@@ -1478,26 +1378,16 @@ pub(crate) fn flood_grid(entrances: &[((i32, i32), Vec<(u32, u8)>)], walls: &[(i
         bytes[(r * 8 + c) as usize] = 9;
     }
     let mut g = make(bytes, 8);
-    let entrance = |(row, column): (i32, i32), edges: Vec<(u32, u8)>| Entrance {
-        column,
-        row,
-        edges,
-        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-    };
-    g.levels = Arc::new(vec![GridLevel {
-        block_cells: 4,
-        columns: 2,
-        rows: 2,
-        blocks: vec![
-            entrances
-                .iter()
-                .map(|(cell, edges)| entrance(*cell, edges.clone()))
-                .collect(),
-            vec![entrance((1, 5), vec![(0, 0), (3, 0)])],
-            vec![entrance((5, 1), vec![(0, 0)])],
-            Vec::new(),
-        ],
-    }]);
+    let blocks = vec![
+        entrances
+            .iter()
+            .map(|(cell, edges)| entrance(*cell, edges.clone()))
+            .collect(),
+        vec![entrance((1, 5), vec![(0, 0), (3, 0)])],
+        vec![entrance((5, 1), vec![(0, 0)])],
+        Vec::new(),
+    ];
+    g.levels = Arc::new(vec![coarse_level(4, 2, 2, blocks)]);
     g
 }
 
@@ -1518,27 +1408,17 @@ pub(crate) fn cell_block(
     let count = (level_columns * level_rows) as u32;
     let found: Vec<u32> = (0..count)
         .filter(|&marked| {
-            let mut g = make(vec![0u8; (rows * columns) as usize], rows);
-            (g.rows, g.columns) = (rows, columns);
-            g.levels = Arc::new(vec![GridLevel {
-                block_cells,
-                columns: level_columns,
-                rows: level_rows,
-                blocks: (0..count)
-                    .map(|b| {
-                        if b == marked {
-                            vec![Entrance {
-                                column: 0,
-                                row: 0,
-                                edges: Vec::new(),
-                                parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-                            }]
-                        } else {
-                            Vec::new()
-                        }
-                    })
-                    .collect(),
-            }]);
+            let mut g = filled(rows, columns, 0);
+            let blocks = (0..count)
+                .map(|b| {
+                    if b == marked {
+                        vec![entrance((0, 0), Vec::new())]
+                    } else {
+                        Vec::new()
+                    }
+                })
+                .collect();
+            g.levels = Arc::new(vec![coarse_level(block_cells, level_columns, level_rows, blocks)]);
             g.region_of(row, column) == Some(0)
         })
         .collect();

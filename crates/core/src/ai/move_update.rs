@@ -214,7 +214,7 @@ pub fn request_path(
         }
     }
     drop(lift);
-    let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.ground(at));
+    let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.cell_height(at));
     if let Some(start) = request.moved_start {
         let z = ground(world, start);
         if let Some(o) = world.place_mut(object) {

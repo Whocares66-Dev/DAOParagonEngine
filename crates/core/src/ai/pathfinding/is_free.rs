@@ -37,7 +37,7 @@ impl WalkGrid {
                 let kind = self.kind(row, column);
                 // `CircleClear` 0x00A46FC0's walls: kind 8 and up, 7, and 6 with flagA.
                 let walled = kind >= 8 || kind == 7 || (stamps && kind == 6);
-                let blocked = walled || (counted && self.placeable_counter(row, column) > 0);
+                let blocked = walled || (counted && self.placeable_count(row, column) > 0);
                 if blocked {
                     let c = self.centre_of(row, column);
                     if point_within_radius_2d(c, p, r) {

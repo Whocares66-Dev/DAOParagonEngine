@@ -286,7 +286,7 @@ fn ask_use_spot<N>(
             cx.game.world.script_state(target)?;
             cx.game.world.model_state(target)?;
             host.use_spot(g, cx.game.world, target, here, personal_space, eye, false, &probe)
-                .map(|s| s.extend(g.grid_height_at(s)))
+                .map(|s| s.extend(g.cell_height(s)))
         }
     }
 }
@@ -307,7 +307,7 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
             .game
             .world
             .walk_grid_of(cx.object)
-            .map_or(0.0, |g| g.grid_height_at(spot)),
+            .map_or(0.0, |g| g.cell_height(spot)),
     }
 }
 

@@ -634,17 +634,18 @@ mod tests {
         assert!(grid.clearance > 0.0, "the layout's AreaGridClearance");
         let (from, to) = (Vec2::new(-15.4, 44.5), Vec2::new(3.9, 8.0));
         assert!(
-            grid.find_route_on(
+            grid.find_route_with(
                 from.core(),
                 to.core(),
                 Mover::default(),
+                true,
                 Some(&crate::movement::walkgrid::SceneOf(Some(&scene))),
                 &mut Default::default()
             )
             .is_none()
         );
         // The ends are within 0.5 m of a height, so it is the line that refuses the fallback.
-        let z = |p: Vec2| scene.height([p.x, p.y, grid.ground(p.core())]);
+        let z = |p: Vec2| scene.height([p.x, p.y, grid.cell_height(p.core())]);
         assert!((z(from) - z(to)).abs() <= 0.5);
         assert!(!scene.walk_line(
             from.extend(z(from)),
@@ -654,7 +655,7 @@ mod tests {
             grid.clearance
         ));
         let bare = grid
-            .find_route_on(from.core(), to.core(), Mover::default(), None, &mut Default::default())
+            .find_route(from.core(), to.core(), Mover::default())
             .expect("the line");
         assert_eq!(bare.points.len(), 2);
     }

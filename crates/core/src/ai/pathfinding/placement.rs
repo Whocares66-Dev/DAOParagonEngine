@@ -169,13 +169,6 @@ impl WalkGrid {
         free && scene.unwrap_or(&GridAlone).location_ray_clear(probe, at)
     }
 
-    /// The height of the cell a point is in (`CCArea::GetGridHeightAt` 0x0073DE20): its one tail call is
-    /// `Pathfinding::World::GetCellHeight` ([`Self::cell_height`], by `RowOfPoint` and `ColumnOfPoint`), so a point below the
-    /// grid's base reads its first row or column's height, not 0.
-    pub fn grid_height_at(&self, p: Vec2) -> f32 {
-        self.cell_height(p) // CALL 0x0073DE3C
-    }
-
     /// RequestPath's last fallback (0x0073EE88 to 0x0073EF5E, DAOLib dev/PATHFINDING.md section 1), taken when the search
     /// answers none of 1, 2, 3, 4, 6 or 7: the ends' heights within 0.5 m, the test `<=` (fcomp with 0x00B1B7B4, `test
     /// ah,0x41; jp`: only a difference over 0.5, or a NaN, skips it), and WalkLine (0x00685920) clear through the level's
@@ -189,7 +182,7 @@ impl WalkGrid {
     /// with no scene): a difference from the exe, listed on #169 (dev/inferences.csv).
     pub(super) fn walk_line(&self, start: Vec2, goal: Vec2, m: Mover, scene: Option<&dyn Scene>) -> bool {
         const HEIGHTS: f32 = 0.5;
-        let z = |p: Vec2| scene.map_or(self.ground(p), |g| g.ground_height(p.extend(self.ground(p))));
+        let z = |p: Vec2| scene.map_or(self.cell_height(p), |g| g.ground_height(p.extend(self.cell_height(p))));
         let (a, b) = (start.extend(z(start)), goal.extend(z(goal)));
         (a.z - b.z).abs() <= HEIGHTS
             && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), WALK_SEGMENT_LIFT, self.clearance))
@@ -240,7 +233,7 @@ impl WalkGrid {
             let n = ((d + DISTANCE_SLACK) / step) as i32;
             for k in -n..=n {
                 let p = at.xy() + dir * d + across * k as f32;
-                let candidate = p.extend(self.grid_height_at(p)); // 0x0073E9C5
+                let candidate = p.extend(self.cell_height(p)); // 0x0073E9C5
                 if safe(candidate) {
                     return Some(p.extend(scene.ground_height(candidate)));
                 }
@@ -384,7 +377,7 @@ impl WalkGrid {
         let mut r = if ask.min_radius > 0.0 { ask.min_radius } else { step };
         while r <= ask.max_radius {
             for p in Self::ring(centre, r, step) {
-                let candidate = p.extend(self.grid_height_at(p));
+                let candidate = p.extend(self.cell_height(p));
                 if safe(candidate) && (!ask.reachable || scene.segment_clear_except_creatures(at, candidate)) {
                     return SafeSearch::Found(p.extend(scene.ground_height(candidate)));
                 }

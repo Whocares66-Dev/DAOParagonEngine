@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// A cell with no light subset: `Pathfinding::Grid::GetLightSubset` (0x00A49010) answers -1 for an entry of 0xFF, in the
 /// 16-bit list as in the 8-bit one (the word compared with 0xFF at 0x00A49056).
-const NO_LIGHT_SUBSET: u16 = 0xFF;
+pub(super) const NO_LIGHT_SUBSET: u16 = 0xFF;
 
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
 pub(super) const OFF_GRID: u8 = 9;
@@ -29,7 +29,7 @@ pub(super) const STEP_HEIGHT: f32 = 0.5;
 /// `Pathfinding::Grid::s_infinityCellHeight` (0x00C4C0D0, loaded at 0x00A49325): +infinity, as its sibling
 /// `s_infinityClear` (0x00C4C0C0) is taken; `CellHeightDifference`'s answer for a cell off the grid or a grid with no
 /// heights, which no step height is at least.
-const INFINITY_CELL_HEIGHT: f32 = f32::INFINITY;
+pub(super) const INFINITY_CELL_HEIGHT: f32 = f32::INFINITY;
 
 /// A level's walk grid as its `.arl` holds it (DAOLib's `navigation::GridOf`; the host reads the file and hands this
 /// over once, [`WalkGrid::new`]): cells row by row.
@@ -163,6 +163,7 @@ impl WalkGrid {
     }
 
     /// Whether two grids hold the same cells (kinds, counters, the crowding ring): for tests that a stamp lifted is back.
+    #[cfg(test)]
     pub fn same_bytes(&self, other: &WalkGrid) -> bool {
         self.bytes == other.bytes
     }
@@ -179,7 +180,7 @@ impl WalkGrid {
 
     /// A cell's placeable counter, bits 4 and 5 (`Pathfinding::Grid::CellCounter` 0x00A49160: `SHR EAX, 0x4; AND EAX, 0x3`
     /// at 0x00A49190): 0 off the grid (0x00A4916F-0x00A49185) and on a grid holding no cells (its array null, 0x00A49166).
-    pub(super) fn placeable_counter(&self, row: i32, column: i32) -> u8 {
+    pub fn placeable_count(&self, row: i32, column: i32) -> u8 {
         self.index(row, column)
             .and_then(|i| self.bytes.get(i))
             .map_or(0, |b| (b >> 4) & 3)
@@ -251,7 +252,10 @@ impl WalkGrid {
 
     /// `Pathfinding::World::GetCellHeight` (0x00A473A0): the height of the cell a point is in, by `RowOfPoint` and
     /// `ColumnOfPoint` ([`Self::point_cell`]) and `CellHeight` ([`Self::height`]); 0 for a grid with no rows or columns
-    /// (0x00A473BB, 0x00A473C1).
+    /// (0x00A473BB, 0x00A473C1). `CCArea::GetGridHeightAt` (0x0073DE20) is its one tail call (CALL 0x0073DE3C), and the
+    /// exe has no other height by point: with the grid's default padding of half a cell that is the cell the point lies
+    /// over, a point below the grid's base reads the first row or column, and a grid whose file gives another padding is
+    /// read shifted, as its search is.
     pub fn cell_height(&self, p: Vec2) -> f32 {
         let (row, column) = self.point_cell(p);
         self.height(row, column)
@@ -287,15 +291,6 @@ impl WalkGrid {
         self.centre_of(row, column).extend(self.height(row, column))
     }
 
-    /// The ground's height at a point: its cell's, the cell being the one the exe's own lookup by point gives
-    /// ([`Self::cell_height`], `Pathfinding::World::GetCellHeight` 0x00A473A0 over `RowOfPoint` 0x00A49410 and
-    /// `ColumnOfPoint` 0x00A49440). The exe has no other height by point: with the grid's default padding of half a
-    /// cell that is the cell the point lies over, a point below the grid's base reads the first row or column, and a
-    /// grid whose file gives another padding is read shifted, as its search is.
-    pub fn ground(&self, p: Vec2) -> f32 {
-        self.cell_height(p)
-    }
-
     /// Sets a cell's kind, the low four bits of its byte, keeping the high four; nothing off the grid.
     pub fn set_kind(&mut self, row: i32, column: i32, kind: u8) {
         if let Some(i) = self.index(row, column) {
@@ -321,11 +316,6 @@ impl WalkGrid {
             let n = ((*b >> 4) & 3).saturating_sub(1);
             *b = (*b & !0x30) | (n << 4);
         }
-    }
-
-    /// A cell's placeable counter (bits 4-5), 0 off the grid.
-    pub fn placeable_count(&self, row: i32, column: i32) -> u8 {
-        self.placeable_counter(row, column)
     }
 
     pub fn walkable_count(&self) -> usize {

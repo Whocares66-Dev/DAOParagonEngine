@@ -241,7 +241,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
                     // creature stamps minded, the placeable counter not.
                     &|p| grid.straight_walk(here, p.extend(here.z), pathfinder.size, pathfinder.class, false, true),
                     // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
-                    &|p| grid.ground(p),
+                    &|p| grid.cell_height(p),
                 )
             })
         })

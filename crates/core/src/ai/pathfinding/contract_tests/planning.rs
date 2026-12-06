@@ -255,22 +255,12 @@ fn a_replan_drops_two_nodes_and_appends_the_rest_from_the_new_tail() {
     let mut g = make(vec![0u8; 24 * 8], 24);
     g.rows = 8;
     g.heights = Arc::new(vec![0; 24 * 8]);
-    let entrance = |row: i32, column: i32, edges: Vec<(u32, u8)>| Entrance {
-        column,
-        row,
-        edges,
-        parent: crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE,
-    };
-    g.levels = Arc::new(vec![GridLevel {
-        block_cells: 8,
-        columns: 3,
-        rows: 1,
-        blocks: vec![
-            vec![entrance(4, 4, vec![(1, 0), (1, 1)])],
-            vec![entrance(0, 12, vec![(2, 0)]), entrance(7, 12, vec![(2, 0)])],
-            vec![entrance(0, 20, Vec::new())],
-        ],
-    }]);
+    let blocks = vec![
+        vec![entrance((4, 4), vec![(1, 0), (1, 1)])],
+        vec![entrance((0, 12), vec![(2, 0)]), entrance((7, 12), vec![(2, 0)])],
+        vec![entrance((0, 20), Vec::new())],
+    ];
+    g.levels = Arc::new(vec![coarse_level(8, 3, 1, blocks)]);
     for (goal, through) in [((0, 20), (1, 0)), ((7, 20), (1, 1))] {
         let mut nodes = vec![(0, 0), (1, 0), (1, 1)];
         assert!(g.replan(&mut nodes, &[], goal, Mover::default()));

@@ -3,9 +3,7 @@
 //! 0x00A555B0), a shut door on a leg (`FineSearch::BuildPath` 0x00A54EF0), and the finished path's ends.
 
 use super::*;
-
-/// The calls a long route's driver runs before its replan (`Step` 0x00A4E2A3: the tenth).
-const REPLAN_CALL: usize = 10;
+use crate::ai::pathfinding::pathfinder::REPLAN_CALL;
 /// The second-level route's length past which it is planned to its middle and replanned (0x00A4DC0E: over 25 nodes).
 const LONG_STRIP: i32 = 30;
 const WHOLE_STRIP: i32 = 25;

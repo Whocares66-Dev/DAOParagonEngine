@@ -27,7 +27,7 @@ use bevy::prelude::*;
 /// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot if it is free (IsFree
 /// 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the leader (NearestFree
 /// 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a way, as
-/// `WalkGrid::find_route_on` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
+/// `WalkGrid::find_route_with` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
 /// the grid's height.
 pub fn free_toward(
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
@@ -45,7 +45,7 @@ pub fn free_toward(
         };
         grid.nearest_free(
             None,
-            from.extend(grid.ground(from)),
+            from.extend(grid.cell_height(from)),
             to - from,
             paragon_core::ai::pathfinding::request_path::GOAL_REACH,
             &probe,
@@ -55,7 +55,7 @@ pub fn free_toward(
     // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
     // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone
     // (lib-agent-2, #72).
-    let grid_z = grid.ground(at);
+    let grid_z = grid.cell_height(at);
     let z = crate::movement::ground::walk_scene().map_or(grid_z, |g| g.height([at.x, at.y, grid_z]));
     Some(paragon_core::math::Vec3::new(at.x, at.y, z))
 }

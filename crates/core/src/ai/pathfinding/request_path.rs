@@ -18,28 +18,21 @@ pub const GOAL_REACH: f32 = 2.0;
 /// (RequestPath, the constant at 0x00AE7308).
 pub const START_REACH: f32 = 5.0;
 
-/// A path as RequestPath's calls end with it, for a walk no creature makes ([`WalkGrid::find_route_on`]).
+/// A path as RequestPath's calls end with it, for a walk no creature makes ([`WalkGrid::find_route_with`]): the points,
+/// the call each answer came on and where the creature was moved.
 #[derive(Clone, Debug)]
 pub struct Route {
     /// The points, the first the start the search used, the last the goal it used.
     pub points: Vec<Vec3>,
+    /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
+    /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
+    pub moved_start: Option<Vec2>,
     /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): a stretch of the search has a cell of kind 7, a shut
     /// door's, on its path, which RequestPath refuses: the fine search's path builder (0x00A54EF0) looks along
     /// the path from its end for such a cell and keeps only it, and 0x00A4D1F0 answers 6 and notes the cell for it
     /// (a cell of kind 7 first on the path). The cell's middle, the one nearest the stretch's end; `points` is then
     /// empty, as the engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
     /// ([`crate::ai::move_update::path_blocker`]), the object the scripts are then told to use.
-    pub barred: Option<Vec2>,
-}
-
-/// RequestPath's calls for the tests, the grid's own and the host's ([`WalkGrid::find_route`]): the [`Route`], the call
-/// each answer came on and where the creature was moved.
-#[derive(Clone, Debug)]
-pub struct Traced {
-    pub points: Vec<Vec3>,
-    /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
-    /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
-    pub moved_start: Option<Vec2>,
     pub barred: Option<Vec2>,
     /// The RequestPath call on which the path was first walked (the first answer neither 4 nor 5: the straight walk's or
     /// the setup's 7 on call 1, else the first leg's 3 after the setup's 4s, 0x00A4D8E0), or the 6's.
@@ -48,8 +41,8 @@ pub struct Traced {
     pub trace: Vec<(usize, Vec<Vec3>)>,
 }
 
-impl Traced {
-    /// The path the engine's path object holds after `calls` driver calls: the latest [`Traced::trace`] entry made by then,
+impl Route {
+    /// The path the engine's path object holds after `calls` driver calls: the latest [`Route::trace`] entry made by then,
     /// else `points` (a path that came whole, or a search asked past its end).
     pub fn points_at(&self, calls: usize) -> &[Vec3] {
         self.trace
@@ -88,7 +81,7 @@ impl WalkGrid {
         // NearestFree about an end (0x0073E7F0, [`WalkGrid::nearest_free`]): the exe's ends carry the creature's z and the
         // command's; these are on the grid (x and y), so each is asked at the grid's height there.
         let nearest = |p: Vec2, dir: Vec2, reach: f32| {
-            self.nearest_free(scene, p.extend(self.grid_height_at(p)), dir, reach, probe)
+            self.nearest_free(scene, p.extend(self.cell_height(p)), dir, reach, probe)
                 .map(|found| found.xy())
         };
         if !self.is_free(goal, m.stamp_radius()) {
@@ -103,14 +96,14 @@ impl WalkGrid {
             let line = |p: Vec2| {
                 scene.is_none_or(|g| {
                     g.segment_clear_except_creatures(
-                        from_start.extend(self.grid_height_at(from_start)), // CALL 0x0073E1C4
-                        p.extend(self.grid_height_at(p)),                   // CALL 0x0073E2B1
+                        from_start.extend(self.cell_height(from_start)), // CALL 0x0073E1C4
+                        p.extend(self.cell_height(p)),                   // CALL 0x0073E2B1
                     )
                 })
             };
             // FanSearch tests IsLocationSafe with the candidate at the start's own grid height (0x0073E022).
             let fan_safe = |p: Vec2| {
-                self.is_location_safe_in(scene, p.extend(self.grid_height_at(from_start)), probe) // CALL 0x0073E022
+                self.is_location_safe_in(scene, p.extend(self.cell_height(from_start)), probe) // CALL 0x0073E022
             };
             if let Some(s) = self.fan_search_with(start, dir, START_REACH, m, rng, &fan_safe, &line) {
                 // `path->startsAwayFromMover = true` (the path's byte +8, 0x0073ECFE): the creature is not moved, the
@@ -214,7 +207,7 @@ impl WalkGrid {
             };
         };
         let (start, goal) = (s.start, s.goal);
-        let on_ground = |p: Vec2| p.extend(self.ground(p));
+        let on_ground = |p: Vec2| p.extend(self.cell_height(p));
         let straight = || Answer::Path {
             points: vec![on_ground(start), on_ground(goal)],
             done: true,
@@ -267,12 +260,18 @@ impl WalkGrid {
 
     /// A path from one point of the level to another, each point on the ground; None where nothing
     /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size, `scene` the level's collision for
-    /// the last fallback: see [`WalkGrid::find_route_on`].
+    /// the last fallback: see [`WalkGrid::find_route_with`].
     pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&dyn Scene>, rng: &mut Randoms) -> Option<Vec<Vec3>> {
         // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
-        self.find_route_on(from, to, Mover::default(), scene, rng)
+        self.find_route_with(from, to, Mover::default(), true, scene, rng)
             .filter(|r| r.barred.is_none())
             .map(|r| r.points)
+    }
+
+    /// [`WalkGrid::find_route_with`] smoothed, with no level collision and a fresh random stream (the tests, the grid's
+    /// own and the host's).
+    pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
+        self.find_route_with(from, to, m, true, None, &mut Randoms::default())
     }
 
     /// RequestPath's calls (CCObject::RequestPath 0x0073EA80, [`WalkGrid::request`]) made one after another until the
@@ -281,27 +280,24 @@ impl WalkGrid {
     /// ([`Route`]); none for a 5 or 8; the 6's barred cell. No stamp is lifted here, and no creature moved: a creature's
     /// search is [`WalkGrid::request`]'s.
     ///
-    /// `scene` is the level's collision, which the last fallback's physics line is cast through; none, the line is
-    /// clear, as the engine's is with no physics world (0x006851D0 answers 1 when area +0x62C is null).
-    pub fn find_route_on(
+    /// `smooth` is the engine's smoothing of the points ([`crate::ai::movement::walksmooth`], 0x00A4C790); off, the
+    /// search's cells as they are (the survey's raw measure in doors.rs). `scene` is the level's collision, which the last
+    /// fallback's physics line is cast through; none, the line is clear, as the engine's is with no physics world
+    /// (0x006851D0 answers 1 when area +0x62C is null).
+    pub fn find_route_with(
         &self,
         from: Vec2,
         to: Vec2,
         m: Mover,
+        smooth: bool,
         scene: Option<&dyn Scene>,
         rng: &mut Randoms,
     ) -> Option<Route> {
-        self.find_route_with(from, to, m, true, scene, rng)
-    }
-
-    /// [`WalkGrid::find_route_on`] with no level collision, and each call's answer kept (for tests, the grid's own and the
-    /// host's).
-    pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Traced> {
-        let (mut search, mut rng) = (None, Randoms::default());
+        let mut search = None;
         let (mut moved_start, mut first) = (None, None);
         let mut trace: Vec<(usize, Vec<Vec3>)> = Vec::new();
         for call in 1.. {
-            let request = self.request_with(&mut search, from, to, m, None, &|_| false, true, None, None, &mut rng);
+            let request = self.request_with(&mut search, from, to, m, None, &|_| false, smooth, scene, None, rng);
             moved_start = moved_start.or(request.moved_start);
             match request.answer {
                 Answer::Searching => {}
@@ -311,7 +307,7 @@ impl WalkGrid {
                         trace.push((call, points.clone()));
                     }
                     if done {
-                        return Some(Traced {
+                        return Some(Route {
                             points,
                             moved_start,
                             barred: None,
@@ -321,7 +317,7 @@ impl WalkGrid {
                     }
                 }
                 Answer::Barred(at) => {
-                    return Some(Traced {
+                    return Some(Route {
                         points: Vec::new(),
                         moved_start,
                         barred: Some(at),
@@ -333,36 +329,6 @@ impl WalkGrid {
             }
         }
         None
-    }
-
-    /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::ai::movement::walksmooth`], 0x00A4C790) or, off,
-    /// the search's cells as they are (the survey's raw measure in doors.rs).
-    pub fn find_route_with(
-        &self,
-        from: Vec2,
-        to: Vec2,
-        m: Mover,
-        smooth: bool,
-        scene: Option<&dyn Scene>,
-        rng: &mut Randoms,
-    ) -> Option<Route> {
-        let mut search = None;
-        loop {
-            match self
-                .request_with(&mut search, from, to, m, None, &|_| false, smooth, scene, None, rng)
-                .answer
-            {
-                Answer::Searching | Answer::Path { done: false, .. } => {}
-                Answer::Path { points, done: true } => return Some(Route { points, barred: None }),
-                Answer::Barred(at) => {
-                    return Some(Route {
-                        points: Vec::new(),
-                        barred: Some(at),
-                    });
-                }
-                Answer::NoPath | Answer::Found => return None,
-            }
-        }
     }
 }
 

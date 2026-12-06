@@ -50,7 +50,7 @@ const ROUTE_HALVES: usize = 2;
 /// the first level) and the test is taken on the call where it equals 10, after the setup and before any other step
 /// (0x00A4E1B0, DAOLib dev/PATHFINDING.md section 10). A call after the setup is a leg only where 0x00A4C520 answers
 /// false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step ([`crate::ai::movement::walksmooth`]).
-const REPLAN_CALL: usize = 10;
+pub(super) const REPLAN_CALL: usize = 10;
 
 impl WalkGrid {
     /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0; DAOLib
@@ -121,7 +121,7 @@ impl WalkGrid {
             t += step;
             // A negative cell is taken as 0 (0x00A49410, 0x00A49440: DAOLib LY08, two readings).
             let (r, c) = self.point_cell(p);
-            if !ignore_counter && self.placeable_counter(r, c) != 0 {
+            if !ignore_counter && self.placeable_count(r, c) != 0 {
                 return false;
             }
             // `CellHeightDifference` of the sample before's cell and this one's (0x00A4BDF1), more than 0.5 failing
@@ -376,36 +376,6 @@ impl WalkGrid {
         )
     }
 
-    /// The setup of a path between two cells (0x00A4D8E0, its first two calls; lib-agent-2's pf3 section 2b):
-    ///
-    /// - a cell's node is its block and its region ([`Self::region_of`]); none for an end is the answer 8 and the
-    ///   same node for both ends the fine search alone (7);
-    /// - on a grid of two levels where the ends' parents differ, the second level is searched first (call 1, section 10
-    ///   of DAOLib's dev/PATHFINDING.md): no route is no path (5, with no fallback to a flat search); of more than 5
-    ///   nodes it confines the first level to the entrances whose parents it passes (the mask, 0x00A464D0);
-    /// - of 26 nodes or more the first level plans to the entrance under the route's middle node only
-    ///   (`route[n / 2]` of the engine's goal-first route, 0x00A4A080), the start keeping its entrance's own place
-    ///   (0x00A4A840 is not called then); the rest is [`Self::replan`]'s. Shorter, the first level plans to the goal,
-    ///   both ends' places overwritten by their cells.
-    #[cfg(test)]
-    fn plan(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Planned {
-        let Some((from, to)) = self.end_nodes(start, goal) else {
-            return Planned::Nowhere;
-        };
-        if from == to {
-            return Planned::Same;
-        }
-        let supers = match self.super_setup(from, to, start, goal, m) {
-            Some(None) => return Planned::Nowhere,
-            Some(Some(route)) => route,
-            None => Vec::new(),
-        };
-        match self.first_setup(from, to, start, goal, &supers, m) {
-            Some(nodes) => Planned::Route(Plan { nodes, supers }),
-            None => Planned::Nowhere,
-        }
-    }
-
     /// The ends' first-level nodes, their blocks and regions (0x00A4D8E0's head): none for an end with none (the answer 8).
     fn end_nodes(&self, start: (i32, i32), goal: (i32, i32)) -> Option<((u32, u8), (u32, u8))> {
         let ((sb, _), (gb, _)) = (self.block_of(start.0, start.1)?, self.block_of(goal.0, goal.1)?);
@@ -501,32 +471,51 @@ impl WalkGrid {
         true
     }
 
-    /// The coarse route between two cells as cells (see [`Self::plan`]): a cell for each node, the start's and
-    /// goal's own cells for the first and the last where the plan is to the goal.
+    /// The setup of a path between two cells (0x00A4D8E0, its first two calls; lib-agent-2's pf3 section 2b), as cells:
+    ///
+    /// - a cell's node is its block and its region ([`Self::region_of`]); none for an end is the answer 8 and the
+    ///   same node for both ends the fine search alone (7);
+    /// - on a grid of two levels where the ends' parents differ, the second level is searched first (call 1, section 10
+    ///   of DAOLib's dev/PATHFINDING.md): no route is no path (5, with no fallback to a flat search); of more than 5
+    ///   nodes it confines the first level to the entrances whose parents it passes (the mask, 0x00A464D0);
+    /// - of 26 nodes or more the first level plans to the entrance under the route's middle node only
+    ///   (`route[n / 2]` of the engine's goal-first route, 0x00A4A080), the start keeping its entrance's own place
+    ///   (0x00A4A840 is not called then); the rest is [`Self::replan`]'s. Shorter, the first level plans to the goal,
+    ///   both ends' places overwritten by their cells.
+    ///
+    /// A cell for each node, the start's and goal's own cells for the first and the last where the plan is to the goal.
     #[cfg(test)]
     pub(crate) fn coarse_route(&self, start: (i32, i32), goal: (i32, i32)) -> Coarse {
-        match self.plan(start, goal, Mover::default()) {
-            Planned::Nowhere => Coarse::Nowhere,
-            Planned::Same => Coarse::Same,
-            Planned::Route(plan) => {
-                let midway = plan.supers.len() > SUPER_MIDPOINT_OVER;
-                let last = plan.nodes.len() - 1;
-                let cells = plan
-                    .nodes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &n)| match i {
-                        0 if !midway => start,
-                        i if i == last && !midway => goal,
-                        _ => self.node_cell(n),
-                    })
-                    .collect();
-                if midway {
-                    Coarse::Midway(cells)
-                } else {
-                    Coarse::Route(cells)
-                }
-            }
+        let m = Mover::default();
+        let Some((from, to)) = self.end_nodes(start, goal) else {
+            return Coarse::Nowhere;
+        };
+        if from == to {
+            return Coarse::Same;
+        }
+        let supers = match self.super_setup(from, to, start, goal, m) {
+            Some(None) => return Coarse::Nowhere,
+            Some(Some(route)) => route,
+            None => Vec::new(),
+        };
+        let Some(nodes) = self.first_setup(from, to, start, goal, &supers, m) else {
+            return Coarse::Nowhere;
+        };
+        let midway = supers.len() > SUPER_MIDPOINT_OVER;
+        let last = nodes.len() - 1;
+        let cells = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| match i {
+                0 if !midway => start,
+                i if i == last && !midway => goal,
+                _ => self.node_cell(n),
+            })
+            .collect();
+        if midway {
+            Coarse::Midway(cells)
+        } else {
+            Coarse::Route(cells)
         }
     }
 
@@ -541,38 +530,21 @@ impl WalkGrid {
             if first_leg == 0 && slice != Slice::Searching {
                 first_leg = driver.calls;
             }
-            match slice {
+            let (cells, complete, barred) = match slice {
                 Slice::NoPath => return None,
-                Slice::Barred(cell) => {
-                    return Some(Found {
-                        cells: driver.cells,
-                        complete: false,
-                        barred: Some(cell),
-                        calls: driver.calls,
-                        first_leg,
-                    });
-                }
-                Slice::Done { complete } => {
-                    return Some(Found {
-                        cells: driver.cells,
-                        complete,
-                        barred: None,
-                        calls: driver.calls,
-                        first_leg,
-                    });
-                }
+                Slice::Barred(cell) => (driver.cells, false, Some(cell)),
+                Slice::Done { complete } => (driver.cells, complete, None),
                 // A cell search has no exact ends to walk straight between ([`Driver::new`] with none).
-                Slice::Straight => {
-                    return Some(Found {
-                        cells: vec![start, goal],
-                        complete: true,
-                        barred: None,
-                        calls: driver.calls,
-                        first_leg,
-                    });
-                }
-                Slice::Searching | Slice::Partial => {}
-            }
+                Slice::Straight => (vec![start, goal], true, None),
+                Slice::Searching | Slice::Partial => continue,
+            };
+            return Some(Found {
+                cells,
+                complete,
+                barred,
+                calls: driver.calls,
+                first_leg,
+            });
         }
     }
 
@@ -815,7 +787,7 @@ impl Driver {
 
     /// A leg (0x00A4D1F0): see [`Driver::step`].
     fn leg(&mut self, grid: &WalkGrid, m: Mover, far: bool) -> Slice {
-        let on_ground = |p: Vec2| p.extend(grid.ground(p));
+        let on_ground = |p: Vec2| p.extend(grid.cell_height(p));
         // The leg's end: the next node whose entrance cell is walkable, else the goal.
         let n = self.nodes.len();
         self.index += 1;
@@ -927,26 +899,6 @@ pub fn append_cell_path(path: &[(i32, i32)], cut: usize, first_leg: bool) -> &[(
     let committed = path.len().saturating_sub(1 + cut);
     let skip = usize::from(first_leg);
     if committed > skip { &path[skip..committed] } else { &[] }
-}
-
-/// The coarse level's plan for a walk (0x00A4D8E0's first two calls, [`WalkGrid::plan`]), for the tests.
-#[cfg(test)]
-enum Planned {
-    /// No region for an end (the answer 8) or no route (5).
-    Nowhere,
-    /// Both ends in one region of one block (7, the fine search alone).
-    Same,
-    Route(Plan),
-}
-
-/// A first-level route and the second-level route it was planned over.
-#[cfg(test)]
-struct Plan {
-    /// The first level's route, start first (to the entrance under the super route's middle node if that is 26 nodes
-    /// or more): a node is a block and its region.
-    nodes: Vec<(u32, u8)>,
-    /// The second-level route, start first; empty where the second level was not searched.
-    supers: Vec<(u32, u8)>,
 }
 
 /// What the coarse level says of a walk as cells, for the tests: no region or no route, one region, the route's cells,
