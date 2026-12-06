@@ -433,90 +433,86 @@ fn ini_text(t: &str) -> Value {
     Value::String(Arc::from(t))
 }
 
-/// `ScriptCommand::READINIENTRY` (0x00674E90): the heading is popped first (0x00674F1D), then the label (0x00674F81), and
-/// one string is pushed (0x00675142) for each call.
+/// `ScriptCommand::READINIENTRY` (0x00674E90), one row a rule, each over (heading, label) entries and the answers:
+///
+/// - the heading is popped first (0x00674F1D), then the label (0x00674F81), and one string is pushed (0x00675142) for
+///   each call;
+/// - the heading "OnlineOptions" (the compare at 0x00674FAB, the `JZ` at 0x00674FC5) answers "Access Denied"
+///   (0x00675102) without the file being read, whatever it holds there;
+/// - that compare (0x004C0E50, `wstring::compare`) is ordinal and case-sensitive, so the heading in another case is read
+///   from the file as any other;
+/// - any other heading answers DragonAge.ini's value (`ReadIniString` 0x004E1BF0, called at 0x0067500D);
+/// - a failed read answers "" (0x00675016 to 0x00675035): a missing value, one of exactly 254 or 255 characters
+///   (0x004E1C66, 0x004E1C6E), or "(UNASSIGNED)" (0x004E1C8B);
+/// - in a run started with runcutscene (EclipseGame +0x251, 0x006750C5), ("DebugOptions", "SkipCharGen"), compared
+///   without case (0x006750D7, 0x006750E9), answers "1" (0x00AE8078) over the file's "0"; without runcutscene (the `JZ`
+///   at 0x006750CC) it answers the file's value as any entry does.
 #[test]
-fn read_ini_entry_0x00674e90_pops_the_heading_then_the_label_and_pushes_one_string() {
-    assert_eq!(
-        read_ini_entries(&AddIns, &[("GameOptions", "Locale")]),
-        [ini_text("en")]
-    );
-    assert_eq!(
-        read_ini_entries(&AddIns, &[("GameOptions", "Locale"), ("GameOptions", "Missing")]),
-        [ini_text("en"), ini_text("")]
-    );
-}
-
-/// 0x00674E90: the heading "OnlineOptions" (the compare at 0x00674FAB, the `JZ` at 0x00674FC5) answers "Access Denied"
-/// (0x00675102) without the file being read, whatever it holds there.
-#[test]
-fn read_ini_entry_0x00674e90_answers_access_denied_for_online_options() {
-    assert_eq!(
-        read_ini_entries(&AddIns, &[("OnlineOptions", "Locale"), ("OnlineOptions", "Missing")]),
-        [ini_text("Access Denied"), ini_text("Access Denied")]
-    );
-}
-
-/// 0x00674E90: the OnlineOptions compare (0x004C0E50, `wstring::compare`) is ordinal and case-sensitive, so the heading
-/// in another case is read from the file as any other.
-#[test]
-fn read_ini_entry_0x00674e90_reads_online_options_in_another_case_from_the_file() {
-    assert_eq!(
-        read_ini_entries(&AddIns, &[("onlineoptions", "Locale")]),
-        [ini_text("de")]
-    );
-    assert_eq!(
-        read_ini_entries(&AddIns, &[("ONLINEOPTIONS", "Locale")]),
-        [ini_text("")]
-    );
-}
-
-/// 0x00674E90: any other heading answers DragonAge.ini's value (`ReadIniString` 0x004E1BF0, called at 0x0067500D).
-#[test]
-fn read_ini_entry_0x00674e90_answers_the_files_value() {
-    assert_eq!(
-        read_ini_entries(&AddIns, &[("GameOptions", "Locale"), ("GameOptions", "Shorter")]),
-        [ini_text("en"), ini_text(&"x".repeat(253))]
-    );
-}
-
-/// 0x00674E90: a failed read answers "" (0x00675016 to 0x00675035): a missing value, one of exactly 254 or 255
-/// characters (0x004E1C66, 0x004E1C6E), or "(UNASSIGNED)" (0x004E1C8B).
-#[test]
-fn read_ini_entry_0x00674e90_answers_empty_for_a_failed_read() {
-    let entries = [
-        ("GameOptions", "Missing"),
-        ("GameOptions", "Long"),
-        ("GameOptions", "Longer"),
-        ("GameOptions", "Unset"),
+fn read_ini_entry_0x00674e90_answers_as_the_exe_reads_each_heading() {
+    let long = "x".repeat(253);
+    let rows: [(&str, &dyn crate::world::game::Data, Vec<(&str, &str)>, Vec<Value>); 8] = [
+        (
+            "one string a call",
+            &AddIns,
+            vec![("GameOptions", "Locale")],
+            vec![ini_text("en")],
+        ),
+        (
+            "a missing label",
+            &AddIns,
+            vec![("GameOptions", "Locale"), ("GameOptions", "Missing")],
+            vec![ini_text("en"), ini_text("")],
+        ),
+        (
+            "online options denied",
+            &AddIns,
+            vec![("OnlineOptions", "Locale"), ("OnlineOptions", "Missing")],
+            vec![ini_text("Access Denied"), ini_text("Access Denied")],
+        ),
+        (
+            "online options in another case",
+            &AddIns,
+            vec![("onlineoptions", "Locale"), ("ONLINEOPTIONS", "Locale")],
+            vec![ini_text("de"), ini_text("")],
+        ),
+        (
+            "the file's value",
+            &AddIns,
+            vec![("GameOptions", "Locale"), ("GameOptions", "Shorter")],
+            vec![ini_text("en"), ini_text(&long)],
+        ),
+        (
+            "a failed read",
+            &AddIns,
+            vec![
+                ("GameOptions", "Missing"),
+                ("GameOptions", "Long"),
+                ("GameOptions", "Longer"),
+                ("GameOptions", "Unset"),
+            ],
+            vec![ini_text(""), ini_text(""), ini_text(""), ini_text("")],
+        ),
+        (
+            "skip char gen under runcutscene",
+            &RunCutscene,
+            vec![
+                ("DebugOptions", "SkipCharGen"),
+                ("DEBUGOPTIONS", "skipchargen"),
+                ("GameOptions", "Locale"),
+            ],
+            vec![ini_text("1"), ini_text("1"), ini_text("en")],
+        ),
+        (
+            "skip char gen without runcutscene",
+            &AddIns,
+            vec![("DebugOptions", "SkipCharGen")],
+            vec![ini_text("0")],
+        ),
     ];
-    assert_eq!(
-        read_ini_entries(&AddIns, &entries),
-        [ini_text(""), ini_text(""), ini_text(""), ini_text("")]
-    );
+    for (case, data, entries, answers) in rows {
+        assert_eq!(read_ini_entries(data, &entries), answers, "{case}");
+    }
 }
-
-/// 0x00674E90: in a run started with runcutscene (EclipseGame +0x251, 0x006750C5), ("DebugOptions", "SkipCharGen"),
-/// compared without case (0x006750D7, 0x006750E9), answers "1" (0x00AE8078) over the file's "0".
-#[test]
-fn read_ini_entry_0x00674e90_answers_1_for_skip_char_gen_under_runcutscene() {
-    let entries = [("DebugOptions", "SkipCharGen"), ("DEBUGOPTIONS", "skipchargen")];
-    assert_eq!(read_ini_entries(&RunCutscene, &entries), [ini_text("1"), ini_text("1")]);
-    assert_eq!(
-        read_ini_entries(&RunCutscene, &[("GameOptions", "Locale")]),
-        [ini_text("en")]
-    );
-}
-
-/// 0x00674E90: without runcutscene (the `JZ` at 0x006750CC), SkipCharGen answers the file's value as any entry does.
-#[test]
-fn read_ini_entry_0x00674e90_reads_skip_char_gen_from_the_file_without_runcutscene() {
-    assert_eq!(
-        read_ini_entries(&AddIns, &[("DebugOptions", "SkipCharGen")]),
-        [ini_text("0")]
-    );
-}
-
 /// Runs IsPRCAvailable (0x0066D930, command 836) over `below`, values the script pushed before the call, and returns the
 /// stack after it.
 fn is_prc_available(data: Option<&dyn crate::world::game::Data>, below: &[Value]) -> Vec<Value> {
@@ -530,16 +526,13 @@ fn is_prc_available(data: Option<&dyn crate::world::game::Data>, below: &[Value]
     execute(&mut world, data, ops).unwrap().1
 }
 
-/// IsPRCAvailable answers TRUE where the add-in manager lists an add-in (its count above 0, `SETG` at 0x0066D97E).
+/// IsPRCAvailable answers TRUE where the add-in manager lists an add-in (its count above 0, `SETG` at 0x0066D97E), and
+/// FALSE where the manager lists none (0x0066D9CE): an install with none, and no install. It pops nothing: what the
+/// script pushed before the call stays under its answer (StackPushInteger at 0x0066D9DF is its one stack operation).
 #[test]
-fn is_prc_available_0x0066d930_is_true_where_an_add_in_is_listed() {
+fn is_prc_available_0x0066d930_answers_whether_an_add_in_is_listed_and_pops_nothing() {
     assert_eq!(crate::world::game::Data::addin_count(&AddIns), 1);
     assert_eq!(is_prc_available(Some(&AddIns), &[]), [Value::Int(1)]);
-}
-
-/// IsPRCAvailable answers FALSE where the manager lists no add-in (0x0066D9CE): an install with none, and no install.
-#[test]
-fn is_prc_available_0x0066d930_is_false_where_none_is_listed() {
     assert_eq!(
         crate::world::game::Data::addin_count(&RunCutscene),
         0,
@@ -547,19 +540,12 @@ fn is_prc_available_0x0066d930_is_false_where_none_is_listed() {
     );
     assert_eq!(is_prc_available(Some(&RunCutscene), &[]), [Value::Int(0)]);
     assert_eq!(is_prc_available(None, &[]), [Value::Int(0)]);
-}
-
-/// IsPRCAvailable pops nothing: what the script pushed before the call stays under its answer (StackPushInteger at
-/// 0x0066D9DF is its one stack operation).
-#[test]
-fn is_prc_available_0x0066d930_pops_nothing() {
     let below = [Value::Int(7), Value::String(Arc::from("x"))];
     assert_eq!(
         is_prc_available(Some(&AddIns), &below),
         [Value::Int(7), Value::String(Arc::from("x")), Value::Int(1)]
     );
 }
-
 #[test]
 fn get_prc_enabled_asks_the_install_and_is_package_loaded_the_campaigns_packages() {
     let mut world = World::default();
@@ -669,25 +655,18 @@ fn show_start_menu(world: &mut World, pushed: Vec<Op>, args: u8) -> Result<Vec<V
 }
 
 /// `ScriptCommand::SHOWSTARTMENU` 0x0066A5A0: bShowCredits non-zero (any, SETNZ at 0x0066A61A) sets the music's end-credits
-/// byte (0x0066A61D) and the pregame scene 62 (ReturnToStartMenu 0x005DD310 with 1, the CALL at 0x0066A633).
+/// byte (0x0066A61D) and the pregame scene 62 (ReturnToStartMenu 0x005DD310 with 1, the CALL at 0x0066A633). 0x0066A61D:
+/// bShowCredits 0 clears the byte an earlier credits call set, and the scene asked for is -1, none.
 #[test]
-fn showstartmenu_0x0066a5a0_credits_set_the_music_byte_and_scene_62() {
+fn showstartmenu_0x0066a5a0_credits_set_the_music_byte_and_scene_62_and_none_clear_them() {
     let mut world = World::default();
     show_start_menu(&mut world, vec![int(5)], 1).unwrap();
     assert!(world.interface().end_credits_music);
     assert_eq!(world.pregame_asked().map(|d| d.scene), Some(62));
-}
-
-/// 0x0066A61D: bShowCredits 0 clears the byte an earlier credits call set, and the scene asked for is -1, none.
-#[test]
-fn showstartmenu_0x0066a5a0_no_credits_clear_the_music_byte_and_the_scene() {
-    let mut world = World::default();
-    show_start_menu(&mut world, vec![int(1)], 1).unwrap();
     show_start_menu(&mut world, vec![int(0)], 1).unwrap();
     assert!(!world.interface().end_credits_music);
     assert_eq!(world.pregame_asked().map(|d| d.scene), Some(-1));
 }
-
 /// `CMP argc,0 / JLE` at 0x0066A5DC, the local zeroed at 0x0066A5D4: with no argument nothing is popped (the caller's cell
 /// below stays) and the call is one with FALSE.
 #[test]
@@ -769,27 +748,19 @@ fn toggle_game_pause(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, S
 }
 
 /// `ScriptCommand::TOGGLEGAMEPAUSE` 0x0066A7A0: an int that is not 0 pauses the game, SetPaused(1, 0) at 0x0066A7EB, whatever
-/// its value.
+/// its value. 0x0066A7F8: an int of 0 unpauses, SetPaused(0, 0); a game already unpaused stays so.
 #[test]
-fn togglegamepause_0x0066a7a0_a_non_zero_int_pauses() {
+fn togglegamepause_0x0066a7a0_an_int_sets_the_pause() {
     let mut world = World::default();
     toggle_game_pause(&mut world, vec![int(5)]).unwrap();
     assert!(world.paused());
     toggle_game_pause(&mut world, vec![int(1)]).unwrap();
     assert!(world.paused(), "an int sets, it does not toggle");
-}
-
-/// 0x0066A7F8: an int of 0 unpauses, SetPaused(0, 0); a game already unpaused stays so.
-#[test]
-fn togglegamepause_0x0066a7a0_zero_unpauses() {
-    let mut world = World::default();
-    assert!(world.set_paused(true));
     toggle_game_pause(&mut world, vec![int(0)]).unwrap();
     assert!(!world.paused());
     toggle_game_pause(&mut world, vec![int(0)]).unwrap();
     assert!(!world.paused());
 }
-
 /// StackPopInteger (0x00A2F3C0) answers 0 and pops nothing for a top cell that is no int: the command does not fail but
 /// toggles the pause (SETZ at 0x0066A7C9 on the byte read at 0x0066A7C2), the cell left where it was.
 #[test]
@@ -1056,26 +1027,19 @@ fn do_auto_save(world: &mut World, under: Vec<Op>) -> Vec<Value> {
 }
 
 /// 0x00660B20 pops nothing and pushes nothing (it answers 0, XOR EAX,EAX at 0x00660BBC): the cells under the call stay.
-#[test]
-fn autosave_0x00660b20_pops_and_pushes_nothing() {
-    let mut world = World::default();
-    let stack = do_auto_save(&mut world, vec![int(4), s("x")]);
-    assert_eq!(stack, [Value::Int(4), Value::String(Arc::from("x"))]);
-}
-
 /// Each call sends one SaveGameMessage of kind 1 (0x00660B85) through Messages::Send (0x00660BA3): the host takes one
 /// autosave request per call, and none is left once taken.
 #[test]
-fn autosave_0x00660b20_asks_the_host_once_per_call() {
+fn autosave_0x00660b20_pops_and_pushes_nothing_and_asks_the_host_once_per_call() {
     let mut world = World::default();
     assert!(!crate::gui::interface_queues::take_autosave(&mut world));
-    do_auto_save(&mut world, vec![]);
+    let stack = do_auto_save(&mut world, vec![int(4), s("x")]);
+    assert_eq!(stack, [Value::Int(4), Value::String(Arc::from("x"))]);
     assert!(crate::gui::interface_queues::take_autosave(&mut world));
     assert!(!crate::gui::interface_queues::take_autosave(&mut world));
     do_auto_save(&mut world, vec![]);
     assert!(crate::gui::interface_queues::take_autosave(&mut world));
 }
-
 /// The proxy asks the mode controller at once (0x006CB740), which refuses no mode but loading's states 2 and 3: combat,
 /// a conversation, a cutscene, GM_DEAD and a transition's own loading (7) all let it.
 #[test]
@@ -1246,43 +1210,24 @@ fn showdeathscreen_0x00660d60_a_failed_pop_fails_and_changes_nothing() {
 }
 
 /// ForScript_ShowDeathScreen (0x0062EBA0) gives the party's CapturedOnDeath (party+0x1D0, its setter at slot +0x54) the
-/// flag it is passed: TRUE sets it from false.
+/// flag it is passed: TRUE sets it from false. The setter stores the flag, it does not OR into it: FALSE after TRUE clears
+/// it, and TRUE after FALSE sets it again. It writes CapturedOnDeath alone: the death hint SetDeathHint left stays as it
+/// was. A success answers 0 (0x00660DB6) and pushes nothing: the cells under the argument stay.
 #[test]
-fn forscript_showdeathscreen_0x0062eba0_sets_captured_from_false() {
+fn forscript_showdeathscreen_0x0062eba0_stores_the_flag_alone_and_pushes_nothing() {
     let mut world = World::default();
     world.interface_mut().captured_on_death = false;
     show_death_screen(&mut world, vec![int(1)]).unwrap();
     assert!(world.interface().captured_on_death);
-}
-
-/// The setter stores the flag, it does not OR into it: FALSE after TRUE clears it, and TRUE after FALSE sets it again.
-#[test]
-fn forscript_showdeathscreen_0x0062eba0_each_call_replaces_the_flag() {
-    let mut world = World::default();
-    show_death_screen(&mut world, vec![int(1)]).unwrap();
     show_death_screen(&mut world, vec![int(0)]).unwrap();
     assert!(!world.interface().captured_on_death);
     show_death_screen(&mut world, vec![int(1)]).unwrap();
     assert!(world.interface().captured_on_death);
-}
-
-/// The setter writes CapturedOnDeath alone: the death hint SetDeathHint left stays as it was.
-#[test]
-fn forscript_showdeathscreen_0x0062eba0_leaves_the_death_hint() {
-    let mut world = World::default();
     world.interface_mut().death_hint = Some(7);
-    show_death_screen(&mut world, vec![int(1)]).unwrap();
-    assert_eq!(world.interface().death_hint, Some(7));
-}
-
-/// A success answers 0 (0x00660DB6) and pushes nothing: the cells under the argument stay.
-#[test]
-fn showdeathscreen_0x00660d60_pushes_nothing() {
-    let mut world = World::default();
     let stack = show_death_screen(&mut world, vec![int(9), int(1)]).unwrap();
     assert_eq!(stack, [Value::Int(9)]);
+    assert_eq!(world.interface().death_hint, Some(7));
 }
-
 /// 0x006CB740 refuses the save with a switch to loading queued (an area transition asked for, not begun) and in the
 /// loading mode's state 2 (a saved game's load) or 3 (saving): no autosave is asked for.
 #[test]
@@ -1403,32 +1348,27 @@ fn camera_zoom_of(z: f32) -> Option<f32> {
 }
 
 /// A float strictly between 0 and 1 is stored as z + z - 1.0 (0x006667E1..0x006667EC) in the controller's +0x50.
-#[test]
-fn setcamerazoom_0x00666790_maps_the_open_interval_to_2z_minus_1() {
-    assert_eq!(camera_zoom_of(0.75), Some(0.5));
-    assert_eq!(camera_zoom_of(0.5), Some(0.0));
-    assert_eq!(camera_zoom_of(0.25), Some(-0.5));
-}
-
 /// A float at or below 0 takes the `TEST AH,0x41` jump at 0x006667CC and stores 0 + 0 - 1; the test is also true for an
-/// unordered compare, so a NaN stores -1 too.
+/// unordered compare, so a NaN stores -1 too. A float at or above 1 takes the jump at 0x006667DB and stores
+/// 1 + 1 - 1 = 1, exactly 1 included.
 #[test]
-fn setcamerazoom_0x00666790_stores_minus_1_at_or_below_0_and_for_nan() {
-    assert_eq!(camera_zoom_of(0.0), Some(-1.0));
-    assert_eq!(camera_zoom_of(-0.0), Some(-1.0));
-    assert_eq!(camera_zoom_of(-3.0), Some(-1.0));
-    assert_eq!(camera_zoom_of(f32::NEG_INFINITY), Some(-1.0));
-    assert_eq!(camera_zoom_of(f32::NAN), Some(-1.0));
+fn setcamerazoom_0x00666790_stores_the_zoom_as_2z_minus_1_clamped() {
+    for (z, stored) in [
+        (0.75, 0.5),
+        (0.5, 0.0),
+        (0.25, -0.5),
+        (0.0, -1.0),
+        (-0.0, -1.0),
+        (-3.0, -1.0),
+        (f32::NEG_INFINITY, -1.0),
+        (f32::NAN, -1.0),
+        (1.0, 1.0),
+        (3.0, 1.0),
+        (f32::INFINITY, 1.0),
+    ] {
+        assert_eq!(camera_zoom_of(z), Some(stored), "zoom {z}");
+    }
 }
-
-/// A float at or above 1 takes the jump at 0x006667DB and stores 1 + 1 - 1 = 1, exactly 1 included.
-#[test]
-fn setcamerazoom_0x00666790_stores_1_at_or_above_1() {
-    assert_eq!(camera_zoom_of(1.0), Some(1.0));
-    assert_eq!(camera_zoom_of(3.0), Some(1.0));
-    assert_eq!(camera_zoom_of(f32::INFINITY), Some(1.0));
-}
-
 /// A top cell that is no float, or an empty stack, fails StackPopFloat (0x00A2F410): -639 (0x006667A4), the script fails
 /// and no zoom is stored.
 #[test]
