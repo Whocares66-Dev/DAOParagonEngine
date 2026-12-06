@@ -1,6 +1,5 @@
 //! The script commands' handlers that say what an object is (IsObjectValid, GetObjectType, GetTag, GetObjectByTag, GetArea, GetModule), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::scripting::commands::names::GET_RES_REF;
 use crate::scripting::commands::{Functions, text};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -44,38 +43,39 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetTag 0x006596A0: handler (DAOLib dev/script_commands)
-    /// The handler of `GET_RES_REF | GET_TAG`.
-    pub(in crate::scripting::commands) fn get_res_ref(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    // GetResRef 0x006594E0: handler (DAOLib dev/script_commands)
+    pub(in crate::scripting::commands) fn get_res_ref(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
-        let o = self.game.world.get(object);
-        m.push(text(
-            o.map(|o| {
-                if command == GET_RES_REF && !o.kind.has_script_state() {
-                    // GetResRef (0x006594E0): an object with no slot 0x18 (`JZ` at 0x0065958A) has its resref read by
-                    // its type byte alone, an area's (4, slot 8's ResRef at +0x80) or the module's (3, slot 0x1C's); the
-                    // party, a world map and a pin are none of these: the empty resref (`JNZ 0x00659641` at 0x006595EA).
-                    String::new()
-                } else if command == GET_RES_REF {
-                    // GetResRef (0x006594E0): the wide string at +0x1CC, the resref the creature was loaded from
-                    // (CCCreature::LoadTemplate 0x006A27B0: ResRef::ToCString). A pooled creature was made by
-                    // CreatePoolCreatures from the pool's resource as given, extension and all.
-                    self.game
-                        .world
-                        .creature(object)
-                        .and_then(|c| c.pool.as_ref())
-                        .map_or_else(|| o.resref.clone(), |p| p.name.clone())
-                } else if matches!(o.kind, ObjectType::Party | ObjectType::Map) {
-                    // GetTag (0x006596A0): an object with no slot 0x18 (0x00659730) has its tag read by its type
-                    // byte alone, an area's (4, +0x180), the module's (3, +0x24C) or a pin's (0x11, +0x130); any other,
-                    // the party and a world map, leaves the empty string (`JNZ 0x0065978f` at 0x0065976F).
-                    String::new()
-                } else {
-                    o.tag.clone()
-                }
-            })
-            .unwrap_or_default(),
-        ));
+        let resref = match self.game.world.get(object) {
+            // The wide string at +0x1CC, the resref the creature was loaded from (CCCreature::LoadTemplate 0x006A27B0:
+            // ResRef::ToCString). A pooled creature was made by CreatePoolCreatures from the pool's resource as given,
+            // extension and all.
+            Some(o) if o.kind.has_script_state() => self
+                .game
+                .world
+                .creature(object)
+                .and_then(|c| c.pool.as_ref())
+                .map_or_else(|| o.resref.clone(), |p| p.name.clone()),
+            // An object with no slot 0x18 (`JZ` at 0x0065958A) has its resref read by its type byte alone, an area's (4,
+            // slot 8's ResRef at +0x80) or the module's (3, slot 0x1C's); the party, a world map and a pin are none of
+            // these: the empty resref (`JNZ 0x00659641` at 0x006595EA), as an id of nothing.
+            _ => String::new(),
+        };
+        m.push(text(resref));
+        Ok(())
+    }
+
+    // GetTag 0x006596A0: handler (DAOLib dev/script_commands)
+    pub(in crate::scripting::commands) fn get_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+        let object = m.pop_object()?;
+        let tag = match self.game.world.get(object) {
+            // An object with no slot 0x18 (0x00659730) has its tag read by its type byte alone, an area's (4, +0x180), the
+            // module's (3, +0x24C) or a pin's (0x11, +0x130); any other, the party and a world map, leaves the empty
+            // string (`JNZ 0x0065978f` at 0x0065976F), as an id of nothing.
+            Some(o) if !matches!(o.kind, ObjectType::Party | ObjectType::Map) => o.tag.clone(),
+            _ => String::new(),
+        };
+        m.push(text(tag));
         Ok(())
     }
 
