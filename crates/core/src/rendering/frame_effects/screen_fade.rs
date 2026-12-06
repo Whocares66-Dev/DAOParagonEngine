@@ -140,6 +140,13 @@ impl FrameEffects {
         self.screen_fade.colour_value
     }
 
+    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E8DF; combat's enter 0x0076E5B0 runs it): the mode's count of the fade
+    /// zeroed, its timer (+0xC0) and its flag (+0xC4), so a fade under way is held again from the enter's first frame, from
+    /// the value it then has.
+    pub fn explore_enter_colour_fade(&mut self) {
+        self.screen_fade.explore_fade = None;
+    }
+
     /// One frame of the explore mode's update on the colour fade (`GameModeExplore::Update` 0x00712F90, 0x0071318F to
     /// 0x00713238; combat's update is the explore mode's): a value above 0 is held until 2 s from the first frame it is seen,
     /// then lowered by half a unit a second from where it began, to 0, where the count ends.
@@ -277,5 +284,24 @@ mod tests {
         e.set_colour_fade(0.5);
         e.explore_colour_fade(1.0);
         assert_eq!(e.colour_fade(), 0.9, "at 2 s the start's value, less nothing");
+    }
+
+    /// `GameModeExplore::Enter` 0x0070E820 (0x0070E8DF) zeroes the count of the fade: a fade under way when explore or
+    /// combat is entered is held another 2 s, then let go from the value it had at the enter.
+    #[test]
+    fn the_explore_enter_counts_a_fade_under_way_again() {
+        let mut e = started();
+        e.set_colour_fade(0.9);
+        e.explore_colour_fade(1.5);
+        e.set_colour_fade(0.6);
+        e.explore_enter_colour_fade();
+        e.explore_colour_fade(1.5);
+        assert_eq!(
+            e.colour_fade(),
+            0.6,
+            "3 s since the first frame, but 1.5 s since the enter: held"
+        );
+        e.explore_colour_fade(1.0);
+        assert!((e.colour_fade() - 0.35).abs() < 1e-6, "let go from the enter's value");
     }
 }

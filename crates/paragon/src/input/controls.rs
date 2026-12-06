@@ -166,7 +166,7 @@ impl Plugin for ControlsPlugin {
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CursorFrame<'w, 's> {
     time: Res<'w, Time<crate::frame::Frame>>,
-    countdown: Local<'s, paragon_core::input::cursor::PickCountdown>,
+    countdown: Local<'s, paragon_core::input::cursor::PickCountdowns>,
     pointer: Pointer<'w, 's>,
     inputs: Res<'w, crate::input::Inputs>,
     over: Res<'w, crate::ui::hud::PointerOverGui>,
@@ -179,7 +179,8 @@ pub struct CursorFrame<'w, 's> {
 }
 
 /// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]). At most 15 times a second, as
-/// the mode's update's countdown lets it ([`paragon_core::input::cursor::PickCountdown`]: +0x6E4, 0x0071302D..0x007130A6), by
+/// the mode's update's countdown lets it ([`paragon_core::input::cursor::PickCountdowns`]: +0x6E4, 0x0071302D..0x007130A6, the
+/// explore and combat modes' each their own), by
 /// the mode's seconds, which run while the game is paused (the frame clock, [`crate::frame::Frame`]: a paused move order needs the pick, #519),
 /// at every frame while an ability is aimed, and on the frame after one with no pointer in the window. Between runs the last
 /// answer stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that
@@ -199,7 +200,8 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
             .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         let aiming = w.input().aim.is_in_targeting_mode();
         let dt = f.time.delta_secs();
-        if !f.countdown.explore_update(dt, aiming, point) {
+        let mode = w.game_mode_controller().mode();
+        if !f.countdown.of(mode).explore_update(dt, aiming, point) {
             return;
         }
         // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other

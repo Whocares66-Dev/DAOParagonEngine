@@ -244,6 +244,27 @@ impl PickCountdown {
     }
 }
 
+/// The explore and combat modes' countdowns, one each: the controller makes them two mode objects
+/// (`GameModeController::Initialize` 0x00641870, `modes[0]` a `GameModeExplore`, `modes[1]` a `GameModeCombat`), each with its own +0x6E4,
+/// 0 as made (`GameModeExplore::GameModeExplore` 0x00713920) and not stored by `Enter` (0x0070E820), so a switch between the
+/// two goes on with the entered mode's countdown as that mode left it. The host's pick in any other mode runs on explore's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PickCountdowns {
+    explore: PickCountdown,
+    combat: PickCountdown,
+}
+
+impl PickCountdowns {
+    /// The countdown of `mode`'s object.
+    pub fn of(&mut self, mode: crate::gui::GameMode) -> &mut PickCountdown {
+        if mode == crate::gui::GameMode::Combat {
+            &mut self.combat
+        } else {
+            &mut self.explore
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,6 +866,27 @@ mod tests {
         assert!(!countdown.explore_update(0.0, false, (-1, 20)));
         assert!(!countdown.explore_update(0.0, false, (10, -1)));
         assert!(!countdown.explore_update(0.0, false, (10, 20)));
+    }
+
+    /// `GameModeController::Initialize` (0x00641870) makes the explore and combat modes two objects, each with its own countdown (+0x6E4,
+    /// `GameModeExplore::Update` 0x00712F90), which `Enter` 0x0070E820 leaves as it stands: after a switch the combat mode
+    /// picks by its own countdown, not by the one explore ran down, and back in explore explore's goes on where it was.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_explore_and_combat_count_down_apart() {
+        use crate::gui::GameMode;
+        let mut countdowns = PickCountdowns::default();
+        let pointer = (10, 20);
+        assert!(countdowns.of(GameMode::Explore).explore_update(0.01, false, pointer));
+        assert!(
+            countdowns.of(GameMode::Combat).explore_update(0.01, false, pointer),
+            "combat's own countdown, still at 0 as made: it picks"
+        );
+        assert!(
+            !countdowns
+                .of(GameMode::Explore)
+                .explore_update(PICK_INTERVAL_SECONDS / 2.0, false, pointer),
+            "explore's is where explore left it"
+        );
     }
 
     /// `CastCursorRay` 0x0070B590 (0x0070B5CF..0x0070B5E0): a coordinate at or below -1 casts nothing, either axis alone.
