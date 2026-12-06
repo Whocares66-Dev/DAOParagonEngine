@@ -53,11 +53,6 @@ impl WalkGrid {
         self.areas_of_effect.contains_key(&owner)
     }
 
-    /// The areas of effect on this grid, in no order.
-    pub fn areas_of_effect_marked(&self) -> Vec<u32> {
-        self.areas_of_effect.keys().copied().collect()
-    }
-
     /// The cells an area of effect counted on this grid, as (row, column), in the order it counted them; none for one not
     /// on it.
     pub fn area_of_effect_cells(&self, owner: u32) -> &[(i32, i32)] {
