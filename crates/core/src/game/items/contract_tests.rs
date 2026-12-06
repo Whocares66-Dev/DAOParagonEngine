@@ -204,7 +204,8 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_ACTIVE_WEAPON_SET, GET_CURRENT_EVENT, GET_EVENT_CREATOR,
     GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TARGET, GET_EVENT_TYPE, GET_MAX_INVENTORY_SIZE, PRINT_INTEGER,
-    PRINT_OBJECT, SET_FOLLOWER_STATE, SET_LOCAL_INT, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
+    PRINT_OBJECT, SET_FOLLOWER_STATE, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET,
+    UNEQUIP_ITEM,
 };
 use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Machine, Op, Script};
@@ -223,8 +224,8 @@ const BOOTS: i32 = 6;
 /// The inventory events and the equip events (script.ldf's `EVENT_TYPE_*`).
 pub(crate) const ADDED: i32 = 6;
 pub(crate) const REMOVED: i32 = 7;
-/// The default size of a backpack (`ListItemLocation`'s constructor 0x007CAAE0: 0x60).
-const DEFAULT_BACKPACK: i32 = 96;
+/// The default size of a backpack ([`super::loot::BACKPACK_MAX`]).
+const DEFAULT_BACKPACK: i32 = super::loot::BACKPACK_MAX as i32;
 /// A recipe the "recipe" template teaches.
 const RECIPE: i32 = 7;
 /// The base items of the templates the bench adds beside the item tables' own: a crossbow and its bolts, a staff and its
@@ -234,7 +235,7 @@ pub(crate) const BOLTS: i32 = 28;
 const STAFF: i32 = 21;
 const STAFF_BOLT: i32 = 101;
 /// An item ability of abi_base whose `abilitytype` the bench's tables give as 4 (an item's use).
-const POTION_ABILITY: i32 = 500;
+pub(crate) const POTION_ABILITY: i32 = 500;
 
 // The tables: bitm_base and the item stat tables as the game's rows have them (cut down), and the templates.
 
@@ -450,6 +451,12 @@ impl Data for Tables {
     }
 }
 
+/// The ids sorted, for a membership whose order is not the rule's.
+pub(crate) fn sorted(mut ids: Vec<u32>) -> Vec<u32> {
+    ids.sort_unstable();
+    ids
+}
+
 /// A resource cell: what the exe's `StackPopResource` (0x00A2F5F0) takes where a command wants a resource.
 pub(crate) fn r(text: &str) -> Value {
     Value::Resource(Arc::from(text))
@@ -543,25 +550,43 @@ pub(crate) fn recorder_ops() -> Vec<Op> {
     ops
 }
 
-/// "genev_tutorial"'s ops: keeps the type of the event it is run for in the module's local "kind", as the tutorial's
-/// script does (`TutorialControl::SendEvent` 0x00693290 runs it).
+/// "genev_tutorial"'s ops: keeps what it hears of the event it is run for in the module's locals, as the tutorial's
+/// script does (`TutorialControl::SendEvent` 0x00693290 runs it): its type in "kind", its int 0 in "int0", its target
+/// in "target" and its creator in "creator".
 fn tutorial_ops(module: u32) -> Vec<Op> {
-    vec![
-        Op::Action {
-            command: GET_CURRENT_EVENT,
-            args: 0,
-        },
+    let current = || Op::Action {
+        command: GET_CURRENT_EVENT,
+        args: 0,
+    };
+    let keep = |set: u16, name: &str| {
+        [
+            Op::Const(S(Arc::from(name))),
+            Op::Const(O(module)),
+            Op::Action { command: set, args: 3 },
+        ]
+    };
+    let mut ops = vec![
+        current(),
         Op::Action {
             command: GET_EVENT_TYPE,
             args: 1,
         },
-        Op::Const(S(Arc::from("kind"))),
-        Op::Const(O(module)),
+    ];
+    ops.extend(keep(SET_LOCAL_INT, "kind"));
+    ops.extend([
+        Op::Const(I(0)),
+        current(),
         Op::Action {
-            command: SET_LOCAL_INT,
-            args: 3,
+            command: GET_EVENT_INTEGER,
+            args: 2,
         },
-    ]
+    ]);
+    ops.extend(keep(SET_LOCAL_INT, "int0"));
+    for (get, name) in [(GET_EVENT_TARGET, "target"), (GET_EVENT_CREATOR, "creator")] {
+        ops.extend([current(), Op::Action { command: get, args: 1 }]);
+        ops.extend(keep(SET_LOCAL_OBJECT, name));
+    }
+    ops
 }
 
 /// One event as "rec" printed it.
@@ -691,9 +716,10 @@ impl Bench {
 impl<T: Data> Bench<T> {
     /// A bench over a world and tables of a test's own, with the scripts "rec" and "genev_tutorial".
     pub(crate) fn over(mut w: World, area: u32, data: T) -> Self {
-        // The module's "kind", declared as the campaign declares the module's variables, for the tutorial's script.
+        // What the tutorial's script keeps, declared as the campaign declares the module's variables.
         let module = w.module();
-        crate::test_support::declare_ints(&mut w, module, &["kind"]);
+        crate::test_support::declare_ints(&mut w, module, &["kind", "int0"]);
+        crate::test_support::declare_objects(&mut w, module, &["target", "creator"]);
         let mut scripts = Named::default();
         scripts.add("rec", recorder_ops());
         scripts.add("genev_tutorial", tutorial_ops(w.module()));
@@ -815,6 +841,11 @@ impl<T: Data> Bench<T> {
     pub(crate) fn chest(&mut self) -> u32 {
         self.w
             .add(ObjectType::Placeable, "chest", "chest", self.area, Vec3::ZERO)
+    }
+
+    /// `count` of the template `resref` made and added to `to` as CreateItemOnObject adds them: the last item made.
+    pub(crate) fn give(&mut self, to: u32, resref: &str, count: i32) -> u32 {
+        self.with(|f| crate::game::items::inventory::create_items(&mut f.game, resref, to, count, "", true))
     }
 
     /// An item made from its template, in no place.
@@ -967,14 +998,19 @@ impl<T: Data> Bench<T> {
 
     /// The type of the last event the tutorial's script ran for, if it ran (no event's type is the declared 0).
     pub(crate) fn tutorial_heard(&self) -> Option<i32> {
-        self.w
-            .script_state(self.w.module())
-            .unwrap()
-            .locals
-            .ints
-            .get("kind")
-            .copied()
-            .filter(|kind| *kind != 0)
+        self.tutorial_int("kind")
+    }
+
+    /// The module's int `name` as the tutorial's script kept it: none where it holds the declared 0.
+    pub(crate) fn tutorial_int(&self, name: &str) -> Option<i32> {
+        let locals = &self.w.script_state(self.w.module()).unwrap().locals;
+        locals.ints.get(name).copied().filter(|v| *v != 0)
+    }
+
+    /// The module's object `name` as the tutorial's script kept it.
+    pub(crate) fn tutorial_object(&self, name: &str) -> Option<u32> {
+        let locals = &self.w.script_state(self.w.module()).unwrap().locals;
+        locals.objects.get(name).copied()
     }
 
     /// Where the quickbar's usable walk of the creature stands.

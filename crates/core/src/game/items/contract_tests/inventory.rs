@@ -180,11 +180,6 @@ fn follower_scene() -> Follower {
     }
 }
 
-fn sorted(mut v: Vec<u32>) -> Vec<u32> {
-    v.sort_unstable();
-    v
-}
-
 fn note(g: &Bench, item: u32) -> Option<StoredItem> {
     g.w.party_state().stored_items.get(&item).copied()
 }

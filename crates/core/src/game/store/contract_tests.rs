@@ -10,7 +10,7 @@
 
 use super::visit::{close, open};
 use super::*;
-use crate::game::items::contract_tests::{Scene, scene, stock_of};
+use crate::game::items::contract_tests::{Scene, scene, sorted, stock_of};
 
 mod buy;
 mod prices;
@@ -40,10 +40,6 @@ fn stack(s: &Scene, item: u32) -> i32 {
     s.b.w.item(item).map_or(1, |i| i.stack.max(1))
 }
 
-fn owner_of(s: &Scene, item: u32) -> u32 {
-    s.b.w.item(item).unwrap().owner
-}
-
 /// A separate stack made in `to`, under the no-merge flag, so it joins no stack already there.
 fn make(s: &mut Scene, resref: &str, to: u32, n: i32) -> u32 {
     s.b.with(|f| {
@@ -53,16 +49,11 @@ fn make(s: &mut Scene, resref: &str, to: u32, n: i32) -> u32 {
     })
 }
 
-/// `n` items of `resref` made in `who`'s backpack.
-fn give(s: &mut Scene, resref: &str, who: u32, n: i32) -> u32 {
-    s.b.with(|f| crate::game::items::inventory::create_items(&mut f.game, resref, who, n, "", true))
-}
-
 /// The hero's backpack filled with swords.
 fn fill_pack(s: &mut Scene) {
     let hero = s.hero;
     for _ in 0..FULL {
-        give(s, "sword", hero, 1);
+        s.b.give(hero, "sword", 1);
     }
 }
 
@@ -80,7 +71,7 @@ fn swords(s: &mut Scene, who: u32, groups: &[f32]) -> Vec<u32> {
     groups
         .iter()
         .map(|g| {
-            let sword = give(s, "sword", who, 1);
+            let sword = s.b.give(who, "sword", 1);
             s.b.w.item_mut(sword).unwrap().props.stacking_group = *g;
             sword
         })
@@ -93,10 +84,4 @@ fn paying_store(gold: i32) -> Scene {
         d.markdown = Some(100);
         d.money = Some(gold);
     }))
-}
-
-/// The ids sorted, for a membership whose order is the buyer's pack's own rule.
-fn sorted(mut ids: Vec<u32>) -> Vec<u32> {
-    ids.sort_unstable();
-    ids
 }

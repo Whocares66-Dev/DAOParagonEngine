@@ -67,7 +67,7 @@ fn a_sale_takes_the_count_for_its_price() {
     {
         let mut s = paying_store(-1);
         let (store, hero) = (s.store, s.hero);
-        let arrows = give(&mut s, "arrows", hero, held);
+        let arrows = s.b.give(hero, "arrows", held);
         s.b.w.item_mut(arrows).unwrap().props.infinite = infinite;
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, count)),
@@ -77,9 +77,9 @@ fn a_sale_takes_the_count_for_its_price() {
         assert_eq!((s.purse(), s.gold()), (PURSE + price, -1), "{case}");
         assert_eq!(s.held(store), [("arrows".to_owned(), sold)], "{case}");
         match left {
-            Some(n) => assert_eq!((owner_of(&s, arrows), stack(&s, arrows)), (hero, n), "{case}"),
+            Some(n) => assert_eq!((s.b.owner(arrows), stack(&s, arrows)), (hero, n), "{case}"),
             None => assert_eq!(
-                (owner_of(&s, arrows), s.b.w.backpack(store)),
+                (s.b.owner(arrows), s.b.w.backpack(store)),
                 (store, &[arrows][..]),
                 "{case}"
             ),
@@ -87,7 +87,7 @@ fn a_sale_takes_the_count_for_its_price() {
     }
     let mut s = paying_store(500);
     let (store, hero) = (s.store, s.hero);
-    let arrows = give(&mut s, "arrows", hero, 2);
+    let arrows = s.b.give(hero, "arrows", 2);
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 2)),
         Ok(2 * ARROW)
@@ -100,9 +100,9 @@ fn a_sale_takes_the_count_for_its_price() {
     let mut s = scene(stock_of(&[], |_| {}));
     let (store, hero) = (s.store, s.hero);
     for _ in 0..FULL {
-        give(&mut s, "sword", store, 1);
+        s.b.give(store, "sword", 1);
     }
-    let sword = give(&mut s, "sword", hero, 1);
+    let sword = s.b.give(hero, "sword", 1);
     assert!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, sword, 1))
             .is_ok(),
@@ -120,7 +120,7 @@ fn a_sold_item_is_marked_sold_unless_it_was_bought_in_this_visit() {
         for (lot, count) in [("a part", 4), ("the item itself", 10)] {
             let mut s = paying_store(-1);
             let (store, hero) = (s.store, s.hero);
-            let arrows = give(&mut s, "arrows", hero, 10);
+            let arrows = s.b.give(hero, "arrows", 10);
             set_mark(&mut s.b.w, arrows, was);
             assert!(
                 s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, count))
@@ -162,7 +162,7 @@ fn a_sale_pays_the_messages_creature() {
     let area = s.b.w.place(hero).unwrap().area;
     let other = s.b.w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
     s.b.w.set_money(other, 0);
-    let arrows = give(&mut s, "arrows", other, 2);
+    let arrows = s.b.give(other, "arrows", 2);
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 2)),
         Ok(2 * ARROW)
@@ -223,7 +223,7 @@ fn a_sale_the_store_will_not_buy_changes_nothing() {
             d.max_buy_price = Some(most);
         }));
         let (store, hero) = (s.store, s.hero);
-        let item = give(&mut s, resref, hero, n);
+        let item = s.b.give(hero, resref, n);
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, item, count)),
             Err(Refused::WillNotBuy),
@@ -242,7 +242,7 @@ fn a_sale_the_store_will_not_buy_changes_nothing() {
 fn a_sell_message_without_its_creature_or_its_item_changes_nothing() {
     let mut s = paying_store(500);
     let (store, hero) = (s.store, s.hero);
-    let arrows = give(&mut s, "arrows", hero, 3);
+    let arrows = s.b.give(hero, "arrows", 3);
     struct Row<T0, T1, T2> {
         case: T0,
         seller: T1,
@@ -328,7 +328,7 @@ fn a_count_of_unstackable_items_is_sold_one_at_a_time_from_the_packs_start() {
     }
     let mut s = paying_store(-1);
     let (store, hero) = (s.store, s.hero);
-    let arrows = give(&mut s, "arrows", hero, 10);
+    let arrows = s.b.give(hero, "arrows", 10);
     assert!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 4))
             .is_ok(),

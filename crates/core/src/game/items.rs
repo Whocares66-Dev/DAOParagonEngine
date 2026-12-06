@@ -770,30 +770,19 @@ impl World {
 // changed appearance lets go (`CCCreature::SetAppearance` 0x006C1400).
 mod items_tests {
 
-    use crate::math::Vec3;
-    use crate::scripting::value::Value::{Int as I, Object as O, String as S};
-    use crate::test_support::{call, creature, world};
-    use std::collections::HashMap;
-    use std::sync::Arc;
-
-    use crate::scripting::commands::names::{
-        EQUIP_ITEM, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET, GET_EVENT_TYPE,
-        SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_QUICKSLOT_BAR,
-    };
-
-    use crate::game::items::ItemData;
-    use crate::game::items::ItemTemplate;
+    use crate::game::items::contract_tests::{Bench, POTION_ABILITY};
+    use crate::game::items::{ItemData, ItemTemplate};
     use crate::gui::quickbar::QuickSlot;
-    use crate::scripting::commands::Functions;
-    use crate::scripting::events::Scripts;
-    use crate::scripting::machine::Machine;
-    use crate::scripting::machine::Op;
-    use crate::scripting::machine::Script;
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::SET_QUICKSLOT_BAR;
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::scripting::value::Value;
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::test_support::{call, creature, world};
     use crate::world::World;
-    use crate::world::game::Data;
     use crate::world::state::object::ObjectType;
+
+    /// bitm_base's longsword row (the bench's [`Tables::new`](crate::game::items::contract_tests::Tables::new)).
+    const SWORD: i32 = 2;
 
     /// An item held by `holder` (its location's owner), its own area left at `stale`.
     fn held_item(w: &mut World, holder: u32, stale: u32) -> u32 {
@@ -831,279 +820,18 @@ mod items_tests {
         );
     }
 
-    /// bitm_base (table 6) as the game's rows have it, cut down: a shortbow (19) shooting arrows (27), crossbow bolts (28), a
-    /// longsword (2); the templates by resref; and the abilities' AbilityType (table 1).
-    #[derive(Default)]
-    struct Rows {
-        ints: HashMap<(i32, &'static str, i32), i32>,
-        strings: HashMap<(i32, &'static str, i32), String>,
-        templates: HashMap<String, ItemTemplate>,
-    }
-
-    const BOW: i32 = 19;
-
-    const ARROWS: i32 = 27;
-
-    const BOLTS: i32 = 28;
-
-    const SWORD: i32 = 2;
-
-    const SHIELD: i32 = 6;
-
-    const STAFF: i32 = 9;
-
-    const STAFF_BOLT: i32 = 101;
-
-    /// An item ability (abi_base AbilityType 4).
-    const POTION_ABILITY: i32 = 500;
-
-    impl Rows {
-        fn new() -> Self {
-            let mut r = Rows::default();
-            // (base item, Type, EquippableSlots, StackSize, Ammo)
-            for (base, kind, slots, stack, ammo) in [
-                (BOW, 6, 1, 1, ARROWS),
-                (ARROWS, 7, 4, 99, 0),
-                (BOLTS, 7, 4, 99, 0),
-                (SWORD, 2, 3, 1, 0),
-                (SHIELD, 3, 2, 1, 0),
-                (STAFF, 5, 3, 1, STAFF_BOLT),
-                (STAFF_BOLT, 7, 4, 1, 0),
-            ] {
-                r.ints.insert((6, "Type", base), kind);
-                r.ints.insert((6, "EquippableSlots", base), slots);
-                r.ints.insert((6, "StackSize", base), stack);
-                r.ints.insert((6, "Ammo", base), ammo);
-            }
-            // The bolt is spent by a shot (`Projectile`, column 0x15032bb).
-            r.ints.insert((6, "Projectile", STAFF_BOLT), 1);
-            r.ints.insert((1, "AbilityType", POTION_ABILITY), 4);
-            r
-        }
-    }
-
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            self.ints
-                .iter()
-                .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
-                .map(|(_, v)| *v)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            self.strings
-                .iter()
-                .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
-                .map(|(_, v)| v.clone())
-        }
-        fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
-            self.templates.get(resref).cloned()
-        }
-    }
-
-    /// Scripts by name.
-    #[derive(Default)]
-    struct Table(HashMap<String, Arc<Script>>);
-
-    impl Table {
-        fn with(mut self, name: &str, mut ops: Vec<Op>) -> Self {
-            ops.push(Op::Retn);
-            self.0.insert(name.into(), Arc::new(Script::assemble(name, ops)));
-            self
-        }
-    }
-
-    impl Scripts for Table {
-        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-            self.0.get(name).cloned()
-        }
-    }
-
-    fn text(t: &str) -> Value {
-        S(Arc::from(t))
-    }
-
-    /// `SetLocalInt(on, name, GetEventType(GetCurrentEvent()))` (64, 111, 108).
-    fn keep_kind(on: u32, name: &str) -> Vec<Op> {
-        vec![
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_TYPE,
-                args: 1,
-            },
-            Op::Const(text(name)),
-            Op::Const(O(on)),
-            Op::Action {
-                command: SET_LOCAL_INT,
-                args: 3,
-            },
-        ]
-    }
-
-    /// The tutorial script: on the module, the event's type, its int 0, its target and its creator (64, 73, 108, 109, 111, 113,
-    /// 126), and its OBJECT_SELF's mark (a local int set on the event's target).
-    fn genev_tutorial(module: u32) -> Vec<Op> {
-        let mut ops = keep_kind(module, "kind");
-        ops.extend([
-            Op::Const(I(0)),
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_INTEGER,
-                args: 2,
-            },
-            Op::Const(text("int0")),
-            Op::Const(O(module)),
-            Op::Action {
-                command: SET_LOCAL_INT,
-                args: 3,
-            },
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_TARGET,
-                args: 1,
-            },
-            Op::Const(text("target")),
-            Op::Const(O(module)),
-            Op::Action {
-                command: SET_LOCAL_OBJECT,
-                args: 3,
-            },
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_CREATOR,
-                args: 1,
-            },
-            Op::Const(text("creator")),
-            Op::Const(O(module)),
-            Op::Action {
-                command: SET_LOCAL_OBJECT,
-                args: 3,
-            },
-        ]);
-        ops
-    }
-
-    /// A world with its tables and scripts, run as a script runs a command.
-    struct Rig {
-        w: World,
-        area: u32,
-        rows: Rows,
-        scripts: Table,
-    }
-
-    impl Rig {
-        fn new() -> Self {
-            let (mut w, area) = world();
-            let module = w.module();
-            // What genev_tutorial keeps, declared as the campaign declares the module's variables.
-            crate::test_support::declare_ints(&mut w, module, &["kind", "int0"]);
-            crate::test_support::declare_objects(&mut w, module, &["target", "creator"]);
-            Rig {
-                w,
-                area,
-                rows: Rows::new(),
-                scripts: Table::default().with("genev_tutorial", genev_tutorial(module)),
-            }
-        }
-
-        fn with<T>(&mut self, call: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-            let mut f = crate::scripting::delivery::functions(&mut self.w);
-            f.game.tables = Some(&self.rows);
-            f.game.scripts = Some(&mut self.scripts);
-            call(&mut f)
-        }
-
-        /// A script command run by `caller` with `args`, the tables and scripts at hand: what it leaves on the stack.
-        fn call(&mut self, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-            ops.push(Op::Action {
-                command,
-                args: args.len() as u8,
-            });
-            ops.push(Op::Retn);
-            let script = Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = caller;
-            self.with(|f| machine.run(&script, f).unwrap());
-            machine.stack().to_vec()
-        }
-
-        /// An item of `base` with no holder.
-        fn item(&mut self, base: i32) -> u32 {
-            let item = self.w.add(ObjectType::Item, "i", "i", self.area, Vec3::ZERO);
-            let data = ItemData::of(&ItemTemplate {
-                base_item: base,
-                stack: 1,
-                ability: -1,
-                ..Default::default()
-            });
-            self.w.insert_part(item, data);
-            item
-        }
-
-        /// EquipItem (392) into `slot` of the active set: its answer.
-        fn equip(&mut self, creature: u32, item: u32, slot: i32) -> bool {
-            self.call(creature, EQUIP_ITEM, &[O(creature), O(item), I(slot), I(-1)]) == [I(1)]
-        }
-
-        /// The hero, the controlled creature, in a training mode whose step waits for `kind` (and the one event `event`).
-        fn training(&mut self, kind: i32, event: Option<u64>) -> u32 {
-            let hero = self.w.hero();
-            crate::game::party::selection::set_selection(&mut self.w, hero, false);
-            self.w.interface_mut().training_mode = 2;
-            self.w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting { step: 1, kind, event });
-            hero
-        }
-
-        /// The module's int `name` as genev_tutorial kept it: none where it holds the declared 0, as no event's type is.
-        fn module_int(&self, name: &str) -> Option<i32> {
-            self.w
-                .script_state(self.w.module())
-                .unwrap()
-                .locals
-                .ints
-                .get(name)
-                .copied()
-                .filter(|v| *v != 0)
-        }
-
-        fn module_object(&self, name: &str) -> Option<u32> {
-            self.w
-                .script_state(self.w.module())
-                .unwrap()
-                .locals
-                .objects
-                .get(name)
-                .copied()
-        }
-    }
-
     /// `UserTogglePauseMessage` (0x006403C0) in a paused training mode whose step waits for 1069: the toggle asks for the
     /// unpause (0x006403D6 SETZ) with byPlayer 1 (0x006403C7), so SetPaused sends the step its event (0x005D67CF), which
     /// genev_tutorial hears before the call returns, and the game goes on.
     #[test]
     fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
-        let mut r = Rig::new();
+        let mut r = Bench::new();
         r.training(crate::world::TRAINING_UNPAUSE, None);
         r.w.set_paused(true);
         let pause = !r.w.paused();
         assert!(r.with(|f| f.user_set_paused(pause)));
         assert!(!r.w.paused());
-        assert_eq!(r.module_int("kind"), Some(crate::world::TRAINING_UNPAUSE));
+        assert_eq!(r.tutorial_int("kind"), Some(crate::world::TRAINING_UNPAUSE));
     }
 
     /// `TutorialControl::SendEvent` (0x00693290), from the player's unpause (`SetPaused` 0x005D67CF): past its gates it asks for
@@ -1115,42 +843,42 @@ mod items_tests {
     /// nothing.
     #[test]
     fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once() {
-        let mut r = Rig::new();
+        let mut r = Bench::new();
         let hero = r.training(1069, None);
         r.w.set_paused(true);
         let queued = r.w.queue_len();
         assert!(r.with(|f| f.user_set_paused(false)));
         assert!(!r.w.paused());
-        assert_eq!(r.module_int("kind"), Some(1069));
-        assert_eq!(r.module_int("int0"), Some(2), "the mode is the event's int 0");
-        assert_eq!(r.module_object("target"), Some(hero));
-        assert_eq!(r.module_object("creator"), Some(OBJECT_INVALID));
+        assert_eq!(r.tutorial_int("kind"), Some(1069));
+        assert_eq!(r.tutorial_int("int0"), Some(2), "the mode is the event's int 0");
+        assert_eq!(r.tutorial_object("target"), Some(hero));
+        assert_eq!(r.tutorial_object("creator"), Some(OBJECT_INVALID));
         assert_eq!(r.w.queue_len(), queued, "delivered inside the call, not queued");
 
-        let mut r = Rig::new();
+        let mut r = Bench::new();
         r.training(1069, None);
         r.w.party_state_mut().selection.put(&[]);
         r.w.set_paused(true);
         assert!(r.with(|f| f.user_set_paused(false)));
         assert_eq!(
-            r.module_int("kind"),
+            r.tutorial_int("kind"),
             None,
             "no controlled creature: nothing sent (0x006932F8)"
         );
 
         // No training mode: the unpause is not the training's, and nothing is sent.
-        let mut r = Rig::new();
+        let mut r = Bench::new();
         r.training(1069, None);
         r.w.interface_mut().training_mode = 0;
         r.w.set_paused(true);
         assert!(r.with(|f| f.user_set_paused(false)));
-        assert_eq!(r.module_int("kind"), None);
+        assert_eq!(r.tutorial_int("kind"), None);
         // A step awaiting another type hears nothing of an equip.
-        let mut r = Rig::new();
+        let mut r = Bench::new();
         let hero = r.training(1070, None);
-        let sword = r.item(SWORD);
-        assert!(r.equip(hero, sword, 0));
-        assert_eq!(r.module_int("kind"), None);
+        let sword = r.item_of(SWORD);
+        assert!(r.equip_item(hero, sword, 0, -1));
+        assert_eq!(r.tutorial_int("kind"), None);
     }
 
     /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0) is a round-robin: each call asks `CanUseAbility` of the one slot at
@@ -1161,7 +889,7 @@ mod items_tests {
     /// (0x0071D4B4) is left alone.
     #[test]
     fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
-        let mut r = Rig::new();
+        let mut r = Bench::new();
         let hero = r.w.hero();
         crate::game::party::selection::set_selection(&mut r.w, hero, false);
         let mut bar = crate::gui::quickbar::Quickbar::default();
@@ -1224,7 +952,7 @@ mod items_tests {
     /// until `SetQuickslotBar` (0x00719B07) or `SetQuickslot` (0x0071F47C) marks the bar dirty again.
     #[test]
     fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_with_a_resref_while_dirty() {
-        let mut r = Rig::new();
+        let mut r = Bench::new();
         let hero = r.w.hero();
         crate::game::party::selection::set_selection(&mut r.w, hero, false);
         let mut bar = crate::gui::quickbar::Quickbar::default();
@@ -1235,7 +963,7 @@ mod items_tests {
         }
         bar.slots.get_mut(&(0, 1)).unwrap().template = "potion1_resref".into();
         r.w.interface_mut().quickbars.insert(hero, bar);
-        let cycle = |r: &mut Rig| {
+        let cycle = |r: &mut Bench| {
             r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
             for _ in 0..2 {
                 r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));

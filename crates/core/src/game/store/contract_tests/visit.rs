@@ -74,7 +74,7 @@ fn a_trade_undone_in_the_same_visit_returns_the_purse() {
             );
             shelf
         } else {
-            let own = give(&mut s, resref, hero, n);
+            let own = s.b.give(hero, resref, n);
             let price =
                 s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, own, n))
                     .unwrap();
@@ -96,7 +96,7 @@ fn a_marked_item_is_an_entry_apart_from_its_like() {
     let mut s = scene(stock_of(&[("arrows", 10, false)], |d| d.money = Some(500)));
     let (store, hero) = (s.store, s.hero);
     let shelf = s.b.w.backpack(store)[0];
-    let own = give(&mut s, "arrows", hero, 5);
+    let own = s.b.give(hero, "arrows", 5);
     assert!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, own, 5))
             .is_ok()
@@ -106,7 +106,7 @@ fn a_marked_item_is_an_entry_apart_from_its_like() {
         s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, shelf, 4))
             .is_ok()
     );
-    give(&mut s, "arrows", hero, 1);
+    s.b.give(hero, "arrows", 1);
     assert_eq!(s.b.w.backpack(hero).len(), 2, "the hero's own arrows beside the bought");
 }
 

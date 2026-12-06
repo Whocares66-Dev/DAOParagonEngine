@@ -279,7 +279,7 @@ fn a_purchase_the_pack_refuses_leaves_the_stock_as_it_was() {
         );
         assert_eq!(s.b.w.backpack(store), [item], "{case}");
         assert_eq!(
-            (stack(&s, item), mark(&s, item), owner_of(&s, item)),
+            (stack(&s, item), mark(&s, item), s.b.owner(item)),
             (stocked.1, was, store),
             "{case}"
         );
@@ -315,7 +315,7 @@ fn a_purchase_raises_no_items_received_alert() {
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
     let (store, hero) = (s.store, s.hero);
     crate::game::party::membership::set_follower_state(&mut s.b.w, hero, 1);
-    give(&mut s, "arrows", hero, 1);
+    s.b.give(hero, "arrows", 1);
     assert!(
         crate::gui::interface_queues::items_alert_told(&s.b.w),
         "an add without 0x4 raises it"
