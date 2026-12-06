@@ -142,8 +142,7 @@ impl PartyTactics {
     /// A row by the scripts' index, counted from 1 (`EntryOf` 0x007ADCF0 hands `GetEntryAt` 0x007ADA40 the index less 1,
     /// unsigned: 0 and below are past the end).
     pub fn row(&self, index: i32) -> Option<&TacticRow> {
-        let at = usize::try_from(index.wrapping_sub(1) as u32).ok()?;
-        self.rows.get(at)
+        self.rows.get(row_at(index)?)
     }
 
     pub fn preset_ids(&self) -> &[i32] {
@@ -201,13 +200,9 @@ impl PartyTactics {
     /// The scripts' write of a row (`SetTacticEntry` 0x006615F0): on, target, condition, command and parameter. The
     /// follower words, the item and its strings stay. Nothing for a row past the end.
     pub fn write_row(&mut self, index: i32, written: &TacticRow) {
-        let Some(at) = usize::try_from(index.wrapping_sub(1) as u32)
-            .ok()
-            .filter(|&i| i < self.rows.len())
-        else {
+        let Some(row) = row_at(index).and_then(|at| self.rows.get_mut(at)) else {
             return;
         };
-        let row = &mut self.rows[at];
         row.enabled = written.enabled;
         row.target = written.target;
         row.condition = written.condition;
@@ -391,6 +386,12 @@ impl PartyTactics {
             t.load(saved);
         }
     }
+}
+
+/// The list's place of the scripts' row index, counted from 1: the index less 1, unsigned (`EntryOf` 0x007ADCF0), so 0
+/// and below are past the end.
+fn row_at(index: i32) -> Option<usize> {
+    usize::try_from(index.wrapping_sub(1) as u32).ok()
 }
 
 /// `PartyTactics::CopyEntryValues` (0x007AE160): each row's preset fields copied, only where the two lists are equally
