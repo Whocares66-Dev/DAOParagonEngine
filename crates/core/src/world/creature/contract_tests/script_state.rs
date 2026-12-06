@@ -569,7 +569,7 @@ fn is_controlled_of_no_creature_answers_0() {
         if selected {
             control(&mut w, c);
         } else {
-            control_none(&mut w);
+            nobody_controlled(&mut w);
         }
         let o = of_kind(&mut w, area, kind);
         let hero = w.hero();
@@ -680,7 +680,7 @@ fn a_hand_items_stealth_waits_for_the_client_update() {
     let (mut w, _) = world();
     let hero = leader(&mut w, Vec3::ZERO);
     let item = in_hand(&mut w, hero);
-    join_party(&mut w, hero);
+    joins_party(&mut w, hero);
     let trace = Trace::run(
         &mut w,
         |w| vec![w.effects(item).unwrap().len()],

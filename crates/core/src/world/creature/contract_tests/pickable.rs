@@ -35,7 +35,7 @@ fn a_creature_is_pickable_when_interactive_and_unseen_or_in_the_party() {
         let (mut w, area) = world();
         let it = creature(&mut w, area, 1, Vec3::ZERO);
         if c.member {
-            join_party(&mut w, it);
+            joins_party(&mut w, it);
         }
         template_field(&mut w, it, "creature.concealment.stealth_mode", c.stealth);
         template_field(&mut w, it, "interaction.interactive", c.interactive);

@@ -68,8 +68,10 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
 use crate::test_support::{call, events};
 use crate::world::World;
-/// The places' set-ups set_location.rs shares with the world's (world/contract_tests/places.rs).
-pub(super) use crate::world::contract_tests::{class_set_location, controlled_in_area, faced};
+/// The set-ups the creature's tests share with the world's, word for word.
+pub(super) use crate::world::contract_tests::{
+    class_set_location, controlled_in_area, faced, joins_party, nobody_controlled, object, stand_at, talking,
+};
 use crate::world::properties::definitions::{Row, Rows};
 use crate::world::properties::property::Kind;
 use crate::world::state::object::ObjectType;
@@ -250,15 +252,6 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
     (w, area)
 }
 
-/// A creature in a conversation as one of its participants (the dialogue's frozen set), or out of it again.
-pub(super) fn talking(w: &mut World, c: u32, on: bool) {
-    if on {
-        w.insert_frozen(c);
-    } else {
-        w.remove_frozen(c);
-    }
-}
-
 /// A creature's weapons as its template and its last draw left them: its weapon-set record (`WeaponSet::of_id`: -1
 /// none, 0 one weapon, 1 weapon and shield, 3 dual), each hand's drawn byte (`CCCombatData` +8, +9) and the template's
 /// WeaponsDrawn byte (+0x0A); no tree order left over.
@@ -287,11 +280,6 @@ pub(super) fn queue_command(w: &mut World, c: u32, kind: i32) {
     w.add_command(c, command);
 }
 
-/// `c` made an active member of the party, as a script's SetFollowerState(ACTIVE) makes it.
-pub(super) fn join_party(w: &mut World, c: u32) {
-    crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
-}
-
 /// `c`'s appearance, the apr_base row its template names (+0x7B0 +0x58).
 pub(super) fn of_appearance(w: &mut World, c: u32, row: i32) {
     w.model_state_mut(c).unwrap().appearance = row;
@@ -307,11 +295,6 @@ pub(super) fn droppable(w: &mut World, holder: u32, worn: bool) -> u32 {
         o.equipped.insert(crate::game::items::SLOT_MAIN, item);
     }
     item
-}
-
-/// An object of `kind` (no creature) tagged `tag` at `at` in `area`, as an area's load makes it.
-pub(super) fn object(w: &mut World, area: u32, kind: ObjectType, tag: &str, at: Vec3) -> u32 {
-    w.add(kind, tag, tag, area, at)
 }
 
 /// A creature as [`creature`] makes it, its tag `tag` as its template gives it.
@@ -520,11 +503,6 @@ pub(super) fn control(w: &mut World, c: u32) {
     w.party_state_mut().selection.put(&[c]);
 }
 
-/// No creature controlled: the selection emptied.
-pub(super) fn control_none(w: &mut World) {
-    w.party_state_mut().selection.put(&[]);
-}
-
 /// `c`'s perception range, as its template's PerceptionClass gives it (ranges.gda's PrimaryRange, `LoadFromTemplate`
 /// 0x0071F60D).
 pub(super) fn perception_range(w: &mut World, c: u32, metres: f32) {
@@ -618,7 +596,7 @@ pub(super) fn stealthed_hostile(w: &mut World, area: u32, perceiver: Side, hidde
     perception_range(w, me, 10.0);
     for (c, side) in [(me, perceiver), (foe, hidden)] {
         if side == Side::Member {
-            join_party(w, c);
+            joins_party(w, c);
         }
     }
     template_field(w, foe, "creature.concealment.stealth_mode", 1);
@@ -628,7 +606,7 @@ pub(super) fn stealthed_hostile(w: &mut World, area: u32, perceiver: Side, hidde
 /// A member of the active party in `area` of `level` with `abilities` ([`learn`]), alive.
 pub(super) fn party_member(w: &mut World, area: u32, level: f32, abilities: &[i32]) -> u32 {
     let m = creature(w, area, 0, Vec3::new(0.0, 1.0, 0.0));
-    join_party(w, m);
+    joins_party(w, m);
     learn(w, m, level, abilities);
     m
 }
@@ -1032,11 +1010,6 @@ pub(super) fn second_plate(w: &mut World, area: u32, centre: crate::math::Vec2) 
 /// place, health, activity or life asks.
 pub(super) fn triggers_refreshed(w: &mut World, c: u32) {
     crate::game::combat::aoe::refresh_trigger_membership(w, c);
-}
-
-/// `c` put at `at` behind any script's back (no OnPositionChanged).
-pub(super) fn stand_at(w: &mut World, c: u32, at: Vec3) {
-    w.place_mut(c).expect("the creature").position = at;
 }
 
 /// `c` dead or alive by its current health, as a death or a resurrection leaves it.

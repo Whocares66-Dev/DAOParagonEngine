@@ -45,7 +45,7 @@ fn act(w: &mut World, c: u32, how: Act) {
         Current(p, v) => load_current(w, c, p, v),
         Rates(p, regen, combat_regen) => load_rate_ids(w, c, p, regen, combat_regen),
         Plot => _ = call(w, c, SET_PLOT, &[O(c), I(1)]),
-        Join => join_party(w, c),
+        Join => joins_party(w, c),
         Leave => leave_pool(w, c),
     }
 }

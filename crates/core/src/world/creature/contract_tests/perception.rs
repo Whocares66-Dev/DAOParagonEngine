@@ -415,7 +415,7 @@ fn a_non_combatant_outside_the_party_is_neither_told_of_nor_told() {
         template_field(&mut w, me, "creature.profile.combatant", mine as i32);
         template_field(&mut w, other, "creature.profile.combatant", theirs as i32);
         if side == Member {
-            join_party(&mut w, other);
+            joins_party(&mut w, other);
         }
         frames(&mut w, &Sight::default(), &FRAME);
         assert_eq!(perceives(&mut w, me, other), outcome != Skipped, "{name}");
@@ -486,7 +486,7 @@ fn the_party_marks_what_it_takes_in() {
         let (mut w, area) = world();
         let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
         if who != Outsider {
-            join_party(&mut w, me);
+            joins_party(&mut w, me);
         }
         if who == ControlledMember {
             control(&mut w, me);

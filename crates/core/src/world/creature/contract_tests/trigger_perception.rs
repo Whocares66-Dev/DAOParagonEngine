@@ -228,7 +228,7 @@ fn trigger_perception_by_a_party_member_marks_what_it_meets() {
     for (case, stealth, set) in CASES {
         let (mut w, area) = world();
         let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
-        join_party(&mut w, me);
+        joins_party(&mut w, me);
         template_field(&mut w, foe, "creature.concealment.stealth_mode", stealth);
         assert_eq!(trigger(&mut w, me, foe), 1, "{case}");
         assert_eq!(perceives(&mut w, me, foe), set == Set::In, "{case}");

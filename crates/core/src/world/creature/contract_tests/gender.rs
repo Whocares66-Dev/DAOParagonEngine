@@ -153,7 +153,7 @@ fn the_leaders_gender_orders_the_talk_tables() {
         };
         if let Who::Other = c.leader {
             template_field(&mut w, other, "creature.identity.gender", GENDER_FEMALE);
-            join_party(&mut w, other);
+            joins_party(&mut w, other);
             call(&mut w, hero, SET_PARTY_LEADER, &[O(other)]);
         }
         let before = w.party_state().talk_female;

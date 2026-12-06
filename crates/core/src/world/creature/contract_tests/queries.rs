@@ -264,7 +264,7 @@ fn the_minimap_flags_add_their_bits() {
             template_field(&mut w, c, "creature.hostility.is_hostile", 1);
         }
         if row.member {
-            join_party(&mut w, c);
+            joins_party(&mut w, c);
         }
         if let Some(v) = row.ally {
             call(&mut w, hero, SHOW_AS_ALLY_ON_MAP, &[O(c), I(1)]);

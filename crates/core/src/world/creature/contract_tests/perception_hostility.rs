@@ -181,7 +181,7 @@ fn each_group_hostility_change_is_announced_again() {
     let again = ToldAgain::take(&mut w);
     assert_eq!(again.to(me), [other, other]);
     let (mut w, me, _, _) = three_perceiving(2);
-    control_none(&mut w);
+    nobody_controlled(&mut w);
     call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
     frames(&mut w, &Sight::default(), &FRAME);
     let again = ToldAgain::take(&mut w);

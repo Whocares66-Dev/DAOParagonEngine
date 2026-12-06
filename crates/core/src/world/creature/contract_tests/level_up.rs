@@ -95,7 +95,7 @@ fn a_change_of_the_level_up_flag_tells_the_alerts() {
         let (mut w, area) = points_world(&[]);
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         if case.membership == Member {
-            join_party(&mut w, c);
+            joins_party(&mut w, c);
         }
         for &p in case.points {
             take_level_up_notices(&mut w);
