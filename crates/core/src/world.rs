@@ -199,11 +199,6 @@ pub struct WorldState {
     /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
     /// alone from here (`Functions::add_item`); 0 outside an add.
     pub(crate) inventory_flags: u32,
-    /// The uses that ended other than in success since the host last looked (`Commands::UseAbilityEnd` 0x00746BA0, past its
-    /// status test at 0x00746BE6): the creature and the ability (the command's int 0). The host takes the ability's conjure
-    /// visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29), which the world
-    /// cannot name without the ability's row; a use that ends in success keeps it to the end of its own time.
-    pub failed_uses: Vec<(u32, i32)>,
     /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
     /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
     /// ([`crate::world::creature::setters::set_is_statue`]).
@@ -308,7 +303,6 @@ impl Default for WorldState {
             area_lists: HashMap::new(),
             packages: Vec::new(),
             inventory_flags: 0,
-            failed_uses: Vec::new(),
             statues: Vec::new(),
             script_host: None,
             delivered_now: crate::scripting::events::Dispatched::default(),

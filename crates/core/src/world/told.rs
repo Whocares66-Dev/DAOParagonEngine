@@ -54,6 +54,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::world::state::movement_controller::PathCleared>();
     v.each::<crate::world::state::movement_controller::HardStopped>();
     v.each::<crate::world::state::movement_controller::MovementPathSetUp>();
+    // The uses that failed, whose conjure visuals the tables' side takes off.
+    v.each::<crate::game::cast::use_ability::FailedUse>();
 }
 
 /// Each type registered with `ecs`'s message registry where it has no buffer yet (an app's `add_message` may have made

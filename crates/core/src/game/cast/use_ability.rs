@@ -330,12 +330,26 @@ pub fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
     (!properties.is_empty()).then(|| properties.current(property))
 }
 
-/// The conjure effects of the uses that ended other than in success (`Commands::UseAbilityEnd` 0x00746BA0, past the
-/// status test at 0x00746BE6; `World::failed_uses`): the ability's `ConjureVFX` (`CRules::GetInt` with the column hash
-/// 0x2B6BDC9F) taken off the creature where it names one (0x00746C29), each going to its cessation at once. A use that
-/// ends in success keeps its effect until the effect's own time is out ([`crate::game::effects::engine_adds::add_conjure_effect`]'s duration).
+/// A use that ended other than in success (`Commands::UseAbilityEnd` 0x00746BA0, past its status test at 0x00746BE6): the
+/// creature and the ability (the command's int 0), told ([`World::tell`]) for [`take_failed_uses`], which takes the
+/// ability's conjure visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29): the
+/// world cannot name the visual without the ability's row. A use that ends in success keeps it to the end of its own time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct FailedUse {
+    pub creature: u32,
+    pub ability: i32,
+}
+
+/// The conjure effects of the uses that ended other than in success ([`FailedUse`], taken in the order told): the ability's
+/// `ConjureVFX` (`CRules::GetInt` with the column hash 0x2B6BDC9F) taken off the creature where it names one (0x00746C29),
+/// each going to its cessation at once. A use that ends in success keeps its effect until the effect's own time is out
+/// ([`crate::game::effects::engine_adds::add_conjure_effect`]'s duration).
 pub fn take_failed_uses(game: &mut Game<'_>) {
-    for (object, ability) in std::mem::take(&mut game.world.failed_uses) {
+    for FailedUse {
+        creature: object,
+        ability,
+    } in game.world.take_told::<FailedUse>()
+    {
         let row = crate::game::combat::ability::AbilityRow::read(game.tables(), ability).map_or(0, |r| r.conjure_vfx);
         if row != 0 {
             engine_adds::remove_visual_effects(game, object, row, ability);

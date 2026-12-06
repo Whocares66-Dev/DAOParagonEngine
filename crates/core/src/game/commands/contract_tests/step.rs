@@ -2077,12 +2077,20 @@ fn a_use_that_did_not_succeed_takes_its_conjure_off() {
         let (mut w, _, c) = owner();
         w.command_ended(c, &command, status, status != CLEARED);
         let expected: &[(u32, i32)] = if goes { &[(c, ABILITY)] } else { &[] };
-        assert_eq!(w.failed_uses, expected, "{case}");
+        assert_eq!(failed_uses(&w), expected, "{case}");
     }
     // Through the queue: started, then failed in its step.
     let (mut w, _, c) = owner();
     failed(&mut w, c, use_of(ABILITY), FAILED);
-    assert_eq!(w.failed_uses, [(c, ABILITY)], "a started use failing");
+    assert_eq!(failed_uses(&w), [(c, ABILITY)], "a started use failing");
+}
+
+/// The uses told as failed, each creature with its ability, in the order told.
+fn failed_uses(w: &World) -> Vec<(u32, i32)> {
+    w.told::<crate::game::cast::use_ability::FailedUse>()
+        .into_iter()
+        .map(|f| (f.creature, f.ability))
+        .collect()
 }
 
 /// When a creature's item ability's UseAbility ends with any result but 1, the use's end shall immediately take the
@@ -2111,7 +2119,7 @@ fn a_failed_item_use_lets_go_the_items_reservation() {
     let p = placeable(&mut w, area);
     let item = reserved_item(&mut w, area, vec![p]);
     w.command_completed(p, &use_of(7), FAILED, false);
-    assert!(w.failed_uses.is_empty(), "no conjure for a placeable");
+    assert!(failed_uses(&w).is_empty(), "no conjure for a placeable");
     assert_eq!(w.item(item).unwrap().reservations, [p], "its reservation kept");
     assert_eq!(
         previous_of(&mut w, p),

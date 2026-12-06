@@ -683,9 +683,12 @@ impl World {
             // world having no ability rows: the record's item is the use's object 1 (`SetAbilityResult`, -1 after every
             // end's reset), and only an item ability's use reserves a place, so letting go for any other type takes nothing.
             if status != SUCCESSFUL {
-                // The conjure visual's removal by the ability's ConjureVFX (0x00746C29), the host's (`World::failed_uses`), past
-                // the status test's jump (0x00746BEC).
-                self.failed_uses.push((object, done.ints.first().copied().unwrap_or(0)));
+                // The conjure visual's removal by the ability's ConjureVFX (0x00746C29), told for the tables' side
+                // (`take_failed_uses`), past the status test's jump (0x00746BEC).
+                self.tell(crate::game::cast::use_ability::FailedUse {
+                    creature: object,
+                    ability: done.ints.first().copied().unwrap_or(0),
+                });
                 let item = self.creature(object).map_or(OBJECT_INVALID, |o| o.cast.item);
                 can_use::release_for_use(self, object, item);
             }

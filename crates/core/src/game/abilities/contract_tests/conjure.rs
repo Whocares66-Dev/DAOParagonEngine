@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::game::carrier::recorded::Recorded;
-use crate::game::cast::use_ability::{CastPhase, Casting, take_failed_uses};
+use crate::game::cast::use_ability::{CastPhase, Casting, FailedUse, take_failed_uses};
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{DISABLED, NOT_A_CREATURE, cast_impact, cast_start, conjure_first_run};
 use crate::game::combat::attack::FAILED;
@@ -461,10 +461,13 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
                 id
             })
             .collect();
-        w.failed_uses.push((c, row.ended));
+        w.tell(FailedUse {
+            creature: c,
+            ability: row.ended,
+        });
         rule_with(&mut w, &tables, |f| take_failed_uses(&mut f.game));
         let listed: Vec<bool> = ids.iter().map(|&id| effect_listed(&w, c, id)).collect();
         assert_eq!(listed, row.listed, "{}", row.case);
-        assert!(w.failed_uses.is_empty(), "{}: taken", row.case);
+        assert!(w.told::<FailedUse>().is_empty(), "{}: taken", row.case);
     }
 }
