@@ -343,8 +343,7 @@ impl LookAt {
         // ResumeLookAt's callers: a command's end (`EndShared` 0x00746900), a play's slot 0x114 (`CCObject::Play` 0x0069B3D0),
         // the end of a conversation for each participant (CALL at 0x007F1091) and a cut's letting go (0x007F2800).
         let written = heard.object.and_then(|o| world.look_at_written(o));
-        let mut resume =
-            heard.object.is_some_and(|o| world.commands_ended.contains(&o)) || written.is_some_and(|w| w.resumes > 0);
+        let mut resume = written.is_some_and(|w| w.resumes > 0);
         // Slot 1 at a line with no cut: the speaker and its partner each the other's (`ShowLine` 0x0068E60A-0x0068E6EB); a
         // speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950). The line clears their eye offset and
         // keeps it so (0x0068E694 to 0x0068E6E4) until the conversation's end lets it go.
@@ -609,8 +608,7 @@ impl LookAt {
 }
 
 /// The writes the look-ats take, let go once every look-at has heard them (drained without waking what watches the world):
-/// the commands' ends and each creature's record ([`LookAtWrites`]).
+/// each creature's record ([`LookAtWrites`]), a command's end's resume among them.
 pub fn writes_heard(world: &mut World) {
-    world.commands_ended.clear();
     world.clear_look_at_writes();
 }

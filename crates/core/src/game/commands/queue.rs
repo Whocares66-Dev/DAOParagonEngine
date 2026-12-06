@@ -533,8 +533,8 @@ impl World {
     /// - the cast record's reset (`CastRecord::Reset` 0x00695420, at 0x00746AB8).
     ///
     /// The rest of it is the host's, each as the surrounding code models it: the look-at resumed
-    /// ([`crate::world::WorldState::commands_ended`], `ResumeLookAt` 0x006A0040), the idle countdown restarted (`ResetTwitchCountdown`
-    /// 0x006A59D0, 0), the movement controller stopped unless the keys drive it (`MovementController::RequestStop`
+    /// ([`crate::animation::looking::LookAtWrites::resume`], `ResumeLookAt` 0x006A0040), the idle countdown restarted
+    /// (`ResetTwitchCountdown` 0x006A59D0, 0), the movement controller stopped unless the keys drive it (`MovementController::RequestStop`
     /// 0x00A63AC0, and its walker data zeroed, 0x00746A0C-0x00746A47), the primary path selected again (0x00A632C0), the
     /// projectiles made and not yet fired let go (the queue at +0x158, 0x00745D70), the animation controller's three
     /// placement flags (+0xE8 to +0xEA) cleared. The look-at's byte +0x0E, which 0x00745D70 clears, is set by the animation event
@@ -694,7 +694,11 @@ impl World {
             o.previous = Some(done.clone());
         }
         // EndShared (0x00746900) calls CCCreature::ResumeLookAt (0x006A0040) itself, at 0x00746A88, for a creature, after ReleaseLookAtAndProjectiles (the creature's virtual 0x006A53D0, `ClearByte_0x250`, which clears the byte +0x24C and does that resume, is another way to it).
-        self.commands_ended.push(object);
+        // Written to the object's look-at record, which its look-at hears at its next update; only a creature has a look-at
+        // to hear it.
+        if let Some(look) = self.look_at(object) {
+            look.resume();
+        }
         self.reset_twitch(object);
         // `EndShared` sends COMMAND_COMPLETE only for a command whose +8 is set (0x007469EA).
         if done.silent {

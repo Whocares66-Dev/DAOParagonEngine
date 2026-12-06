@@ -217,7 +217,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         Some(DEATHBLOW),
         "a creature"
     );
-    assert!(w.commands_ended.contains(&a));
+    assert!(crate::test_support::look_at_resumes(&w, a) > 0);
 
     let mut w = World::default();
     let p = w.add(ObjectType::Placeable, "chest", "chest", 0, Vec3::ZERO);
@@ -248,7 +248,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         "no safe place, no snap"
     );
     assert_eq!(w.orders(p).unwrap().previous.as_ref().map(|c| c.kind), Some(DEATHBLOW));
-    assert!(w.commands_ended.contains(&p));
+    assert!(crate::test_support::look_at_resumes(&w, p) > 0);
 }
 
 /// Table 102 with one humanoid row (a blade, one weapon), apr_base's humanoid row 1, anim_base rows 99 of state 1 and

@@ -199,9 +199,6 @@ pub struct WorldState {
     /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
     /// alone from here (`Functions::add_item`); 0 outside an add.
     pub(crate) inventory_flags: u32,
-    /// The objects a command ended on since the host last looked (the shared end, 0x00746900, which resumes the look-at:
-    /// `CCCreature::ResumeLookAt` 0x006A0040, DAOLib dev/ANIMATION.md); the look-at's side drains it.
-    pub commands_ended: Vec<u32>,
     /// The uses that ended other than in success since the host last looked (`Commands::UseAbilityEnd` 0x00746BA0, past its
     /// status test at 0x00746BE6): the creature and the ability (the command's int 0). The host takes the ability's conjure
     /// visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29), which the world
@@ -311,7 +308,6 @@ impl Default for WorldState {
             area_lists: HashMap::new(),
             packages: Vec::new(),
             inventory_flags: 0,
-            commands_ended: Vec::new(),
             failed_uses: Vec::new(),
             statues: Vec::new(),
             script_host: None,

@@ -590,12 +590,12 @@ fn a_commands_end_reaches_the_look_at_at_its_next_update() {
     let mut look = a_look_at();
     look.neutral();
     assert_eq!(look.mode(), LookMode::Off);
-    w.commands_ended.push(c);
+    w.look_at(c).unwrap().resume();
     assert_eq!(look.mode(), LookMode::Off, "nothing before its update");
     look.hear(&w, &hearing(c));
     assert_eq!(look.mode(), LookMode::Automatic, "resumed at its update");
     crate::animation::looking::writes_heard(&mut w);
-    assert!(w.commands_ended.is_empty());
+    assert!(w.look_at_written(c).is_none());
 
     // A pause then a resume in one frame end as the later (`SetAnimationPaused` 0x0069F590).
     crate::world::creature::setters::set_animation_paused(&mut w, c, true);
@@ -615,7 +615,7 @@ fn a_resume_enables_an_off_look_at_and_leaves_a_returning_one() {
     returning.hear(&w, &hearing(c));
     crate::animation::looking::writes_heard(&mut w);
     assert_eq!(returning.mode(), LookMode::Returning);
-    w.commands_ended.push(c);
+    w.look_at(c).unwrap().resume();
     returning.hear(&w, &hearing(c));
     assert_eq!(returning.mode(), LookMode::Returning, "state 2 is left as it is");
 
@@ -634,7 +634,7 @@ fn a_resume_enables_an_off_look_at_and_leaves_a_returning_one() {
     };
     let mut off = a_look_at();
     off.neutral();
-    w.commands_ended.push(c);
+    w.look_at(c).unwrap().resume();
     off.hear(&w, &none);
     assert_eq!(off.mode(), LookMode::Off, "no animation object: nothing");
 }

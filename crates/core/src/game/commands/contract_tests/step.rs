@@ -1597,9 +1597,9 @@ fn every_end_clears_the_root_motion_flags() {
 fn every_end_resumes_the_look_at() {
     for silent in [false, true] {
         let (mut w, _, c) = owner();
-        w.commands_ended.clear();
+        w.clear_look_at_writes();
         failed(&mut w, c, CommandData { silent, ..of(WAIT) }, FAILURE);
-        assert!(w.commands_ended.contains(&c), "silent {silent}");
+        assert!(crate::test_support::look_at_resumes(&w, c) > 0, "silent {silent}");
     }
 }
 
