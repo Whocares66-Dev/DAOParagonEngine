@@ -6,7 +6,7 @@ use super::*;
 use crate::conversation::asking::{begin_conversation_initiator, conversation_name, conversation_to_open};
 use crate::conversation::file::open;
 use crate::conversation::line_rules::Spoken;
-use crate::conversation::walk::{StartProbe, probe_start, start_line_of_text};
+use crate::conversation::walk::start_line_of_text;
 use crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
 
 /// `l` with its condition the script `name`.
@@ -401,19 +401,29 @@ fn probe_world() -> (World, u32, u32, u32) {
 }
 
 /// `Conversation::Start`'s probe over line 0 of `lines`, the count of lines passed over `passed` before it (text 0 is the
-/// only empty text): what it found, the scripts it ran, and the walk's record after it.
-fn probe(world: &mut World, owner: u32, lines: &[Option<FileLine>], passed: u32) -> (StartProbe, Book, Spoken) {
+/// only empty text): the start line it found, the scripts it ran, and the walk's record after it.
+fn probe(world: &mut World, owner: u32, lines: &[Option<FileLine>], passed: u32) -> (Option<u32>, Book, Spoken) {
     let mut book = Book {
         owner,
         ..Book::default()
     };
     book.fails.insert("missing");
-    let mut said = Spoken {
-        used: Default::default(),
-        passed,
+    let file = ConversationFile {
+        lines: lines.to_vec(),
+        starts: vec![0],
+        ..ConversationFile::default()
     };
-    let found = probe_start(world, &mut book, owner, lines, &[0], &mut said, |t| t == 0);
-    (found, book, said)
+    let mut conversation = Conversation::open(Arc::new(file), owner, OBJECT_INVALID);
+    conversation.spoken_mut().passed = passed;
+    let library = Library::default();
+    let mut talk = Talk {
+        world,
+        scripts: &mut book,
+        files: &library,
+    };
+    conversation.start(&mut talk, &mut AmbientDialogs::default());
+    let said = conversation.spoken_mut().clone();
+    (conversation.start_line(), book, said)
 }
 
 /// When the take's probe meets a start line that shows (ambient, or worded), the conversation shall immediately keep it as
@@ -436,7 +446,7 @@ fn the_probe_keeps_a_start_line_that_shows_undone() {
         l.action = script("act");
         l.switches = vec![("a".into(), 1), ("a".into(), 2), ("b".into(), 3), ("b".into(), 4)];
         let (found, book, said) = probe(&mut world, owner, &[start], before);
-        assert_eq!(found, StartProbe::Opening(0), "{case}");
+        assert_eq!(found, Some(0), "{case}");
         assert_eq!(said.passed, after, "{case}");
         assert!(
             said.used.is_empty() && book.calls.is_empty(),
@@ -452,15 +462,16 @@ fn the_probe_keeps_a_start_line_that_shows_undone() {
 type Passing = (
     &'static str,
     Vec<Option<FileLine>>,
-    StartProbe,
+    Option<u32>,
     &'static [&'static str],
     u32,
     &'static [u32],
 );
 
-/// When the take's probe meets a start line passed over, the conversation shall immediately count, mark and act it, and go
-/// on through its first available empty reply to that reply's first available NPC child. [PlayLine
-/// 0x007F1EF0: 0x007F1FA3, 0x007F2165, 0x007F2170, 0x007F2177; OfferReplies 0x007F1A40; Advance 0x007F1910]
+/// When the take's probe meets a start line passed over, the conversation shall immediately count, mark and act it, count
+/// it again as it offers no worded reply, and go on through its first available empty reply to that reply's first
+/// available NPC child. [PlayLine 0x007F1EF0: 0x007F1FA3, 0x007F2165, 0x007F2170, 0x007F2177; OfferReplies 0x007F1A40:
+/// 0x007F1E70; Advance 0x007F1910]
 #[test]
 fn the_probe_passes_over_a_start_that_does_not_show() {
     let mut once = skipped(npc(10, &[]), "missing");
@@ -471,23 +482,23 @@ fn the_probe_passes_over_a_start_that_does_not_show() {
         (
             "an empty reply leads on to the line below",
             vec![skipped(npc(10, &[1]), "act"), reply(0, &[2]), npc(5, &[])],
-            StartProbe::Opening(2),
+            Some(2),
             &["run act"],
             0,
             &[],
         ),
         (
-            "a blank line without the ambient byte, then an ambient one",
+            "a blank line without the ambient byte, then an ambient one: counted by PlayLine and by OfferReplies",
             vec![npc(0, &[1]), ambient(npc(0, &[]))],
-            StartProbe::Opening(1),
+            Some(1),
             &[],
-            1,
+            2,
             &[],
         ),
         (
             "its switches at the line's start do not act",
             vec![switching, npc(5, &[])],
-            StartProbe::Opening(1),
+            Some(1),
             &["run act"],
             0,
             &[],
@@ -495,7 +506,7 @@ fn the_probe_passes_over_a_start_that_does_not_show() {
         (
             "marked before its action fails",
             vec![once],
-            StartProbe::Refused,
+            None,
             &["run missing"],
             1,
             &[0],

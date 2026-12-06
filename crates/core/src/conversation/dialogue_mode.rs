@@ -477,7 +477,7 @@ impl DialogueMode {
         let mut conversation = Conversation::open(file, request.owner, request.other);
         let accepted = match open_at {
             Some(line) => conversation.start_at(line),
-            None => conversation.start(talk),
+            None => conversation.start(talk, barks),
         };
         if !accepted && !request.forced {
             if let Played::BecameBark { line } = conversation.play_start_line(talk, None, barks) {

@@ -207,23 +207,26 @@ impl Conversation {
         }
     }
 
-    /// `Start` (0x007F2210): the start line found by the probe ([`probe_start`]); true where there is one and it is not
-    /// ambient, which is the dialogue mode's acceptance.
-    pub(super) fn start(&mut self, talk: &mut Talk<'_>) -> bool {
+    /// `Start` (0x007F2210) with no start strref (+0x40 -1): `FirstAvailableStart` (0x007F14D0), then `PlayLine` (0x007F1EF0)
+    /// with no start line yet ([`Self::play`]), which keeps the first line that will show as the start line and walks on past
+    /// those passed over before it; true where a start line was found and it is not ambient, which is the dialogue mode's
+    /// acceptance. None is found where none is available, a passed-over line's action cannot run, or the walk stops at a
+    /// line passed over that offers worded replies (`OfferReplies` keeps them, shows nothing before dialogue mode is begun,
+    /// and +0x3C stays -1).
+    pub(super) fn start(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) -> bool {
         let file = Arc::clone(&self.file);
-        let probe = probe_start(
+        let first = first_available(
             talk.world,
             talk.scripts,
             self.owner,
             &file.lines,
             &file.starts,
-            &mut self.spoken,
-            |t| talk.files.text_empty(t) || t == u32::MAX,
+            false,
+            &self.spoken,
         );
-        self.start = match probe {
-            StartProbe::Opening(line) => Some(line),
-            StartProbe::Refused => None,
-        };
+        if let Some(first) = first {
+            self.play(talk, first, None, barks);
+        }
         self.start
             .is_some_and(|line| !file.line(line).is_some_and(|l| l.ambient))
     }
@@ -264,6 +267,12 @@ impl Conversation {
     /// The start line [`Self::start`] found, if any.
     pub fn start_line(&self) -> Option<u32> {
         self.start
+    }
+
+    /// What the walk has said: the once-a-conversation lines used and the lines passed over in a row.
+    #[cfg(test)]
+    pub(super) fn spoken_mut(&mut self) -> &mut Spoken {
+        &mut self.spoken
     }
 
     /// `PlayStartLine` (0x007F2370): the player's side is the party's leader (party +0x1E8), the owner and then the player
@@ -308,7 +317,12 @@ impl Conversation {
         }
     }
 
-    /// `PlayLine` (0x007F1EF0) with the start line set, in its order:
+    /// `PlayLine` (0x007F1EF0). With no start line yet (+0x3C -1, `Start`'s probe, [`Self::start`]) a line that will show
+    /// (ambient, or with text or a cut and no Skip) becomes the start line and is not played (no switches, no action; +0x90
+    /// is 0 after one not ambient, 0x007F1F84); a line passed over is counted and goes to the tail as below, its replies
+    /// then offered.
+    ///
+    /// With the start line set, in its order:
     /// 1. its switches of phase 0 (0x007F1FC1), and its speaker added as a participant (0x007F1FEB);
     /// 2. an ambient line releases every participant (0x007F2000); the first one in a dialogue also takes the player off the
     ///    list and makes the conversation a bark (+0x35 = 1, 0x007F2033): [`Played::BecameBark`], the rest of the line the
@@ -334,6 +348,22 @@ impl Conversation {
         let Some(l) = file.line(line) else {
             return (Played::Ends, false);
         };
+        if self.start.is_none() {
+            if l.ambient || !passed_over(talk.text_empty(l.text), l) {
+                if !l.ambient {
+                    self.spoken.passed = 0;
+                }
+                self.start = Some(line);
+                return (Played::GoesOn, false);
+            }
+            self.spoken.passed += 1;
+            let played = if self.tail(talk, line, l) {
+                Played::GoesOn
+            } else {
+                Played::Ends
+            };
+            return (played, true);
+        }
         switch(talk.world, talk.scripts, self.owner, l, true);
         let speaker = tags::speaker_of(talk.world, self.owner, &l.speaker);
         self.admit(talk.world, speaker);
@@ -597,72 +627,6 @@ pub fn advance(
         return None;
     }
     first_available(world, scripts, owner, lines, &r.children, false, said)
-}
-
-/// What `Conversation::Start`'s probe (0x007F2210 with +0x40 = -1) found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StartProbe {
-    /// The start line (+0x3C), which `PlayStartLine` (0x007F2370) then plays.
-    Opening(u32),
-    /// No start line: none is available, a passed-over line's action could not be run, or the walk stopped at a line passed
-    /// over that offers worded replies (`OfferReplies` keeps them but shows nothing before dialogue mode is begun, and +0x3C
-    /// stays -1).
-    Refused,
-}
-
-/// `Conversation::Start`'s probe: `FirstAvailableStart` (0x007F14D0), then `PlayLine` (0x007F1EF0) with +0x3C still -1. A line
-/// that will show (ambient, or with text or a cut and no Skip) becomes the start line and is not played here (no switches, no
-/// action). A line passed over is spoken as `PlayLine`'s tail has it: +0x90 counted, marked seen, its action run (+0x35
-/// clear), a failed one answering false; then `OfferReplies` (0x007F1A40): worded replies refuse the start, else the first
-/// empty reply, or none, goes to `Advance` (0x007F1910), whose NPC line the probe goes on with. `empty` tells whether a
-/// string's text is empty. `said.passed` is +0x90, 0 once a start line is found that is not ambient.
-pub fn probe_start(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    owner: u32,
-    lines: &[Option<FileLine>],
-    starts: &[u32],
-    said: &mut Spoken,
-    empty: impl Fn(u32) -> bool,
-) -> StartProbe {
-    let Some(mut at) = first_available(world, scripts, owner, lines, starts, false, said) else {
-        return StartProbe::Refused;
-    };
-    loop {
-        let Some(l) = line_at(lines, at) else {
-            return StartProbe::Refused;
-        };
-        if l.ambient || !passed_over(empty(l.text), l) {
-            if !l.ambient {
-                said.passed = 0;
-            }
-            return StartProbe::Opening(at);
-        }
-        said.passed += 1;
-        spoken(world, &mut said.used, at, l);
-        if !run_action(world, scripts, owner, &l.action, false) {
-            return StartProbe::Refused;
-        }
-        let available: Vec<u32> = l
-            .children
-            .iter()
-            .copied()
-            .filter(|&i| {
-                line_at(lines, i).is_some_and(|r| r.player && is_line_available(world, scripts, owner, said, i, r))
-            })
-            .collect();
-        if available
-            .iter()
-            .any(|&i| line_at(lines, i).is_some_and(|r| !empty(r.text)))
-        {
-            return StartProbe::Refused;
-        }
-        let answer = available.first().map_or(Answer::Continue, |&r| Answer::Reply(r));
-        match advance(world, scripts, owner, lines, said, at, answer) {
-            Some(next) => at = next,
-            None => return StartProbe::Refused,
-        }
-    }
 }
 
 /// `Conversation::Start` (0x007F2210) with a start strref (+0x40 not -1): the first line of the list whose text strref is it
