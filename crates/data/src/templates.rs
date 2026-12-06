@@ -3,6 +3,7 @@
 //! event script, the variables its VarTable declares, the state the script functions read), each kind by its own reader
 //! below it; [`store_template`] gives a store's prices and stock.
 
+use crate::tables::Tables;
 use daolib_sys::Index;
 use paragon_formats::gff3::NO_STRREF;
 use paragon_formats::template::{

@@ -17,6 +17,7 @@ use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::doors::{facing_direction, patch_index};
+#[cfg(test)]
 use paragon_data::tables::Tables;
 
 pub struct DoorsPlugin;

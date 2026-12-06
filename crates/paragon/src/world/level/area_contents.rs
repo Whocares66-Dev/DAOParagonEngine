@@ -14,7 +14,6 @@ use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use daolib_sys::Index;
-use paragon_data::tables::Tables;
 use std::sync::Arc;
 
 /// What the area places, on its level: its placeables by their models and its active creatures

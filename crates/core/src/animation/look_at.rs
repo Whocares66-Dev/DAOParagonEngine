@@ -3811,7 +3811,6 @@ mod tests {
         let mut g = Glance {
             target: Some(7),
             next: 500,
-            ..Glance::default()
         };
         g.decide(0.1, true, 7, &globals, &mut rng);
         assert_eq!((g.target, g.next), (None, 500));
@@ -3829,11 +3828,7 @@ mod tests {
         let mut rng = Randoms::default();
         let before = rng;
         for next in [500, 0] {
-            let mut g = Glance {
-                target: Some(9),
-                next,
-                ..Glance::default()
-            };
+            let mut g = Glance { target: Some(9), next };
             g.decide(0.1, false, 7, &globals, &mut rng);
             assert_eq!((g.target, g.next), (Some(9), next));
         }
@@ -3850,7 +3845,6 @@ mod tests {
         let mut g = Glance {
             target: Some(7),
             next: 100,
-            ..Glance::default()
         };
         g.decide(0.029, false, 7, &globals, &mut rng);
         assert_eq!((g.target, g.next), (Some(7), 72));
@@ -3881,7 +3875,6 @@ mod tests {
             let mut g = Glance {
                 target: looking.then_some(7),
                 next: if i % 3 == 0 { -5 } else { 0 },
-                ..Glance::default()
             };
             let mut expected = rng;
             let roll = expected.random_below(100) as i32;

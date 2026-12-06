@@ -138,7 +138,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         out: &mut Vec<ChainEntry>,
         row: &mut (i32, bool),
         allowed: &dyn Fn(&Row) -> bool,
-        entry: &dyn Fn(&Row, i32, i32) -> ChainEntry,
+        entry: &mut dyn FnMut(&Row, i32, i32) -> ChainEntry,
     ) {
         let emitted = node.is_some_and(|n| n.gui_type != 12);
         if let Some(n) = node.filter(|n| n.gui_type != 12) {
@@ -175,7 +175,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         }
         !(gui(r.gui_type, "Orphanage") != 0 && !has(r.id))
     };
-    let entry = |r: &Row, row: i32, column: i32| ChainEntry {
+    let mut entry = |r: &Row, row: i32, column: i32| ChainEntry {
         id: r.id,
         // The record's UseType (+0x78, `GetAbilityAttributes` 0x00714570), which `Find` holds to 1 to 4; Build listed only
         // rows with a record.
@@ -193,7 +193,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         column,
         row,
     };
-    visit(&rows, None, 0, &mut out, &mut (0, false), &allowed, &entry);
+    visit(&rows, None, 0, &mut out, &mut (0, false), &allowed, &mut entry);
     out
 }
 

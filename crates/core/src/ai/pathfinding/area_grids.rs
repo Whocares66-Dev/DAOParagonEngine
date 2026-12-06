@@ -151,10 +151,6 @@ mod tests {
         fn removed_when_dead(&self, _: i32) -> bool {
             false
         }
-
-        fn is_door(&self, _: i32) -> bool {
-            false
-        }
     }
 
     /// A search that draws from both is handed the grid of the area its object is in beside the scripts' streams, and

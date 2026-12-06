@@ -369,12 +369,12 @@ impl Plugin for AmbiencePlugin {
 
 /// The area shown sets its sound objects (and ends those of the one left).
 ///
-/// Exclusive: the old area's objects keep their playing flags in the rules' world (core's `sound_object_mut`), written
+/// Exclusive: the old area's objects are taken out of the world in the rules' world (core's `set_area_sounds_in_world`)
 /// after the area's objects are set (nothing here reads them back).
 fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
     let _phase = daolib_sys::profile::phase("sys ambience::area_sounds");
     let has_rules = rules::has_rules(world);
-    let kept = {
+    let left = {
         let Ok(mut f) = frame.get_mut(world) else { return };
         if !f.shown.is_changed() {
             return;
