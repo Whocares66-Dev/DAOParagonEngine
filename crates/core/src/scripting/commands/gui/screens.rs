@@ -182,20 +182,14 @@ impl Functions<'_> {
         // dev/script_commands/cutscene.md): the name as given is queued when it is not empty
         // (`GameModeMovie::QueueMovie` 0x006DC660), and mode 10 is asked unforced whatever the name (0x006DC6CE), so an
         // empty name gives a movie mode that finds its queue empty and finishes at its first update (0x006DC200). The
-        // host plays the queue (paragon's video.rs) and ends the mode as it empties (`World::finish_movie`). Not modelled:
-        // the mode's no-movies byte (+0x99, ClientOptions+0x6C4 read by the constructor 0x006DC62D), under which nothing is
-        // queued nor asked, no ducking event played and the playing byte not set (`PlayMovie` 0x006DC680's one test). It
-        // is DragonAge.ini's [DebugOptions] DisableMovies, registered false; Paragon keeps DebugOptions at their
-        // registered values, so the byte is clear.
+        // host plays the queue (paragon's video.rs) and ends the mode as it empties (`World::finish_movie`). Under the
+        // mode's no-movies byte (+0x99, DragonAge.ini's [DebugOptions] DisableMovies) nothing is done (`World::play_movie`).
         // StackPopResource at 0x0065ECFB: a top cell that is no resource (an int, a string, the empty stack) fails the
         // command with -639 (`JNZ` at 0x0065ED02) before the movie is queued or the mode asked for.
         let name = m.stack_pop_resource()?.to_string(); // StackPopResource at 0x0065ECFB
-        if !name.is_empty() {
-            self.game.world.interface_mut().movies.push(name.clone());
-        }
-        // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0), the OnMovie ducking event played
-        // (0x006DC6FD) and the not-finished byte set (0x006DC713): the controller takes the mode at its update.
-        self.game.world.play_movie(); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
+        // Queued, filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0), the OnMovie ducking event
+        // played (0x006DC6FD) and the not-finished byte set (0x006DC713): the controller takes the mode at its update.
+        self.game.world.play_movie(&name); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
         self.game.print(format!("gui: movie {name}"));
         Ok(())
     }
@@ -1078,7 +1072,7 @@ mod tests {
         };
         w.tell(earlier.clone());
         let before = w.game_mode_controller().mode();
-        w.play_movie();
+        w.play_movie("");
         assert!(w.interface().movies.is_empty());
         assert!(w.game_mode_controller().request_waiting());
         assert_eq!(w.game_mode_controller().mode(), before, "filed, not switched");
@@ -1089,6 +1083,43 @@ mod tests {
         assert!(w.interface().movie.active);
         w.tick(1.0);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
+    }
+
+    /// `ForScript_PlayMovie` (0x006DC680, the `JNZ` at 0x006DC6AD): with the movie mode's no-movies byte set (+0x99, the
+    /// constructor's copy of `[DebugOptions] DisableMovies`, 0x006DC62D) nothing is done: no name queued, no mode asked for,
+    /// no ducking event, the byte +0x84 left clear.
+    #[test]
+    fn play_movie_0x006dc680_does_nothing_with_the_no_movies_byte_set() {
+        let mut w = crate::world::World::default();
+        w.interface_mut().movie.disabled = true;
+        w.play_movie("intro.bik");
+        assert!(w.interface().movies.is_empty());
+        assert!(!w.game_mode_controller().request_waiting());
+        assert!(w.told::<crate::gui::sound::SoundRequest>().is_empty());
+        assert!(!w.interface().movie.active);
+    }
+
+    /// `GameModeMovie::PlayStartupMovies` (0x006DC730): with a list and the no-movies byte clear the list's end is to go to
+    /// the start menu (+0x98) and the mode is asked for with no name (the CALL at 0x006DC835); with the byte set, or no
+    /// list, nothing, and the answer false (0x006DC861).
+    #[test]
+    fn play_startup_movies_0x006dc730_asks_for_the_list_unless_the_no_movies_byte_is_set() {
+        let list = ["a.bik".to_owned()];
+        let mut w = crate::world::World::default();
+        assert!(w.play_startup_movies(&list));
+        assert!(w.interface().movie.return_to_start_menu);
+        assert!(
+            w.interface().movies.is_empty(),
+            "the list is the host's, no name of its own queued"
+        );
+        assert!(w.game_mode_controller().request_waiting());
+        for (disabled, names) in [(true, &list[..]), (false, &[][..])] {
+            let mut w = crate::world::World::default();
+            w.interface_mut().movie.disabled = disabled;
+            assert!(!w.play_startup_movies(names));
+            assert!(!w.interface().movie.return_to_start_menu);
+            assert!(!w.game_mode_controller().request_waiting());
+        }
     }
 
     /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.

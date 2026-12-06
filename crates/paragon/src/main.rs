@@ -347,6 +347,9 @@ fn main() -> AppExit {
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
     *script_world.random_mut() = paragon_core::random::Randoms::from_entropy();
+    // The movie mode's no-movies byte, its constructor's copy of `[DebugOptions] DisableMovies` (0x006DC62D), made with the
+    // controller's modes once the options are read (`GameModeController::Initialize` 0x00641870).
+    script_world.interface_mut().movie.disabled = options.disable_movies();
     if daolib_sys::profile::enabled() {
         eprintln!(
             "the app begun {:.2} s after the index began",

@@ -112,7 +112,7 @@ pub(super) fn enter(w: &mut World, entered: GameMode) {
     match entered {
         GameMode::Dialog => ask_conversation(w),
         GameMode::Cutscene => w.load_cutscene("cut".to_owned(), Vec::new()),
-        GameMode::Movie => w.play_movie(),
+        GameMode::Movie => w.play_movie(""),
         GameMode::Gui => w.ask_gui_mode(),
         GameMode::Loading => w.ask_game_load(),
         other => w.set_game_mode(other, true),

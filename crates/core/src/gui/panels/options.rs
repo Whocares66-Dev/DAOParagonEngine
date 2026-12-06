@@ -741,6 +741,26 @@ impl Options {
             .is_none_or(|v| v.trim().parse::<i32>().ok().is_none_or(|n| n != 0))
     }
 
+    /// `[DebugOptions] DisableMovies` (ClientOptions +0x6C4): registered false (`DebugOptions::DebugOptions` 0x006F8A80), read
+    /// from the file at the start by `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60, from `CClientOptions::LoadFromDragonAgeIni`
+    /// 0x005E6600), its key found whatever its case, its text taken as the bool attribute takes it (`SetFromText` 0x00489C40,
+    /// a stream's `>> bool`): 0 clears it, 1 sets it, and any other text leaves the registered false. INFERRED: that a text
+    /// beginning with a number and going on past it (`1x`) is not read as that number (the stream's own parse is not read).
+    pub fn disable_movies(&self) -> bool {
+        const KEY: &str = "DebugOptions.DisableMovies";
+        const REGISTERED: bool = false;
+        let text = self
+            .values
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(KEY))
+            .map(|(_, v)| v.trim());
+        match text.and_then(|t| t.parse::<i64>().ok()) {
+            Some(0) => false,
+            Some(1) => true,
+            _ => REGISTERED,
+        }
+    }
+
     /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared (slot 0x54 with 0) and the options saved
     /// (`CClientOptions::SaveToDragonAgeIni`; here Paragon's own file, the caller's `commit`). Whether it was set.
     pub fn end_first_run(&mut self) -> bool {
@@ -1312,6 +1332,23 @@ mod tests {
     fn an_empty_startup_entry_is_skipped_and_the_rest_play() {
         let o = game(&format!("[Movies]\n0=\n1={UNASSIGNED}\n3=d.bik\n9=e.bik\n"));
         assert_eq!(o.startup_movies(), ["d.bik", "e.bik"]);
+    }
+
+    /// `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60): `[DebugOptions] DisableMovies` is read whatever its key's case, 1
+    /// sets it and 0 clears it (`SetFromText` 0x00489C40); absent, or a text that is neither, it stays false as registered
+    /// (0x006F8A80).
+    #[test]
+    fn disable_movies_is_the_debug_options_bool() {
+        assert!(!game("[Movies]\n0=a.bik\n").disable_movies(), "registered false");
+        assert!(game("[DebugOptions]\nDisableMovies=1\n").disable_movies());
+        assert!(game("[debugoptions]\ndisablemovies = 1\n").disable_movies());
+        assert!(!game("[DebugOptions]\nDisableMovies=0\n").disable_movies());
+        assert!(!game("[DebugOptions]\nDisableMovies=2\n").disable_movies());
+        assert!(!game("[DebugOptions]\nDisableMovies=true\n").disable_movies());
+        assert!(
+            !game("[Movies]\nDisableMovies=1\n").disable_movies(),
+            "another section's key"
+        );
     }
 
     /// `PlayStartupMovies` (0x006DC730) reads `DisableIntroMovies` (ClientOptions +0x530, 0x006DC765) first: set, nothing

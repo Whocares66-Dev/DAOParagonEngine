@@ -300,15 +300,36 @@ impl World {
         }
     }
 
-    /// `ForScript_PlayMovie`'s request (0x006DC680): mode 10 filed unforced (the CALL at 0x006DC6D0), the movie's
-    /// ducking event played (`ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)`, the CALL at
-    /// 0x006DC6FD), then the not-finished byte set (0x006DC713). The name's queueing (`QueueMovie` 0x006DC660, before
-    /// all of it) is the caller's. Left: the no-movies byte (+0x99, the `JNZ` at 0x006DC6AD past all of it), which only
-    /// the mode's constructor writes, from ClientOptions+0x6C4 (0x006DC62D), an offset no other code of the exe names.
-    pub fn play_movie(&mut self) {
+    /// `ForScript_PlayMovie` (0x006DC680): with the no-movies byte set (+0x99, [`crate::gui::MovieMode::disabled`], the
+    /// `JNZ` at 0x006DC6AD) nothing at all; else `name` queued where it is not empty (`QueueMovie` 0x006DC660, which the
+    /// host plays and takes from [`crate::gui::Interface::movies`]), mode 10 filed unforced (the CALL at 0x006DC6D0), the
+    /// movie's ducking event played (`ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)`, the CALL at
+    /// 0x006DC6FD), then the not-finished byte set (0x006DC713).
+    pub fn play_movie(&mut self, name: &str) {
+        if self.interface().movie.disabled {
+            return;
+        }
+        if !name.is_empty() {
+            self.interface_mut().movies.push(name.to_owned()); // QueueMovie 0x006DC660
+        }
         self.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
         self.tell(crate::gui::sound::SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)); // CALL 0x005BC7F0 at 0x006DC6FD
         self.interface_mut().movie.active = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
+    }
+
+    /// `GameModeMovie::PlayStartupMovies` (0x006DC730) over the start-up list `names` the options give
+    /// (`Options::startup_movies`, which has the `DisableIntroMovies` test): with the no-movies byte clear and a name in
+    /// the list, the list's end goes back to the start menu (+0x98) and the mode is asked for with no name of its own
+    /// (`PlayMovie("")`, the CALL at 0x006DC835), and the answer is true; else nothing, and false, so the caller goes to the
+    /// start menu at once (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0). The names themselves are queued by the
+    /// host, which plays them.
+    pub fn play_startup_movies(&mut self, names: &[String]) -> bool {
+        if self.interface().movie.disabled || names.is_empty() {
+            return false;
+        }
+        self.interface_mut().movie.return_to_start_menu = true;
+        self.play_movie("");
+        true
     }
 
     /// `GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode` (0x0060B200), character creation's branch, which the full

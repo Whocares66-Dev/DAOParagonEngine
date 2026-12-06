@@ -90,6 +90,8 @@ impl World {
             records.loading_world_map_asked,
             records.saving_flag,
         );
+        // The movie mode is the controller's too: its no-movies byte, set once by its constructor, stays.
+        ui.movie.disabled = records.movie.disabled;
     }
 
     /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then GM_PREGAME

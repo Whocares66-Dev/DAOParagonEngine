@@ -272,11 +272,7 @@ impl CutscenePlayer {
             PlayerState::Over => PlayerUpdate::Over,
             PlayerState::Started if !self.animatic.is_empty() => {
                 self.state = PlayerState::Over;
-                world
-                    .interface_mut()
-                    .movies
-                    .push(format!("{}{}", self.animatic, super::actions::MOVIE_EXTENSION));
-                world.play_movie();
+                world.play_movie(&format!("{}{}", self.animatic, super::actions::MOVIE_EXTENSION));
                 PlayerUpdate::Movie
             }
             PlayerState::Started | PlayerState::Playing => {

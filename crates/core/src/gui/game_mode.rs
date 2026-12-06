@@ -255,6 +255,11 @@ pub struct MovieMode {
     pub current: Option<String>,
     /// `Finish` goes back to the start menu once the queue is empty, once (+0x14).
     pub return_to_start_menu: bool,
+    /// The no-movies byte (+0x99): the constructor's copy (`GameModeMovie::GameModeMovie` 0x006DC5A0, at 0x006DC62D) of
+    /// DragonAge.ini's `[DebugOptions] DisableMovies` (ClientOptions +0x6C4, `Options::disable_movies`), made once with the
+    /// controller's modes (`GameModeController::Initialize` 0x00641870), after the options are read. While it is set
+    /// `PlayMovie` (0x006DC680) and `PlayStartupMovies` (0x006DC730) do nothing.
+    pub disabled: bool,
 }
 
 impl MovieMode {
@@ -1014,7 +1019,7 @@ mod game_modes_tests {
     #[test]
     fn movie_finish_clears_the_byte_then_the_update_takes_the_start_menu() {
         let mut world = World::default();
-        world.play_movie();
+        world.play_movie("");
         world.tick(1.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Movie);
         world.return_to_start_menu(false);

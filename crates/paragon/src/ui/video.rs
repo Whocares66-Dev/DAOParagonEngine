@@ -391,7 +391,8 @@ pub fn start_up(world: &mut World) {
 }
 
 fn start_with(world: &mut World, names: Vec<String>) {
-    if names.is_empty() {
+    // `PlayStartupMovies` 0x006DC730: false with no list or the no-movies byte set, and the game goes to the start menu.
+    if !rules::rules_mut(world).play_startup_movies(&names) {
         info!("start-up movies: none");
         rules::rules_mut(world).return_to_start_menu(false);
         return;
@@ -403,11 +404,6 @@ fn start_with(world: &mut World, names: Vec<String>) {
             origin: Origin::Startup,
         });
     }
-    let script = rules::rules_mut(world);
-    // The list's end goes to the start menu, once (`GameModeMovie` +0x98, set by `PlayStartupMovies` 0x006DC730).
-    script.interface_mut().movie.return_to_start_menu = true;
-    // Filed as ForScript_PlayMovie files it for PlayStartupMovies (the CALL at 0x006DC835 to 0x006DC680).
-    script.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).

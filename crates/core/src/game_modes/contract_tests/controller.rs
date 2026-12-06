@@ -43,7 +43,7 @@ fn a_mode_asked_for_or_given_way_to_is_entered_at_the_next_update() {
         Asked { case: "a panel opened", start: Explore, act: |w| w.ask_gui_mode(), entered: Gui },
         Asked { case: "a saved game's load asked for", start: Explore, act: |w| w.ask_game_load(), entered: Loading },
         Asked { case: "a cut loaded", start: Explore, act: |w| w.load_cutscene("cut".into(), Vec::new()), entered: Cutscene },
-        Asked { case: "a movie asked for", start: Explore, act: |w| w.play_movie(), entered: Movie },
+        Asked { case: "a movie asked for", start: Explore, act: |w| w.play_movie(""), entered: Movie },
         Asked { case: "a conversation asked for", start: Explore, act: ask_conversation, entered: Dialog },
         Asked { case: "the last panel closed", start: Gui, act: |w| assert!(w.finish_gui_mode()), entered: Explore },
         Asked { case: "a cut's player done", start: Cutscene, act: |w| assert!(w.mark_cutscene_finished()), entered: Explore },
@@ -160,7 +160,7 @@ fn queued_requests_come_in_order_then_the_last_base_request() {
     let mut w = world();
     w.set_game_mode(Combat, false);
     w.set_game_mode(Dead, false);
-    w.play_movie();
+    w.play_movie("");
     w.set_game_mode(PartyPicker, false);
     let finish: [fn(&mut World); 4] = [|_| {}, World::finish_movie, |_| {}, World::finish_party_picker];
     let mut entered = Vec::new();

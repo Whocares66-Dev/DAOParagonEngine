@@ -7339,7 +7339,6 @@ gog,decision,note
 0x0065e330,left,SetItemAbilityId's re-add into a backpack: no shipped script calls it (0x00752D80)
 0x0065e610,not-needed,ScriptCommand::GETPARTYSIZE: Pops an object and answers the party's size; no shipped .ncs calls command 398 (scripts use GetPartyList)
 0x0065e670,left,"ScriptCommand::GETFOLLOWERSTATE: left (#1): ForScript_GetFollowerState's lookup is an exact-key one (lower_bound 0x006FE370 returns a node only on an equal key), so an absent id answers 0 as Paragon does. Left (#2): the hero is made ACTIVE at its creation (RestoreState 0x006A8AC0 gives a hero outside the pool SetFollowerState(hero, 1), party/membership.rs follower_state), so a hero with no entry is never met by a script; Paragon's default of ACTIVE answers what the exe's entry does."
-0x0065ecb0,left,"ScriptCommand::PLAYMOVIE: #1 ported (StackPopResource's failure returns -639). Left (#2): the no-movies byte (GameModeMovie+0x99, copied from ClientOptions+0x6C4 by the constructor 0x006DC62D) is read by ForScript_PlayMovie (0x006DC680) alone, and no code writes ClientOptions+0x6C4 (a search of the exe for that offset finds the constructor only), so it is always its default and no player, script or save can set it."
 0x0065fd30,left,GetPlotResRef with no party or plot manager: no script runs before the party exists
 0x0065fee9,left,"GetPlotGUID with no party or plot manager answers """": Paragon's World always has its party state and the plot manager's load (plots::fill_journal) runs when the world is made, so no player, shipped script or save asks with plot data present and no manager."
 0x00660be0,not-needed,ScriptCommand::SaveGamePostCampaign: the handler pops nothing and writes nothing observed.
@@ -8423,9 +8422,8 @@ gog,decision,note
 0x006dc460,not-needed,scalar deleting destructor: Rust drops the mode
 0x006dc480,not-needed,copy constructor: Clone derives
 0x006dc530,not-needed,virtual clone of the mode object: Rust Clone
-0x006dc5a0,not-needed,constructor: the mode is a plain struct or Bevy state
-0x006dc680,left,ScriptBackend::ForScript_PlayMovie: the no-movies byte (+0x99) is filled from ClientOptions +0x6C4 in the constructor and no shipped option or ini key sets it; Paragon always plays.
-0x006dc730,left,"GameModeMovie::PlayStartupMovies: left. EclipseGame +0x209 and +0x259 are written only by the -capturemovie command-line option (EclipseGame::ProcessCommandLineOption 0x00404B10, the movie-capture developer mode), and GameModeMovie +0x99 has no writer read; with real data they are clear. An entry named (UNASSIGNED) is the unset ECString placeholder (static at 0x00AF0FCC), which Paragon drops."
+0x006dc5a0,replaced,"GameModeMovie::GameModeMovie: the mode is a plain struct (core MovieMode); its one copy from the options, the no-movies byte (+0x99) from [DebugOptions] DisableMovies (0x006DC62D), is set at the start from Options::disable_movies (paragon main.rs) and kept across a module."
+0x006dc730,left,"GameModeMovie::PlayStartupMovies: left. EclipseGame +0x209 and +0x259 are written only by the -capturemovie command-line option (EclipseGame::ProcessCommandLineOption 0x00404B10, the movie-capture developer mode), which with real data are clear. The no-movies byte (+0x99) is ported (World::play_startup_movies). An entry named (UNASSIGNED) is the unset ECString placeholder (static at 0x00AF0FCC), which Paragon drops."
 0x006dc77a,left,"GameModeMovie::PlayStartupMovies: left for EclipseGame+0x209 and +0x259 (0x006DC77A, 0x006DC7A3): they are launch options (+0x259 is 'capturemovie', DAOLib dev/CAMERA.md; +0x209 is written by the launch parse, not read), and Paragon has no such launch switches."
 0x006dc7e2,left,"GameModeMovie::PlayStartupMovies #2: left: GetStartupMovie (0x006DBFE0) hands the stored string untouched and no function of the decompiled set names (UNASSIGNED); a queued name with no movie plays nothing and the list goes on, the same picture as the drop options.rs makes."
 0x006eace0,replaced,"Gff4::Block::WriteUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -8667,7 +8665,7 @@ gog,decision,note
 0x006f89f0,not-needed,"DebugOptions::SliderRangeMap::SliderRangeMap: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x006f8a80,not-needed,"DebugOptions::DebugOptions: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x006f9ce0,not-needed,"DebugOptions::~DebugOptions: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
-0x006f9f60,not-needed,"DebugOptions::LoadFromDragonAgeIni: loads each DebugOptions member from the debug section of DragonAge.ini by name (SetFromText); developer switches, no rule of play."
+0x006f9f60,replaced,"DebugOptions::LoadFromDragonAgeIni: Options::from_texts reads every section of DragonAge.ini, [DebugOptions] with it; the one debug switch that changes play read so far, DisableMovies, is Options::disable_movies (the bool attribute's SetFromText). The rest are developer switches."
 0x006fa260,replaced,CResLST::CResLST: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
 0x006fa790,replaced,"CSAreaList::GetAreaById: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
