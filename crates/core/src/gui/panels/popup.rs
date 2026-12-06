@@ -1,6 +1,8 @@
 //! A script's message box (#146): the decision on a box asked for, the modes that show one, and the popup layer's
 //! attributes (`ResetPopup` 0x00708C70). Moved from the app's ui/popup.rs (#392); its head says what was taken from where.
 
+use std::collections::HashMap;
+
 use crate::gui::GameMode;
 use crate::gui::Interface;
 use crate::gui::Popup;
@@ -10,7 +12,7 @@ use crate::gui::tree::Tree;
 impl Interface {
     /// `GUI::DragonAgeGUISystem::ShowPopup` (0x00606BD0), decided as the box is asked for: with no box waiting (+0x1F9)
     /// and none up (+0x1FA), a box whose first button's label (`PopupData` +0x28, `locs28[0]`: `LocString::EnsureResolved`
-    /// on `[EDI + 0x28]` at 0x00606BEB) resolves ([`resolves`]) is the one waiting; any other is refused and dropped.
+    /// on `[EDI + 0x28]` at 0x00606BEB) resolves (`resolves`) is the one waiting; any other is refused and dropped.
     /// `first_label` is that label's string id (a script's box its popups.gda row's Button1, ShowPopup 0x00663810; an
     /// engine box its one button's), `string` the talk table's lookup. Whether it was taken.
     ///
@@ -38,11 +40,11 @@ impl Interface {
 }
 
 /// What an accepted box writes to the layer's `Filter` (+0x130): 1, whatever the box (`PUSH EBX` with BL 1, 0x00606C2A).
-pub const POPUP_FILTER: &str = "1";
+const POPUP_FILTER: &str = "1";
 
-/// ShowPopup's fill of the layer for the box it takes: `SetPopupData` (0x00606C16, [`set_popup_data`]), then `Filter` set
-/// to [`POPUP_FILTER`] (0x00606C2B).
-pub fn show_popup_layer(written: &mut std::collections::HashMap<String, String>, data: &PopupData) {
+/// ShowPopup's fill of the layer for the box it takes: `SetPopupData` (0x00606C16, `set_popup_data`), then `Filter` set
+/// to 1 (`POPUP_FILTER`, 0x00606C2B).
+pub fn show_popup_layer(written: &mut HashMap<String, String>, data: &PopupData) {
     set_popup_data(written, data);
     written.insert("GUIPopupLayer.Filter".into(), POPUP_FILTER.into());
 }
@@ -54,7 +56,7 @@ pub fn shows_pending(mode: GameMode) -> bool {
 }
 
 /// The modes the box needs no switch from (0x0060BAC1).
-pub fn needs_gui_mode(mode: GameMode) -> bool {
+fn needs_gui_mode(mode: GameMode) -> bool {
     use GameMode::*;
     !matches!(mode, Gui | Pregame | CharGen | Dead)
 }
@@ -64,7 +66,7 @@ pub fn needs_gui_mode(mode: GameMode) -> bool {
 pub struct PendingShown<T> {
     /// The box, for the show (`ShowDialogBoxMessage`, sent at 0x0060BB2A).
     pub shown: T,
-    /// The mode was none of those [`needs_gui_mode`] spares: the show switches to the GUI mode with PopupLayer its screen
+    /// The mode was none of those `needs_gui_mode` spares: the show switches to the GUI mode with PopupLayer its screen
     /// (`SetGameMode(3)` 0x0060BAEA, `GameModeGUI::SetScreen(0x1E)` 0x0060BB06).
     pub switch_to_gui: bool,
 }
@@ -98,7 +100,7 @@ pub const ATTRIBUTES: [(&str, &str); 23] = [
 ];
 
 /// `ResetPopup` (0x00708C70): every attribute back to its first value.
-pub fn reset_popup(written: &mut std::collections::HashMap<String, String>) {
+fn reset_popup(written: &mut HashMap<String, String>) {
     for (name, value) in ATTRIBUTES {
         written.insert(format!("GUIPopupLayer.{name}"), value.to_owned());
     }
@@ -106,7 +108,7 @@ pub fn reset_popup(written: &mut std::collections::HashMap<String, String>) {
 
 /// A box's buttons (`PopupData`'s four labels at +0x28 and four callbacks at +0xC8): the count stops at 4
 /// (`CMP EBX, 0x4` at 0x007092A7).
-pub const BUTTONS: usize = 4;
+const BUTTONS: usize = 4;
 
 /// What a box fills the layer with (`PopupData`, its texts resolved): the message (+0x0), the buttons' labels (+0x28 on,
 /// 0x28 apart) and callbacks (+0xC8 on, 0x1C apart), whether it has an input field (+0x138) and the field's text (+0x13C).
@@ -122,7 +124,7 @@ pub struct PopupData {
 /// `GUI::GUIPopupLayer::SetPopupData` (0x00709280): the layer reset ([`reset_popup`]), then `NumButtons` the labels before
 /// the first empty one, and the message, all four labels and callbacks (an empty one's too, past the count), `InputBox`
 /// and `InputText` written from the box.
-pub fn set_popup_data(written: &mut std::collections::HashMap<String, String>, data: &PopupData) {
+fn set_popup_data(written: &mut HashMap<String, String>, data: &PopupData) {
     reset_popup(written);
     let buttons = data.labels.iter().take_while(|l| !l.is_empty()).count();
     let mut set = |name: &str, value: String| {
@@ -158,13 +160,13 @@ pub fn unset(name: &str) -> Option<String> {
 ///
 /// Left: the gender flag Resolve copies to the table before the lookup (0x004D1DA8) chooses the text's variant, not
 /// whether the id is found; `Talks` orders its tables by the hero's gender instead.
-pub fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
+fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
     string(id as u32).is_some()
 }
 
 /// The message text the layer registers (`RegisterText<ScriptDialogResultMessage>` at 0x0070A988, under the layer's
 /// GUIPopupLayer token), as the movie's buttons send it.
-pub const SCRIPT_DIALOG_RESULT: &str = "GUIPopupLayer.ScriptDialogResult";
+const SCRIPT_DIALOG_RESULT: &str = "GUIPopupLayer.ScriptDialogResult";
 
 /// The `popups` table (`FindTable(0xCF)` at 0x006638EC), whose rows are the script boxes' kinds.
 pub const POPUPS_TABLE: i32 = 0xCF;
@@ -213,10 +215,10 @@ pub fn gui_dialog_result(message: &str) -> Option<i64> {
 /// The answers `HandleMessage_GUIDialogResultMessage` (0x005DAA30) acts on besides closing the box, each the add-in
 /// prompts' (`SUB EAX, 1` thrice from 0x005DAAC1; any other answer goes straight to 0x005DAD29): 1 enables the add-ins
 /// listed and loads the save, 2 asks again with the add-ins box (TLK 0x62A52), 3 loads it as it is.
-pub const ADD_IN_ANSWERS: std::ops::RangeInclusive<i64> = 1..=3;
+const ADD_IN_ANSWERS: std::ops::RangeInclusive<i64> = 1..=3;
 
 /// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30): the box is closed first, whatever the answer
-/// (`DialogBoxClosedMessage` sent to the GUI system at 0x005DAA9F). The answers 1 to 3 ([`ADD_IN_ANSWERS`]) are the add-in
+/// (`DialogBoxClosedMessage` sent to the GUI system at 0x005DAA9F). The answers 1 to 3 (`ADD_IN_ANSWERS`) are the add-in
 /// prompts' (enable the listed add-ins and load the save, ask again with the add-ins box, load it as it is): those boxes are
 /// `LoadModule`'s unauthorized add-in box (TLK 0x6311E) and this handler's own, which Paragon does not raise, its add-ins
 /// being the app's PARAGON_ADDINS (the ledger's note on 0x005DAA30), so the answer says whether it was one of theirs, for the
@@ -269,7 +271,7 @@ mod tests {
     ];
 
     /// A layer an earlier box filled: every attribute written with something.
-    fn filled() -> std::collections::HashMap<String, String> {
+    fn filled() -> HashMap<String, String> {
         TEXTS
             .iter()
             .chain(NUMBERS.iter())
@@ -278,48 +280,54 @@ mod tests {
             .collect()
     }
 
-    /// 0x00708C97 on: every text attribute is emptied, whatever the earlier box left.
+    /// `ResetPopup` 0x00708C70: every text attribute is emptied whatever the earlier box left (0x00708C97 on), every number
+    /// but ItemStack is 0 (0x00708CE2 and the like, Filter last at 0x0070905E), ItemStack is -1, read as an unsigned id
+    /// (0x0070904C); the layer's 23 attributes and no others are written, nothing else made or touched.
     #[test]
-    fn the_reset_empties_every_text() {
+    fn the_reset_writes_the_layers_attributes_to_their_first_values() {
         let mut written = filled();
         reset_popup(&mut written);
         for name in TEXTS {
             assert_eq!(written[&format!("GUIPopupLayer.{name}")], "", "{name}");
         }
-    }
-
-    /// 0x00708CE2 and the like, Filter last at 0x0070905E: every number but ItemStack is 0.
-    #[test]
-    fn the_reset_zeroes_every_number_but_the_stack() {
-        let mut written = filled();
-        reset_popup(&mut written);
         for name in NUMBERS {
             assert_eq!(written[&format!("GUIPopupLayer.{name}")], "0", "{name}");
         }
-    }
-
-    /// 0x0070904C: ItemStack is -1, read as an unsigned id.
-    #[test]
-    fn the_reset_sets_the_stack_to_no_object() {
-        let mut written = filled();
-        reset_popup(&mut written);
         assert_eq!(written["GUIPopupLayer.ItemStack"], u32::MAX.to_string());
-    }
 
-    /// The 23 attributes and no others: nothing else is made or touched.
-    #[test]
-    fn the_reset_writes_the_layers_attributes_only() {
-        let mut written = std::collections::HashMap::new();
+        let mut written = HashMap::new();
         written.insert("GUI.Other".to_owned(), "1".to_owned());
         reset_popup(&mut written);
         assert_eq!(written.len(), 24);
         assert_eq!(written["GUI.Other"], "1");
-        let mut names: Vec<&str> = TEXTS.iter().chain(NUMBERS.iter()).copied().collect();
-        names.push("ItemStack");
-        for name in names {
-            assert!(written.contains_key(&format!("GUIPopupLayer.{name}")), "{name}");
-        }
         assert!(!written.contains_key("GUIPopupLayer.NoSuch"));
+    }
+
+    /// The layer's constructor (0x00709C30; the texts 0x00709CDD-0x00709FA6, the numbers 0x00709D06-0x00709FDC, ItemStack
+    /// -1 as an unsigned id at 0x00709FEC): every text attribute is empty, every number but ItemStack 0, and the 23 names
+    /// (0x0070A070-0x0070A957) and no others are the layer's. An unwritten attribute reads what a reset one holds.
+    #[test]
+    fn a_new_layers_attributes_are_those_the_reset_gives() {
+        for name in TEXTS {
+            assert_eq!(unset(name).as_deref(), Some(""), "{name}");
+        }
+        for name in NUMBERS {
+            assert_eq!(unset(name).as_deref(), Some("0"), "{name}");
+        }
+        assert_eq!(unset("ItemStack"), Some(u32::MAX.to_string()));
+        assert_eq!(ATTRIBUTES.len(), 23);
+        for name in ["NoSuch", "PopupLayer", "ScriptDialogResult", "dialogboxtext", ""] {
+            assert_eq!(unset(name), None, "{name}");
+        }
+        let mut written = filled();
+        reset_popup(&mut written);
+        for (name, _) in ATTRIBUTES {
+            assert_eq!(
+                unset(name).as_deref(),
+                Some(written[&format!("GUIPopupLayer.{name}")].as_str()),
+                "{name}"
+            );
+        }
     }
 
     /// A box with the given labels, its callbacks named after their place.
@@ -333,13 +341,17 @@ mod tests {
         }
     }
 
-    fn get<'a>(written: &'a std::collections::HashMap<String, String>, name: &str) -> &'a str {
+    fn get<'a>(written: &'a HashMap<String, String>, name: &str) -> &'a str {
         &written[&format!("GUIPopupLayer.{name}")]
     }
 
-    /// 0x00709286: ResetPopup first, so what the box does not set is back to its reset value.
+    /// `SetPopupData` 0x00709280 resets first (0x00709286), so what the box does not set is back to its reset value; the
+    /// button count ends at the first label without text (0x0070929F, before the first increment: an empty first label
+    /// counts none) and stops at four (0x007092A7); DialogBoxText is the box's message (0x007092D9); all four labels
+    /// (0x007092F7-0x00709354) and callbacks (0x0070936C-0x007093B4) are written whatever the count; InputBox is the box's
+    /// flag, 0 or 1 (0x007093B6), and InputText its input text (0x007093EA).
     #[test]
-    fn setting_a_box_resets_what_it_does_not_set() {
+    fn set_popup_data_0x00709280_resets_then_writes_the_box() {
         let mut written = filled();
         set_popup_data(&mut written, &boxed(["Yes", "", "", ""]));
         for (name, value) in ATTRIBUTES {
@@ -351,131 +363,34 @@ mod tests {
             }
             assert_eq!(get(&written, name), value, "{name}");
         }
-    }
-
-    /// 0x0070929F: the count ends at the first label without text.
-    #[test]
-    fn the_buttons_counted_end_at_the_first_empty_label() {
-        let mut written = std::collections::HashMap::new();
-        set_popup_data(&mut written, &boxed(["Yes", "No", "", "Maybe"]));
-        assert_eq!(get(&written, "NumButtons"), "2");
-    }
-
-    /// 0x007092A7: the count stops at four.
-    #[test]
-    fn four_labels_count_four_buttons() {
-        let mut written = std::collections::HashMap::new();
-        set_popup_data(&mut written, &boxed(["a", "b", "c", "d"]));
-        assert_eq!(get(&written, "NumButtons"), BUTTONS.to_string());
-    }
-
-    /// 0x0070929F before the first increment: an empty first label counts none.
-    #[test]
-    fn an_empty_first_label_counts_no_buttons() {
-        let mut written = filled();
-        set_popup_data(&mut written, &boxed(["", "No", "Maybe", "Later"]));
-        assert_eq!(get(&written, "NumButtons"), "0");
-    }
-
-    /// 0x007092D9: DialogBoxText is the box's message.
-    #[test]
-    fn the_message_is_the_dialog_box_text() {
-        let mut written = filled();
-        set_popup_data(&mut written, &boxed(["Yes", "", "", ""]));
         assert_eq!(get(&written, "DialogBoxText"), "Leave?");
-    }
-
-    /// 0x007092F7-0x00709354: all four labels are written, one past the count too.
-    #[test]
-    fn every_label_is_written_past_the_count() {
-        let mut written = filled();
-        set_popup_data(&mut written, &boxed(["Yes", "No", "", "Maybe"]));
-        assert_eq!(get(&written, "Label0"), "Yes");
-        assert_eq!(get(&written, "Label1"), "No");
-        assert_eq!(get(&written, "Label2"), "");
-        assert_eq!(get(&written, "Label3"), "Maybe");
-    }
-
-    /// 0x0070936C-0x007093B4: all four callbacks are written whatever the count.
-    #[test]
-    fn every_callback_is_written_whatever_the_count() {
-        let mut written = filled();
-        set_popup_data(&mut written, &boxed(["Yes", "", "", ""]));
         for i in 0..BUTTONS {
             assert_eq!(get(&written, &format!("Callback{i}")), format!("c{i}"));
         }
-    }
 
-    /// 0x007093B6: InputBox is the box's flag, 0 or 1.
-    #[test]
-    fn the_input_flag_is_the_input_box() {
-        let mut written = std::collections::HashMap::new();
+        for (labels, count) in [
+            (["Yes", "No", "", "Maybe"], "2"),
+            (["a", "b", "c", "d"], "4"),
+            (["", "No", "Maybe", "Later"], "0"),
+        ] {
+            let mut written = filled();
+            set_popup_data(&mut written, &boxed(labels));
+            assert_eq!(get(&written, "NumButtons"), count, "{labels:?}");
+            for (i, label) in labels.iter().enumerate() {
+                assert_eq!(get(&written, &format!("Label{i}")), *label, "{labels:?}");
+            }
+        }
+
+        let mut written = HashMap::new();
         let mut data = boxed(["Yes", "", "", ""]);
         data.input = true;
+        data.input_text = "Alistair".into();
         set_popup_data(&mut written, &data);
         assert_eq!(get(&written, "InputBox"), "1");
+        assert_eq!(get(&written, "InputText"), "Alistair");
         data.input = false;
         set_popup_data(&mut written, &data);
         assert_eq!(get(&written, "InputBox"), "0");
-    }
-
-    /// 0x007093EA: InputText is the box's input text.
-    #[test]
-    fn the_input_text_is_written() {
-        let mut written = filled();
-        let mut data = boxed(["Yes", "", "", ""]);
-        data.input_text = "Alistair".into();
-        set_popup_data(&mut written, &data);
-        assert_eq!(get(&written, "InputText"), "Alistair");
-    }
-
-    /// 0x00709CDD-0x00709FA6: the constructor makes every text attribute empty.
-    #[test]
-    fn a_new_layers_texts_are_empty() {
-        for name in TEXTS {
-            assert_eq!(unset(name).as_deref(), Some(""), "{name}");
-        }
-    }
-
-    /// 0x00709D06-0x00709FDC: the constructor makes every number but ItemStack 0.
-    #[test]
-    fn a_new_layers_numbers_are_zero() {
-        for name in NUMBERS {
-            assert_eq!(unset(name).as_deref(), Some("0"), "{name}");
-        }
-    }
-
-    /// 0x00709FEC: a new layer's ItemStack is -1, read as an unsigned id.
-    #[test]
-    fn a_new_layers_stack_is_no_object() {
-        assert_eq!(unset("ItemStack"), Some(u32::MAX.to_string()));
-    }
-
-    /// 0x0070A070-0x0070A957: the 23 names, and no others, are the layer's.
-    #[test]
-    fn a_new_layer_has_its_23_attributes_only() {
-        assert_eq!(ATTRIBUTES.len(), 23);
-        for name in TEXTS.iter().chain(NUMBERS.iter()).chain(["ItemStack"].iter()) {
-            assert!(unset(name).is_some(), "{name}");
-        }
-        for name in ["NoSuch", "PopupLayer", "ScriptDialogResult", "dialogboxtext", ""] {
-            assert_eq!(unset(name), None, "{name}");
-        }
-    }
-
-    /// The reset leaves the layer as the constructor (0x00709C30) does: an unwritten attribute reads what a reset one holds.
-    #[test]
-    fn an_unwritten_attribute_reads_as_a_reset_one() {
-        let mut written = filled();
-        reset_popup(&mut written);
-        for (name, _) in ATTRIBUTES {
-            assert_eq!(
-                unset(name).as_deref(),
-                Some(written[&format!("GUIPopupLayer.{name}")].as_str()),
-                "{name}"
-            );
-        }
-        assert_eq!(unset("NoSuch"), None);
     }
 
     /// An interface with `popup` waiting, as `ShowPopup` (0x00606BD0) leaves it.
@@ -486,51 +401,45 @@ mod tests {
         }
     }
 
-    /// 0x0060BAA7: with no box waiting nothing changes and the answer is false.
+    /// `ShowPendingDialogBox` 0x0060BA80: with no box waiting nothing changes and the answer is false (0x0060BAA7); the
+    /// waiting box is no longer waiting, is up, and is the one shown (0x0060BAB5-0x0060BABB, 0x0060BB2A), once; from explore
+    /// and combat (and any mode but 3, 8, 11, 2: 0x0060BAD0-0x0060BB06) the show switches to the GUI mode, and in the GUI,
+    /// pregame, creation and dead modes there is no switch (0x0060BAD3/D8/DD/E2), the box still shown.
     #[test]
-    fn with_no_box_waiting_nothing_is_shown() {
+    fn show_pending_dialog_box_0x0060ba80_shows_the_waiting_box() {
         let mut ui = Interface::default();
         assert_eq!(ui.show_pending_dialog_box(GameMode::Explore), None);
         assert!(!ui.popup_up);
         assert_eq!(ui.popup_pending, None);
-    }
 
-    /// 0x0060BAB5-0x0060BABB, 0x0060BB2A: the waiting box is no longer waiting, is up, and is the one shown.
-    #[test]
-    fn the_waiting_box_goes_up_and_is_shown() {
         let mut ui = waiting(asked(9, 7));
         let shown = ui.show_pending_dialog_box(GameMode::Gui).expect("shown");
         assert_eq!(shown.shown.kind, 7);
         assert!(ui.popup_up);
         assert_eq!(ui.popup_pending, None);
-        // Shown once: a second call has nothing waiting.
         assert_eq!(ui.show_pending_dialog_box(GameMode::Gui), None);
         assert!(ui.popup_up);
-    }
 
-    /// 0x0060BAD0-0x0060BB06: from explore and combat (and any mode but 3, 8, 11, 2) the show switches to the GUI mode.
-    #[test]
-    fn a_box_shown_from_the_world_switches_to_the_gui_mode() {
-        for mode in [GameMode::Explore, GameMode::Combat, GameMode::Dialog, GameMode::Loading] {
+        for (mode, switches) in [
+            (GameMode::Explore, true),
+            (GameMode::Combat, true),
+            (GameMode::Dialog, true),
+            (GameMode::Loading, true),
+            (GameMode::Gui, false),
+            (GameMode::Pregame, false),
+            (GameMode::CharGen, false),
+            (GameMode::Dead, false),
+        ] {
             let mut ui = waiting(asked(9, 1));
             let shown = ui.show_pending_dialog_box(mode).expect("shown");
-            assert!(shown.switch_to_gui, "{mode:?}");
-            assert!(ui.popup_up, "{mode:?}");
-        }
-    }
-
-    /// 0x0060BAD3/D8/DD/E2: in the GUI, pregame, creation and dead modes there is no switch, and the box is still shown.
-    #[test]
-    fn a_box_shown_in_the_gui_pregame_creation_or_dead_mode_switches_nothing() {
-        for mode in [GameMode::Gui, GameMode::Pregame, GameMode::CharGen, GameMode::Dead] {
-            let mut ui = waiting(asked(9, 1));
-            let shown = ui.show_pending_dialog_box(mode).expect("shown");
-            assert!(!shown.switch_to_gui, "{mode:?}");
+            assert_eq!(shown.switch_to_gui, switches, "{mode:?}");
             assert_eq!(shown.shown.kind, 1);
             assert!(ui.popup_up, "{mode:?}");
         }
     }
 
+    /// The modes that run `ShowPendingDialogBox`: a box waits for a mode that shows it and is switched to the GUI from the
+    /// world's.
     #[test]
     fn a_box_waits_for_a_mode_that_shows_it_and_switches_from_the_worlds() {
         for mode in [
@@ -577,19 +486,17 @@ mod tests {
         ui.popup_pending.as_ref().map(|p| p.kind)
     }
 
-    /// 0x00606BD6/0x00606BDC: with a box waiting (+0x1F9) a second is refused and dropped; the first stays the one waiting.
+    /// `ShowPopup` 0x00606BD0: with a box waiting (+0x1F9, 0x00606BD6/0x00606BDC) a second is refused and dropped, the first
+    /// staying the one waiting; with a box up (+0x1FA, 0x00606BDE/0x00606BE4) every box asked for is refused, its label
+    /// resolving or not.
     #[test]
-    fn show_popup_0x00606bd0_refuses_a_box_while_one_waits() {
+    fn show_popup_0x00606bd0_refuses_a_box_while_one_waits_or_is_up() {
         let mut ui = Interface::default();
         assert!(ui.show_popup(asked(1, 1), 9, table));
         assert!(!ui.show_popup(asked(1, 2), 9, table));
         assert!(!ui.show_popup(asked(1, 3), 9, table));
         assert_eq!(kind(&ui), Some(1));
-    }
 
-    /// 0x00606BDE/0x00606BE4: with a box up (+0x1FA) every box asked for is refused, its label resolving or not.
-    #[test]
-    fn show_popup_0x00606bd0_refuses_every_box_while_one_is_up() {
         let mut ui = Interface {
             popup_up: true,
             ..Interface::default()
@@ -654,9 +561,10 @@ mod tests {
         assert_eq!(w.interface_mut().show_pending_dialog_box(GameMode::Gui), None);
     }
 
-    /// 0x00606C16: the box taken fills the layer through SetPopupData, reset first, so nothing of an earlier box stays.
+    /// 0x00606C16: the box taken fills the layer through SetPopupData, reset first, so nothing of an earlier box stays;
+    /// Filter (+0x130) is then set to 1 (0x00606C2A-0x00606C2B), whatever the box, though the reset zeroes it.
     #[test]
-    fn show_popup_0x00606bd0_fills_the_layer_reset_first() {
+    fn show_popup_0x00606bd0_fills_the_layer_reset_first_and_sets_the_filter() {
         let mut written = filled();
         let mut data = boxed(["Yes", "No", "", ""]);
         data.input = true;
@@ -679,11 +587,7 @@ mod tests {
             assert_eq!(Some(get(&written, name).to_owned()), unset(name), "{name}");
         }
         assert_eq!(get(&written, "ItemStack"), u32::MAX.to_string());
-    }
 
-    /// 0x00606C2A-0x00606C2B: Filter (+0x130) is set to 1 after the fill, whatever the box, though the reset zeroes it.
-    #[test]
-    fn show_popup_0x00606bd0_sets_the_filter_whatever_the_box() {
         for labels in [["Yes", "", "", ""], ["", "", "", ""], ["a", "b", "c", "d"]] {
             for input in [false, true] {
                 let mut written = filled();
@@ -697,29 +601,15 @@ mod tests {
     }
 
     /// `LocString::EnsureResolved` (0x004D1E90) answers byte +0x25, which `LocString::Resolve` 0x004D1D50 sets (0x004D1E3B)
-    /// when `CTlkTable::GetString` finds the id.
+    /// on the lookup alone (0x004D1DBA) when `CTlkTable::GetString` finds the id: an entry whose text is empty resolves, an id
+    /// the talk table lacks does not (Resolve clears +0x25, 0x004D1E51). The id goes to GetString as it is, unsigned
+    /// (0x004D1DA3, 0x004D1DB2): -1 is looked up as 0xFFFFFFFF, which resolves only where a table has it, and an id with the
+    /// high bit set that the table has resolves.
     #[test]
-    fn a_string_id_the_talk_table_has_resolves() {
+    fn a_string_id_resolves_where_the_talk_table_has_it_unsigned() {
         assert!(resolves(9, table));
-    }
-
-    /// Resolve sets +0x25 on the lookup alone (0x004D1DBA): an entry whose text is empty resolves (its length is
-    /// `LocString::HasText`'s test, 0x004D1EE3, not this one).
-    #[test]
-    fn a_string_id_whose_text_is_empty_resolves() {
         assert!(resolves(8, table));
-    }
-
-    /// GetString fails (0x004D1DBA) and Resolve clears +0x25 (0x004D1E51): an id the talk table lacks does not resolve.
-    #[test]
-    fn a_string_id_the_talk_table_lacks_does_not_resolve() {
         assert!(!resolves(7, table));
-    }
-
-    /// The id goes to GetString as it is, unsigned (0x004D1DA3, 0x004D1DB2): -1 is looked up as 0xFFFFFFFF, which resolves
-    /// only where a table has it, and an id with the high bit set that the table has resolves.
-    #[test]
-    fn the_string_id_is_looked_up_unsigned() {
         assert!(!resolves(-1, table));
         assert!(resolves(-1, |id| (id == u32::MAX).then(String::new)));
         assert!(resolves(0x8000_0005_u32 as i32, table));
@@ -760,12 +650,24 @@ mod tests {
         assert_eq!(plain.text("100% %ls"), "100% %ls");
     }
 
-    /// 0x00663938..0x006639E0: the four labels are the row's Button1 to Button4 cells, in that order.
+    /// `ScriptCommand::SHOWPOPUP` 0x00663810: the four labels are the row's Button1 to Button4 cells, in that order
+    /// (0x00663938..0x006639E0); button i (1 to 4) sends `ScriptDialogResult <row> <i> <owner>` (0x00663A03..0x00663A37), the
+    /// owner by `%d`, so OBJECT_INVALID is -1, and the layer's handler reads the row, the button and the owner back from it.
     #[test]
-    fn show_popup_0x00663810_labels_are_the_rows_four_button_columns() {
+    fn show_popup_0x00663810_labels_are_the_button_columns_and_each_button_sends_row_number_and_owner() {
         let (labels, _) = show_popup_buttons(2, 5, |column| format!("<{column}>"));
         assert_eq!(labels, BUTTON_COLUMNS.map(|c| format!("<{c}>")));
         assert_eq!(BUTTON_COLUMNS, ["Button1", "Button2", "Button3", "Button4"]);
+
+        let (_, callbacks) = show_popup_buttons(3, 42, |_| String::new());
+        assert_eq!(
+            callbacks,
+            [1, 2, 3, 4].map(|i| format!("{SCRIPT_DIALOG_RESULT} 3 {i} 42"))
+        );
+        let (_, callbacks) = show_popup_buttons(1, crate::scripting::value::OBJECT_INVALID, |_| String::new());
+        assert_eq!(callbacks[1], format!("{SCRIPT_DIALOG_RESULT} 1 2 -1"));
+        let n = script_dialog_result(&callbacks[1]).unwrap();
+        assert_eq!((n[0], n[1], n[OWNER_ARG]), (1, 2, -1));
     }
 
     /// The box as the layer takes it (`SetPopupData` 0x00709280): a row with two labels has two buttons, though all four
@@ -782,7 +684,7 @@ mod tests {
             callbacks,
             ..PopupData::default()
         };
-        let mut written = std::collections::HashMap::new();
+        let mut written = HashMap::new();
         set_popup_data(&mut written, &data);
         assert_eq!(written["GUIPopupLayer.NumButtons"], "2");
         assert_eq!(written["GUIPopupLayer.Label1"], "No");
@@ -790,21 +692,6 @@ mod tests {
             written["GUIPopupLayer.Callback3"],
             format!("{SCRIPT_DIALOG_RESULT} 1 4 5")
         );
-    }
-
-    /// 0x00663A03..0x00663A37: button i (1 to 4) sends `ScriptDialogResult <row> <i> <owner>`, the owner by `%d`, so
-    /// OBJECT_INVALID is -1; the layer's handler reads the row, the button and the owner back from it.
-    #[test]
-    fn show_popup_0x00663810_each_button_sends_row_number_and_owner() {
-        let (_, callbacks) = show_popup_buttons(3, 42, |_| String::new());
-        assert_eq!(
-            callbacks,
-            [1, 2, 3, 4].map(|i| format!("{SCRIPT_DIALOG_RESULT} 3 {i} 42"))
-        );
-        let (_, callbacks) = show_popup_buttons(1, crate::scripting::value::OBJECT_INVALID, |_| String::new());
-        assert_eq!(callbacks[1], format!("{SCRIPT_DIALOG_RESULT} 1 2 -1"));
-        let n = script_dialog_result(&callbacks[1]).unwrap();
-        assert_eq!((n[0], n[1], n[OWNER_ARG]), (1, 2, -1));
     }
 
     /// 0x005DAA9F: the app's dialog result closes the box before anything else, the missing module box's bare answer (0)
