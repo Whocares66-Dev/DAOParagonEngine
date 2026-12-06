@@ -39,15 +39,9 @@ pub struct Spatial {
 }
 
 /// The objects of the kinds in `mask` nearest `at`, nearest first (`CCArea::GetNearestObjectsToLocation` 0x00684DD0, read whole):
-/// from the index where `at`'s X falls (`FindObjectIndexByX` 0x0067CD00; none gives nothing), the X-sorted list is walked by an
-/// offset from it that goes 1, -1, -2, 2, 3, -3, -4, 4 ... (0x006850A0-0x006850CA: it flips side while the offset's parity is the
-/// side's, else steps outward; once a side has ended it only steps outward on the other), the index itself never visited. An
-/// offset below the list's start ends the left side and goes to the same offset to the right (0x00684ED9), one past its end ends
-/// the right side and goes to the same to the left (0x00684F01); an object already in the result is skipped (`VectorContains`
-/// on it, 0x00684F33), one that does not exist or is not of a wanted kind (bit `kind - 1` of the mask) is stepped
-/// past. Of a wanted object, once `count` are held and its X offset squared is above the `count`th's squared distance, its
-/// side ends (the object is still inserted, so more than `count` can come back), and it is inserted by its squared distance in
-/// three axes, after those at the same distance.
+/// the X-sorted list walked outward ([`walk_nearest`]) from the index where `at`'s X falls (`FindObjectIndexByX` 0x0067CD00;
+/// none gives nothing), an object already in the result skipped (`VectorContains` on it, 0x00684F33), one that does not
+/// exist or is not of a wanted kind (bit `kind - 1` of the mask) stepped past.
 pub fn nearest_objects(
     sorted: &[u32],
     at: Vec3,

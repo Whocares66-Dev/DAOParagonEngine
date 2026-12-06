@@ -136,17 +136,15 @@ impl ListOrder {
 /// The area object of a tag, compared without case as the module's area map is keyed (`CClientExoApp::GetAreaById` on the id
 /// the list's entry holds, called at 0x006FACDF): none where it is not built.
 pub fn area_named(world: &World, tag: &str) -> Option<u32> {
-    let mut found: Vec<u32> = world
+    world
         .ids()
         .into_iter()
         .filter(|id| {
-            world.get(*id).is_some_and(|o| {
-                o.kind == crate::world::state::object::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag)
-            })
+            world
+                .get(*id)
+                .is_some_and(|o| o.kind == object::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
         })
-        .collect();
-    found.sort_unstable();
-    found.first().copied()
+        .min()
 }
 
 /// The areas of the list `arrived` is in whose load is still to run, by tag, in the list's order: `CSAreaList::LoadAreas`
@@ -212,11 +210,7 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
         None => world
             .place(world.hero())
             .map(|h| h.area)
-            .filter(|a| {
-                world
-                    .get(*a)
-                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
-            })
+            .filter(|a| world.get(*a).is_some_and(|o| o.kind == object::ObjectType::Area))
             .into_iter()
             .collect(),
     }
@@ -243,7 +237,7 @@ pub fn areas_in_list_order(world: &World) -> Vec<u32> {
             !ordered.contains(id)
                 && world
                     .get(*id)
-                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area && o.list == list)
+                    .is_some_and(|o| o.kind == object::ObjectType::Area && o.list == list)
         })
         .collect();
     rest.sort_unstable();
@@ -260,7 +254,7 @@ pub fn areas_in_list_order(world: &World) -> Vec<u32> {
 /// The areas were written into the save tree before (step 4); events still queued for the objects' ids stay queued, to
 /// reach them when the list is built again under the same ids. Answers the objects let go, the areas excluded, in id order.
 pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
-    use crate::world::state::object::ObjectType;
+    use object::ObjectType;
     if !areas.is_empty() {
         crate::game::combat::projectile_manager::clear_projectiles(world);
     }
@@ -373,7 +367,6 @@ pub fn place_party(
     // among them where another creature is controlled; each is then run through GetSafeLocation as any active member is
     // (0x006C762F, the CALL at 0x006C7636's fall-through). The app has put the hero on the point already (`put_hero`), so a
     // controlled hero is moved only where the search finds another spot.
-    let members = plays.clone();
     let pool = membership::pool(world);
     // Every creature of the pool, in the party or out of it, is stopped before it is placed: its movement controller hard
     // (`MovementController::HardStop` 0x00A63AF0 at 0x006C74C9) and its path cleared (`MovementPath::Clear` 0x00A62F30 at
@@ -382,16 +375,13 @@ pub fn place_party(
         world.tell(crate::world::state::movement_controller::HardStopped { creature: m });
         world.tell(crate::world::state::movement_controller::PathCleared { creature: m });
     }
-    let rest: Vec<u32> = pool
-        .into_iter()
-        .filter(|m| *m != hero && !members.contains(m))
-        .collect();
+    let rest: Vec<u32> = pool.into_iter().filter(|m| *m != hero && !plays.contains(m)).collect();
     for m in rest {
         world.put_in_area(m, area);
         object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
     let swapped = world.party_state().follow.swapped;
-    for member in members {
+    for &member in &plays {
         // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot takes as a
         // slot past it does.
         let slot = follow::slot_of(world, member, controlled).unwrap_or(crate::game::party::follow::SLOTS);
@@ -470,7 +460,7 @@ pub fn module_write_to_save_entry(world: &World, save_kind: i32, tables: &dyn Da
     let creature = selection::controlled(world.party_state());
     let area = world
         .get(world.place(creature)?.area)
-        .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?
+        .filter(|a| a.kind == object::ObjectType::Area)?
         .tag
         .clone();
     let mut entry = SavedEntry {
