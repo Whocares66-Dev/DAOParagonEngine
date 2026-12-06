@@ -536,9 +536,6 @@ impl LookAt {
         // The aim makes the rotation (`RecomputeTargetRotation` 0x006CA250); the parts in the engine's order, the body, the
         // head and the eyes, each handed what the one before left. Returning ends in off once what the parts left of the aim
         // is neutral (`Apply`'s tail 0x006CAA59).
-        if self.aim.mode != Mode::Returning {
-            self.aim.mode = Mode::Automatic;
-        }
         if !acquire && !keep_target {
             self.aim.set_target_position(target);
         }
