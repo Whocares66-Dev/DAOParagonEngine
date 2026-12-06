@@ -404,6 +404,6 @@ mod tests {
         let centre = safe_sphere_centre(Vec3::new(1.0, 2.0, 0.0), SAFE_SPHERE_RADIUS);
         assert_eq!((centre.x, centre.y), (1.0, 2.0));
         assert_eq!(centre.z.to_bits(), 0x3F26_6677);
-        assert_ne!(centre.z, (0.0 + SAFE_SPHERE_RADIUS) + (0.5_f32 + 1e-6_f32));
+        assert_ne!(centre.z, SAFE_SPHERE_RADIUS + (0.5_f32 + 1e-6_f32));
     }
 }

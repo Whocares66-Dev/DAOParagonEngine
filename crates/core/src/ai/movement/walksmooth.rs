@@ -21,7 +21,7 @@
 
 use crate::ai::pathfinding::Mover;
 use crate::ai::pathfinding::grid::WalkGrid;
-use crate::math::{TOLERANCE, Vec3};
+use crate::math::Vec3;
 
 /// The octile run's tolerance in metres (the double at 0x00AE7FE8).
 pub const TOLERANCE: f32 = 0.25;
@@ -52,16 +52,16 @@ const CORNER_LEAD: i64 = 5;
 /// `Pathfinding::Pathfinder::CanCornerPass` (0x00A4C580).
 const WINDOW_LEAD: i64 = 2;
 
-/// `Pathfinding::Distance2D` (0x00A4BF00): the length from `a` to `b` in x and y. Legs equal within [`TOLERANCE`] (the
-/// double at 0x00AE09B0, added to and taken off a leg at 0x00A4BF6F) give the diagonal `dx * sqrt(2)` (sqrt of the
-/// double 2.0 at 0x00AE7108, kept as a float); a leg within it of nothing gives the other leg; otherwise the square
-/// root of the sum of the squares.
+/// `Pathfinding::Distance2D` (0x00A4BF00): the length from `a` to `b` in x and y. Legs equal within
+/// [`crate::math::TOLERANCE`] (the double at 0x00AE09B0, added to and taken off a leg at 0x00A4BF6F) give the diagonal
+/// `dx * sqrt(2)` (sqrt of the double 2.0 at 0x00AE7108, kept as a float); a leg within it of nothing gives the other
+/// leg; otherwise the square root of the sum of the squares.
 pub fn distance_2d(a: Vec3, b: Vec3) -> f32 {
     let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
     // `lo - tol <= hi <= lo + tol`, false for a NaN as the exe's unordered compares fall through (0x00A4BF82-0x00A4BFE9).
     let near = |lo: f32, hi: f32| {
         let (lo, hi) = (f64::from(lo), f64::from(hi));
-        hi <= lo + TOLERANCE && lo - TOLERANCE <= hi
+        hi <= lo + crate::math::TOLERANCE && lo - crate::math::TOLERANCE <= hi
     };
     if near(dx, dy) {
         dx * std::f32::consts::SQRT_2
@@ -687,7 +687,7 @@ mod tests {
             distance: f32,
         }
         // Half the legs' tolerance 1e-6 (0x00AE09B0).
-        let half = TOLERANCE as f32 / 2.0;
+        let half = crate::math::TOLERANCE as f32 / 2.0;
         let root2 = std::f32::consts::SQRT_2;
         let (dx, dy) = (1.0_f32, 1.000_01_f32);
         let unequal = (dx * dx + dy * dy).sqrt();
