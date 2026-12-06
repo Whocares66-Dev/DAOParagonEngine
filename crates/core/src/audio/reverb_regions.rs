@@ -270,31 +270,13 @@ fn area_presets(own: &str, regions: &[ReverbRegion]) -> Vec<String> {
 #[cfg(test)]
 mod reverb_point_tests {
     use super::*;
+    use crate::audio::tests_support::square_at;
+    use TRIGGER_AUDIO_REVERB as REVERB;
+    use TRIGGER_AUDIO_VOLUME as VOLUME;
 
-    fn square(at: f32, half: f32) -> Vec<Vec2> {
-        vec![
-            Vec2::new(at - half, -half),
-            Vec2::new(at + half, -half),
-            Vec2::new(at + half, half),
-            Vec2::new(at - half, half),
-        ]
-    }
-
-    /// 0x0067DCB0: the smallest reverb-capable trigger that holds the point, else the area's own.
-    #[test]
-    fn a_point_takes_the_smallest_reverb_region_that_holds_it_else_the_areas() {
-        let (big, small, music) = (square(0.0, 10.0), square(0.0, 2.0), square(0.0, 1.0));
-        let triggers = || {
-            [
-                (TRIGGER_AUDIO_REVERB, big.as_slice(), "hall"),
-                (TRIGGER_AUDIO_VOLUME, small.as_slice(), "closet"),
-                // A music region (Type 5) has no preset to give, however small.
-                (5, music.as_slice(), "music"),
-            ]
-        };
-        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(0.0, 0.0)), "closet");
-        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(5.0, 0.0)), "hall");
-        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(50.0, 0.0)), "own");
+    /// The preset at (x, y) among `triggers`, the area's own "own".
+    fn at(triggers: &[(i32, &[Vec2], &'static str)], x: f32, y: f32) -> &'static str {
+        reverb_preset_at_point("own", triggers.iter().copied(), Vec2::new(x, y))
     }
 
     fn rect(left: f32, bottom: f32, right: f32, top: f32) -> Vec<Vec2> {
@@ -306,60 +288,60 @@ mod reverb_point_tests {
         ]
     }
 
-    /// 0x0067DCB0: with no triggers at all, or none holding the point, the area's own preset (+0x424) is the answer.
+    /// 0x0067DCB0: the smallest reverb-capable trigger that holds the point, else the area's own. With no triggers at all,
+    /// or none holding the point, the area's own preset (+0x424) is the answer. 0x007C2122 then 0x007C212E: a sound
+    /// object's instance takes the preset GetReverbPresetAtPoint gives for the object's own place (+0x120), a reverb
+    /// region's where one holds it, else the area's own, written to its own instance (+0x460, +0x440): two objects of one area in different regions play under different presets, and one outside
+    /// both under the area's.
     #[test]
-    fn get_reverb_preset_at_point_0x0067dcb0_with_no_holding_trigger_gives_the_areas_own() {
-        let none: [(i32, &[Vec2], &str); 0] = [];
-        assert_eq!(reverb_preset_at_point("own", none, Vec2::new(0.0, 0.0)), "own");
-        let away = square(100.0, 1.0);
+    fn a_point_takes_the_smallest_reverb_region_that_holds_it_else_the_areas() {
+        let (big, small, music) = (
+            square_at(0.0, 0.0, 10.0),
+            square_at(0.0, 0.0, 2.0),
+            square_at(0.0, 0.0, 1.0),
+        );
+        // A music region (Type 5) has no preset to give, however small.
+        let triggers = [
+            (REVERB, &big[..], "hall"),
+            (VOLUME, &small[..], "closet"),
+            (5, &music[..], "music"),
+        ];
+        assert_eq!(at(&triggers, 0.0, 0.0), "closet");
+        assert_eq!(at(&triggers, 5.0, 0.0), "hall");
+        assert_eq!(at(&triggers, 50.0, 0.0), "own");
+        assert_eq!(at(&[], 0.0, 0.0), "own");
         assert_eq!(
-            reverb_preset_at_point(
-                "own",
-                [(TRIGGER_AUDIO_REVERB, away.as_slice(), "cave")],
-                Vec2::new(0.0, 0.0)
-            ),
+            at(&[(REVERB, &square_at(100.0, 0.0, 1.0)[..], "cave")], 0.0, 0.0),
             "own"
         );
+        let (hall, closet) = (square_at(0.0, 0.0, 5.0), square_at(30.0, 0.0, 2.0));
+        let triggers = [(REVERB, &hall[..], "hall"), (VOLUME, &closet[..], "closet")];
+        let presets = [
+            (0.0, 0.0, "hall"),
+            (30.0, 0.0, "closet"),
+            (-30.0, 0.0, "own"),
+            (1.0, 1.0, "hall"),
+            (20.0, 0.0, "own"),
+        ];
+        for (x, y, preset) in presets {
+            assert_eq!(at(&triggers, x, y), preset, "{x} {y}");
+        }
     }
 
     /// 0x0067DCB0: only the classes answering the cast at slot +0x1D4 give a preset; a smaller trigger of any other Type
     /// holding the point is passed over, both reverb-capable Types counting.
     #[test]
     fn get_reverb_preset_at_point_0x0067dcb0_only_reverb_and_volume_triggers_count() {
-        let (big, tiny) = (square(0.0, 10.0), square(0.0, 1.0));
+        let (big, tiny) = (square_at(0.0, 0.0, 10.0), square_at(0.0, 0.0, 1.0));
         for other in [0, 1, 2, 5] {
             assert_eq!(
-                reverb_preset_at_point(
-                    "own",
-                    [
-                        (other, tiny.as_slice(), "other"),
-                        (TRIGGER_AUDIO_REVERB, big.as_slice(), "hall")
-                    ],
-                    Vec2::new(0.0, 0.0),
-                ),
+                at(&[(other, &tiny[..], "other"), (REVERB, &big[..], "hall")], 0.0, 0.0),
                 "hall"
             );
-            assert_eq!(
-                reverb_preset_at_point("own", [(other, tiny.as_slice(), "other")], Vec2::new(0.0, 0.0)),
-                "own"
-            );
+            assert_eq!(at(&[(other, &tiny[..], "other")], 0.0, 0.0), "own");
         }
-        assert_eq!(
-            reverb_preset_at_point(
-                "own",
-                [(TRIGGER_AUDIO_VOLUME, tiny.as_slice(), "vol")],
-                Vec2::new(0.0, 0.0)
-            ),
-            "vol"
-        );
-        assert_eq!(
-            reverb_preset_at_point(
-                "own",
-                [(TRIGGER_AUDIO_REVERB, tiny.as_slice(), "rev")],
-                Vec2::new(0.0, 0.0)
-            ),
-            "rev"
-        );
+        assert_eq!(at(&[(VOLUME, &tiny[..], "vol")], 0.0, 0.0), "vol");
+        assert_eq!(at(&[(REVERB, &tiny[..], "rev")], 0.0, 0.0), "rev");
     }
 
     /// 0x0067DCB0: a trigger counts only where its outline holds the point (slot +0x180, `ContainsPoint` 0x00799130,
@@ -367,82 +349,36 @@ mod reverb_point_tests {
     /// over for the larger one that holds it.
     #[test]
     fn get_reverb_preset_at_point_0x0067dcb0_a_trigger_must_hold_the_point_not_just_its_box() {
-        let ell = vec![
-            Vec2::new(0.0, 0.0),
-            Vec2::new(4.0, 0.0),
-            Vec2::new(4.0, 1.0),
-            Vec2::new(1.0, 1.0),
-            Vec2::new(1.0, 4.0),
-            Vec2::new(0.0, 4.0),
-        ];
-        let hall = square(0.0, 20.0);
-        let triggers = || {
-            [
-                (TRIGGER_AUDIO_REVERB, ell.as_slice(), "ell"),
-                (TRIGGER_AUDIO_REVERB, hall.as_slice(), "hall"),
-            ]
-        };
-        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(3.0, 3.0)), "hall");
-        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(0.5, 3.0)), "ell");
+        let ell =
+            [(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (1.0, 1.0), (1.0, 4.0), (0.0, 4.0)].map(|(x, y)| Vec2::new(x, y));
+        let hall = square_at(0.0, 0.0, 20.0);
+        let triggers = [(REVERB, &ell[..], "ell"), (REVERB, &hall[..], "hall")];
+        assert_eq!(at(&triggers, 3.0, 3.0), "hall");
+        assert_eq!(at(&triggers, 0.5, 3.0), "ell");
     }
 
     /// 0x0067DCB0: the size compared is the x-y bounding rectangle's area (maxX-minX)*(maxY-minY), `GetBoundingBox`
     /// 0x00799010, not either side alone: a long thin trigger (20 x 1 = 20) beats a square one (5 x 5 = 25) though it
-    /// is the longer, wherever they lie off the origin.
+    /// is the longer, wherever they lie off the origin. A candidate replaces the choice only when strictly smaller (TEST
+    /// AH,0x41 at 0x0067DDD4): of equal areas the first in the area's order wins.
     #[test]
-    fn get_reverb_preset_at_point_0x0067dcb0_the_smallest_bounding_area_wins() {
+    fn get_reverb_preset_at_point_0x0067dcb0_the_smallest_bounding_area_wins_the_first_of_equals() {
         let (thin, sq) = (rect(10.0, 30.0, 30.0, 31.0), rect(18.0, 28.0, 23.0, 33.0));
-        let point = Vec2::new(20.0, 30.5);
         assert_eq!(
-            reverb_preset_at_point(
-                "own",
-                [
-                    (TRIGGER_AUDIO_REVERB, sq.as_slice(), "square"),
-                    (TRIGGER_AUDIO_VOLUME, thin.as_slice(), "thin")
-                ],
-                point,
-            ),
+            at(&[(REVERB, &sq[..], "square"), (VOLUME, &thin[..], "thin")], 20.0, 30.5),
             "thin"
         );
         assert_eq!(
-            reverb_preset_at_point(
-                "own",
-                [
-                    (TRIGGER_AUDIO_VOLUME, thin.as_slice(), "thin"),
-                    (TRIGGER_AUDIO_REVERB, sq.as_slice(), "square")
-                ],
-                point,
-            ),
+            at(&[(VOLUME, &thin[..], "thin"), (REVERB, &sq[..], "square")], 20.0, 30.5),
             "thin"
         );
-    }
-
-    /// 0x0067DCB0: a candidate replaces the choice only when strictly smaller (TEST AH,0x41 at 0x0067DDD4): of equal
-    /// areas the first in the area's order wins.
-    #[test]
-    fn get_reverb_preset_at_point_0x0067dcb0_the_first_of_equal_areas_wins() {
         let (a, b) = (rect(0.0, 0.0, 4.0, 2.0), rect(1.0, -1.0, 3.0, 3.0));
-        let point = Vec2::new(2.0, 1.0);
         assert_eq!(
-            reverb_preset_at_point(
-                "own",
-                [
-                    (TRIGGER_AUDIO_REVERB, a.as_slice(), "first"),
-                    (TRIGGER_AUDIO_VOLUME, b.as_slice(), "second")
-                ],
-                point,
-            ),
+            at(&[(REVERB, &a[..], "first"), (VOLUME, &b[..], "second")], 2.0, 1.0),
             "first"
         );
         assert_eq!(
-            reverb_preset_at_point(
-                "own",
-                [
-                    (TRIGGER_AUDIO_VOLUME, b.as_slice(), "second"),
-                    (TRIGGER_AUDIO_REVERB, a.as_slice(), "first")
-                ],
-                point,
-            ),
+            at(&[(VOLUME, &b[..], "second"), (REVERB, &a[..], "first")], 2.0, 1.0),
             "second"
         );
     }
@@ -451,22 +387,16 @@ mod reverb_point_tests {
     /// replaces the area's own preset; just under it does.
     #[test]
     fn get_reverb_preset_at_point_0x0067dcb0_an_area_of_9999999_or_more_never_wins() {
-        let point = Vec2::new(1.0, 0.5);
-        let at = rect(0.0, 0.0, 9_999_999.0, 1.0);
-        assert_eq!(
-            reverb_preset_at_point("own", [(TRIGGER_AUDIO_REVERB, at.as_slice(), "vast")], point),
-            "own"
-        );
-        let over = rect(0.0, 0.0, 4000.0, 4000.0);
-        assert_eq!(
-            reverb_preset_at_point("own", [(TRIGGER_AUDIO_REVERB, over.as_slice(), "vast")], point),
-            "own"
-        );
-        let under = rect(0.0, 0.0, 9_999_998.0, 1.0);
-        assert_eq!(
-            reverb_preset_at_point("own", [(TRIGGER_AUDIO_REVERB, under.as_slice(), "big")], point),
-            "big"
-        );
+        for (right, top, preset) in [
+            (9_999_999.0, 1.0, "own"),
+            (4000.0, 4000.0, "own"),
+            (9_999_998.0, 1.0, "big"),
+        ] {
+            assert_eq!(
+                at(&[(REVERB, &rect(0.0, 0.0, right, top)[..], "big")], 1.0, 0.5),
+                preset
+            );
+        }
     }
 }
 
@@ -474,16 +404,6 @@ mod reverb_point_tests {
 mod tests {
     use super::*;
     use crate::audio::tests_support::square_at;
-
-    // 0x007C2122 then 0x007C212E: the instance takes the preset GetReverbPresetAtPoint (0x0067DCB0) gives for the object's
-    // own place (+0x120): a reverb region's where one holds it, else the area's own.
-    #[test]
-    fn a_sound_object_plays_in_the_reverb_of_its_own_place() {
-        let cave = square_at(0.0, 0.0, 5.0);
-        let triggers = || [(TRIGGER_AUDIO_REVERB, cave.as_slice(), "cave")];
-        assert_eq!(reverb_preset_at_point("area", triggers(), Vec2::new(1.0, 1.0)), "cave");
-        assert_eq!(reverb_preset_at_point("area", triggers(), Vec2::new(20.0, 0.0)), "area");
-    }
 
     #[test]
     fn the_smallest_holding_reverb_region_gives_the_preset_else_the_areas() {
