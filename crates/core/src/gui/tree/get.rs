@@ -251,16 +251,12 @@ impl Tree {
             _ => None,
         }
     }
-}
 
-impl Tree {
-    /// The level-up's list by its token name (`SkillChains` 3, `SpellChains` 2, `TalentChains` 1), a member of it.
+    /// The level-up's list by its token name ([`super::lists::chain_kind`]; any other name is `SkillChains`'), a member
+    /// of it.
     pub fn chain(&self, list: &str, n: usize) -> Option<&ChainView> {
-        let kind = match list {
-            "TalentChains" => 1,
-            "SpellChains" => 2,
-            _ => 3,
-        };
+        const SKILL_CHAINS: i32 = 3;
+        let kind = super::lists::chain_kind(list).unwrap_or(SKILL_CHAINS);
         self.chains.get(&kind)?.get(n)
     }
 

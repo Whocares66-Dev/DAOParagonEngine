@@ -1,5 +1,5 @@
-//! The item upgrade screen's data (#222): what `GUIItemUpgrade` and the items' rune slots answer in the data tree while the scene
-//! is up, and the screen's own copy changed as a rune goes in or out. The scene's reading is at the head of the app's
+//! The item upgrade screen's data (#222): what `GUIItemUpgrade` and the items' rune slots answer in the data tree while
+//! the scene is up, and the screen's own copy changed as a rune goes in or out. The scene's reading is at the head of the app's
 //! ui/upgrade.rs, which opens it and takes its messages into the world.
 
 use crate::gui::tree::{ItemView, Tree};

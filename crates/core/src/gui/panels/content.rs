@@ -10,8 +10,8 @@
 //! is under way, so that list stays empty; no entitlement comes back (`ParseEntitlementListResponse` 0x0049E6D0).
 //!
 //! Left: the offers' list (`UpdateOfferList` 0x004AFAE0), which the offer manager makes from the settings' offers.xml
-//! (`OfferManager::LoadOffers` 0x004A3D40, in its constructor 0x004A48C0): offers.xml is not ported yet (#572), so the list is empty
-//! and `DirtyOfferCount` stays 0. The array members of an entry (`PreRequisites`, `PreRequisiteMicroContentIDs`,
+//! (`OfferManager::LoadOffers` 0x004A3D40, in its constructor 0x004A48C0): offers.xml is not ported yet (#572), so the
+//! list is empty and `DirtyOfferCount` stays 0. The array members of an entry (`PreRequisites`, `PreRequisiteMicroContentIDs`,
 //! `PreRequisiteTitles`), whose text no movie reads, answer nothing.
 
 use crate::app::add_ins::AddInRecord;
@@ -182,32 +182,27 @@ impl ContentManager {
     pub fn update_installed_content_list(&mut self, records: &[AddInRecord]) {
         let mut changed = false;
         for record in records {
-            let listed = self.installed.iter().position(|c| c.uid == record.uid);
-            match listed {
-                Some(at) => {
-                    let c = &mut self.installed[at];
-                    c.status = record.enabled;
-                    c.had_authentication_failures = record.had_authentication_failures;
-                    c.requires_authorization = record.requires_authorization;
-                    c.authorized = record.authorized;
-                }
-                None => {
-                    self.installed.push(InstalledContent::new(record, self.next_id));
-                    self.next_id += 1;
-                    changed = true;
-                }
+            if let Some(c) = self.installed.iter_mut().find(|c| c.uid == record.uid) {
+                c.status = record.enabled;
+                c.had_authentication_failures = record.had_authentication_failures;
+                c.requires_authorization = record.requires_authorization;
+                c.authorized = record.authorized;
+            } else {
+                self.installed.push(InstalledContent::new(record, self.next_id));
+                self.next_id += 1;
+                changed = true;
             }
         }
-        for i in (0..self.installed.len()).rev() {
-            let record = records.iter().find(|r| r.uid == self.installed[i].uid);
-            match record {
-                Some(record) => self.installed[i].details_viewed = record.details_viewed,
-                None => {
-                    self.installed.remove(i);
-                    changed = true;
+        let listed = self.installed.len();
+        self.installed
+            .retain_mut(|c| match records.iter().find(|r| r.uid == c.uid) {
+                Some(record) => {
+                    c.details_viewed = record.details_viewed;
+                    true
                 }
-            }
-        }
+                None => false,
+            });
+        changed |= self.installed.len() != listed;
         if changed {
             self.dirty_status_count += 1;
         }

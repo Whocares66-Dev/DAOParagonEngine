@@ -1,5 +1,5 @@
-//! The journal screen's rules: `GUIJournal`'s attributes (the constructor 0x007083F0), `GoToQuest`, `OnShow`, `Close`, the group lookups
-//! (`Journal::GetPlotGroup` 0x006EBC70, `GetCodexGroup` 0x006EE300) and the quest groups' priority. Moved from the app's ui/journal.rs (#392).
+//! The journal screen's rules: `GUIJournal`'s attributes (the constructor 0x007083F0), `GoToQuest`, `OnShow`, `Close`,
+//! the group lookups (`Journal::GetPlotGroup` 0x006EBC70, `GetCodexGroup` 0x006EE300) and the quest groups' priority.
 
 use crate::gui::tree::Tree;
 use crate::gui::views::CodexGroupView;
@@ -96,7 +96,7 @@ impl Scene {
 
     /// `OnShow` (0x00708280): each group from what it is the group of, the codex's written as text into a string
     /// (`NotificationCodexGroup` +0x148, 0x004C2B10), the last codex's as the int it is.
-    pub fn on_show(&mut self, journal: &crate::world::plots::journal::Journal, codex: &[CodexGroupView]) {
+    pub fn on_show(&mut self, journal: &Journal, codex: &[CodexGroupView]) {
         self.notification_quest_group = plot_group(journal, &self.notification_quest);
         self.notification_codex_group = codex_group(codex, &self.notification_codex).to_string();
         self.last_selected_quest_group = plot_group(journal, &self.last_selected_quest);
@@ -117,7 +117,7 @@ impl Scene {
 /// through 0x004C0DE0, read in Ghidra) in the active plots, else the completed; its group, else the same of its parent; none
 /// found, or a quest with neither, empty. (The exe has no guard against a parent chain that loops; a chain can be no longer
 /// than the lists, so here it ends there.)
-pub fn plot_group(journal: &crate::world::plots::journal::Journal, quest: &str) -> String {
+pub fn plot_group(journal: &Journal, quest: &str) -> String {
     let mut key = quest;
     for _ in 0..=journal.in_progress.len() + journal.completed.len() {
         let Some(entry) = journal
@@ -148,7 +148,7 @@ pub fn codex_group(codex: &[CodexGroupView], entry: &str) -> i32 {
 /// The journal's lists as its movie reads them below the root `Journal` (the party's journal, `CJournal`): the quests
 /// active and completed, their groups, the codex, and the conversation history. A list's own text is empty; it tells its
 /// observers when its members change (lists.rs).
-impl crate::gui::tree::Tree {
+impl Tree {
     /// A path below `Journal`, but the Chanter's board (chanters.rs) and the area map's pins (map.rs).
     pub(crate) fn journal_path(&self, rest: &[&str]) -> Option<String> {
         let j = &self.journal;
@@ -252,16 +252,14 @@ pub fn take_group_writes(tree: &mut Tree, journal: &mut Journal) -> bool {
             };
             let open = matches!(v.as_str(), "true" | "1");
             let view = tree.journal.groups.get_mut(n);
-            if completed {
-                group.open_in_completed = open;
-                if let Some(view) = view {
-                    view.expanded_in_completed = open;
-                }
+            let (kept, shown) = if completed {
+                (&mut group.open_in_completed, view.map(|v| &mut v.expanded_in_completed))
             } else {
-                group.open_in_current = open;
-                if let Some(view) = view {
-                    view.expanded_in_current = open;
-                }
+                (&mut group.open_in_current, view.map(|v| &mut v.expanded_in_current))
+            };
+            *kept = open;
+            if let Some(shown) = shown {
+                *shown = open;
             }
             taken = true;
         }

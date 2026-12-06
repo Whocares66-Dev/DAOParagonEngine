@@ -113,15 +113,11 @@ impl Tree {
     /// How many members a chain list holds, under the creature of creation or the level-up, or the screens' creature
     /// while the skills' or the spells' screen is up; none for another path.
     pub(crate) fn chains_count(&self, path: &str) -> Option<usize> {
-        let kind = match path {
-            "CharGenCreature.Stats.TalentChains" => 1,
-            "CharGenCreature.Stats.SpellChains" => 2,
-            "CharGenCreature.Stats.SkillChains" => 3,
-            "GUI.SelectedChar.Stats.TalentChains" if self.abilities_up() => 1,
-            "GUI.SelectedChar.Stats.SpellChains" if self.abilities_up() => 2,
-            "GUI.SelectedChar.Stats.SkillChains" if self.abilities_up() => 3,
-            _ => return None,
-        };
+        let (creature, list) = path.split_once(".Stats.")?;
+        let kind = crate::gui::tree::lists::chain_kind(list)?;
+        if !(creature == "CharGenCreature" || (creature == "GUI.SelectedChar" && self.abilities_up())) {
+            return None;
+        }
         Some(self.chains.get(&kind).map_or(0, Vec::len))
     }
 }

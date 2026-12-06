@@ -118,12 +118,13 @@ fn identity(member: impl Hash) -> u64 {
     h.finish()
 }
 
-/// Which list a chain kind's token names (`TalentChains` 1, `SpellChains` 2, `SkillChains` 3).
-fn chains_of(name: &str) -> Option<List> {
+/// The chain kind a level-up list's token names (`TalentChains` 1, `SpellChains` 2, `SkillChains` 3), the key of
+/// [`Tree::chains`].
+pub(crate) fn chain_kind(name: &str) -> Option<i32> {
     match name {
-        "TalentChains" => Some(List::Chains(1)),
-        "SpellChains" => Some(List::Chains(2)),
-        "SkillChains" => Some(List::Chains(3)),
+        "TalentChains" => Some(1),
+        "SpellChains" => Some(2),
+        "SkillChains" => Some(3),
         _ => None,
     }
 }
@@ -213,8 +214,8 @@ impl Tree {
                 }
             }
             ["Stats", chains, ..] => {
-                if let Some(list) = chains_of(chains) {
-                    trail.push(l.notices(list));
+                if let Some(kind) = chain_kind(chains) {
+                    trail.push(l.notices(List::Chains(kind)));
                 }
             }
             _ => {}
