@@ -581,7 +581,7 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
             e.creator = crate::game::party::selection::controlled(world.party_state());
             let at = world.world_ms();
             // AddEventDeltaTime(0, 0, ...): a queued event, which the load's own drains deliver.
-            world.queue_delayed_to(
+            world.queue_to(
                 area,
                 Queued {
                     at,

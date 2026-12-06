@@ -938,7 +938,7 @@ pub fn queue_ability_cast_impact(
 /// queued event.
 fn queue_impact(world: &mut World, caster: u32, event: EventData) {
     let at = world.world_ms();
-    world.queue_delayed_to(
+    world.queue_to(
         caster,
         Queued {
             at,
@@ -1034,7 +1034,7 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     );
     let at = world.world_ms();
     // AddEventDeltaTime(0, 0, creature, creature, 10, event), the CALL at 0x006AF5C6: a queued event.
-    world.queue_delayed_to(
+    world.queue_to(
         creature,
         Queued {
             at,

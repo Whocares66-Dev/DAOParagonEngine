@@ -285,7 +285,7 @@ fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Optio
 fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32) {
     if let Some(event) = region_event(world, region, enter, creature) {
         let at = world.world_ms();
-        world.queue_delayed_to(
+        world.queue_to(
             region,
             Queued {
                 at,

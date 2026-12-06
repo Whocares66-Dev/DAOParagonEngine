@@ -298,7 +298,7 @@ fn dispatch_within(
             list_scripts::run_due(world, scripts, data, &mut done);
             let mut queued = queued;
             queued.at = queued.at.max(world.world_ms());
-            world.queue_delayed_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
+            world.queue_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
             continue;
         }
         // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world update

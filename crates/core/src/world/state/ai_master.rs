@@ -345,7 +345,9 @@ impl World {
 
     /// Queues an event for its time, delivered to `to` whatever its target field holds, as the
     /// engine's `AIMaster::AddEventDeltaTime` takes the object to run it apart from the event
-    /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target). Due now or later, it is a queued event
+    /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target; an area of effect's ENTER and EXIT,
+    /// whose target is the creature: `AIMaster::AddEventDeltaTime(0, 0, creature, aoe, 10, event)` at 0x00698850,
+    /// aoe.rs). Due now or later, it is a queued event
     /// that only the drain delivers; a delivery at once is [`World::deliver_now`]'s.
     ///
     /// The entry's caller is the event's creator here and in the other entry points that name none; a script's
@@ -360,13 +362,6 @@ impl World {
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
         let i = self.queue.iter().rposition(|(t, ..)| *t == to)?;
         (self.queue[i].1.event.plain.is_none() && self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
-    }
-
-    /// [`Self::queue`] to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
-    /// creature (`AIMaster::AddEventDeltaTime(0, 0, creature, aoe, 10, event)` at 0x00698850; aoe.rs).
-    pub(crate) fn queue_delayed_to(&mut self, to: u32, queued: Queued) {
-        let caller = queued.event.creator;
-        self.push_queued(to, queued, caller);
     }
 
     /// `AIMaster::AddEventDeltaTime` (0x0064ACE0) with its delay as the exe takes it, whole days and milliseconds apart:

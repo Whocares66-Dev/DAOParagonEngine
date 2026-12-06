@@ -354,7 +354,7 @@ impl Functions<'_> {
             e.data
                 .set_ints(vec![i32::from(update.was_locked), update.name as i32, text as i32]);
             let at = self.game.world.world_ms();
-            self.game.world.queue_delayed_to(
+            self.game.world.queue_to(
                 module,
                 Queued {
                     at,

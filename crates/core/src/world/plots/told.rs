@@ -246,7 +246,7 @@ impl Functions<'_> {
         event.target = module;
         event.data.set_strings(vec![name]);
         let at = self.game.world.world_ms();
-        self.game.world.queue_delayed_to(
+        self.game.world.queue_to(
             module,
             Queued {
                 at,
