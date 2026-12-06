@@ -310,7 +310,7 @@ mod tests {
     use crate::vector::ToCore;
     use paragon_core::conversation::cutscene::actions::ActionKind;
     use paragon_core::world::state::object::ObjectType;
-    use paragon_formats::cutscene::Actor;
+    use paragon_formats::cutscene::{Actor, Cutscene};
 
     fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
         world.get::<ChildOf>(entity).map(ChildOf::parent)
@@ -349,22 +349,15 @@ mod tests {
         const BEFORE: f32 = 0.4;
         /// Fixture: the cut's run time, the actions' stop.
         const RUN: f32 = 100.0;
-        let mut world = paragon_core::world::World::default();
-        let area = world.module();
-        let ran = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
-        let waiting = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO.core());
+        let (mut world, ids) = creatures(2);
+        let (ran, waiting) = (ids[0], ids[1]);
         world.model_state_mut(waiting).unwrap().gore = BEFORE;
-        let mut app = App::new();
-        seam::rules_into(app.world_mut(), world);
-        app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
         let gore = || timed(blank_kind(SET_GORE), 0.0, RUN);
-        let mut playing = play(cut_of(RUN, vec![acting(vec![gore()]), acting(vec![gore()])]));
-        playing.actors[0].object = Some(ran);
-        playing.actors[0].gore = Some(PAST_THE_TOP);
-        playing.actors[1].object = Some(waiting);
-        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        let mut app = gore_app_with(world, cut_of(RUN, vec![acting(vec![gore()]), acting(vec![gore()])]));
+        gore_actor(&mut app, 0).object = Some(ran);
+        gore_actor(&mut app, 0).gore = Some(PAST_THE_TOP);
+        gore_actor(&mut app, 1).object = Some(waiting);
         app.update();
-        let gore_of = |app: &App, o: u32| seam::rules(app.world()).model_state(o).unwrap().gore;
         assert_eq!(gore_of(&app, ran), 1.0, "clamped by the setter");
         assert_eq!(
             gore_of(&app, waiting),
@@ -381,55 +374,65 @@ mod tests {
     /// SetGore action keeps its gore, while the one beside it with the action is cleared.
     #[test]
     fn action_set_gore_reset_0x007cfd00_leaves_an_actor_without_the_action_be() {
-        let mut world = paragon_core::world::World::default();
-        let area = world.module();
-        let with = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
-        let without = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO.core());
+        let (mut world, ids) = creatures(2);
+        let (with, without) = (ids[0], ids[1]);
         world.model_state_mut(with).unwrap().gore = 0.4;
         world.model_state_mut(without).unwrap().gore = 0.6;
-        let mut app = App::new();
-        seam::rules_into(app.world_mut(), world);
-        app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
-        let mut playing = play(cut_of(
+        let cut = cut_of(
             100.0,
             vec![acting(vec![timed(blank_kind(SET_GORE), 0.0, 100.0)]), blank_actor()],
-        ));
-        playing.actors[0].object = Some(with);
-        playing.actors[1].object = Some(without);
-        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        );
+        let mut app = gore_app_with(world, cut);
+        gore_actor(&mut app, 0).object = Some(with);
+        gore_actor(&mut app, 1).object = Some(without);
         app.update();
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
-        assert_eq!(gore_of_object(&app, with), 0.0, "reset by its action");
-        assert_eq!(gore_of_object(&app, without), 0.6, "no SetGore action, no reset");
+        assert_eq!(gore_of(&app, with), 0.0, "reset by its action");
+        assert_eq!(gore_of(&app, without), 0.6, "no SetGore action, no reset");
     }
 
-    /// An app running [`drive_gore`] over a cut of one actor with a SetGore action, playing, with `world` as the script world.
-    /// The actor names a creature template and no model, as one `Actor::Bind` (0x007E36B0) assembles a figure for.
-    fn gore_app(world: paragon_core::world::World) -> App {
+    /// Fixture: a rules' world of `n` creatures in the module, and their ids.
+    fn creatures(n: usize) -> (paragon_core::world::World, Vec<u32>) {
+        let mut world = paragon_core::world::World::default();
+        let area = world.module();
+        let ids = (0..n)
+            .map(|i| {
+                let tag = format!("c{i}");
+                world.add(ObjectType::Creature, &tag, &tag, area, Vec3::ZERO.core())
+            })
+            .collect();
+        (world, ids)
+    }
+
+    /// An app running [`drive_gore`] over `cut`, playing, with `world` as the script world.
+    fn gore_app_with(world: paragon_core::world::World, cut: Cutscene) -> App {
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
-        let playing = play(cut_of(
-            100.0,
-            vec![Actor {
-                creature: "template".into(),
-                actions: vec![timed(blank_kind(SET_GORE), 0.0, 100.0)],
-                ..blank_actor()
-            }],
-        ));
-        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(play(cut));
         app
     }
 
-    /// The actor's state in the playing cut of [`gore_app`].
-    fn gore_actor(app: &mut App) -> Mut<'_, Acted> {
-        app.world_mut()
-            .resource_mut::<Cutscenes>()
-            .map_unchanged(|c| &mut c.playing.as_mut().unwrap().actors[0])
+    /// [`gore_app_with`] a cut of one actor with a SetGore action. The actor names a creature template and no model, as
+    /// one `Actor::Bind` (0x007E36B0) assembles a figure for.
+    fn gore_app(world: paragon_core::world::World) -> App {
+        let actor = Actor {
+            creature: "template".into(),
+            ..acting(vec![timed(blank_kind(SET_GORE), 0.0, 100.0)])
+        };
+        gore_app_with(world, cut_of(100.0, vec![actor]))
     }
 
-    fn gore_of_object(app: &App, o: u32) -> f32 {
+    /// An actor's state in the playing cut of [`gore_app_with`].
+    fn gore_actor(app: &mut App, actor: usize) -> Mut<'_, Acted> {
+        app.world_mut()
+            .resource_mut::<Cutscenes>()
+            .map_unchanged(|c| &mut c.playing.as_mut().unwrap().actors[actor])
+    }
+
+    /// The gore of object `o` in the app's rules' world.
+    fn gore_of(app: &App, o: u32) -> f32 {
         seam::rules(app.world()).model_state(o).unwrap().gore
     }
 
@@ -437,36 +440,34 @@ mod tests {
     /// one below 0 as 0.
     #[test]
     fn action_set_gore_update_0x007cfca0_stores_a_level_within_the_range_as_given_and_one_below_as_zero() {
-        let mut world = paragon_core::world::World::default();
-        let area = world.module();
-        let c = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let (world, ids) = creatures(1);
+        let c = ids[0];
         let mut app = gore_app(world);
-        gore_actor(&mut app).object = Some(c);
-        gore_actor(&mut app).gore = Some(0.25);
+        gore_actor(&mut app, 0).object = Some(c);
+        gore_actor(&mut app, 0).gore = Some(0.25);
         app.update();
-        assert_eq!(gore_of_object(&app, c), 0.25);
-        gore_actor(&mut app).gore = Some(-0.5);
+        assert_eq!(gore_of(&app, c), 0.25);
+        gore_actor(&mut app, 0).gore = Some(-0.5);
         app.update();
-        assert_eq!(gore_of_object(&app, c), 0.0, "clamped at 0 by the setter");
+        assert_eq!(gore_of(&app, c), 0.0, "clamped at 0 by the setter");
     }
 
     /// 0x007CFCA0 runs every live update: a later level replaces the one before, lower or higher.
     #[test]
     fn action_set_gore_update_0x007cfca0_each_update_replaces_the_level() {
-        let mut world = paragon_core::world::World::default();
-        let area = world.module();
-        let c = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let (world, ids) = creatures(1);
+        let c = ids[0];
         let mut app = gore_app(world);
-        gore_actor(&mut app).object = Some(c);
-        gore_actor(&mut app).gore = Some(0.75);
+        gore_actor(&mut app, 0).object = Some(c);
+        gore_actor(&mut app, 0).gore = Some(0.75);
         app.update();
-        assert_eq!(gore_of_object(&app, c), 0.75);
-        gore_actor(&mut app).gore = Some(0.1);
+        assert_eq!(gore_of(&app, c), 0.75);
+        gore_actor(&mut app, 0).gore = Some(0.1);
         app.update();
-        assert_eq!(gore_of_object(&app, c), 0.1);
-        gore_actor(&mut app).gore = Some(0.5);
+        assert_eq!(gore_of(&app, c), 0.1);
+        gore_actor(&mut app, 0).gore = Some(0.5);
         app.update();
-        assert_eq!(gore_of_object(&app, c), 0.5);
+        assert_eq!(gore_of(&app, c), 0.5);
     }
 
     /// An unmapped actor that names a model has the bare model at +0x154 (`Actor::Bind` 0x007E38B5), which `GetEntity`
@@ -491,9 +492,9 @@ mod tests {
             })
             .id();
         let figure = app.world_mut().spawn_empty().add_child(mesh).id();
-        gore_actor(&mut app).figure = true;
-        gore_actor(&mut app).entity = Some(figure);
-        gore_actor(&mut app).gore = Some(0.5);
+        gore_actor(&mut app, 0).figure = true;
+        gore_actor(&mut app, 0).entity = Some(figure);
+        gore_actor(&mut app, 0).gore = Some(0.5);
         app.update();
         assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none());
     }
@@ -522,9 +523,9 @@ mod tests {
             })
             .id();
         let figure = app.world_mut().spawn_empty().add_children(&[mesh, other]).id();
-        gore_actor(&mut app).figure = true;
-        gore_actor(&mut app).entity = Some(figure);
-        gore_actor(&mut app).gore = Some(0.25);
+        gore_actor(&mut app, 0).figure = true;
+        gore_actor(&mut app, 0).entity = Some(figure);
+        gore_actor(&mut app, 0).gore = Some(0.25);
         app.update();
         let tag = app.world().get::<bevy::mesh::MeshTag>(mesh).map(|t| t.value);
         assert_eq!(
@@ -537,7 +538,7 @@ mod tests {
             app.world().get::<bevy::mesh::MeshTag>(other).is_none(),
             "not a character mesh"
         );
-        gore_actor(&mut app).gore = Some(0.1);
+        gore_actor(&mut app, 0).gore = Some(0.1);
         app.update();
         let tag = app.world().get::<bevy::mesh::MeshTag>(mesh).map(|t| t.value);
         assert_eq!(
@@ -561,12 +562,12 @@ mod tests {
             })
             .id();
         let figure = app.world_mut().spawn_empty().add_child(mesh).id();
-        gore_actor(&mut app).figure = true;
-        gore_actor(&mut app).gore = Some(0.5);
+        gore_actor(&mut app, 0).figure = true;
+        gore_actor(&mut app, 0).gore = Some(0.5);
         app.update();
         assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none(), "no model");
-        gore_actor(&mut app).entity = Some(figure);
-        gore_actor(&mut app).gore = None;
+        gore_actor(&mut app, 0).entity = Some(figure);
+        gore_actor(&mut app, 0).gore = None;
         app.update();
         assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none(), "no level yet");
     }

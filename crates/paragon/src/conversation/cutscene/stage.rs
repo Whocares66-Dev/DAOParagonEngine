@@ -255,7 +255,7 @@ mod tests {
     use crate::conversation::cutscene::{ANIMATION, HEADTRACKING};
     use paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET;
     use paragon_formats::cutscene::Actor;
-    use paragon_formats::stage::{Camera, Place};
+    use paragon_formats::stage::Camera;
 
     /// A head tracking's target as the exe holds it, a signed id (-1 for none); -1 for an action of another type.
     fn target_of(x: &Action) -> i32 {
@@ -364,51 +364,60 @@ mod tests {
         );
     }
 
-    /// The default camera of the place a StageCameraDefault JumpToCamera's tag names, as
-    /// `Stage::GetPlaceDefaultCamera` (0x007D1E10) gives it through `Stage::FindPlaceByTag` (0x007D19A0).
-    fn place_default_camera(places: Vec<Place>, tag: &str) -> String {
-        let file = Stage {
-            places,
-            cameras: vec![],
-        };
-        camera_tag(&camera_jump(tag, true, false), &file, &blank_cut(), None)
-    }
-
+    /// The default camera of the place a StageCameraDefault JumpToCamera's tag names, as `Stage::GetPlaceDefaultCamera`
+    /// (0x007D1E10) gives it through `Stage::FindPlaceByTag` (0x007D19A0): a row a rule, the stage's places as (tag, default
+    /// camera), the tag asked and the camera given.
     #[test]
-    fn get_place_default_camera_gives_the_matching_places_default_camera() {
-        let places = vec![stage_place("a", [0.0; 3], "cam_a"), stage_place("b", [0.0; 3], "cam_b")];
-        assert_eq!(place_default_camera(places.clone(), "b"), "cam_b");
-        assert_eq!(place_default_camera(places, "a"), "cam_a");
-    }
-
-    #[test]
-    fn get_place_default_camera_is_empty_where_no_place_has_the_tag() {
-        assert_eq!(place_default_camera(vec![stage_place("a", [0.0; 3], "cam_a")], "c"), "");
-        assert_eq!(place_default_camera(vec![], "a"), "");
-    }
-
-    #[test]
-    fn get_place_default_camera_compares_tags_exactly_case_counting() {
-        let places = vec![stage_place("Node", [0.0; 3], "cam_a")];
-        assert_eq!(place_default_camera(places.clone(), "node"), "");
-        assert_eq!(place_default_camera(places.clone(), "Nod"), "");
-        assert_eq!(place_default_camera(places, "Node"), "cam_a");
-    }
-
-    #[test]
-    fn get_place_default_camera_takes_the_first_place_with_the_tag() {
-        let places = vec![
-            stage_place("a", [0.0; 3], "first"),
-            stage_place("a", [0.0; 3], "second"),
+    fn get_place_default_camera_by_its_rules() {
+        type Row = (
+            &'static str,
+            &'static [(&'static str, &'static str)],
+            &'static str,
+            &'static str,
+        );
+        let rows: [Row; 9] = [
+            (
+                "the matching place's camera",
+                &[("a", "cam_a"), ("b", "cam_b")],
+                "b",
+                "cam_b",
+            ),
+            (
+                "the matching place's camera, the first",
+                &[("a", "cam_a"), ("b", "cam_b")],
+                "a",
+                "cam_a",
+            ),
+            ("empty where no place has the tag", &[("a", "cam_a")], "c", ""),
+            ("empty with no places", &[], "a", ""),
+            ("tags compared exactly, case counting", &[("Node", "cam_a")], "node", ""),
+            ("tags compared exactly, no prefix", &[("Node", "cam_a")], "Nod", ""),
+            ("tags compared exactly", &[("Node", "cam_a")], "Node", "cam_a"),
+            (
+                "the first place with the tag",
+                &[("a", "first"), ("a", "second")],
+                "a",
+                "first",
+            ),
+            // The first match ends the search even where its camera is empty: the later place's is not taken.
+            (
+                "empty for a place without one, and stops there",
+                &[("a", ""), ("a", "second")],
+                "a",
+                "",
+            ),
         ];
-        assert_eq!(place_default_camera(places, "a"), "first");
-    }
-
-    #[test]
-    fn get_place_default_camera_is_empty_for_a_place_without_one_and_stops_there() {
-        // The first match ends the search even where its camera is empty: the later place's is not taken.
-        let places = vec![stage_place("a", [0.0; 3], ""), stage_place("a", [0.0; 3], "second")];
-        assert_eq!(place_default_camera(places, "a"), "");
+        for (case, places, tag, camera) in rows {
+            let file = Stage {
+                places: places.iter().map(|&(t, c)| stage_place(t, [0.0; 3], c)).collect(),
+                cameras: vec![],
+            };
+            assert_eq!(
+                camera_tag(&camera_jump(tag, true, false), &file, &blank_cut(), None),
+                camera,
+                "{case}"
+            );
+        }
     }
 
     /// `CutscenePlayer::SetStageByTag` (0x007D2AA0) answers false, and so binds no stage resource (0x007D2BBC), for an empty tag

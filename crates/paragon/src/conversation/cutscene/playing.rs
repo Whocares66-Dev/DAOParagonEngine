@@ -1125,8 +1125,8 @@ mod tests {
     use crate::conversation::cutscene::tests_support::{
         ACTION_START, ACTION_STOP, CUT_RUN_TIME, IDENTITY_TURN, Key, POSE_LENGTH, POSE_START, STEP_END, acting,
         action_of, base, blank_action, blank_actor, blank_animation, blank_kind, camera_jump, curve as curve_of,
-        cut_of, jump_to_place, orientation_keys, play, position_keys, stage_camera, stage_place, timed, unturned,
-        vertex,
+        cut_of, jump_to_camera, jump_to_place, orientation_keys, play, position_keys, stage_camera, stage_place, timed,
+        unturned, vertex,
     };
     use crate::conversation::cutscene::{HEADTRACKING, ORIENTATION, ORIENTATION_FOLLOWS_CURVE, POSITION};
     use crate::vector::ToCore;
@@ -1198,7 +1198,7 @@ mod tests {
         let action = |kind: Kind, start: f32| timed(kind, start, start + 1.0);
         let mut actors = vec![Actor {
             id: 1,
-            actions: vec![action(jump_camera("cam", false, false), 0.0)],
+            actions: vec![action(jump_to_camera("cam"), 0.0)],
             ..blank_actor()
         }];
         for (n, &(tag, start)) in jumps.iter().enumerate() {
@@ -1235,6 +1235,17 @@ mod tests {
             Vec3::new(10.0, 2.0, 3.0),
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
         )
+    }
+
+    /// Fixture: a stage camera 4 m behind the stage's origin and 1.5 m up, its LookingAtType 2 (a pitch), LookingFrom the
+    /// place A, LookingAt the place B.
+    fn pitching_cam() -> Camera {
+        Camera {
+            looking_at_type: 2,
+            looking_from: "a".into(),
+            looking_at_primary: "b".into(),
+            ..stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY)
+        }
     }
 
     /// The camera's pose as the stage puts it, before any look-at: S.p + R(S.q) c.p, S.q c.q.
@@ -1295,10 +1306,7 @@ mod tests {
     #[test]
     fn place_stage_camera_0x007deaf0_pitches_the_stage_placed_pose_from_looking_from_to_looking_at() {
         let stage = turned_stage();
-        let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
-        camera.looking_at_type = 2;
-        camera.looking_from = "a".into();
-        camera.looking_at_primary = "b".into();
+        let camera = pitching_cam();
         // Actor 1 jumped to A (3.5 m tall), actor 2 to B (the default 1.75).
         let heights = [DEFAULT_HEIGHT, 3.5, DEFAULT_HEIGHT];
         let pose =
@@ -1334,10 +1342,7 @@ mod tests {
     #[test]
     fn apply_look_at_pitch_0x007de220_without_an_actor_at_either_place_leaves_the_pose() {
         let stage = turned_stage();
-        let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
-        camera.looking_at_type = 2;
-        camera.looking_from = "a".into();
-        camera.looking_at_primary = "b".into();
+        let camera = pitching_cam();
         let (placed, turn) = stage_placed(stage, [0.0, -4.0, 1.5], Quat::IDENTITY);
         for jumps in [&[("a", 0.0)][..], &[("b", 0.0)][..]] {
             let heights = [DEFAULT_HEIGHT, 3.5];
@@ -1362,10 +1367,7 @@ mod tests {
     #[test]
     fn apply_look_at_pitch_0x007de220_takes_each_place_in_the_world_by_the_stages_pose() {
         let stage = turned_stage();
-        let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
-        camera.looking_at_type = 2;
-        camera.looking_from = "a".into();
-        camera.looking_at_primary = "b".into();
+        let camera = pitching_cam();
         let heights = [DEFAULT_HEIGHT, 3.5, DEFAULT_HEIGHT];
         let pose =
             place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights).expect("the stage's camera");
@@ -1541,102 +1543,65 @@ mod tests {
         step::Host::stage_camera(&host, 0, 0).and_then(|pose| pose.fov)
     }
 
-    /// The kind of a JumpToCamera tagged `tag`, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
-    fn jump_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> Kind {
-        Kind::JumpToCamera(camera_jump(tag, default_flag, henchman_flag))
-    }
-
-    /// A JumpToCamera tagged `tag` from 0 to 1 s, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
-    fn jump_to_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> Action {
-        timed(jump_camera(tag, default_flag, henchman_flag), 0.0, 1.0)
-    }
-
-    /// A JumpToPlace to `tag`.
-    fn jump_to(tag: &str) -> Action {
-        timed(jump_to_place(tag), 0.0, 1.0)
-    }
-
-    /// 0x007DF331..0x007DF359: without a stage file nothing is looked for, even a tag the stage would have.
+    /// `ActionJumpToCamera::Update` (0x007DF2F0) finding its stage camera, a row a rule: the action's tag, its StageCameraDefault
+    /// (+0x44) and henchman (+0x45) flags, the henchman actor's JumpToPlace tags (none for no henchman actor), whether the
+    /// cut has a stage file, and the field of view of the camera found ([`jump_to_camera_fov`]).
     #[test]
-    fn action_jump_to_camera_update_0x007df2f0_finds_no_camera_without_a_stage_file() {
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("own", false, false), None, true),
-            Some(10.0)
+    fn action_jump_to_camera_update_0x007df2f0_finds_its_camera_by_its_flags() {
+        type Row = (
+            &'static str,
+            bool,
+            bool,
+            Option<&'static [&'static str]>,
+            bool,
+            Option<f32>,
         );
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("own", false, false), None, false),
-            None
-        );
-    }
-
-    /// `PlaceStageCamera` (0x007DEAF0) places nothing where the stage has no camera of the tag.
-    #[test]
-    fn action_jump_to_camera_update_0x007df2f0_finds_no_camera_the_stage_lacks() {
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("nowhere", false, false), None, true),
-            None
-        );
-    }
-
-    /// 0x007DF415..0x007DF419: with neither flag the camera is the action's own tag, even one that names a place.
-    #[test]
-    fn action_jump_to_camera_update_0x007df2f0_takes_its_own_tag_with_neither_flag() {
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("own", false, false), None, true),
-            Some(10.0)
-        );
-        assert_eq!(jump_to_camera_fov(jump_to_camera("a", false, false), None, true), None);
-    }
-
-    /// 0x007DF430: StageCameraDefault takes the default camera of the place its tag names (`GetPlaceDefaultCamera`
-    /// 0x007D1E10), "" where no place has the tag or the place names none.
-    #[test]
-    fn action_jump_to_camera_update_0x007df2f0_takes_the_places_default_camera_with_the_default_flag() {
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("a", true, false), None, true),
-            Some(20.0)
-        );
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("b", true, false), None, true),
-            Some(30.0)
-        );
-        assert_eq!(jump_to_camera_fov(jump_to_camera("own", true, false), None, true), None);
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("bare", true, false), None, true),
-            None
-        );
-    }
-
-    /// 0x007DF3B1, 0x007DF3EA: the henchman flag takes the default camera of the place the henchman actor's first
-    /// JumpToPlace names, not a later one's, and not the action's own tag.
-    #[test]
-    fn action_jump_to_camera_update_0x007df2f0_takes_the_henchmans_first_places_camera() {
-        let henchman = vec![jump_to("b"), jump_to("a")];
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("own", false, true), Some(henchman), true),
-            Some(30.0)
-        );
-    }
-
-    /// 0x007DF3C5: a henchman actor with no JumpToPlace leaves the action's own tag.
-    #[test]
-    fn action_jump_to_camera_update_0x007df2f0_keeps_its_tag_when_the_henchman_has_no_place() {
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("own", false, true), Some(vec![]), true),
-            Some(10.0)
-        );
-    }
-
-    /// 0x007DF406: the henchman flag with no henchman actor (+0x22C null) is the empty tag, no camera; the henchman flag is
-    /// read before the default flag, so it wins where both are set.
-    #[test]
-    fn action_jump_to_camera_update_0x007df2f0_henchman_flag_without_a_henchman_finds_nothing_and_wins_over_default() {
-        assert_eq!(jump_to_camera_fov(jump_to_camera("own", false, true), None, true), None);
-        assert_eq!(jump_to_camera_fov(jump_to_camera("a", true, true), None, true), None);
-        assert_eq!(
-            jump_to_camera_fov(jump_to_camera("a", true, true), Some(vec![jump_to("b")]), true),
-            Some(30.0)
-        );
+        let rows: [(&str, Row); 13] = [
+            // 0x007DF331..0x007DF359: without a stage file nothing is looked for, even a tag the stage would have.
+            ("a stage file", ("own", false, false, None, true, Some(10.0))),
+            ("no stage file", ("own", false, false, None, false, None)),
+            // `PlaceStageCamera` (0x007DEAF0) places nothing where the stage has no camera of the tag.
+            ("a camera the stage lacks", ("nowhere", false, false, None, true, None)),
+            // 0x007DF415..0x007DF419: with neither flag the camera is the action's own tag, even one that names a place.
+            ("neither flag, a place's tag", ("a", false, false, None, true, None)),
+            // 0x007DF430: StageCameraDefault takes the default camera of the place its tag names (`GetPlaceDefaultCamera`
+            // 0x007D1E10), "" where no place has the tag or the place names none.
+            ("the default flag, place a", ("a", true, false, None, true, Some(20.0))),
+            ("the default flag, place b", ("b", true, false, None, true, Some(30.0))),
+            ("the default flag, no place", ("own", true, false, None, true, None)),
+            (
+                "the default flag, a place naming none",
+                ("bare", true, false, None, true, None),
+            ),
+            // 0x007DF3B1, 0x007DF3EA: the henchman flag takes the default camera of the place the henchman actor's first
+            // JumpToPlace names, not a later one's, and not the action's own tag.
+            (
+                "the henchman's first place",
+                ("own", false, true, Some(&["b", "a"]), true, Some(30.0)),
+            ),
+            // 0x007DF3C5: a henchman actor with no JumpToPlace leaves the action's own tag.
+            (
+                "a henchman with no place",
+                ("own", false, true, Some(&[]), true, Some(10.0)),
+            ),
+            // 0x007DF406: the henchman flag with no henchman actor (+0x22C null) is the empty tag, no camera; the henchman
+            // flag is read before the default flag, so it wins where both are set.
+            ("the henchman flag, no henchman", ("own", false, true, None, true, None)),
+            ("both flags, no henchman", ("a", true, true, None, true, None)),
+            (
+                "both flags, a henchman",
+                ("a", true, true, Some(&["b"]), true, Some(30.0)),
+            ),
+        ];
+        for (case, (tag, default_flag, henchman_flag, places, file, fov)) in rows {
+            let jump = timed(
+                Kind::JumpToCamera(camera_jump(tag, default_flag, henchman_flag)),
+                0.0,
+                1.0,
+            );
+            let henchman = places.map(|tags| tags.iter().map(|t| timed(jump_to_place(t), 0.0, 1.0)).collect());
+            assert_eq!(jump_to_camera_fov(jump, henchman, file), fov, "{case}");
+        }
     }
 
     /// Fixture: an actor with no transition delay written.
