@@ -212,16 +212,14 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     let area = area_with(&mut w);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(20.0, 20.0, 0.0));
     let run = |w: &mut World, to: Vec3| {
+        #[rustfmt::skip]
         let ops = vec![
             int(0),
             float(to.x),
             float(to.y),
             float(to.z),
             object(c),
-            Op::Action {
-                command: SET_POSITION,
-                args: 3,
-            },
+            Op::Action { command: SET_POSITION, args: 3 },
         ];
         run_with(w, Some(&Crate), OBJECT_INVALID, ops);
     };
@@ -749,6 +747,7 @@ impl crate::world::game::Data for Templates {
 }
 
 fn create(world: &mut World, area: u32, template: &str, script: &str, active: i32) -> u32 {
+    #[rustfmt::skip]
     let ops = vec![
         int(0),
         int(active),
@@ -758,16 +757,10 @@ fn create(world: &mut World, area: u32, template: &str, script: &str, active: i3
         float(2.0),
         float(0.0),
         object(area),
-        Op::Action {
-            command: LOCATION_COMMAND,
-            args: 3,
-        },
+        Op::Action { command: LOCATION_COMMAND, args: 3 },
         Op::Const(Value::Resource(Arc::from(template))),
         int(CREATURE_TYPE),
-        Op::Action {
-            command: CREATE_OBJECT,
-            args: 6,
-        },
+        Op::Action { command: CREATE_OBJECT, args: 6 },
     ];
     let stack = run_with(world, Some(&Templates), area, ops);
     let [Value::Object(made)] = stack[..] else {
@@ -1938,14 +1931,12 @@ fn begin_conversation_answers_whether_the_file_opens() {
     let hero = world.hero();
     let data = Conversations(&["talker_own"]);
     let ask = |world: &mut World, named: &str| {
+        #[rustfmt::skip]
         let ops = vec![
             Op::Const(Value::Resource(Arc::from(named))), // StackPopResource, 0x0065DA3E
             object(talker),
             object(hero),
-            Op::Action {
-                command: BEGIN_CONVERSATION,
-                args: 3,
-            },
+            Op::Action { command: BEGIN_CONVERSATION, args: 3 },
         ];
         run_with(world, Some(&data), OBJECT_INVALID, ops)
     };
@@ -1969,14 +1960,12 @@ fn begin_conversation(
     target: u32,
     named: &str,
 ) -> Vec<Value> {
+    #[rustfmt::skip]
     let ops = vec![
         Op::Const(Value::Resource(Arc::from(named))),
         object(target),
         object(initiator),
-        Op::Action {
-            command: BEGIN_CONVERSATION,
-            args: 3,
-        },
+        Op::Action { command: BEGIN_CONVERSATION, args: 3 },
     ];
     run_with(world, Some(&Conversations(opens)), OBJECT_INVALID, ops)
 }
@@ -2137,14 +2126,12 @@ fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
     let mut world = World::default();
     let (talker, initiator) = talker_and_initiator(&mut world);
     let data = Conversations(&["own"]);
+    #[rustfmt::skip]
     let ops = vec![
         Op::Const(Value::String(Arc::from("own"))),
         object(talker),
         object(initiator),
-        Op::Action {
-            command: BEGIN_CONVERSATION,
-            args: 3,
-        },
+        Op::Action { command: BEGIN_CONVERSATION, args: 3 },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));

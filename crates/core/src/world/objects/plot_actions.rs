@@ -1214,18 +1214,13 @@ mod tests {
         w.plots_mut().actions = PlotActions::default();
         let defines = Defines(vec![(Some(4), Some(1))]);
         // SetLocalInt(target, "count", GetPlotActionCount(4)).
+        #[rustfmt::skip]
         let ops = vec![
             Op::Const(I(4)),
-            Op::Action {
-                command: crate::scripting::commands::names::GET_PLOT_ACTION_COUNT,
-                args: 1,
-            },
+            Op::Action { command: crate::scripting::commands::names::GET_PLOT_ACTION_COUNT, args: 1 },
             Op::Const(S("count".into())),
             Op::Const(O(target)),
-            Op::Action {
-                command: crate::scripting::commands::names::SET_LOCAL_INT,
-                args: 3,
-            },
+            Op::Action { command: crate::scripting::commands::names::SET_LOCAL_INT, args: 3 },
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("count", ops));
@@ -1452,16 +1447,14 @@ mod tests {
     #[test]
     fn set_plot_action_cooldown_0x006fcf40_the_caller_is_the_scripts() {
         let (mut w, hero, target) = army();
+        #[rustfmt::skip]
         let ops = vec![
             Op::Const(S("named".into())),
             Op::Const(O(target)),
             Op::Const(I(1001)),
             Op::Const(F(5.0)),
             Op::Const(I(1)),
-            Op::Action {
-                command: crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN,
-                args: 5,
-            },
+            Op::Action { command: crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN, args: 5 },
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("caller", ops));
@@ -1530,16 +1523,14 @@ mod tests {
     fn set_plot_action_cooldown_0x00665b20_a_wrong_type_fails_and_sets_nothing() {
         let (mut w, hero, target) = army();
         // The seconds given as an int: StackPopFloat (0x00665B7B) fails.
+        #[rustfmt::skip]
         let ops = vec![
             Op::Const(S("named".into())),
             Op::Const(O(target)),
             Op::Const(I(7)),
             Op::Const(I(5)),
             Op::Const(I(1)),
-            Op::Action {
-                command: crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN,
-                args: 5,
-            },
+            Op::Action { command: crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN, args: 5 },
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("wrong", ops));
@@ -1896,13 +1887,11 @@ mod tests {
         w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         w.plots_mut().actions.set_plot_action_cooldown(2, 4.0, 7, 0, target, "");
         // SetPlotActionState(2, 0).
+        #[rustfmt::skip]
         let hide = vec![
             Op::Const(I(0)),
             Op::Const(I(2)),
-            Op::Action {
-                command: crate::scripting::commands::names::SET_PLOT_ACTION_STATE,
-                args: 2,
-            },
+            Op::Action { command: crate::scripting::commands::names::SET_PLOT_ACTION_STATE, args: 2 },
         ];
         let mut scripts = Table::default().with("t", hide);
         let mut f = crate::scripting::delivery::functions(&mut w);

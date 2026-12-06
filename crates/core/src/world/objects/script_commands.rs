@@ -2125,14 +2125,12 @@ mod health_tests {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let run = |w: &mut World, top: Value, under: Value| {
+            #[rustfmt::skip]
             let ops = vec![
                 Op::Const(Value::Int(5)),
                 Op::Const(under),
                 Op::Const(top),
-                Op::Action {
-                    command: SET_PLACEABLE_HEALTH,
-                    args: 2,
-                },
+                Op::Action { command: SET_PLACEABLE_HEALTH, args: 2 },
                 Op::Retn,
             ];
             let script = Arc::new(Script::assemble("test", ops));
@@ -2205,13 +2203,11 @@ mod health_tests {
             h.durability.max_health = 9;
         }
         let run = |w: &mut World, top: Value| {
+            #[rustfmt::skip]
             let ops = vec![
                 Op::Const(Value::Int(5)),
                 Op::Const(top),
-                Op::Action {
-                    command: DEPRECATED_GET_MAX_HEALTH,
-                    args: 1,
-                },
+                Op::Action { command: DEPRECATED_GET_MAX_HEALTH, args: 1 },
                 Op::Retn,
             ];
             let script = Arc::new(Script::assemble("test", ops));
