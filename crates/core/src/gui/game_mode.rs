@@ -309,9 +309,10 @@ mod tests {
     }
 
     /// `CClientExoApp::GetGameMode` (0x005D5E70) answers the controller's current mode (0x00640060 reading its +0x5C): the
-    /// mode a new world starts in, then each mode a switch enters, by its script number.
+    /// mode a new world starts in, then each mode a switch enters, by its script number. 0x0064006B: with no current mode
+    /// object the answer is -1 (`OR EAX,0xffffffff`), GM_INVALID, which a caller reads back as [`GameMode::Invalid`].
     #[test]
-    fn get_game_mode_0x005d5e70_answers_the_mode_the_last_switch_entered() {
+    fn get_game_mode_0x005d5e70_answers_the_mode_the_last_switch_entered_or_minus_one() {
         let mut world = crate::world::World::default();
         assert_eq!(i32::from(world.game_mode_controller().mode()), 0);
         world.ask_and_take(GameMode::Combat, false);
@@ -320,12 +321,6 @@ mod tests {
         world.ask_and_take(GameMode::Explore, false);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
         assert_eq!(i32::from(world.game_mode_controller().mode()), 0);
-    }
-
-    /// 0x0064006B: with no current mode object the answer is -1 (`OR EAX,0xffffffff`), GM_INVALID, which a caller reads
-    /// back as [`GameMode::Invalid`].
-    #[test]
-    fn get_game_mode_0x005d5e70_answers_minus_one_with_no_mode() {
         assert_eq!(i32::from(GameMode::Invalid), -1);
         assert_eq!(GameMode::try_from(-1), Ok(GameMode::Invalid));
     }
@@ -384,11 +379,16 @@ mod tests {
     }
 
     /// `Stub::ReturnFalse` (0x005C5E80) as Loading's slot 20 (vftable 0x00B108D4 + 0x50): its update does not reach
-    /// `CCModule::Update` (0x006946B9), where explore's does.
+    /// `CCModule::Update` (0x006946B9), where explore's does; as slot 21 (+0x54, ambient barks) of every mode but explore
+    /// and combat; as the party picker's slot 18 (+0x48): no world pass while it is up.
     #[test]
-    fn return_false_0x005c5e80_loading_updates_no_module() {
+    fn return_false_0x005c5e80_loading_updates_no_module_only_explore_and_combat_bark_the_picker_runs_no_world() {
         assert!(!GameMode::Loading.updates_module());
         assert!(GameMode::Explore.updates_module());
+        let barking: Vec<_> = GameMode::ALL.into_iter().filter(|m| m.ambient_barks()).collect();
+        assert_eq!(barking, [GameMode::Explore, GameMode::Combat]);
+        assert!(!GameMode::PartyPicker.runs_world());
+        assert!(GameMode::Explore.runs_world());
     }
 
     /// `Stub::ReturnFalse` (0x005C5E80) as slots 10 (base) and 12 (interruptible) of the cutscene (0x00B0E76C), movie
@@ -400,20 +400,6 @@ mod tests {
             assert!(!mode.take_request(false, false, true), "{mode:?}");
             assert!(mode.take_request(true, false, true), "{mode:?} takes it once finished");
         }
-    }
-
-    /// `Stub::ReturnFalse` (0x005C5E80) as slot 21 (+0x54, ambient barks) of every mode but explore and combat.
-    #[test]
-    fn return_false_0x005c5e80_only_explore_and_combat_bark() {
-        let barking: Vec<_> = GameMode::ALL.into_iter().filter(|m| m.ambient_barks()).collect();
-        assert_eq!(barking, [GameMode::Explore, GameMode::Combat]);
-    }
-
-    /// `Stub::ReturnFalse` (0x005C5E80) as the party picker's slot 18 (+0x48): no world pass while it is up.
-    #[test]
-    fn return_false_0x005c5e80_the_party_picker_runs_no_world() {
-        assert!(!GameMode::PartyPicker.runs_world());
-        assert!(GameMode::Explore.runs_world());
     }
 
     /// GameModeLoading::ShouldUpdateLod 0x006C58E0 (`MOV AL, [ECX+0x14B]; RET`): the answer is the mode's own byte as it stands.
@@ -901,6 +887,8 @@ mod game_modes_tests {
     /// `GameModeGUI::IsFinished` 0x00718730 (`ADD ECX, 0x84`, then `MOV AL, [ECX + 0xC]` at 0x00838210) answers false while
     /// the screen is open: the screen mode is no base mode and, with nothing on the stack, its interruptible slot (0x00718740)
     /// opens nothing, so a base request is filed in the base slot and waits there across the controller's updates.
+    /// It is a byte load with no store (0x00838210): asking twice answers the same and leaves the mode and the base slot as
+    /// they were.
     #[test]
     fn gui_is_finished_0x00718730_open_screen_holds_a_base_request() {
         let mut world = World::default();
@@ -908,6 +896,10 @@ mod game_modes_tests {
         assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
         world.set_game_mode(GameMode::Combat, false);
         assert!(!world.takes_base_request_now(), "open: IsFinished false");
+        assert!(
+            !world.takes_base_request_now(),
+            "a byte load with no store (0x00838210): asking again changes nothing"
+        );
         world.tick(1.0);
         world.tick(2.0);
         assert_eq!(
@@ -944,25 +936,6 @@ mod game_modes_tests {
         );
     }
 
-    /// `IsFinished` 0x00718730 is a byte load with no store (0x00838210): asking twice answers the same and leaves the mode
-    /// and the base slot as they were.
-    #[test]
-    fn gui_is_finished_0x00718730_read_changes_nothing() {
-        let mut world = World::default();
-        world.enter_gui_mode(false);
-        world.set_game_mode(GameMode::Combat, false);
-        let first = world.takes_base_request_now();
-        let second = world.takes_base_request_now();
-        assert_eq!(first, second);
-        assert!(!first);
-        assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
-        assert_eq!(
-            world.game_mode_controller().base_request_mode(),
-            GameMode::Combat,
-            "the request still waits"
-        );
-    }
-
     /// `GameModeGUI::IsInterruptible` 0x00718740 (`NEG AL; SBB EAX,EAX; ADD EAX,1` on the byte +0x84+0xC) answers true
     /// while the screen is open, so with a request on the stack the take's gate opens (0x00640CAE): the request filed
     /// under the screen is taken at the next update, the screen's mode the one left.
@@ -977,6 +950,11 @@ mod game_modes_tests {
             "filed, not switched"
         );
         assert!(world.takes_request_now(), "open and a request waiting: the gate opens");
+        assert!(
+            world.takes_request_now(),
+            "a byte read with no store (0x00838210): asking again answers the same"
+        );
+        assert_eq!(world.game_mode_controller().requests().len(), 1);
         world.tick(1.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
         assert_eq!(world.game_mode_controller().previous_mode(), GameMode::Gui);
@@ -999,24 +977,6 @@ mod game_modes_tests {
         world.tick(1.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
         assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Combat);
-    }
-
-    /// `IsInterruptible` 0x00718740 only reads the byte (0x00838210): asking twice answers the same and leaves the mode,
-    /// the base slot and the stack as they were.
-    #[test]
-    fn gui_is_interruptible_0x00718740_read_changes_nothing() {
-        let mut world = World::default();
-        world.enter_gui_mode(false);
-        world.set_game_mode(GameMode::PartyPicker, false);
-        let base = world.game_mode_controller().base_request_mode();
-        let first = world.takes_request_now();
-        let second = world.takes_request_now();
-        assert!(first);
-        assert_eq!(first, second);
-        assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
-        assert_eq!(world.game_mode_controller().base_request_mode(), base);
-        assert_eq!(world.game_mode_controller().requests().len(), 1);
-        assert_eq!(world.game_mode_controller().requests()[0].mode, GameMode::PartyPicker);
     }
 
     /// Once the closing step has set +0x98 (`GameModePartyPicker::Update` 0x0076C720), `IsFinished` 0x0076AAB0 answers true and
