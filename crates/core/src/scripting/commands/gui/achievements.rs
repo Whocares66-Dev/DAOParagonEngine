@@ -108,7 +108,6 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetOnlineStatistic: no online services; nothing counted.
     // GetOnlineStatistic 0x00652050 (ForScript_GetOnlineStatistic 0x00480980: asks the service, only with the online layer on; the answer comes back later by a callback): nothing here, 0.0.
     pub(crate) fn get_online_statistic(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;

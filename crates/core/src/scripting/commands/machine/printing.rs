@@ -100,7 +100,7 @@ impl Functions<'_> {
 
     // PrintObject 0x0064E1A0: pops the object and bPrepend, never looks it up.
     pub(in crate::scripting::commands) fn print_object(&mut self, m: &mut Machine) -> Result<(), String> {
-        // The object's id, as ObjectToString writes it.
+        // Paragon's own trace, the id in hex; the exe writes nothing (ObjectToString would give it as `%d`).
         let o = m.pop_object()?;
         m.pop_int()?;
         self.game.print(format!("{o:x}"));
@@ -109,7 +109,7 @@ impl Functions<'_> {
 
     // PrintVector 0x0064E1F0: pops the vector and bPrepend, nothing else.
     pub(in crate::scripting::commands) fn print_vector(&mut self, m: &mut Machine) -> Result<(), String> {
-        // As VectorToString writes it.
+        // Paragon's own trace, to three places; the exe writes nothing (VectorToString would give `%f`).
         let v = m.pop_vector()?;
         m.pop_int()?;
         self.game.print(format!("{:.3} {:.3} {:.3}", v.x, v.y, v.z));
