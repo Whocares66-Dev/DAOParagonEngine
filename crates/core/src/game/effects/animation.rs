@@ -36,8 +36,8 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// EFFECT_TYPE_PARALYZE, a native type: its handler (0x007A05B0) sets the effect's priority (+0x38) to 998 and its flags
-/// (+0x3C) to 0xFF (DAOLib dev/ANIMATION.md, "Paralysis plays no clip").
-pub(crate) const TYPE_PARALYZE: i32 = 8;
+/// (+0x3C) to 0xFF; it plays no clip, the animation paused (DAOLib dev/ANIMATION.md, "Paralysis plays no clip").
+pub const TYPE_PARALYZE: i32 = 8;
 /// The priority the paralysis handler sets (`MOV dword ptr [ESI + 0x38], 0x3e6`, 0x007A05D0).
 pub(crate) const PARALYZE_PRIORITY: i32 = 998;
 /// The flags the paralysis handler sets (`MOV dword ptr [ESI + 0x3c], 0xff`, 0x007A05C9).
@@ -298,8 +298,6 @@ pub(super) fn animate_effect(world: &mut World, tables: Option<&dyn Data>, targe
     true
 }
 
-/// The native paralysis (EFFECT_TYPE_PARALYZE 8): priority 998 from its handler (`0x007A05B0`), no clip, the animation paused.
-pub const EFFECT_PARALYZE: i32 = TYPE_PARALYZE;
 /// EFFECT_TYPE_KNOCKDOWN (effects.gda 1014, Animation 148).
 pub const EFFECT_KNOCKDOWN: i32 = 1014;
 /// The effect types that are deaths (EFFECT_TYPE_DEATH, FEIGN_DEATH, SIMULATE_DEATH): `die` shows those.
@@ -313,8 +311,12 @@ pub const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 pub fn top_effect(world: &World, object: u32) -> Option<(i32, i32, i32, u32, u32)> {
     let e = top_shown(world, object)?;
     let partner = e.script.objects().get(1).copied().unwrap_or(OBJECT_INVALID);
-    let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
-    Some((e.kind, animation, e.ability, partner, e.creator))
+    Some((e.kind, pose_animation(e), e.ability, partner, e.creator))
+}
+
+/// The row an effect's pose shows: its animation, none for the native paralysis.
+fn pose_animation(e: &EffectData) -> i32 {
+    if e.kind == TYPE_PARALYZE { 0 } else { e.animation }
 }
 
 /// The effect [`top_effect`] describes.
@@ -338,32 +340,47 @@ fn top_shown(world: &World, object: u32) -> Option<&EffectData> {
 /// `SkipToStateLoop` (0x00696060, [`crate::animation::skip_to_state_loop`]) from the creature's current row `current`, so a
 /// creature already in the row's state goes straight to its loop. None where no effect is shown.
 pub fn effect_start_row(world: &World, object: u32, data: &dyn Data, current: i32) -> Option<i32> {
-    use crate::game::performing::row_transition;
     let e = top_shown(world, object)?;
-    let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
-    // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, 0x0069607E, the compare and the
-    // zero test at 0x00696080 and 0x00696084).
-    let state = |r| crate::animation::rows::get_anim_state(data, r);
-    let row = if e.engine.flags().first().copied().unwrap_or(0) != 0 {
-        animation
-    } else {
-        let rows = crate::animation::StateRows {
-            state: &state,
-            loops: &|r| object_animation_loops(world, data, object, r),
-            transition_to: &|r| row_transition(data, r),
-        };
-        crate::animation::skip_to_state_loop(&rows, current, animation)
-    };
-    // An effect not sync (`CGameEffect::IsSync` 0x00A653D0, at 0x007AAF6E) on a creature whose effects disable its movement or
-    // combat (`GetEffectsFlags` & 5, 0x007AB07A..0x007AB088) and whose next animation is of state 1 (0x005CA710) shows Dead (3)
-    // in its place (0x007AB09F); not the paralysis, whose branch comes first (0x007AB02E), nor a row of 0, which fails the
-    // step (0x007AB06C).
-    // `test al, 0x5` and `cmp eax, 0x1` in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
-    let disabled = super::queries::effects_flags(world, Some(data), object) & 5 != 0;
-    if e.kind != EFFECT_PARALYZE && row != 0 && !super::sync_pair::is_sync(data, e) && disabled && state(current) == 1 {
+    let row = first_tick_row(world, data, object, e, pose_animation(e), current);
+    // Not the paralysis, whose branch comes first (0x007AB02E), nor a row of 0, which fails the step (0x007AB06C).
+    if e.kind != TYPE_PARALYZE && row != 0 && shows_dead(world, data, object, e, current) {
         return Some(super::death::DEAD);
     }
     Some(row)
+}
+
+/// The row sub-action 51's first tick starts the effect `e`'s `animation` with (`CSSubActionHandler::ExecuteEffect`
+/// 0x007AAC10, at 0x007AACFD): the row itself where the effect's engine flag 0 is set
+/// ([`super::death::DEATH_HELD_MARK`]), else through `SkipToStateLoop` (0x00696060,
+/// [`crate::animation::skip_to_state_loop`]) from the object's next row `current`, so an object already in the row's
+/// state goes straight to its loop. `GetAnimState` answers -1, not 0, for a row or a cell that is missing (0x0069607E,
+/// the compare and the zero test at 0x00696080 and 0x00696084).
+pub(super) fn first_tick_row(
+    world: &World,
+    data: &dyn Data,
+    object: u32,
+    e: &EffectData,
+    animation: i32,
+    current: i32,
+) -> i32 {
+    if e.engine.get(super::death::DEATH_HELD_MARK) != 0 {
+        return animation;
+    }
+    let rows = crate::animation::StateRows {
+        state: &|r| crate::animation::rows::get_anim_state(data, r),
+        loops: &|r| object_animation_loops(world, data, object, r),
+        transition_to: &|r| crate::game::performing::row_transition(data, r),
+    };
+    crate::animation::skip_to_state_loop(&rows, current, animation)
+}
+
+/// Whether sub-action 51's first tick shows Dead ([`super::death::DEAD`]) in place of the effect `e`'s row: an effect not
+/// sync (`CGameEffect::IsSync` 0x00A653D0, at 0x007AAF6E) on an object whose effects disable its movement or combat
+/// (`GetEffectsFlags` & 5, `test al, 0x5` at 0x007AB086) and whose next row `current` is of state 1 (0x005CA710,
+/// `cmp eax, 0x1` at 0x007AB09A; Dead at 0x007AB09F), in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
+pub(super) fn shows_dead(world: &World, data: &dyn Data, object: u32, e: &EffectData, current: i32) -> bool {
+    let disabled = super::queries::effects_flags(world, Some(data), object) & 5 != 0;
+    !super::sync_pair::is_sync(data, e) && disabled && crate::animation::rows::get_anim_state(data, current) == 1
 }
 
 /// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once
@@ -480,11 +497,11 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn Data, playing: Opti
     let Some(row) = playing.filter(|&r| r != crate::game::performing::PAUSE_ROW) else {
         return false;
     };
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
-    if !animation_loops(f.game.world, f.game.tables, object, row) {
+    if !object_animation_loops(world, data, object, row) {
         return false;
     }
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(data);
     crate::world::creature::life::set_property(
         &mut f.game,
         object,

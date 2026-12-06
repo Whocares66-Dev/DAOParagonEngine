@@ -125,13 +125,7 @@ pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
         return;
     }
     super::suspend::apply_all_effects(game, creature, Notify::Quiet);
-    let items: Vec<u32> = game
-        .world
-        .holdings(creature)
-        .map_or_else(Vec::new, |o| o.equipped.values().copied().collect());
-    for item in items {
-        super::suspend::apply_all_effects(game, item, Notify::Quiet);
-    }
+    super::suspend::set_equipped_items_effects_active(game, creature, true);
 }
 
 /// `CCCreature::SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte (+0x7F8);

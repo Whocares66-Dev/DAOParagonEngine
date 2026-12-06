@@ -43,8 +43,8 @@
 //! apply and [`Walked`] for an end.
 
 use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY};
-use super::death::has_top_death_effect;
 use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
+use super::death::{has_simulate_death, has_top_death_effect};
 use super::manager::{Callback, EffectFilter, Test, Walked, place_of};
 use super::shimmer::{self, MarkerApplied};
 use super::sync_pair;
@@ -308,7 +308,7 @@ fn apply_visual(world: &mut World, holder: u32, e: &mut EffectData, applying: Ap
         // An effect handed over with its visual made already (a copy of one that is on a holder) is shown on this
         // holder too; the exe leaves it with the first holder's visual.
         VisualApplied::Kept if applying == Applying::HandedOver => {
-            visuals::show_kept(world, holder, e);
+            visuals::show(world, holder, e);
             Applied::Stands
         }
         _ => Applied::Stands,
@@ -373,7 +373,7 @@ fn apply_scripted_type(game: &mut Game<'_>, holder: u32, e: &mut EffectData, not
     if e.invalid || !animated {
         return Applied::Refused;
     }
-    if e.kind == TYPE_SIMULATE_DEATH && game.world.effects(holder).is_some_and(|o| !holds_death_state(o)) {
+    if is_lone_simulated_death(game.world, holder, e) {
         super::death::on_death(game.world, holder); // the holder's slot 0x78, 0x007A1226
     }
     super::animation::execute_effect(game, holder, e); // the holder's slot 0x1C, 0x007A129E
@@ -549,7 +549,7 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mu
     if let Some(listed) = listed_mut(game.world, holder, id, at) {
         listed.engine.set_flags(e.engine.flags().to_vec());
     }
-    if e.kind == TYPE_SIMULATE_DEATH && game.world.effects(holder).is_some_and(|o| !holds_death_state(o)) {
+    if is_lone_simulated_death(game.world, holder, e) {
         super::death::on_revive(game.world, holder);
     }
     if e.kind == TYPE_UPKEEP {
@@ -661,12 +661,15 @@ fn apply_camera_shake(world: &mut World, holder: u32, e: &EffectData) -> Applied
     Applied::Stands
 }
 
-/// Whether a death holds the creature down already: a valid death effect owns its animation, or it lists a valid
-/// simulated death (`SEffectsHolder::HasTopDeathEffect` 0x0079F4A0 and `EffectsHolder::HasSimulateDeath`, asked at
-/// 0x007A1210 by the apply and at 0x007A0992 by the removal). A simulated death calls the holder's death hook, and
-/// its removal the revival, only without one.
-fn holds_death_state(effects: &EffectList) -> bool {
-    has_top_death_effect(effects, false) || effects.valid().any(|x| x.kind == TYPE_SIMULATE_DEATH)
+/// Whether `e` is a simulated death and no death holds its holder down already: no valid death effect owns its
+/// animation and it lists no valid simulated death (`SEffectsHolder::HasTopDeathEffect` 0x0079F4A0 and
+/// `EffectsHolder::HasSimulateDeath`, asked at 0x007A1210 by the apply and at 0x007A0992 by the removal). A simulated
+/// death calls the holder's death hook, and its removal the revival, only then.
+fn is_lone_simulated_death(world: &World, holder: u32, e: &EffectData) -> bool {
+    e.kind == TYPE_SIMULATE_DEATH
+        && world
+            .effects(holder)
+            .is_some_and(|o| !has_top_death_effect(o, false) && !has_simulate_death(o))
 }
 
 /// Ends a holder's effect of an id unless it is equipped, innate or the death's (`SEffectsHolder::RemoveEffectById`

@@ -33,7 +33,6 @@ use super::manager::{Callback, EffectFilter};
 use crate::game::Game;
 use crate::scripting::commands::Functions;
 use crate::scripting::delivery::through_functions;
-use crate::world::World;
 
 /// Runs `walk` with the holder's immediate byte (+5) set to 1, then 0 (not what it was): `SEffectsHolder::RemoveAllEffects`
 /// (0x007A171F, 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE, 0x00674953 and 0x00674978).
@@ -76,14 +75,6 @@ pub(crate) fn remove_all_effects_and_drop_quiet(game: &mut crate::game::Game<'_>
     );
 }
 
-/// The item holder's resume, which the on-equip (0x006C16E0, at 0x006C1859-0x006C1864) calls for a slot other than the
-/// weapons' 0, 1 and 2, after the owner, the appearance and the wield and before the stats' recompute and EQUIP: every
-/// effect of the item applied again, the item its holder, so a visual effect's visual is made again. The on-unequip's
-/// suspension (0x007A1710) is the host's: it draws an item's effects only while it is drawn on its wearer.
-pub(crate) fn replay_item_effects(game: &mut Game<'_>, item: u32) {
-    apply_all_effects(game, item, Notify::Quiet);
-}
-
 /// Resumes a holder's effects: step 2 of the module's head (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, holder slot
 /// 0x14), with the holder's events byte set to `notify` for the walk (0x007A17DA) and on after (0x007A17E9):
 /// `EffectsManager::ApplyAllEffects` (0x007A1650) walks every effect listed with the apply as its callback
@@ -93,8 +84,9 @@ pub(crate) fn replay_item_effects(game: &mut Game<'_>, item: u32) {
 /// (0x007A129E).
 ///
 /// Its callers: an object shown (`set_visible`, CALL at 0x0069AA02) and activated ([`resume_effects`], 0x006978FE); an
-/// item equipped outside the weapon slots ([`replay_item_effects`](crate::game::effects::suspend::replay_item_effects),
-/// 0x006C1864); a model built for a changed appearance (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0) and a
+/// item equipped outside the weapon slots (the on-equip 0x006C16E0, CALL at 0x006C1864, after the owner, the appearance
+/// and the wield and before the stats' recompute and EQUIP; the on-unequip's suspension is the host's, which draws an
+/// item's effects only while it is drawn on its wearer); a model built for a changed appearance (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0) and a
 /// hand item's weapon model rebuilt (`reapply_hand_item_effects`, CALL at 0x006B1BA2); an object whose location is set in
 /// another area (`set_location`, CALL at 0x00697057), whose equipped items follow
 /// ([`set_equipped_items_effects_active`]); a cutscene actor shown ([`set_effects_active`]); a loaded object's placement.
@@ -183,33 +175,31 @@ pub fn set_effects_active(game: &mut Game<'_>, creature: u32, run: bool) {
             .collect()
     });
     for holder in std::iter::once(creature).chain(items) {
-        if run {
-            apply_all_effects(game, holder, Notify::Quiet);
-        } else {
-            remove_all_effects_keep(game, holder);
-        }
+        set_holder_effects_active(game, holder, run);
     }
 }
 
-/// The items `CCCreature::SetEquippedItemsEffectsActive` (0x006A00D0) walks: each item of the creature's equipment location
-/// (`ItemLocation::GetItemCount`, the item at each index, slot 0x24), which is the active set's slots, in slot order.
-fn equipped_items(world: &World, creature: u32) -> Vec<u32> {
-    world
-        .holdings(creature)
-        .map_or_else(Vec::new, |o| o.equipped.values().copied().collect())
+/// A holder's effects resumed when `active` ([`apply_all_effects`]), else suspended ([`remove_all_effects_keep`]).
+fn set_holder_effects_active(game: &mut Game<'_>, holder: u32, active: bool) {
+    if active {
+        apply_all_effects(game, holder, Notify::Quiet);
+    } else {
+        remove_all_effects_keep(game, holder);
+    }
 }
 
 /// A creature's equipped items' effects resumed when `active` ([`apply_all_effects`]), else suspended
-/// ([`remove_all_effects_keep`]), in slot order, inside the call (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0).
-/// Its callers: `CCCreature::SetVisible` (CALL at 0x006AA8D6, `crate::world::objects::scene::set_visible`), the
+/// ([`remove_all_effects_keep`]), in slot order, inside the call (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0:
+/// each item of the creature's equipment location, `ItemLocation::GetItemCount` and the item at each index, slot 0x24,
+/// which is the active set's slots). Its callers: `CCCreature::SetVisible` (CALL at 0x006AA8D6, `crate::world::objects::scene::set_visible`), the
 /// script's SetLocation (`CCCreature::SetLocation` 0x006B6BC0 at 0x006B6DEC) and `CCCreature::RemoveFromArea` (0x006B6E60
 /// at 0x006B6F44).
 pub(crate) fn set_equipped_items_effects_active(game: &mut Game<'_>, creature: u32, active: bool) {
-    for item in equipped_items(game.world, creature) {
-        if active {
-            apply_all_effects(game, item, Notify::Quiet);
-        } else {
-            remove_all_effects_keep(game, item);
-        }
+    let items: Vec<u32> = game
+        .world
+        .holdings(creature)
+        .map_or_else(Vec::new, |o| o.equipped.values().copied().collect());
+    for item in items {
+        set_holder_effects_active(game, item, active);
     }
 }

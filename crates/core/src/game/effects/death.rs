@@ -32,7 +32,9 @@
 
 use super::life::Notify;
 use super::manager::{EffectFilter, Test};
-use super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectList, TYPE_DEATH, TYPE_VISUAL_EFFECT};
+use super::{
+    DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectData, EffectList, TYPE_DEATH, TYPE_VISUAL_EFFECT,
+};
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
 use crate::scripting::delivery::through_functions;
@@ -161,11 +163,11 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
         .map_or(OBJECT_INVALID, |d| d.killer);
     dying.retain(|d| d.creature != creature);
     // The death effect remembers that DEATH was raised (its flag 3, 0x007AB42A), so a 32 begun again over it raises none.
-    if let Some(e) = game.world.effects_mut(creature).and_then(|o| {
-        o.list
-            .iter_mut()
-            .find(|e| e.duration_type == DURATION_DEATH && !e.invalid)
-    }) {
+    if let Some(e) = game
+        .world
+        .effects_mut(creature)
+        .and_then(|o| o.valid_mut().find(|e| e.duration_type == DURATION_DEATH))
+    {
         e.engine.set(DEATH_RAISED_MARK, 1);
     }
     let event = crate::scripting::event_types::death::finished(killer);
@@ -244,15 +246,18 @@ pub(crate) const ENGINE_INT_UNSYNC: Int = Int::at(3);
 /// the type-7 handler sets to 1 exactly when script int 1 is 0; both are read, so a death effect kept from before the handler
 /// set it (a save made by an older Paragon) is still told apart.
 pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
-    world
-        .effects(creature)?
-        .list
-        .iter()
-        .find(|e| e.kind == TYPE_DEATH && !e.invalid)
-        .map(|e| {
-            let unsync = e.engine.get(ENGINE_INT_UNSYNC) == 1 || e.script.get(DEATH_SYNC) == 0;
-            (e.animation, !unsync)
-        })
+    death_effect(world.effects(creature)?).map(shown)
+}
+
+/// The first valid death effect (type 7) of a holder's list: the one sub-action 51 and the death's readers take.
+fn death_effect(effects: &EffectList) -> Option<&EffectData> {
+    effects.valid().find(|e| e.kind == TYPE_DEATH)
+}
+
+/// [`death_shown`] of the death effect itself.
+fn shown(e: &EffectData) -> (i32, bool) {
+    let unsync = e.engine.get(ENGINE_INT_UNSYNC) == 1 || e.script.get(DEATH_SYNC) == 0;
+    (e.animation, !unsync)
 }
 
 /// Where a sync death puts its creature as its clip begins: `PlayEffectOneShotPlaced` (0x007A7290) fills the record through
@@ -260,11 +265,7 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
 /// 0x007A3370), the placement of [`crate::game::sync::placement`] for the first valid death effect the creature holds. None for a
 /// creature with none, or one the effect's int 3 leaves unplaced (a death `Play` plays through slot 0xB0).
 pub fn death_placement(world: &World, data: &dyn Data, creature: u32) -> Option<crate::game::sync::Placement> {
-    let e = world
-        .effects(creature)?
-        .list
-        .iter()
-        .find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
+    let e = death_effect(world.effects(creature)?)?;
     crate::game::sync::placement(world, data, creature, e)
 }
 
@@ -324,13 +325,11 @@ const SHORT_BLEND_APPEARANCE: i32 = 0x4E29;
 /// (0x00695390, at 0x007AB193), made before the flag's; a [`DeathPlay::Held`] step clears the flag. None for a creature with no
 /// valid death effect.
 pub fn death_step(world: &mut World, data: &dyn Data, creature: u32, current: i32) -> Option<(i32, DeathPlay)> {
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
-    let step = death_step_of(f.game.world, f.game.tables, data, creature, current)?;
+    let step = death_step_of(world, data, creature, current)?;
     if step.1 == DeathPlay::Held
         && let Some(e) = world
             .effects_mut(creature)
-            .and_then(|o| o.list.iter_mut().find(|e| e.kind == TYPE_DEATH && !e.invalid))
+            .and_then(|o| o.valid_mut().find(|e| e.kind == TYPE_DEATH))
     {
         e.engine.set(DEATH_HELD_MARK, 0);
     }
@@ -351,7 +350,7 @@ pub fn death_step(world: &mut World, data: &dyn Data, creature: u32, current: i3
 ///
 /// Left: the handler's guards for no object, no sub-action and no data (0x007AAC63..0x007AAC76, answer -1), as the
 /// command's start (0x00742B70) adds sub-action 51 with its data to a creature alone.
-pub fn execute_effect_holds_dead(world: &mut World, data: &dyn Data, creature: u32, playing: i32) -> bool {
+pub fn execute_effect_holds_dead(world: &World, data: &dyn Data, creature: u32, playing: i32) -> bool {
     if !super::animation::executing_effect(world, creature) {
         return false;
     }
@@ -361,48 +360,20 @@ pub fn execute_effect_holds_dead(world: &mut World, data: &dyn Data, creature: u
     if super::animation::top_animation_effect(effects).is_none_or(|top| top.duration_type != DURATION_DEATH) {
         return false;
     }
-    let shown = model.scene.shown();
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
-    let looping_out_of_lying = super::animation::animation_loops(f.game.world, f.game.tables, creature, playing)
+    let looping_out_of_lying = super::animation::object_animation_loops(world, data, creature, playing)
         && !crate::animation::rows::is_lying(data, playing);
-    looping_out_of_lying || (playing != DEAD && !shown)
+    looping_out_of_lying || (playing != DEAD && !model.scene.shown())
 }
 
-fn death_step_of(
-    world: &World,
-    tables: Option<&dyn Data>,
-    data: &dyn Data,
-    creature: u32,
-    current: i32,
-) -> Option<(i32, DeathPlay)> {
-    let e = world
-        .effects(creature)?
-        .list
-        .iter()
-        .find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
-    let (animation, sync) = death_shown(world, creature)?;
+fn death_step_of(world: &World, data: &dyn Data, creature: u32, current: i32) -> Option<(i32, DeathPlay)> {
+    let e = death_effect(world.effects(creature)?)?;
+    let (animation, sync) = shown(e);
     let held = e.engine.get(DEATH_HELD_MARK) != 0;
-    let loops = |r: i32| super::animation::animation_loops(world, tables, creature, r);
-    let rows = crate::animation::StateRows {
-        // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
-        state: &|r| crate::animation::rows::get_anim_state(data, r),
-        loops: &loops,
-        transition_to: &|r| crate::game::performing::row_transition(data, r),
-    };
-    let mut row = if held {
-        animation
-    } else {
-        crate::animation::skip_to_state_loop(&rows, current, animation)
-    };
-    // An effect not sync (`CGameEffect::IsSync` 0x00A653D0, at 0x007AAF6E) on a creature whose effects disable its movement
-    // or combat and whose next animation is of state 1 (0x005CA710) shows Dead (3) at once (0x007AB09F): `test al, 0x5` at
-    // 0x007AB086 and `cmp eax, 0x1` at 0x007AB09A in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
-    let disabled = super::queries::effects_flags(world, Some(data), creature) & 5 != 0;
-    if !super::sync_pair::is_sync(data, e) && disabled && (rows.state)(current) == 1 {
+    let mut row = super::animation::first_tick_row(world, data, creature, e, animation, current);
+    if super::animation::shows_dead(world, data, creature, e, current) {
         row = DEAD;
     }
-    let play = if loops(row) {
+    let play = if super::animation::object_animation_loops(world, data, creature, row) {
         DeathPlay::Loop
     } else if held {
         DeathPlay::Held
@@ -424,7 +395,7 @@ pub const TYPE_SIMULATE_DEATH: i32 = 1045;
 /// `HasSimulateDeath` (0x0079FD80) of an object: a held SimulateDeath effect (type 0x415) not removed. A creature playing dead
 /// has its stamp lifted by `SEffectsHolder_OnDeath` (0x006B3620: `LiftObstacle`, `RefreshTriggerMembership`).
 pub fn has_simulate_death(effects: &EffectList) -> bool {
-    effects.list.iter().any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
+    effects.valid().any(|e| e.kind == TYPE_SIMULATE_DEATH)
 }
 
 /// The mark the spawn's SimulateDeath carries: `CDataArrays::SetFlag(4, 1)` (0x00A5B890), the DWORD at
@@ -452,12 +423,7 @@ pub(crate) const DEATH_SYNC: Int = Int::at(1);
 /// removal starts it again.
 pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
     let Some(effects) = world.effects(holder) else { return };
-    let ids: Vec<i32> = effects
-        .list
-        .iter()
-        .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
-        .map(|e| e.id)
-        .collect();
+    let ids: Vec<i32> = effects.valid().filter(|e| e.is_innate_visual()).map(|e| e.id).collect();
     for id in ids {
         // The callback 0x007A0C50's type-4 handler, RemoveVisualEffect 0x007A0150 (CALL 0x007A0C5F).
         super::visuals::stop(world, holder, id);
@@ -546,9 +512,8 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
         2 => {
             // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
             let has = game.world.effects(o).is_some_and(|c| {
-                c.list
-                    .iter()
-                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.engine.get(SPAWNED_DEAD_MARK) == 1)
+                c.valid()
+                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && e.engine.get(SPAWNED_DEAD_MARK) == 1)
             });
             if !has {
                 let mut e = super::record::new_effect(game.world, game.tables, TYPE_SIMULATE_DEATH, o);
@@ -616,14 +581,11 @@ pub fn deathblow_death(game: &mut Game<'_>, attacker: u32, target: u32, row: i32
 /// read: the scripts remove the effects they choose. A placeable's death the scripts send
 /// DEATH for themselves, so it is not handed on; a ghost's is, and its deactivation ends it.
 pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) {
+    if world.get(target).is_none() {
+        return;
+    }
     let now = world.clock().now;
-    let Some(_o) = world.get_mut(target) else {
-        return;
-    };
     stop_innate_visuals(world, target);
-    let Some(_o) = world.get_mut(target) else {
-        return;
-    };
     // The handler's last step queues the death command (ExecuteEffect, static, at the front),
     // which clears the queue (commands.gda's override 2, lib-agent-2's reading): what was
     // queued is dropped with no COMMAND_COMPLETE, and the command under way ends as cleared,

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::game::effects::EffectData;
-use crate::game::effects::animation::EFFECT_PARALYZE;
+use crate::game::effects::animation::TYPE_PARALYZE;
 use crate::world::creature::effect_queries::{
     appearance_has_turn_attacks, can_bleed, creature_should_show_interactive_effect, has_paralyze_effect,
     has_poison_effect, within_camera_range,
@@ -44,13 +44,13 @@ fn a_paralysis_or_a_poison_is_a_valid_effect_of_its_type() {
     #[rustfmt::skip]
     let rows = [
         Row { case: "none held", held: vec![], paralysed: false, poisoned: false },
-        Row { case: "a paralysis", held: vec![effect(EFFECT_PARALYZE, false)], paralysed: true, poisoned: false },
+        Row { case: "a paralysis", held: vec![effect(TYPE_PARALYZE, false)], paralysed: true, poisoned: false },
         Row { case: "a poison", held: vec![effect(POISON, false)], paralysed: false, poisoned: true },
-        Row { case: "of any creator, ability, id, duration", held: vec![any(EFFECT_PARALYZE), any(POISON)], paralysed: true, poisoned: true },
-        Row { case: "two of each", held: vec![effect(EFFECT_PARALYZE, false), effect(EFFECT_PARALYZE, false), effect(POISON, false), effect(POISON, false)], paralysed: true, poisoned: true },
+        Row { case: "of any creator, ability, id, duration", held: vec![any(TYPE_PARALYZE), any(POISON)], paralysed: true, poisoned: true },
+        Row { case: "two of each", held: vec![effect(TYPE_PARALYZE, false), effect(TYPE_PARALYZE, false), effect(POISON, false), effect(POISON, false)], paralysed: true, poisoned: true },
         Row { case: "other types", held: vec![effect(7, false), effect(0x400, false), effect(0x402, false), effect(1014, false)], paralysed: false, poisoned: false },
-        Row { case: "invalid ones", held: vec![effect(EFFECT_PARALYZE, true), effect(POISON, true)], paralysed: false, poisoned: false },
-        Row { case: "invalid ones beside valid", held: vec![effect(EFFECT_PARALYZE, true), effect(EFFECT_PARALYZE, false), effect(POISON, true), effect(POISON, false)], paralysed: true, poisoned: true },
+        Row { case: "invalid ones", held: vec![effect(TYPE_PARALYZE, true), effect(POISON, true)], paralysed: false, poisoned: false },
+        Row { case: "invalid ones beside valid", held: vec![effect(TYPE_PARALYZE, true), effect(TYPE_PARALYZE, false), effect(POISON, true), effect(POISON, false)], paralysed: true, poisoned: true },
     ];
     for row in rows {
         let (mut w, area) = world();

@@ -646,7 +646,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
         if WEAPON_SLOTS.contains(&slot) {
             hand_items::hand_item_equipped(game, creature, item);
         } else {
-            suspend::replay_item_effects(game, item); // CALL EDX at 0x006C1864
+            suspend::apply_all_effects(game, item, crate::game::effects::life::Notify::Quiet); // CALL EDX at 0x006C1864
         }
     }
     passives::reapply_passives_for_weapons(game, creature); // CALL 0x006C18A8

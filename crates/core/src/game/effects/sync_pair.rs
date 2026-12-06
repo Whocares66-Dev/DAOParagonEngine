@@ -56,7 +56,7 @@ use super::animation::{animation_priority, top_animation_effect};
 use super::{EffectData, TYPE_DEATH};
 use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::Game;
-use crate::game::data_arrays::Flag;
+use crate::game::data_arrays::{Flag, Int};
 use crate::game::effects::life::Notify;
 use crate::game::sync::TABLE_SYNC_ABILITIES;
 use crate::scripting::value::OBJECT_INVALID;
@@ -69,7 +69,7 @@ use crate::world::state::object::ObjectType;
 const DISTANCE_SLACK: f32 = 1.0;
 /// The engine integer by which an effect asks that its holder be taken out of the other creatures' way
 /// (`GetInteger(0)` at 0x006B92CF), and the value that asks it (`CMP EAX, 0x1` at 0x006B92D4).
-const UNCOLLIDE_INT: usize = 0;
+const UNCOLLIDE_INT: Int = Int::at(0);
 const UNCOLLIDE: i32 = 1;
 
 /// Whether an effect is a sync effect (`CGameEffect::IsSync` 0x00A653D0): a death by its script integer 0 above 0 (a
@@ -77,7 +77,7 @@ const UNCOLLIDE: i32 = 1;
 /// has a row in the sync abilities' table with `Percentage` above 0 (the column's hash 0x414A699C).
 pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
     if e.kind == TYPE_DEATH {
-        return e.script.ints().first().copied().unwrap_or(0) > 0;
+        return e.script.get(super::death::DEATH_ROW) > 0;
     }
     e.ability != 0
         && animation_priority(e) > 0
@@ -185,22 +185,11 @@ pub enum Taken {
 }
 
 impl Taken {
-    /// Its engine flag.
+    /// Its engine flag, at the index its variant has.
     fn mark(self) -> Flag {
-        match self {
-            Self::Clip => CLIP_TAKEN,
-            Self::Tree => TREE_TAKEN,
-            Self::Controller => CONTROLLER_TAKEN,
-        }
+        Flag::at(self as usize)
     }
 }
-
-/// [`Taken::Clip`]'s engine flag.
-const CLIP_TAKEN: Flag = Flag::at(0);
-/// [`Taken::Tree`]'s engine flag.
-const TREE_TAKEN: Flag = Flag::at(1);
-/// [`Taken::Controller`]'s engine flag.
-const CONTROLLER_TAKEN: Flag = Flag::at(2);
 
 impl EffectData {
     /// Whether the effect's start took this of its holder and it has not been given back (the flag is 1, as the
@@ -297,7 +286,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
         crate::game::sync::creator_dwarf_offset(world, data, holder, e);
     }
     e.take(Taken::Clip);
-    if e.engine.ints().get(UNCOLLIDE_INT).copied() == Some(UNCOLLIDE) {
+    if e.engine.get(UNCOLLIDE_INT) == UNCOLLIDE {
         e.take(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 0);
         if let Some(o) = world.place_mut(holder) {
@@ -322,7 +311,7 @@ pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, loop
     }
     let Some(e) = world
         .effects_mut(holder)
-        .and_then(|listed| listed.list.iter_mut().find(|e| e.kind == kind && !e.invalid))
+        .and_then(|listed| listed.valid_mut().find(|e| e.kind == kind))
     else {
         return;
     };
@@ -332,11 +321,7 @@ pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, loop
     if looping {
         return;
     }
-    if e.engine
-        .flags()
-        .get(Taken::Clip as usize)
-        .is_some_and(|&mark| mark != 0)
-    {
+    if e.engine.get(Taken::Clip.mark()) != 0 {
         e.give_back(Taken::Clip);
     }
     if e.took(Taken::Controller) {

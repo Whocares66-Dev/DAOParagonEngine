@@ -177,7 +177,7 @@ fn raise_pose_impacts(
 
 pub(in crate::scripting) use paragon_core::game::effects::animation::executing_effect;
 use paragon_core::game::effects::animation::top_effect;
-use paragon_core::game::effects::animation::{EFFECT_KNOCKDOWN, EFFECT_PARALYZE};
+use paragon_core::game::effects::animation::{EFFECT_KNOCKDOWN, TYPE_PARALYZE};
 
 /// The fade into an effect's pose as it begins: a knockdown's fall at 3.0 (seen in play, Eluvian's animation.played:
 /// 148 at blend 3.0), the rest at the commands' 2.5 (a stun's dazed loop was seen at -2.0, a fifth of its step: not done).
@@ -384,7 +384,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                 let Ok((_, _, mut performer, mut player, ..)) = p.creatures.get_mut(entity) else {
                     continue 'creatures;
                 };
-                let paralysed = performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE);
+                let paralysed = performer.pose.take().is_some_and(|p| p.kind == TYPE_PARALYZE);
                 if paralysed {
                     player.resume_all();
                 }
@@ -408,7 +408,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             let Ok((_, _, mut performer, mut player, ..)) = p.creatures.get_mut(entity) else {
                 continue 'creatures;
             };
-            if performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE) {
+            if performer.pose.take().is_some_and(|p| p.kind == TYPE_PARALYZE) {
                 player.resume_all();
             }
             continue;
@@ -505,7 +505,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     playing_row,
                 )
                 .unwrap_or(animation);
-                let was_paralysed = shown.is_some_and(|p| p.0 == EFFECT_PARALYZE);
+                let was_paralysed = shown.is_some_and(|p| p.0 == TYPE_PARALYZE);
                 if was_paralysed {
                     let Ok(mut p) = poses.get_mut(world) else {
                         return;
@@ -525,7 +525,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     // none finds it reset; a pose that replaces another is the same 32 going on, the counter kept. Then
                     // sub-action 51 fills it from the effect shown (`CCCreature::FillCastRecordFromEffect` 0x006A3B90 at
                     // 0x007AB171; not for the native paralysis, whose branch shows no clip).
-                    if kind != EFFECT_PARALYZE {
+                    if kind != TYPE_PARALYZE {
                         paragon_core::game::combat::ability::effect_shown(w, object, ability, partner);
                     }
                 }
@@ -561,7 +561,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                 }
                 // What the sub-action takes of the apply's flags (0x007AB169, 0x007AB252, 0x007AB2C7), so the removal gives
                 // back only the rest; not the paralysis's branch, which reaches none of them.
-                if kind != EFFECT_PARALYZE {
+                if kind != TYPE_PARALYZE {
                     paragon_core::game::effects::sync_pair::taken_over_by_its_command(
                         rules::rules_mut(world),
                         object,
@@ -586,7 +586,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     walker.speed = 0.0;
                     walker.running = false;
                     walker.turning = None;
-                    if kind == EFFECT_PARALYZE {
+                    if kind == TYPE_PARALYZE {
                         player.pause_all();
                         None
                     } else {
@@ -736,10 +736,10 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             // The effect is gone while a one-shot's step plays: the step plays out first (sub-action 51 plays the knockdown's
             // fall, 148, for its whole 1,367 ms however short the script's RandomFloat made the effect; DAOLib 9d2d229,
             // ANIMATION.md "The knockdown's own duration is the script's"), the creature held meanwhile.
-            (None, Some((kind, _, Some(end), None))) if kind != EFFECT_PARALYZE && now < end => {}
+            (None, Some((kind, _, Some(end), None))) if kind != TYPE_PARALYZE && now < end => {}
             // The effect is gone: the paralysis resumes; a clip's TransitionTo, once more past a loop, plays out.
             (None, Some((kind, row, _, None))) => {
-                if kind == EFFECT_PARALYZE {
+                if kind == TYPE_PARALYZE {
                     // Slot 0x4C(0), the animation resumed (0x007AB62D); the 32 ends on the next tick (`end_execute_effect`).
                     {
                         let Ok(mut p) = poses.get_mut(world) else {

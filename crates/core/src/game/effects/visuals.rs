@@ -53,7 +53,6 @@ use super::manager::{EffectFilter, Test};
 use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, EffectList, TYPE_VISUAL_EFFECT};
 use crate::game::data_arrays::{Flag, Float, Int, Vector};
 use crate::math::Vec3;
-use crate::rendering::visual_effect::phases::ClipLengths;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -131,8 +130,9 @@ fn shown(holder: u32, e: &EffectData) -> Option<Order> {
     })
 }
 
-/// Tells the host of an effect's visual that has begun ([`shown`]).
-fn show(world: &mut World, holder: u32, e: &EffectData) {
+/// Tells the host of an effect's visual that has begun ([`shown`]): one just made, or one handed to this holder with
+/// its visual made already.
+pub(super) fn show(world: &mut World, holder: u32, e: &EffectData) {
     if let Some(order) = shown(holder, e) {
         world.tell(VisualOrder::Visual(order));
     }
@@ -269,6 +269,13 @@ impl EffectData {
         self.kind != TYPE_VISUAL_EFFECT || self.engine.get(HELD_MARK) == 1
     }
 
+    /// Whether it is an innate visual effect (type 4, duration type 5): a creature's crust, which a death stops and
+    /// makes no visual for (`ApplyVisualEffect` 0x007A00A0, the type test at 0x007A00C9 and the answer 0 at 0x007A00D6;
+    /// `ApplyDeathEffectHandler` 0x007A12E0's matchers).
+    pub(super) fn is_innate_visual(&self) -> bool {
+        self.kind == TYPE_VISUAL_EFFECT && self.duration_type == DURATION_INNATE
+    }
+
     /// The effect's share of [`make`]: its visual made unless it has one, is innate under its holder's death, or is
     /// refused for the holder's level of detail. A visual made takes its row from the script integer 0 (0x007A00EA),
     /// has the effect started again with it (the started byte cleared, 0x007A0104) and names the holder in the
@@ -277,8 +284,8 @@ impl EffectData {
         if self.visual.is_made() {
             return VisualApplied::Kept;
         }
-        // The death test is for a visual effect only (the type test at 0x007A00C9), so a marker goes on.
-        if self.kind == TYPE_VISUAL_EFFECT && self.duration_type == DURATION_INNATE && now.dead {
+        // The death test is for a visual effect only, so a marker goes on.
+        if self.is_innate_visual() && now.dead {
             return VisualApplied::LeftUnderDeath;
         }
         if !near_enough_to_show(self.duration_type, now.model_level) {
@@ -302,11 +309,6 @@ pub(super) fn make(world: &mut World, holder: u32, e: &mut EffectData) -> Visual
         show(world, holder, e);
     }
     applied
-}
-
-/// Tells the host of the visual of an effect that was handed to this holder with its visual made already.
-pub(super) fn show_kept(world: &mut World, holder: u32, e: &EffectData) {
-    show(world, holder, e);
 }
 
 /// [`make`] for the valid effect of an id and a type that the holder lists: the marker's turn in its holder's update,
@@ -347,9 +349,7 @@ pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> 
         e.engine.set(VISUAL_ROW, 0);
         return None;
     }
-    if !e.visual.is_made() {
-        e.visual = Visual::Made;
-    }
+    e.visual = Visual::Made;
     if e.duration_type != DURATION_INSTANT {
         show(world, holder, e);
     }
@@ -398,11 +398,8 @@ pub(super) fn start(data: Option<&dyn crate::world::game::Data>, e: &mut EffectD
     true
 }
 
-/// The lengths in seconds of a visual's clips by phase, as its files give them, 0 for a phase its tree lacks.
-pub type Clips = ClipLengths;
-
 /// Fits a visual effect's duration to the clips of its visual, as it is started
-/// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`ClipLengths::fitted_duration`]): for an effect whose visual is made (the
+/// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`fitted_duration`](crate::rendering::visual_effect::phases::ClipLengths::fitted_duration)): for an effect whose visual is made (the
 /// visual's object found by the handle, 0x0079FA88) and whose duration is one to fit (a visual effect that is not
 /// marked held, [`EffectData::keeps_its_duration`]). An instant one whose visual has more than an impact becomes
 /// temporary for the impact and duration clips; a lasting one whose visual is an impact alone becomes temporary for
@@ -570,8 +567,7 @@ pub fn make_loaded(effects: &mut EffectList) {
     let dead = has_top_death_effect(effects, false);
     for e in effects.valid_mut().filter(|e| e.duration_type != DURATION_INSTANT) {
         let is_marker = EngineType::of(e.kind) == Some(EngineType::Marker);
-        let left_under_death = e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && dead;
-        if e.visual_row_named() > 0 && !is_marker && !left_under_death {
+        if e.visual_row_named() > 0 && !is_marker && !(e.is_innate_visual() && dead) {
             e.visual = Visual::Made;
         }
     }
@@ -644,35 +640,31 @@ mod tests {
 
         /// The objects' changes of activity, in the order told.
         pub(crate) fn activity(&self) -> Vec<ActivityChange> {
-            self.0
-                .iter()
-                .filter_map(|told| match told {
-                    VisualOrder::Activity(change) => Some(*change),
-                    _ => None,
-                })
-                .collect()
+            self.picked(|told| match told {
+                VisualOrder::Activity(change) => Some(*change),
+                _ => None,
+            })
         }
 
         /// The objects destroyed whose visual effects the host removes, in the order told.
         pub(crate) fn removals(&self) -> Vec<VfxRemoval> {
-            self.0
-                .iter()
-                .filter_map(|told| match told {
-                    VisualOrder::Removal(removal) => Some(*removal),
-                    _ => None,
-                })
-                .collect()
+            self.picked(|told| match told {
+                VisualOrder::Removal(removal) => Some(*removal),
+                _ => None,
+            })
         }
 
         /// The engine's own placements, in the order told.
         pub(crate) fn places(&self) -> Vec<VfxPlace> {
-            self.0
-                .iter()
-                .filter_map(|told| match told {
-                    VisualOrder::Place(place) => Some(*place),
-                    _ => None,
-                })
-                .collect()
+            self.picked(|told| match told {
+                VisualOrder::Place(place) => Some(*place),
+                _ => None,
+            })
+        }
+
+        /// What `pick` takes of each order told, in the order told.
+        fn picked<T>(&self, pick: impl Fn(&'a VisualOrder) -> Option<T>) -> Vec<T> {
+            self.0.iter().copied().filter_map(pick).collect()
         }
     }
 
