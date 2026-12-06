@@ -9,7 +9,6 @@ use crate::game::combat::attack::swing::{
     LEFT_SWING, impact_hand, on_anim_event_attack_impact, on_attack_impact_reaction_event, swing_is_main_hand,
 };
 use crate::game::combat::attack::tests_support::{fight as scripted, impact_effect, pending};
-use crate::scripting::event_types::attack_impact;
 use crate::scripting::event_types::{attack_impact, command_pending};
 
 /// The main hand's and the off hand's results and damage effects in [`both_hands`].

@@ -2551,6 +2551,7 @@ mod tests {
     #[test]
     fn on_attach_point_event_0x0069e5b0_reads_its_rate_as_wcstod_does() {
         use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, SyncAlign, on_attach_point_event};
+        use crate::test_support::{creature, world};
         /// Fixture: table value.
         const TABLE_VALUE: f32 = 1.4;
         /// Fixture: the owner's group.

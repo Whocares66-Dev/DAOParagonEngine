@@ -865,15 +865,6 @@ mod tests {
     struct TwoUsePoints;
 
     impl Data for TwoUsePoints {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn use_points(&self, appearance: i32) -> Vec<Vec3> {
             if appearance == 7 {
                 vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]
