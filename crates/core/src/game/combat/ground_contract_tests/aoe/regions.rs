@@ -974,6 +974,7 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
 #[test]
 fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     use crate::conversation::ambient::BarkClear;
+    use crate::world::state::movement_controller::PathCleared;
     let (mut w, area) = crate::test_support::world();
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     crate::test_support::set_health(&mut w, c, 10.0);
@@ -986,7 +987,7 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
         None,
     );
     assert!(w.bark_clears.contains(&BarkClear::of(c, true)));
-    assert_eq!(w.path_clears, [c]);
+    assert_eq!(w.told::<PathCleared>(), [PathCleared { creature: c }]);
     assert_eq!(
         w.sync_requests,
         [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]

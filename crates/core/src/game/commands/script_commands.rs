@@ -14,6 +14,7 @@ use crate::scripting::value::{Engine, Value};
 use crate::world::World;
 use crate::world::placement;
 use crate::world::state::engine_structures::EngineData;
+use crate::world::state::movement_controller::{MovementPathSetUp, PathCleared};
 use crate::world::state::object::ObjectType;
 
 /// Whether a name is a resource's as the exe's check 0x004C55F0 takes it (`GetEventResource`,
@@ -154,7 +155,7 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     if !game.world.bark_clears.contains(&clear) {
         game.world.bark_clears.push(clear);
     }
-    game.world.path_clears.push(creature); // CALL 0x006B6E93
+    game.world.tell(PathCleared { creature }); // CALL 0x006B6E93
     let in_area = game
         .world
         .place(creature)
@@ -267,7 +268,10 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
     // `SetupMovementPath` (0x006A2A40, CALL 0x006B6D22): the movement controller takes the model's level now (0x006A2AB5),
     // the holder's +0x150: none (-1) until a band was handed to it.
     let level = lod_band::band(game.world, object);
-    game.world.movement_path_setups.push((object, level));
+    game.world.tell(MovementPathSetUp {
+        creature: object,
+        model_level: level,
+    });
     // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B6DC4) where the creature is in an
     // area (slot 0xA0, 0x006B6D88) and has an appearance (the row id at +0x7B0's +0x58, 0x006B6DA9); its own gates are
     // `has_controller`'s, and outside the loading mode it ends with `SnapToGround(1)` (0x006B1790). Then

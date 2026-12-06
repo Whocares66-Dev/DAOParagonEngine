@@ -3002,16 +3002,21 @@ pub(super) fn placed_told(w: &World, id: u32) -> bool {
     w.is_placed(id)
 }
 
-/// The host's lists of creatures stopped hard (`MovementController::HardStop` 0x00A63AF0) and paths cleared
-/// (`MovementPath::Clear` 0x00A62F30), emptied.
+/// What the host was told of creatures stopped hard (`MovementController::HardStop` 0x00A63AF0) and paths cleared
+/// (`MovementPath::Clear` 0x00A62F30), let go.
 pub(super) fn forget_stops(w: &mut World) {
-    w.hard_stops.clear();
-    w.path_clears.clear();
+    w.forget_told::<crate::world::state::movement_controller::HardStopped>();
+    w.forget_told::<crate::world::state::movement_controller::PathCleared>();
 }
 
 /// Whether `id` was stopped hard, and whether its path was cleared.
 pub(super) fn stopped_and_cleared(w: &World, id: u32) -> (bool, bool) {
-    (w.hard_stops.contains(&id), w.path_clears.contains(&id))
+    (
+        w.told_iter::<crate::world::state::movement_controller::HardStopped>()
+            .any(|s| s.creature == id),
+        w.told_iter::<crate::world::state::movement_controller::PathCleared>()
+            .any(|c| c.creature == id),
+    )
 }
 
 /// The hero put at `at` facing `facing` by a transition (`put_hero`), the host having filed the hero as placed before.

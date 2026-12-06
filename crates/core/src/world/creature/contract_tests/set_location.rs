@@ -290,13 +290,21 @@ fn a_creatures_movement_path_is_set_up_with_its_models_level() {
     const BAND: i32 = 2;
     let (mut w, c, here, there) = creature_in_two_areas();
     class_set_location(&mut w, c, here, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
-    assert_eq!(w.movement_path_setups, [(c, None)], "no band yet");
+    assert_eq!(path_setups(&w), [(c, None)], "no band yet");
     crate::rendering::lod_band::set_band(&mut w, c, Some(BAND));
     let level = crate::rendering::lod_band::band(&w, c);
     assert!(level.is_some());
-    w.movement_path_setups.clear();
+    w.forget_told::<crate::world::state::movement_controller::MovementPathSetUp>();
     class_set_location(&mut w, c, there, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
-    assert_eq!(w.movement_path_setups, [(c, level)], "the band's level");
+    assert_eq!(path_setups(&w), [(c, level)], "the band's level");
+}
+
+/// The movement paths set up that the host was told of, each creature with the model level read, in the order told.
+fn path_setups(w: &World) -> Vec<(u32, Option<i32>)> {
+    w.told::<crate::world::state::movement_controller::MovementPathSetUp>()
+        .into_iter()
+        .map(|s| (s.creature, s.model_level))
+        .collect()
 }
 
 /// When a creature with an appearance is set into an area outside the loading mode, `CCCreature::SetLocation` shall
@@ -392,7 +400,13 @@ fn a_creature_removed_from_its_area_has_its_movement_path_cleared() {
         &mut crate::scripting::delivery::functions(&mut p.w).game,
         d,
     );
-    assert_eq!(p.w.path_clears, [c, d]);
+    let cleared: Vec<u32> = p
+        .w
+        .told::<crate::world::state::movement_controller::PathCleared>()
+        .into_iter()
+        .map(|p| p.creature)
+        .collect();
+    assert_eq!(cleared, [c, d]);
 }
 
 /// When a creature in an area is removed from it, `CCCreature::RemoveFromArea` shall immediately clear its commands

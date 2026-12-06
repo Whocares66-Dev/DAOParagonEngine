@@ -506,10 +506,13 @@ fn creature_destructor_0x006bafe0_takes_a_creature_out_of_its_area() {
     let area = area_with(&mut world);
     let placed = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let loose = world.add(ObjectType::Creature, "d", "d", world.module(), Vec3::ZERO);
-    world.path_clears.clear();
+    world.forget_told::<crate::world::state::movement_controller::PathCleared>();
     world.destroy(placed);
     world.destroy(loose);
-    assert_eq!(world.path_clears, [placed]);
+    assert_eq!(
+        world.told::<crate::world::state::movement_controller::PathCleared>(),
+        [crate::world::state::movement_controller::PathCleared { creature: placed }]
+    );
 }
 
 /// `~CCCreature` (0x006BAFE0) deletes its inventory (+0xBF0, 0x006BB28F) and equipment (+0xBE0, 0x006BB25F): the items it

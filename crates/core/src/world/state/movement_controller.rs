@@ -58,6 +58,34 @@ pub struct PathBlocker(pub u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Component)]
 pub struct Placed;
 
+/// A creature's movement path cleared (`MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea` 0x006B6E60 runs on
+/// its `Movement` at 0x006B6E93, and `GameModeLoading::PlaceParty` 0x006C73C0 on each creature of the party pool at
+/// 0x006C74D7), told to the host ([`World::tell`]): it drops the walker's path and its search, as the exe's zeroed record is,
+/// the controller's state left to the path's end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct PathCleared {
+    pub creature: u32,
+}
+
+/// A creature's movement controller stopped hard (`MovementController::HardStop` 0x00A63AF0, which
+/// `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9), told to the host
+/// ([`World::tell`]): it sets the controller idle at once, with no stop clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct HardStopped {
+    pub creature: u32,
+}
+
+/// A creature's movement path set up (`CCCreature::SetupMovementPath` 0x006A2A40, which `CCCreature::SetLocation` 0x006B6BC0
+/// calls at 0x006B6D22), with the model level it read (the model holder's slot 0x64, 0x006A2AB5; none for the holder's -1),
+/// told to the host ([`World::tell`]): it gives the level to the creature's movement controller
+/// ([`crate::ai::movement::movement_controller::MovementController::model_lod`]), where it has one (`Movement` non-null,
+/// 0x006A2A4C).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct MovementPathSetUp {
+    pub creature: u32,
+    pub model_level: Option<i32>,
+}
+
 /// The movement components of one object, taken off its entity and put on another's: what a world moved in carries
 /// (`World::replace_objects`).
 pub(crate) struct MovementParts {

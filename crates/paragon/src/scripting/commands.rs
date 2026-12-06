@@ -21,20 +21,22 @@ use paragon_core::game::carry_out::{self, Carrying, CommandHost, StepCx, step_co
 use paragon_core::game::combat::combat_state;
 use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::state::movement_controller::{HardStopped, MovementPathSetUp, PathCleared};
 use paragon_core::world::state::object_table::ObjectId;
 
-/// The movement paths the script world cleared (`World::path_clears`: `MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea`
-/// 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search dropped where it stands, no stop asked
-/// (`Walker::clear_path`). A creature with no walker here (not drawn) has no path to clear.
+/// The movement paths the rules cleared (told [`PathCleared`]: `MovementPath::Clear` 0x00A62F30, which
+/// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search
+/// dropped where it stands, no stop asked (`Walker::clear_path`). A creature with no walker here (not drawn) has no path to
+/// clear.
 pub(super) fn clear_paths(
-    mut state: rules::StateMut,
+    mut cleared: MessageReader<PathCleared>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
     ids: Query<&ObjectId>,
 ) {
-    if state.path_clears.is_empty() {
+    let asked: Vec<u32> = cleared.read().map(|c| c.creature).collect();
+    if asked.is_empty() {
         return;
     }
-    let asked = std::mem::take(&mut state.path_clears);
     for (draws, mut walker) in &mut creatures {
         if ids.get(draws.0).is_ok_and(|id| asked.contains(&id.0)) {
             walker.clear_path();
@@ -42,19 +44,19 @@ pub(super) fn clear_paths(
     }
 }
 
-/// The movement controllers the script world stopped hard (`World::hard_stops`: `MovementController::HardStop` 0x00A63AF0,
-/// which `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): idle at once, no
-/// stop clip (`performer::hard_stop`). A creature with no walker here (not drawn) has no controller to stop.
+/// The movement controllers the rules stopped hard (told [`HardStopped`]: `MovementController::HardStop` 0x00A63AF0, which
+/// `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): idle at once, no stop
+/// clip (`performer::hard_stop`). A creature with no walker here (not drawn) has no controller to stop.
 pub(super) fn hard_stops(
     mut commands: Commands,
-    mut state: rules::StateMut,
+    mut stopped: MessageReader<HardStopped>,
     mut creatures: Query<(Entity, &Draws, &mut Performer, &mut crate::world::level::Walker)>,
     ids: Query<&ObjectId>,
 ) {
-    if state.hard_stops.is_empty() {
+    let asked: Vec<u32> = stopped.read().map(|s| s.creature).collect();
+    if asked.is_empty() {
         return;
     }
-    let asked = std::mem::take(&mut state.hard_stops);
     for (entity, draws, _, mut walker) in &mut creatures {
         if ids.get(draws.0).is_ok_and(|id| asked.contains(&id.0)) {
             super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
@@ -62,24 +64,25 @@ pub(super) fn hard_stops(
     }
 }
 
-/// The movement paths the script world set up (`World::movement_path_setups`: `CCCreature::SetupMovementPath` 0x006A2A40, from
-/// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5). A creature with no walker
-/// here has no movement controller to set up (`Movement` null, 0x006A2A4E).
+/// The movement paths the rules set up (told [`MovementPathSetUp`]: `CCCreature::SetupMovementPath` 0x006A2A40, from
+/// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5), the last told where a
+/// creature was set up more than once. A creature with no walker here has no movement controller to set up (`Movement`
+/// null, 0x006A2A4E).
 pub(super) fn setup_movement_paths(
-    mut state: rules::StateMut,
+    mut set_up: MessageReader<MovementPathSetUp>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
     ids: Query<&ObjectId>,
 ) {
-    if state.movement_path_setups.is_empty() {
+    let asked: Vec<MovementPathSetUp> = set_up.read().copied().collect();
+    if asked.is_empty() {
         return;
     }
-    let asked = std::mem::take(&mut state.movement_path_setups);
     for (draws, mut walker) in &mut creatures {
         let Ok(&ObjectId(object)) = ids.get(draws.0) else {
             continue;
         };
-        if let Some(&(_, level)) = asked.iter().rev().find(|(id, _)| *id == object) {
-            walker.model_lod = level;
+        if let Some(last) = asked.iter().rev().find(|s| s.creature == object) {
+            walker.model_lod = last.model_level;
         }
     }
 }
@@ -1299,5 +1302,51 @@ mod tests {
             body.get::<crate::world::level::Walker>().and_then(|w| w.run),
             Some(AnimationNodeIndex::new(RUN))
         );
+    }
+
+    /// When the rules clear a creature's movement path, stop its movement controller hard and set its path up in a frame
+    /// (`MovementPath::Clear` 0x00A62F30, `MovementController::HardStop` 0x00A63AF0, `CCCreature::SetupMovementPath`
+    /// 0x006A2A40, each told to the host), its walker shall have each done in that frame's update, with the model level of
+    /// the last set-up told.
+    #[test]
+    fn the_walkers_orders_are_carried_out_in_the_frame_they_are_told() {
+        /// Fixture: the model levels of two set-ups told in one frame.
+        const FIRST_LEVEL: i32 = 1;
+        const LAST_LEVEL: i32 = 2;
+        let mut made = paragon_core::world::World::default();
+        let area = made.add(ObjectType::Area, "a", "a", made.module(), CoreVec3::ZERO);
+        let id = made.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
+        let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), made);
+        app.add_systems(Update, (clear_paths, hard_stops, setup_movement_paths).chain());
+        let walker = crate::world::level::Walker {
+            controller: MovementController {
+                path: vec![CoreVec3::ZERO],
+                running: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let creature = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            id,
+            (Performer::new(AnimationNodeIndex::new(0), Default::default()), walker),
+        );
+        {
+            let w = crate::scripting::rules::rules_mut(app.world_mut());
+            w.tell(PathCleared { creature: id });
+            w.tell(HardStopped { creature: id });
+            for level in [FIRST_LEVEL, LAST_LEVEL] {
+                w.tell(MovementPathSetUp {
+                    creature: id,
+                    model_level: Some(level),
+                });
+            }
+        }
+        app.update();
+        let walker = app.world().get::<crate::world::level::Walker>(creature).unwrap();
+        assert!(walker.path.is_empty(), "its path cleared");
+        assert!(!walker.running, "its controller stopped hard");
+        assert_eq!(walker.model_lod, Some(LAST_LEVEL), "the last set-up's level");
     }
 }

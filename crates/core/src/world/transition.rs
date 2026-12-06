@@ -324,7 +324,7 @@ pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
 /// other: controlled, it takes the point; with another creature controlled, its own slot behind that one (0x006C7588).
 ///
 /// Every pool creature's movement controller is stopped hard and its path cleared first (0x006C74C9, 0x006C74D7), which
-/// the host does on its walker (`World::hard_stops`, `World::path_clears`).
+/// the host does on its walker (told: `HardStopped`, `PathCleared`).
 ///
 /// Left:
 /// - 0x006C73E2, no player or no party: every caller runs inside a game, which has both.
@@ -374,8 +374,8 @@ pub fn place_party(
     // (`MovementController::HardStop` 0x00A63AF0 at 0x006C74C9) and its path cleared (`MovementPath::Clear` 0x00A62F30 at
     // 0x006C74D7); the host does both on the creature's walker.
     for &m in &pool {
-        world.hard_stops.push(m);
-        world.path_clears.push(m);
+        world.tell(crate::world::state::movement_controller::HardStopped { creature: m });
+        world.tell(crate::world::state::movement_controller::PathCleared { creature: m });
     }
     let rest: Vec<u32> = pool
         .into_iter()

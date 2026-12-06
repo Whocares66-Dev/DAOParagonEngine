@@ -205,19 +205,6 @@ pub struct WorldState {
     /// The objects a command ended on since the host last looked (the shared end, 0x00746900, which resumes the look-at:
     /// `CCCreature::ResumeLookAt` 0x006A0040, DAOLib dev/ANIMATION.md); the look-at's side drains it.
     pub commands_ended: Vec<u32>,
-    /// The creatures whose movement path was cleared since the host last looked (`MovementPath::Clear` 0x00A62F30, which
-    /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the host drops the walker's path
-    /// and its search, as the exe's zeroed record is, the controller's state left to the path's end.
-    pub path_clears: Vec<u32>,
-    /// The creatures whose movement controller was stopped hard since the host last looked (`MovementController::HardStop`
-    /// 0x00A63AF0, which `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): the
-    /// host sets the creature's controller idle at once, with no stop clip.
-    pub hard_stops: Vec<u32>,
-    /// The creatures whose movement path was set up since the host last looked (`CCCreature::SetupMovementPath` 0x006A2A40,
-    /// which `CCCreature::SetLocation` 0x006B6BC0 calls at 0x006B6D22), with the model level it read (the model holder's
-    /// slot 0x64, 0x006A2AB5; none for the holder's -1): the host gives it to the creature's movement controller
-    /// ([`crate::ai::movement::movement_controller::MovementController::model_lod`]), where it has one (`Movement` non-null, 0x006A2A4C).
-    pub movement_path_setups: Vec<(u32, Option<i32>)>,
     /// The uses that ended other than in success since the host last looked (`Commands::UseAbilityEnd` 0x00746BA0, past its
     /// status test at 0x00746BE6): the creature and the ability (the command's int 0). The host takes the ability's conjure
     /// visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29), which the world
@@ -332,9 +319,6 @@ impl Default for WorldState {
             packages: Vec::new(),
             inventory_flags: 0,
             commands_ended: Vec::new(),
-            path_clears: Vec::new(),
-            hard_stops: Vec::new(),
-            movement_path_setups: Vec::new(),
             failed_uses: Vec::new(),
             twitch_resets: Vec::new(),
             statues: Vec::new(),

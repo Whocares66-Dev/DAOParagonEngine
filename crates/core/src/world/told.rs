@@ -50,6 +50,10 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::game::effects::suspend::EffectAnimationReplay>();
     v.each::<crate::animation::clip_events::ClipEventPlay>();
     v.each::<crate::game::effects::sync_pair::Released>();
+    // What the rules ask of a creature's walker: its path cleared, its controller stopped hard, its path set up.
+    v.each::<crate::world::state::movement_controller::PathCleared>();
+    v.each::<crate::world::state::movement_controller::HardStopped>();
+    v.each::<crate::world::state::movement_controller::MovementPathSetUp>();
 }
 
 /// Each type registered with `ecs`'s message registry where it has no buffer yet (an app's `add_message` may have made

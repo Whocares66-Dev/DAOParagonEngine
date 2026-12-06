@@ -674,6 +674,11 @@ impl Plugin for ScriptPlugin {
             .add_message::<paragon_core::animation::clip_events::ClipEventPlay>()
             .add_message::<paragon_core::animation::play::AppearClip>()
             .add_message::<paragon_core::game::effects::sync_pair::Released>()
+            // What the rules ask of a creature's walker, carried out after the deaths (`clear_paths`, `hard_stops`,
+            // `setup_movement_paths`).
+            .add_message::<paragon_core::world::state::movement_controller::PathCleared>()
+            .add_message::<paragon_core::world::state::movement_controller::HardStopped>()
+            .add_message::<paragon_core::world::state::movement_controller::MovementPathSetUp>()
             .add_systems(
                 Update,
                 (
