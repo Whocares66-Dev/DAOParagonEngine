@@ -434,11 +434,6 @@ impl EmitterSim {
         self.armed
     }
 
-    /// Its distance fade's amount, which its quads' alpha takes.
-    pub fn fade_amount(&self) -> f32 {
-        self.fade.amount
-    }
-
     /// Armed by an animation's burst event (`TriggerEmitterBurst` 0x00549800 picks which): its next count that reaches
     /// the births bears the burst.
     pub fn arm_burst(&mut self) {
