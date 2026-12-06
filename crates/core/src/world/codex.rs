@@ -255,7 +255,8 @@ impl Codex {
     }
 
     /// Empty groups of the ids given, unnamed, as [`Codex::journal`] makes them: a codex for a test of the rules after it.
-    pub fn with_groups(ids: impl IntoIterator<Item = i32>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_groups(ids: impl IntoIterator<Item = i32>) -> Self {
         Codex {
             groups: ids
                 .into_iter()
@@ -293,8 +294,8 @@ impl Codex {
         self.refresh_codex_updated();
     }
 
-    /// Part of `Journal::HandleMessage_MarkAllCodexAsReadMessage`: `Journal::HandleMessage_MarkAllCodexAsReadMessage` (0x006ED620): every group cleared (`ClearUpdated`), and the journal's
-    /// own Updated set false directly, with no refresh.
+    /// `Journal::HandleMessage_MarkAllCodexAsReadMessage` (0x006ED620): every group cleared (`ClearUpdated`), and the
+    /// journal's own Updated set false directly, with no refresh.
     pub fn handle_mark_all_codex_as_read_message(&mut self) {
         self.groups.iter_mut().for_each(CodexGroup::clear_updated);
         self.updated = false;
@@ -364,21 +365,9 @@ impl Functions<'_> {
 mod tests {
     use super::*;
 
+    /// Groups 1, 2 and 3, empty.
     fn codex() -> Codex {
-        let mut c = Codex::default();
-        c.groups.push(CodexGroup {
-            id: 1,
-            ..Default::default()
-        });
-        c.groups.push(CodexGroup {
-            id: 2,
-            ..Default::default()
-        });
-        c.groups.push(CodexGroup {
-            id: 3,
-            ..Default::default()
-        });
-        c
+        Codex::with_groups([1, 2, 3])
     }
 
     /// `Journal::Journal` (0x006F6350): a row is a group only where both reads answer (`AND BL, AL` at 0x006F6A50) and the
@@ -435,78 +424,35 @@ mod tests {
         assert_eq!(c.groups[0].entries[0].resref, "cod_a");
     }
 
-    /// `PlotManager::WriteToSave` (0x0075CE00) writes `GetUnreadCodexEntryNames` (0x006F1EE0, CALL 0x0075D006) as PLMR 0x4089:
-    /// the Updated entries' resrefs, group by group and entry by entry; an entry not Updated is left out.
+    /// `PlotManager::WriteToSave` (0x0075CE00) writes `GetUnreadCodexEntryNames` (0x006F1EE0, CALL 0x0075D006) as PLMR 0x4089,
+    /// each name to its own index in the journal's order (the loop 0x0075D053 to 0x0075D093): the Updated entries'
+    /// resrefs, groups in their order (0x006F1F07-0x006F1FC3), entries in theirs within a group (0x006F1F42-0x006F1FAD),
+    /// nothing sorted by name; an entry not Updated is left out, and one marked read drops out. An entry whose Updated
+    /// (+0xD4, 0x006F1F67) is set has its name appended (0x006F1F9C); one not Updated, locked or unlocked, is not. A group
+    /// with no entries (`JBE` at 0x006F1F40) or none Updated adds nothing and the later groups are still walked; no groups
+    /// at all, or none Updated, is an empty list. The list is only read: every Updated stands after it.
     #[test]
-    fn plot_manager_write_to_save_writes_the_updated_entries_group_by_group() {
-        let mut c = codex();
-        c.add_codex_entry(2, "cod_c", 1);
-        c.add_codex_entry(1, "cod_b", 2);
-        c.add_codex_entry(1, "cod_read", 3);
-        c.add_codex_entry(1, "cod_a", 4);
-        c.add_codex_entry(3, "cod_d", 5);
-        for resref in ["cod_c", "cod_b", "cod_a", "cod_d"] {
-            c.update_entry(resref, 0, 9, true, false, false);
-        }
-        c.update_entry("cod_read", 0, 9, false, false, false);
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_b", "cod_a", "cod_c", "cod_d"]);
-    }
-
-    /// `PlotManager::WriteToSave` (0x0075CE00): each name goes to its own index in the journal's order (the loop 0x0075D053 to
-    /// 0x0075D093); a journal with none writes an empty list, and an entry marked read drops out of it.
-    #[test]
-    fn plot_manager_write_to_save_an_empty_or_read_codex_writes_no_names() {
-        let mut c = codex();
+    fn get_unread_codex_entry_names_lists_the_updated_entries_group_by_group() {
+        assert!(Codex::default().get_unread_codex_entry_names().is_empty());
+        let mut c = Codex::with_groups([1, 2, 3, 4]);
         assert!(c.get_unread_codex_entry_names().is_empty());
-        c.add_codex_entry(1, "cod_a", 1);
-        c.add_codex_entry(1, "cod_b", 2);
-        c.update_entry("cod_a", 0, 9, true, false, false);
-        c.update_entry("cod_b", 0, 9, true, false, false);
-        c.handle_message_mark_codex_as_read_message("cod_a");
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_b"]);
-        c.handle_mark_all_codex_as_read_message();
-        assert!(c.get_unread_codex_entry_names().is_empty());
-    }
-
-    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): an entry whose Updated (+0xD4, 0x006F1F67) is set has its name
-    /// appended (0x006F1F9C); one not Updated, locked or unlocked, is left out.
-    #[test]
-    fn get_unread_codex_entry_names_lists_only_the_updated_entries() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_locked", 1);
-        c.add_codex_entry(1, "cod_new", 2);
-        c.add_codex_entry(1, "cod_open", 3);
-        c.update_entry("cod_new", 0, 9, true, false, false);
-        c.update_entry("cod_open", 0, 9, false, false, false);
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_new"]);
-    }
-
-    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): groups in their order (0x006F1F07-0x006F1FC3), entries in theirs within
-    /// a group (0x006F1F42-0x006F1FAD); nothing is sorted by name.
-    #[test]
-    fn get_unread_codex_entry_names_keeps_group_then_entry_order() {
-        let mut c = codex();
         c.add_codex_entry(3, "cod_a", 1);
         c.add_codex_entry(1, "cod_z", 2);
-        c.add_codex_entry(1, "cod_m", 3);
-        c.add_codex_entry(2, "cod_b", 4);
+        c.add_codex_entry(1, "cod_read", 3);
+        c.add_codex_entry(1, "cod_m", 4);
+        c.add_codex_entry(1, "cod_locked", 5);
+        c.add_codex_entry(2, "cod_b", 6);
         for resref in ["cod_a", "cod_z", "cod_m", "cod_b"] {
             c.update_entry(resref, 0, 9, true, false, false);
         }
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_z", "cod_m", "cod_b", "cod_a"]);
-    }
-
-    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): a group with no entries (`JBE` at 0x006F1F40) or none Updated adds
-    /// nothing and the later groups are still walked; no groups at all is an empty list.
-    #[test]
-    fn get_unread_codex_entry_names_skips_empty_and_read_groups() {
-        assert!(Codex::default().get_unread_codex_entry_names().is_empty());
-        let mut c = codex();
-        c.add_codex_entry(2, "cod_read", 1);
-        c.add_codex_entry(3, "cod_last", 2);
         c.update_entry("cod_read", 0, 9, false, false, false);
-        c.update_entry("cod_last", 0, 9, true, false, false);
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_last"]);
+        let before = c.clone();
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_z", "cod_m", "cod_b", "cod_a"]);
+        assert_eq!(c, before);
+        c.handle_message_mark_codex_as_read_message("cod_z");
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_m", "cod_b", "cod_a"]);
+        c.handle_mark_all_codex_as_read_message();
+        assert!(c.get_unread_codex_entry_names().is_empty());
     }
 
     /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): the name pushed is the entry's own (+0x58, 0x006F1F92), case kept, and
@@ -538,25 +484,21 @@ mod tests {
     }
 
     /// `Journal::SortCodexEntries` (0x006F5750): an empty group is removed (VectorRemoveValue 0x004E9640) and the walk steps
-    /// back (`SUB EBX, 1` at 0x006F5810), so empty groups side by side all go, at the front, between and at the end.
+    /// back (`SUB EBX, 1` at 0x006F5810), so empty groups side by side all go, at the front, between and at the end; the
+    /// groups left keep their order, the walk only removing. No groups (`JBE` at 0x006F5779), or only empty ones, leave no
+    /// groups.
     #[test]
-    fn sort_codex_entries_removes_every_empty_group_even_side_by_side() {
-        let mut c = Codex::with_groups([1, 2, 3, 4, 5, 6]);
-        c.add_codex_entry(3, "cod_a", 0);
-        c.add_codex_entry(6, "cod_b", 0);
-        c.sort_codex_entries();
-        assert_eq!(sorted_view(&c).0, [3, 6]);
-    }
-
-    /// `Journal::SortCodexEntries` (0x006F5750): the groups left keep their order; the walk only removes.
-    #[test]
-    fn sort_codex_entries_keeps_the_groups_order() {
-        let mut c = Codex::with_groups([9, 2, 7]);
+    fn sort_codex_entries_removes_every_empty_group_and_keeps_the_rest_in_order() {
+        let mut c = Codex::with_groups([1, 4, 9, 2, 3, 5, 7, 6, 8]);
         c.add_codex_entry(9, "cod_z", 0);
         c.add_codex_entry(2, "cod_a", 0);
         c.add_codex_entry(7, "cod_m", 0);
         c.sort_codex_entries();
         assert_eq!(sorted_view(&c).0, [9, 2, 7]);
+        for mut c in [Codex::default(), Codex::with_groups([1, 2])] {
+            c.sort_codex_entries();
+            assert!(c.groups.is_empty());
+        }
     }
 
     /// `Journal::SortCodexEntries` (0x006F5750): `CodexEntryNameLess` (`_Insertion_sort` 0x006EE640) compares the resrefs' code
@@ -572,48 +514,20 @@ mod tests {
         assert_eq!(order, ["Cod_z", "cod_A", "cod_a", "cod_a_2", "cod_b", "cod_\u{e9}"]);
     }
 
-    /// `Journal::SortCodexEntries` (0x006F5750): each group is sorted on its own (_Sort over the group's +0x9C, 0x006F5857);
-    /// no entry moves to another group.
+    /// `Journal::SortCodexEntries` (0x006F5750): each group is sorted on its own (_Sort over the group's +0x9C, 0x006F5857), no
+    /// entry moving to another group; one counter from 1 (0x006F575B) numbers the entries across the groups in order and
+    /// in each group's sorted order (0x006F58A5); a removed group takes no number.
     #[test]
-    fn sort_codex_entries_sorts_within_each_group_only() {
-        let mut c = Codex::with_groups([1, 2]);
+    fn sort_codex_entries_sorts_within_each_group_and_numbers_from_1_across_them() {
+        let mut c = codex();
         c.add_codex_entry(1, "cod_z", 0);
         c.add_codex_entry(1, "cod_y", 0);
-        c.add_codex_entry(2, "cod_b", 0);
-        c.add_codex_entry(2, "cod_a", 0);
+        c.add_codex_entry(3, "cod_b", 0);
+        c.add_codex_entry(3, "cod_a", 0);
         c.sort_codex_entries();
-        let groups: Vec<(i32, String)> = sorted_view(&c).1.into_iter().map(|e| (e.0, e.1)).collect();
-        assert_eq!(
-            groups,
-            [
-                (1, "cod_y".to_owned()),
-                (1, "cod_z".to_owned()),
-                (2, "cod_a".to_owned()),
-                (2, "cod_b".to_owned())
-            ]
-        );
-    }
-
-    /// `Journal::SortCodexEntries` (0x006F5750): one counter from 1 (0x006F575B) numbers the entries across the groups in
-    /// order and in each group's sorted order (0x006F58A5); a removed group takes no number.
-    #[test]
-    fn sort_codex_entries_numbers_from_1_across_groups_skipping_removed_ones() {
-        let mut c = Codex::with_groups([1, 2, 3]);
-        c.add_codex_entry(1, "cod_b", 0);
-        c.add_codex_entry(1, "cod_a", 0);
-        c.add_codex_entry(3, "cod_d", 0);
-        c.add_codex_entry(3, "cod_c", 0);
-        c.sort_codex_entries();
-        let numbered: Vec<(String, i32)> = sorted_view(&c).1.into_iter().map(|e| (e.1, e.2)).collect();
-        assert_eq!(
-            numbered,
-            [
-                ("cod_a".to_owned(), 1),
-                ("cod_b".to_owned(), 2),
-                ("cod_c".to_owned(), 3),
-                ("cod_d".to_owned(), 4)
-            ]
-        );
+        let view = sorted_view(&c).1;
+        let expected = [(1, "cod_y", 1), (1, "cod_z", 2), (3, "cod_a", 3), (3, "cod_b", 4)];
+        assert_eq!(view, expected.map(|(g, r, i)| (g, r.to_owned(), i)));
     }
 
     /// `Journal::SortCodexEntries` (0x006F5750): the sort moves the entries' pointers, so each entry keeps its name, Locked,
@@ -637,17 +551,6 @@ mod tests {
             ("cod_b", 20, false, true)
         );
         assert_eq!(b.descriptions, [u32::MAX, 7]);
-    }
-
-    /// `Journal::SortCodexEntries` (0x006F5750): no groups (`JBE` at 0x006F5779), or only empty ones, leave no groups.
-    #[test]
-    fn sort_codex_entries_of_no_or_only_empty_groups_leaves_none() {
-        let mut c = Codex::default();
-        c.sort_codex_entries();
-        assert!(c.groups.is_empty());
-        let mut c = Codex::with_groups([1, 2]);
-        c.sort_codex_entries();
-        assert!(c.groups.is_empty());
     }
 
     /// `PlotManager::LoadPlotResources` (0x0075DB80) sorts after adding (CALL 0x0075E2AF): an entry updated after the sort is
@@ -674,11 +577,11 @@ mod tests {
     }
 
     /// The codex-updated events queued, as (to, event).
-    fn codex_events(w: &crate::world::World) -> Vec<(u32, EventData)> {
+    fn codex_events(w: &crate::world::World) -> Vec<(u32, Queued)> {
         w.pending_events()
             .into_iter()
             .filter(|(_, q)| q.event.kind == CODEX_UPDATED_EVENT)
-            .map(|(to, q)| (to, q.event.clone()))
+            .map(|(to, q)| (to, q.clone()))
             .collect()
     }
 
@@ -709,31 +612,26 @@ mod tests {
         assert!(codex_events(&w).is_empty());
     }
 
-    /// `Journal::UpdateCodexEntry` (0x006F42D0): the entry found gets `SetDescription(flag, text, updated)` (0x006F43B4): the
-    /// text at the flag's index, unlocked, Updated when asked.
+    /// `Journal::UpdateCodexEntry` (0x006F42D0) reaches `SetDescription(flag, text, updated)` (0x006F43B4) through the entry
+    /// found: the text at the flag's index, unlocked, Updated when asked, and an update not marked leaves an Updated entry
+    /// Updated. With `updated` the entry's group (+0x8C) and the journal (+0xF8) are Updated (0x006F43DC-0x006F43F9);
+    /// without it neither is (`JZ` at 0x006F43BB); no other group changes.
     #[test]
-    fn update_codex_entry_sets_the_description_at_the_flag() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_a", 10);
-        c.update_entry("cod_a", 2, 7, false, false, false);
-        let e = &c.groups[0].entries[0];
-        assert_eq!(e.descriptions, [u32::MAX, u32::MAX, 7]);
-        assert!(!e.locked && !e.updated);
-        c.update_entry("cod_a", 1, 6, true, false, false);
-        assert!(c.groups[0].entries[0].updated);
-    }
-
-    /// `Journal::UpdateCodexEntry` (0x006F42D0): with `updated` the entry's group (+0x8C) and the journal (+0xF8) are Updated
-    /// (0x006F43DC-0x006F43F9); without it neither is (`JZ` at 0x006F43BB); no other group changes.
-    #[test]
-    fn update_codex_entry_marks_its_group_and_the_journal_only_with_updated() {
+    fn update_codex_entry_sets_the_description_at_the_flag_and_marks_its_group_only_with_updated() {
         let mut c = codex();
         c.add_codex_entry(2, "cod_a", 10);
-        c.update_entry("cod_a", 0, 5, false, false, false);
+        c.update_entry("cod_a", 2, 7, false, false, false);
+        let e = &c.groups[1].entries[0];
+        assert_eq!(e.descriptions, [u32::MAX, u32::MAX, 7]);
+        assert!(!e.locked && !e.updated);
         assert!(!c.groups[1].updated && !c.updated);
         c.update_entry("cod_a", 1, 6, true, false, false);
+        assert!(c.groups[1].entries[0].updated);
         assert!(c.groups[1].updated && c.updated);
         assert!(!c.groups[0].updated && !c.groups[2].updated);
+        c.update_entry("cod_a", 0, 5, false, false, false);
+        assert_eq!(c.groups[1].entries[0].descriptions, [5, 6, 7]);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
     }
 
     /// `Journal::UpdateCodexEntry` (0x006F42D0): without `notify` (`JZ` at 0x006F4404) no alert is raised and no event queued.
@@ -744,7 +642,7 @@ mod tests {
             .update_codex_entry("cod_a", 0, 5, true, false, true)
             .unwrap();
         assert_eq!(u.alert, None);
-        assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
+        assert!(w.told::<CodexUpdate>().is_empty());
         assert!(codex_events(&w).is_empty());
     }
 
@@ -759,7 +657,7 @@ mod tests {
             let u = f.update_codex_entry("cod_a", 1, 6, true, true, uber).unwrap();
             assert!(!u.was_locked);
             assert_eq!(u.alert, Some(CodexAlert::Entry));
-            assert_eq!(w.told::<crate::world::codex::CodexUpdate>(), [u]);
+            assert_eq!(w.told::<CodexUpdate>(), [u]);
         }
     }
 
@@ -767,19 +665,15 @@ mod tests {
     /// the plain alert without (`JZ` at 0x006F44DC); the update carries the resref and the entry's name for the banner.
     #[test]
     fn update_codex_entry_a_locked_entry_gets_the_banner_only_with_uber() {
-        let mut w = world_with_entry();
-        let u = crate::scripting::delivery::functions(&mut w)
-            .update_codex_entry("cod_a", 0, 5, true, true, true)
-            .unwrap();
-        assert!(u.was_locked);
-        assert_eq!(u.alert, Some(CodexAlert::Banner));
-        assert_eq!((u.resref.as_str(), u.name), ("cod_a", 10));
-        let mut w = world_with_entry();
-        let u = crate::scripting::delivery::functions(&mut w)
-            .update_codex_entry("cod_a", 0, 5, true, true, false)
-            .unwrap();
-        assert!(u.was_locked);
-        assert_eq!(u.alert, Some(CodexAlert::Entry));
+        for (uber, alert) in [(true, CodexAlert::Banner), (false, CodexAlert::Entry)] {
+            let mut w = world_with_entry();
+            let u = crate::scripting::delivery::functions(&mut w)
+                .update_codex_entry("cod_a", 0, 5, true, true, uber)
+                .unwrap();
+            assert!(u.was_locked);
+            assert_eq!(u.alert, Some(alert));
+            assert_eq!((u.resref.as_str(), u.name), ("cod_a", 10));
+        }
     }
 
     /// `Journal::UpdateCodexEntry` (0x006F42D0): with `notify` one event [`CODEX_UPDATED_EVENT`] (+0x20 = 100, 0x006F45A3) is
@@ -789,19 +683,10 @@ mod tests {
         let mut w = world_with_entry();
         crate::scripting::delivery::functions(&mut w).update_codex_entry("cod_a", 0, 5, true, true, false);
         let module = w.module();
-        let events = codex_events(&w);
-        assert_eq!(events.len(), 1);
-        let (to, e) = &events[0];
-        assert_eq!(*to, module);
-        assert_eq!((e.creator, e.target), (module, module));
-        let at = w
-            .pending_events()
-            .into_iter()
-            .find(|(_, q)| q.event.kind == CODEX_UPDATED_EVENT)
-            .unwrap()
-            .1
-            .at;
-        assert_eq!(at, w.world_ms());
+        let [(to, q)]: [(u32, Queued); 1] = codex_events(&w).try_into().expect("one event");
+        assert_eq!(to, module);
+        assert_eq!((q.event.creator, q.event.target), (module, module));
+        assert_eq!(q.at, w.world_ms());
     }
 
     /// `Journal::UpdateCodexEntry` (0x006F42D0): the event's string 0 is the resref (0x006F45AD); int 0 is 1 for an entry locked
@@ -814,222 +699,86 @@ mod tests {
         f.update_codex_entry("cod_a", 1, 6, true, true, false);
         let events = codex_events(&w);
         assert_eq!(events.len(), 2);
-        let mut ints: Vec<Vec<i32>> = events.iter().map(|(_, e)| e.data.ints().to_vec()).collect();
+        let mut ints: Vec<Vec<i32>> = events.iter().map(|(_, q)| q.event.data.ints().to_vec()).collect();
         ints.sort();
         assert_eq!(ints, [vec![0, 10, 6], vec![1, 10, 5]]);
-        assert!(events.iter().all(|(_, e)| e.data.strings() == ["cod_a"]));
+        assert!(events.iter().all(|(_, q)| q.event.data.strings() == ["cod_a"]));
     }
 
     /// `Journal::UpdateCodexEntry` (0x006F42D0) through `Notifications::AddCodexAlert` (0x00629D00): in the loading mode the
     /// plain alert is dropped and the banner (`AddUberCodexAlert` 0x006290E0) is not; the event is queued either way.
     #[test]
     fn update_codex_entry_loading_drops_the_plain_alert_but_not_the_banner() {
-        let mut w = world_with_entry();
-        w.game_mode_controller_mut()
-            .set_mode_for_test(crate::gui::GameMode::Loading);
+        let loading = || {
+            let mut w = world_with_entry();
+            w.game_mode_controller_mut()
+                .set_mode_for_test(crate::gui::GameMode::Loading);
+            w
+        };
+        let mut w = loading();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.update_codex_entry("cod_a", 0, 5, true, true, false);
-        assert!(f.game.world.told::<crate::world::codex::CodexUpdate>().is_empty());
         f.update_codex_entry("cod_a", 1, 6, true, true, false);
-        assert!(f.game.world.told::<crate::world::codex::CodexUpdate>().is_empty());
+        assert!(w.told::<CodexUpdate>().is_empty());
         assert_eq!(codex_events(&w).len(), 2);
-        let mut w = world_with_entry();
-        w.game_mode_controller_mut()
-            .set_mode_for_test(crate::gui::GameMode::Loading);
+        let mut w = loading();
         let u = crate::scripting::delivery::functions(&mut w)
             .update_codex_entry("cod_a", 0, 5, true, true, true)
             .unwrap();
-        assert_eq!(w.told::<crate::world::codex::CodexUpdate>(), [u]);
+        assert_eq!(w.told::<CodexUpdate>(), [u]);
     }
 
     /// `CodexEntry::SetDescription` (0x006F2C50): an index at or past the end grows the list to exactly index + 1 (`JA` at
-    /// 0x006F2C85, resize at 0x006F2C8D); the slots below it hold no text.
+    /// 0x006F2C85, resize at 0x006F2C8D), the slots below it holding no text; the text replaces what the index held
+    /// (0x006F2CCB-0x006F2CFA), an index inside the list neither growing nor shrinking it; only the index given is written,
+    /// the other descriptions standing.
     #[test]
-    fn set_description_grows_the_list_to_hold_the_index() {
+    fn set_description_writes_the_index_alone_growing_the_list_to_hold_it() {
         let mut e = CodexEntry::new("cod_a", 1);
         e.set_description(3, 40, false);
         assert_eq!(e.descriptions, [u32::MAX, u32::MAX, u32::MAX, 40]);
-        e.set_description(4, 50, false);
-        assert_eq!(e.descriptions.len(), 5);
-        assert_eq!(e.descriptions[4], 50);
-    }
-
-    /// `CodexEntry::SetDescription` (0x006F2C50): the text replaces what the index held (0x006F2CCB-0x006F2CFA); an index
-    /// inside the list neither grows nor shrinks it.
-    #[test]
-    fn set_description_replaces_the_text_at_an_index_inside_the_list() {
-        let mut e = CodexEntry::new("cod_a", 1);
-        e.set_description(2, 30, false);
         e.set_description(1, 20, false);
         e.set_description(1, 21, false);
-        assert_eq!(e.descriptions, [u32::MAX, 21, 30]);
+        e.set_description(0, 10, false);
+        assert_eq!(e.descriptions, [10, 21, u32::MAX, 40]);
+        e.set_description(4, 50, false);
+        assert_eq!(e.descriptions, [10, 21, u32::MAX, 40, 50]);
     }
 
-    /// `CodexEntry::SetDescription` (0x006F2C50): only the index given is written; the other descriptions stand.
+    /// `CodexEntry::SetDescription` (0x006F2C50): Locked (+0xC4) is cleared on every call (0x006F2D07), Updated asked or not;
+    /// with markUpdated Updated (+0xD4) is set (0x006F2D17); without it Updated is left as it was, never cleared (`JZ` at
+    /// 0x006F2D0A).
     #[test]
-    fn set_description_leaves_the_other_descriptions() {
+    fn set_description_unlocks_and_sets_updated_only_when_asked() {
         let mut e = CodexEntry::new("cod_a", 1);
         e.set_description(0, 10, false);
-        e.set_description(2, 30, false);
+        assert!(!e.locked && !e.updated);
         e.set_description(1, 20, true);
-        assert_eq!(e.descriptions, [10, 20, 30]);
-    }
-
-    /// `CodexEntry::SetDescription` (0x006F2C50): Locked (+0xC4) is cleared on every call (0x006F2D07), Updated asked or not.
-    #[test]
-    fn set_description_unlocks_the_entry_either_way() {
-        for mark in [false, true] {
-            let mut e = CodexEntry::new("cod_a", 1);
-            e.set_description(0, 10, mark);
-            assert!(!e.locked);
-        }
-    }
-
-    /// `CodexEntry::SetDescription` (0x006F2C50): with markUpdated Updated (+0xD4) is set (0x006F2D17); without it Updated is
-    /// left as it was, never cleared (`JZ` at 0x006F2D0A).
-    #[test]
-    fn set_description_sets_updated_only_when_asked_and_never_clears_it() {
+        assert!(!e.locked && e.updated);
+        e.set_description(2, 30, false);
+        assert!(e.updated);
         let mut e = CodexEntry::new("cod_a", 1);
-        e.set_description(0, 10, false);
-        assert!(!e.updated);
-        e.set_description(1, 20, true);
-        assert!(e.updated);
-        e.set_description(2, 30, false);
-        assert!(e.updated);
+        e.set_description(0, 10, true);
+        assert!(!e.locked);
     }
 
-    /// `Journal::UpdateCodexEntry` (0x006F42D0) reaches `SetDescription` through the entry found: the flag is the index, the
-    /// text stored there, and an update not marked leaves an Updated entry Updated.
+    /// `CodexEntry::CodexEntry` (0x006F2810): the resref (+0x58, 0x006F286F) the one given, exactly, case kept; the name (the
+    /// TlkString at +0x80, 0x006F2884) the string id given; Locked (+0xC4 = 1, 0x006F28AD); not Updated (+0xD4 = 0,
+    /// 0x006F28C1), so one just added (`Journal::AddCodexEntry` 0x006F4150) is not among the unread names; Index (+0xB4) 0
+    /// (0x006F2898), until a sort numbers it from 1; no descriptions (an empty DynArray at +0xE4, 0x006F28E1).
     #[test]
-    fn set_description_through_update_codex_entry_keeps_updated() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_a", 1);
-        c.update_entry("cod_a", 2, 7, true, false, false);
-        c.update_entry("cod_a", 0, 5, false, false, false);
-        let e = &c.groups[0].entries[0];
-        assert_eq!(e.descriptions, [5, u32::MAX, 7]);
-        assert!(e.updated && !e.locked);
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
-    }
-
-    /// `CodexEntry::CodexEntry` (0x006F2810): the resref (+0x58, 0x006F286F) is the one given, exactly, case kept.
-    #[test]
-    fn codex_entry_keeps_the_resref_given() {
-        assert_eq!(CodexEntry::new("Cod_Mixed_Case", 1).resref, "Cod_Mixed_Case");
-    }
-
-    /// `CodexEntry::CodexEntry` (0x006F2810): the name (the TlkString at +0x80, 0x006F2884) is the string id given.
-    #[test]
-    fn codex_entry_keeps_the_name_given() {
-        assert_eq!(CodexEntry::new("cod_a", 12345).name, 12345);
-    }
-
-    /// `CodexEntry::CodexEntry` (0x006F2810): a new entry is Locked (+0xC4 = 1, 0x006F28AD).
-    #[test]
-    fn codex_entry_starts_locked() {
-        assert!(CodexEntry::new("cod_a", 1).locked);
-    }
-
-    /// `CodexEntry::CodexEntry` (0x006F2810): a new entry is not Updated (+0xD4 = 0, 0x006F28C1), so one just added
-    /// (`Journal::AddCodexEntry` 0x006F4150) is not among the unread names.
-    #[test]
-    fn codex_entry_starts_not_updated() {
-        assert!(!CodexEntry::new("cod_a", 1).updated);
+    fn codex_entry_0x006f2810_starts_locked_not_updated_at_index_0_with_no_descriptions() {
+        let e = CodexEntry::new("Cod_Mixed_Case", 12345);
+        assert_eq!((e.resref.as_str(), e.name), ("Cod_Mixed_Case", 12345));
+        assert!(e.locked && !e.updated && e.descriptions.is_empty());
+        assert_eq!(e.index, 0);
         let mut c = codex();
         c.add_codex_entry(1, "cod_a", 1);
         assert!(c.get_unread_codex_entry_names().is_empty());
         assert!(!c.groups[0].updated);
-    }
-
-    /// `CodexEntry::CodexEntry` (0x006F2810): Index (+0xB4) starts 0 (0x006F2898), until a sort numbers it from 1.
-    #[test]
-    fn codex_entry_starts_at_index_0() {
-        assert_eq!(CodexEntry::new("cod_a", 1).index, 0);
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_a", 1);
         assert_eq!(c.groups[0].entries[0].index, 0);
         c.sort_codex_entries();
         assert_eq!(c.groups[0].entries[0].index, 1);
-    }
-
-    /// `CodexEntry::CodexEntry` (0x006F2810): no descriptions (an empty DynArray at +0xE4, 0x006F28E1).
-    #[test]
-    fn codex_entry_starts_with_no_descriptions() {
-        assert!(CodexEntry::new("cod_a", 1).descriptions.is_empty());
-    }
-
-    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0) only reads: the entries', groups' and journal's Updated stand after it.
-    #[test]
-    fn get_unread_codex_entry_names_changes_nothing() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_a", 1);
-        c.add_codex_entry(2, "cod_b", 2);
-        c.update_entry("cod_a", 0, 9, true, false, false);
-        let before = c.clone();
-        let _ = c.get_unread_codex_entry_names();
-        assert_eq!(c, before);
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
-    }
-
-    /// An entry is locked until a flag gives it text, and only then can the player have anything unread in it
-    /// (CodexEntry::CodexEntry 0x006F2810, SetDescription 0x006F2C50).
-    #[test]
-    fn an_entry_unlocks_when_given_text_and_is_unread_only_if_asked() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_a", 10);
-        assert!(c.groups[0].entries[0].locked);
-        assert!(c.update_entry("cod_a", 0, 5, false, false, false).is_some());
-        assert!(!c.groups[0].entries[0].locked);
-        assert!(c.get_unread_codex_entry_names().is_empty());
-        c.update_entry("cod_a", 1, 6, true, false, false);
-        assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
-        assert!(c.groups[0].updated && c.updated);
-    }
-
-    /// Entries added to a group that does not exist are dropped, and an update of a missing entry changes nothing
-    /// (AddCodexEntry's group search; UpdateCodexEntry's loop ends without a find).
-    #[test]
-    fn unknown_groups_and_entries_are_ignored() {
-        let mut c = codex();
-        c.add_codex_entry(99, "cod_a", 10);
-        assert!(c.groups.iter().all(|g| g.entries.is_empty()));
-        assert_eq!(c.update_entry("cod_a", 0, 5, true, true, true), None);
-        assert!(!c.updated);
-    }
-
-    /// Only a newly unlocked entry may raise the banner; an entry already open raises the plain alert, and notify off raises none.
-    #[test]
-    fn the_banner_is_for_a_newly_unlocked_entry_only() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_a", 10);
-        assert_eq!(
-            c.update_entry("cod_a", 0, 5, true, true, true).unwrap().alert,
-            Some(CodexAlert::Banner)
-        );
-        assert_eq!(
-            c.update_entry("cod_a", 1, 6, true, true, true).unwrap().alert,
-            Some(CodexAlert::Entry)
-        );
-        assert_eq!(c.update_entry("cod_a", 2, 7, true, false, true).unwrap().alert, None);
-    }
-
-    /// The sorted codex numbers its entries 1.. across groups in the groups' order, by resref within a group, and drops a group
-    /// with nothing in it (SortCodexEntries 0x006F5750).
-    #[test]
-    fn sorting_numbers_entries_across_groups_and_drops_empty_groups() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_b", 0);
-        c.add_codex_entry(1, "cod_a", 0);
-        c.add_codex_entry(3, "cod_c", 0);
-        c.sort_codex_entries();
-        assert_eq!(c.groups.len(), 2);
-        let order: Vec<_> = c
-            .groups
-            .iter()
-            .flat_map(|g| &g.entries)
-            .map(|e| (e.resref.as_str(), e.index))
-            .collect();
-        assert_eq!(order, [("cod_a", 1), ("cod_b", 2), ("cod_c", 3)]);
     }
 
     /// A load replays each stored flag, unlocking the entry, and leaves Updated exactly on the saved-unread ones; reading one
@@ -1052,22 +801,6 @@ mod tests {
         assert!(c.get_unread_codex_entry_names().is_empty() && !c.updated);
     }
 
-    /// A group is Updated exactly when one of its entries is, after a refresh; clearing it reads every entry (RefreshUpdated
-    /// 0x006EC880, ClearUpdated 0x006EC900, RefreshCodexUpdated 0x006ED6C0).
-    #[test]
-    fn updated_flags_follow_their_entries() {
-        let mut c = codex();
-        c.add_codex_entry(1, "cod_a", 0);
-        c.update_entry("cod_a", 0, 1, true, false, false);
-        c.groups[0].updated = false;
-        c.updated = false;
-        c.refresh_codex_updated();
-        assert!(c.groups[0].updated && c.updated);
-        c.groups[0].clear_updated();
-        c.refresh_codex_updated();
-        assert!(!c.updated && c.get_unread_codex_entry_names().is_empty());
-    }
-
     /// A group whose entries have these Updated flags, its own Updated as given.
     fn group_of(flags: &[bool], updated: bool) -> CodexGroup {
         CodexGroup {
@@ -1086,88 +819,60 @@ mod tests {
         }
     }
 
-    /// One Updated entry makes the group Updated, first, middle or last in its list (0x006EC8D2 sets BL, 0x006EC8EF stores it).
+    /// `CodexGroup::RefreshUpdated` (0x006EC880): one Updated entry makes the group Updated, first, middle or last in its
+    /// list (0x006EC8D2 sets BL, 0x006EC8EF stores it); with no entry Updated the group is cleared, even one Updated
+    /// before (the value starts false at 0x006EC88C and is stored whole), an empty group skipping the loop (0x006EC8A0).
+    /// The refresh only reads the entries' Updated bytes (+0xD4 through GetByte): each entry keeps its own.
     #[test]
-    fn refresh_updated_is_set_by_any_updated_entry_wherever_it_sits() {
-        for at in 0..3 {
-            let mut flags = [false; 3];
-            flags[at] = true;
-            let mut g = group_of(&flags, false);
+    fn refresh_updated_is_whether_any_entry_is() {
+        let cases: [(&[bool], bool, bool); 6] = [
+            (&[true, false, false], false, true),
+            (&[false, true, false], false, true),
+            (&[false, false, true], false, true),
+            (&[true, false, true], false, true),
+            (&[false, false], true, false),
+            (&[], true, false),
+        ];
+        for (flags, before, after) in cases {
+            let mut g = group_of(flags, before);
             g.refresh_updated();
-            assert!(g.updated, "entry {at}");
+            assert_eq!(g.updated, after, "{flags:?}");
+            let kept: Vec<_> = g.entries.iter().map(|e| e.updated).collect();
+            assert_eq!(kept, flags, "{flags:?}");
         }
     }
 
-    /// With no entry Updated the group is cleared, even one Updated before: the value starts false (0x006EC88C) and is stored
-    /// whole (0x006EC8EF).
+    /// `CodexGroup::ClearUpdated` (0x006EC900): every entry's Updated is cleared, set or not, first to last (0x006EC94C in the
+    /// loop to 0x006EC98B), and the group's own, even set before (0x006EC99A); an empty group skips the loop (0x006EC91D)
+    /// and still has its own cleared. Only the Updated flags are written: the rest of each entry stays as it was.
     #[test]
-    fn refresh_updated_clears_a_group_with_no_updated_entry() {
-        let mut g = group_of(&[false, false], true);
-        g.refresh_updated();
-        assert!(!g.updated);
-    }
-
-    /// An empty group skips the loop (0x006EC8A0) and is left not Updated, whatever it was.
-    #[test]
-    fn refresh_updated_clears_an_empty_group() {
-        let mut g = group_of(&[], true);
-        g.refresh_updated();
-        assert!(!g.updated);
-    }
-
-    /// The refresh only reads the entries' Updated bytes (+0xD4 through GetByte): each entry keeps its own.
-    #[test]
-    fn refresh_updated_leaves_the_entries_flags_alone() {
-        let mut g = group_of(&[true, false, true], false);
-        g.refresh_updated();
-        let flags: Vec<_> = g.entries.iter().map(|e| e.updated).collect();
-        assert_eq!(flags, [true, false, true]);
-    }
-
-    /// Every entry's Updated is cleared, set or not, first to last (0x006EC94C in the loop to 0x006EC98B).
-    #[test]
-    fn clear_updated_clears_every_entry() {
+    fn clear_updated_clears_every_entry_and_the_group_alone() {
+        let mut empty = group_of(&[], true);
+        empty.clear_updated();
+        assert!(!empty.updated && empty.entries.is_empty());
         let mut g = group_of(&[true, false, true, true], true);
-        g.clear_updated();
-        assert!(g.entries.iter().all(|e| !e.updated));
-    }
-
-    /// The group's own Updated is cleared, even set before (0x006EC99A).
-    #[test]
-    fn clear_updated_clears_the_group() {
-        let mut g = group_of(&[true], true);
-        g.clear_updated();
-        assert!(!g.updated);
-    }
-
-    /// An empty group skips the loop (0x006EC91D) and still has its own Updated cleared.
-    #[test]
-    fn clear_updated_clears_an_empty_group() {
-        let mut g = group_of(&[], true);
-        g.clear_updated();
-        assert!(!g.updated && g.entries.is_empty());
-    }
-
-    /// Only the Updated flags are written (0x006EC94C, 0x006EC99A): the rest of each entry stays as it was.
-    #[test]
-    fn clear_updated_writes_only_the_updated_flags() {
-        let mut g = group_of(&[true, false], true);
         g.entries[0].set_description(1, 7, true);
         g.entries[0].index = 3;
         g.entries[1].name = 9;
         let before = g.clone();
         g.clear_updated();
-        for (e, b) in g.entries.iter().zip(&before.entries) {
-            assert_eq!(
-                CodexEntry {
-                    updated: b.updated,
-                    ..e.clone()
-                },
-                *b
-            );
-        }
-        assert_eq!(g.id, before.id);
-        assert_eq!(g.name, before.name);
+        assert!(!g.updated);
+        let unmarked: Vec<CodexEntry> = before
+            .entries
+            .iter()
+            .map(|e| CodexEntry {
+                updated: false,
+                ..e.clone()
+            })
+            .collect();
+        assert_eq!(
+            g,
+            CodexGroup {
+                entries: unmarked,
+                updated: false,
+                ..before
+            }
+        );
     }
 
     /// A journal of these groups, each of the entry flags given, Updated where one of its entries is, and the journal Updated.
@@ -1179,86 +884,50 @@ mod tests {
         Codex { groups, updated: true }
     }
 
-    /// Every group goes through ClearUpdated (0x006ED681): each entry of each group ends not Updated.
+    /// `Journal::HandleMessage_MarkAllCodexAsReadMessage` (0x006ED620): every group goes through ClearUpdated (0x006ED681), so
+    /// each entry of each group ends not Updated and each group's own Updated cleared, an empty group's too (ClearUpdated's
+    /// 0x006EC99A); the journal's Updated is written false directly (0x006ED6A1), with no groups too (0x006ED63D skips the
+    /// loop).
     #[test]
-    fn mark_all_read_clears_every_entry_of_every_group() {
-        let mut c = journal_of(&[&[true, false], &[false, true, true]]);
+    fn mark_all_read_clears_every_entry_every_group_and_the_journal() {
+        let mut c = journal_of(&[&[true, false], &[false, true, true], &[]]);
+        c.groups[2].updated = true;
         c.handle_mark_all_codex_as_read_message();
         assert!(c.groups.iter().flat_map(|g| &g.entries).all(|e| !e.updated));
-        assert!(c.get_unread_codex_entry_names().is_empty());
-    }
-
-    /// Each group's own Updated ends cleared, an empty group's too (ClearUpdated's 0x006EC99A for each group).
-    #[test]
-    fn mark_all_read_clears_every_group_empty_or_not() {
-        let mut c = journal_of(&[&[true], &[]]);
-        c.groups[1].updated = true;
-        c.handle_mark_all_codex_as_read_message();
         assert!(c.groups.iter().all(|g| !g.updated));
-    }
-
-    /// The journal's Updated is written false directly (0x006ED6A1), with no groups too (0x006ED63D skips the loop).
-    #[test]
-    fn mark_all_read_clears_the_journal_with_or_without_groups() {
-        let mut c = journal_of(&[&[true]]);
-        c.handle_mark_all_codex_as_read_message();
         assert!(!c.updated);
+        assert!(c.get_unread_codex_entry_names().is_empty());
         let mut empty = journal_of(&[]);
         empty.handle_mark_all_codex_as_read_message();
         assert!(!empty.updated);
     }
 
-    /// Each group is refreshed from its entries (RefreshUpdated at 0x006ED703), its stale flag overwritten either way.
+    /// `Journal::RefreshCodexUpdated` (0x006ED6C0): each group is refreshed from its entries (RefreshUpdated at 0x006ED703),
+    /// its stale flag overwritten either way; the journal reads each group's Updated after its refresh (0x006ED72D after
+    /// 0x006ED703), not the stale one; with no group Updated the journal's flag is cleared, even set before (0x006ED6CC
+    /// starts false, 0x006ED753 stores it), a journal of no groups skipping the loop (0x006ED6E0). The refresh writes no
+    /// entry: each keeps its own Updated (the only store is the journal's, 0x006ED753).
     #[test]
-    fn refresh_codex_updated_refreshes_every_group() {
-        let mut c = journal_of(&[&[true], &[false], &[]]);
+    fn refresh_codex_updated_refreshes_every_group_then_the_journal() {
+        let mut c = journal_of(&[&[true, false], &[false], &[]]);
         c.groups[0].updated = false;
         c.groups[1].updated = true;
         c.groups[2].updated = true;
+        c.updated = false;
         c.refresh_codex_updated();
         let flags: Vec<_> = c.groups.iter().map(|g| g.updated).collect();
         assert_eq!(flags, [true, false, false]);
-    }
-
-    /// The journal reads each group's Updated after its refresh (0x006ED72D after 0x006ED703), not the stale one.
-    #[test]
-    fn refresh_codex_updated_reads_the_groups_after_their_refresh() {
-        let mut c = journal_of(&[&[false], &[true]]);
-        c.groups[1].updated = false;
-        c.updated = false;
-        c.refresh_codex_updated();
         assert!(c.updated);
-
-        let mut c = journal_of(&[&[false], &[false]]);
-        c.groups[0].updated = true;
-        c.refresh_codex_updated();
-        assert!(!c.updated);
-    }
-
-    /// With no group Updated the journal's flag is cleared, even set before (0x006ED6CC starts false, 0x006ED753 stores it).
-    #[test]
-    fn refresh_codex_updated_clears_the_journal_when_no_group_is_updated() {
-        let mut c = journal_of(&[&[false, false], &[]]);
-        assert!(c.updated);
-        c.refresh_codex_updated();
-        assert!(!c.updated);
-    }
-
-    /// A journal of no groups skips the loop (0x006ED6E0) and ends not Updated.
-    #[test]
-    fn refresh_codex_updated_clears_a_journal_of_no_groups() {
-        let mut c = journal_of(&[]);
-        c.refresh_codex_updated();
-        assert!(!c.updated);
-    }
-
-    /// The refresh writes no entry: each keeps its own Updated (the only store is the journal's, 0x006ED753).
-    #[test]
-    fn refresh_codex_updated_leaves_the_entries_flags_alone() {
-        let mut c = journal_of(&[&[true, false], &[false, true]]);
-        c.refresh_codex_updated();
-        let flags: Vec<_> = c.groups.iter().flat_map(|g| &g.entries).map(|e| e.updated).collect();
-        assert_eq!(flags, [true, false, false, true]);
+        assert_eq!(entry_flags(&c), [vec![true, false], vec![false], vec![]]);
+        let stale: [&[&[bool]]; 3] = [&[&[false], &[false]], &[&[false, false], &[]], &[]];
+        for groups in stale {
+            let mut c = journal_of(groups);
+            if let Some(g) = c.groups.first_mut() {
+                g.updated = true;
+            }
+            c.refresh_codex_updated();
+            assert!(!c.updated, "{groups:?}");
+        }
     }
 
     /// Every entry's Updated, group by group.
@@ -1269,65 +938,40 @@ mod tests {
             .collect()
     }
 
-    /// The entry read is no longer Updated (0x006EEAF1).
+    /// `Journal::HandleMessage_MarkCodexAsReadMessage` (0x006EEA50): the entry read is no longer Updated (0x006EEAF1, the only
+    /// entry store, so no other entry is written); the loop leaves at the first group holding the resref (0x006EEAC4), the
+    /// same resref in a later group staying Updated; within a group FindEntry gives the first match (0x006EC827), a second
+    /// entry of that resref staying Updated; the resref is matched exactly (0x004C0DE0), another case finding nothing.
     #[test]
-    fn mark_read_clears_the_entry() {
-        let mut c = journal_of(&[&[true, true]]);
-        c.handle_message_mark_codex_as_read_message("cod_1");
-        assert!(!c.groups[0].entries[1].updated);
-    }
-
-    /// The loop leaves at the first group holding the resref (0x006EEAC4): the same resref in a later group stays Updated.
-    #[test]
-    fn mark_read_clears_only_the_first_group_holding_it() {
+    fn mark_read_clears_the_first_entry_of_that_resref_alone() {
         // Both groups' first entry is cod_0.
-        let mut c = journal_of(&[&[false, true], &[true]]);
+        let mut c = journal_of(&[&[true, false, true], &[true, true]]);
+        c.handle_message_mark_codex_as_read_message("cod_2");
+        assert_eq!(entry_flags(&c), [vec![true, false, false], vec![true, true]]);
         c.handle_message_mark_codex_as_read_message("cod_0");
-        assert_eq!(entry_flags(&c), [vec![false, true], vec![true]]);
+        assert_eq!(entry_flags(&c), [vec![false, false, false], vec![true, true]]);
         assert!(c.groups[1].updated && c.updated);
-    }
-
-    /// Within a group FindEntry gives the first match (0x006EC827): a second entry of that resref stays Updated.
-    #[test]
-    fn mark_read_clears_only_the_first_entry_of_that_resref() {
         let mut c = journal_of(&[&[true, true]]);
         c.groups[0].entries[1].resref = "cod_0".to_owned();
         c.handle_message_mark_codex_as_read_message("cod_0");
         assert_eq!(entry_flags(&c), [vec![false, true]]);
         assert!(c.groups[0].updated);
-    }
-
-    /// The resref is matched exactly (0x004C0DE0): another case finds nothing.
-    #[test]
-    fn mark_read_matches_the_resref_exactly() {
         let mut c = journal_of(&[&[true]]);
         c.handle_message_mark_codex_as_read_message("COD_0");
         assert!(c.groups[0].entries[0].updated && c.groups[0].updated && c.updated);
     }
 
-    /// No other entry is written (0x006EEAF1 the only entry store).
-    #[test]
-    fn mark_read_leaves_every_other_entry() {
-        let mut c = journal_of(&[&[true, false, true], &[false, true]]);
-        c.handle_message_mark_codex_as_read_message("cod_2");
-        assert_eq!(entry_flags(&c), [vec![true, false, false], vec![false, true]]);
-    }
-
     /// The refresh after the clear (0x006EEB00): a group whose only Updated entry was read stops being Updated, one with another
-    /// stays, and the journal follows its groups.
+    /// stays, and the journal follows its groups. Not found, nothing is cleared but the refresh still runs (0x006EEAD7;
+    /// 0x006EEAFE with no groups): stale flags are recomputed.
     #[test]
-    fn mark_read_refreshes_the_groups_and_the_journal() {
+    fn mark_read_refreshes_the_groups_and_the_journal_found_or_not() {
         let mut c = journal_of(&[&[true, true], &[false]]);
         c.handle_message_mark_codex_as_read_message("cod_0");
         assert!(c.groups[0].updated && c.updated);
         c.handle_message_mark_codex_as_read_message("cod_1");
         assert!(!c.groups[0].updated && !c.updated);
-    }
 
-    /// Not found, nothing is cleared but the refresh still runs (0x006EEAD7; 0x006EEAFE with no groups): stale flags are
-    /// recomputed.
-    #[test]
-    fn mark_read_of_a_missing_entry_still_refreshes() {
         let mut c = journal_of(&[&[true], &[false]]);
         c.groups[0].updated = false;
         c.groups[1].updated = true;
