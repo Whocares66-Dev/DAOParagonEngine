@@ -385,11 +385,12 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     /// stopped; each duck's gain stored by [`set_category`] (0x005C3A80): of several ducks on a category the smallest gain
     /// wins. The frame's gains by category.
     ///
-    /// Left: the order the instances are walked in (the manager's vector at +0xAC), and whether a finished duck still
-    /// stores its gain of 1. Neither changes what named ducks give, as the smaller gain stands whatever the order; they
-    /// would decide the frame only for a duck with no category name, which writes over the others. That is
-    /// `SoundEventInstance::UpdateDucks` (0x005B90E0), whose code is not in the facts store: here the sources are walked
-    /// in no kept order and a finished duck stores nothing.
+    /// `SoundEventInstance::UpdateDucks` (0x005B90E0, daodecomp SoundManager.cpp) stores every duck of every live instance
+    /// each frame, a finished one too (its gain 1 and pitch 0 from the release's end, `SoundDuck::Update` 0x005B6270), the
+    /// instances in the manager's order (+0xAC, appended at their start). Here the sources are walked in no kept order and a
+    /// finished duck stores nothing: the same frame, as a named category keeps the smaller gain whatever the order and a
+    /// stored 1 lowers nothing. They would differ only for a duck with no category name, which writes over every category;
+    /// none of the install's 7,880 `#duck:` orders has an empty category (a census of every `.fev`).
     pub fn step(&mut self, on: &[K], dt: f32) -> std::collections::HashMap<String, f32> {
         let mut gains: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
         set_category(&mut gains, ALL_CATEGORIES, 1.0); // 0x005BD56C
