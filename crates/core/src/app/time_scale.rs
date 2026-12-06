@@ -173,102 +173,71 @@ pub fn animation_step(real: f32, scale: f32, paused: bool) -> f32 {
 mod tests {
     use super::*;
 
-    /// 0x0080E28F-0x0080E29C: a real step under 0.1 s is kept whole (JZ when 0.1 is above it), then multiplied by the
-    /// scale (0x0080E2A5 FMUL [ECX+0x98]).
+    /// `AnimationManager::Update` 0x0080E280's step, a row each (real, scale, paused, step):
+    /// - 0x0080E28F-0x0080E29C: a real step under 0.1 s is kept whole (JZ when 0.1 is above it), then multiplied by the
+    ///   scale (0x0080E2A5 FMUL [ECX+0x98]).
+    /// - 0x0080E298 FSTP ST1 keeps the 0.1 at 0x00AE7D70 when it is not above the delta: a long frame, or one of exactly
+    ///   0.1 s, steps 0.1 x scale.
+    /// - The cap is taken before the scale (FCOM at 0x0080E28F, FMUL at 0x0080E2A5): a long frame at a scale above 1
+    ///   steps more than 0.1 s.
+    /// - 0x0080E2B9-0x0080E2BF: with the pause byte (+0x94) set, the game delta (+0x88) is 0, whatever the frame and
+    ///   scale; 0x0080E2CB FST [ECX+0x88]: unpaused, the game delta is the capped, scaled step itself.
     #[test]
-    fn a_short_frame_is_kept_whole_and_scaled() {
-        assert_eq!(animation_step(0.0625, 0.5, false), 0.03125);
-        assert_eq!(animation_step(0.0625, 1.0, false), 0.0625);
-        assert_eq!(animation_step(0.0, 1.0, false), 0.0);
-    }
-
-    /// 0x0080E298 FSTP ST1 keeps the 0.1 at 0x00AE7D70 when it is not above the delta: a long frame, or one of exactly
-    /// 0.1 s, steps 0.1 x scale.
-    #[test]
-    fn a_long_frame_is_cut_to_the_most_step() {
-        assert_eq!(animation_step(0.5, 1.0, false), ANIMATION_STEP_MAX);
-        assert_eq!(animation_step(0.5, 0.5, false), ANIMATION_STEP_MAX * 0.5);
-        assert_eq!(animation_step(ANIMATION_STEP_MAX, 0.5, false), ANIMATION_STEP_MAX * 0.5);
-        assert_eq!(animation_step(30.0, 0.25, false), ANIMATION_STEP_MAX * 0.25);
-    }
-
-    /// The cap is taken before the scale (FCOM at 0x0080E28F, FMUL at 0x0080E2A5): a long frame at a scale above 1 steps
-    /// more than 0.1 s.
-    #[test]
-    fn the_cap_comes_before_the_scale() {
-        assert_eq!(animation_step(0.5, 2.0, false), ANIMATION_STEP_MAX * 2.0);
-        assert!(animation_step(0.5, 2.0, false) > ANIMATION_STEP_MAX);
-        assert_eq!(animation_step(0.0625, 2.0, false), 0.125);
-    }
-
-    /// 0x0080E2B9-0x0080E2BF: with the pause byte (+0x94) set, the game delta (+0x88) is 0, whatever the frame and scale.
-    #[test]
-    fn a_paused_manager_steps_nothing() {
-        assert_eq!(animation_step(0.5, 0.5, true), 0.0);
-        assert_eq!(animation_step(0.0625, 1.0, true), 0.0);
-        assert_eq!(animation_step(0.0625, 2.0, true), 0.0);
-    }
-
-    /// 0x0080E2CB FST [ECX+0x88]: unpaused, the game delta is the capped, scaled step itself.
-    #[test]
-    fn an_unpaused_manager_steps_the_capped_scaled_frame() {
-        assert_eq!(
-            animation_step(0.0625, 0.5, false),
-            0.0625_f32.min(ANIMATION_STEP_MAX) * 0.5
-        );
-        assert_eq!(animation_step(0.5, 0.5, false), 0.5_f32.min(ANIMATION_STEP_MAX) * 0.5);
+    fn the_animation_step_is_the_capped_frame_times_the_scale_unless_paused() {
+        const MAX: f32 = ANIMATION_STEP_MAX;
+        for (real, scale, paused, want) in [
+            (0.0625, 0.5, false, 0.03125),
+            (0.0625, 1.0, false, 0.0625),
+            (0.0, 1.0, false, 0.0),
+            (0.5, 1.0, false, MAX),
+            (0.5, 0.5, false, MAX * 0.5),
+            (MAX, 0.5, false, MAX * 0.5),
+            (30.0, 0.25, false, MAX * 0.25),
+            (0.5, 2.0, false, MAX * 2.0),
+            (0.0625, 2.0, false, 0.125),
+            (0.5, 0.5, true, 0.0),
+            (0.0625, 1.0, true, 0.0),
+            (0.0625, 2.0, true, 0.0),
+        ] {
+            assert_eq!(animation_step(real, scale, paused), want, "{real} {scale} {paused}");
+        }
+        assert!(animation_step(0.5, 2.0, false) > MAX);
     }
 
     /// `Update` tests the manager's own byte (0x0080E29E CMP [ECX+0x94]), not the world clocks: after creation's
     /// `SetPaused(0)` (0x0071966D) with the clocks stopped the clips step; once the clocks stop afresh they do not.
+    /// `SetWorldClocksStopped` (0x005D5540) hands the manager a change of the clocks only, so creation's unpause stays
+    /// until the clocks next change (the leave's unpause, or a pause after a stop that stayed).
     #[test]
     fn the_step_follows_the_managers_byte_not_the_clocks() {
         let mut pause = AnimationPause::default();
         pause.clocks_stopped(true);
-        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
-        pause.set_paused(false);
-        pause.clocks_stopped(true);
-        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0625);
-        pause.clocks_stopped(false);
-        pause.clocks_stopped(true);
-        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
-    }
-
-    /// `SetWorldClocksStopped` (0x005D5540) hands the manager a change of the clocks only; creation's enter (0x0071966D) unpauses
-    /// the manager with the clocks stopped, and it stays so until the clocks next change (the leave's unpause, or a pause after
-    /// a stop that stayed).
-    #[test]
-    fn the_animation_pause_follows_the_clocks_changes_and_creations_unpause_outlives_them() {
-        let mut pause = AnimationPause::default();
-        pause.clocks_stopped(true);
         assert!(pause.paused());
+        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
         pause.set_paused(false);
         // The clocks stopped again (no change): the manager's byte is left as creation set it.
         pause.clocks_stopped(true);
         assert!(!pause.paused());
+        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0625);
         // The clocks go on, then stop: both handed on.
         pause.clocks_stopped(false);
         assert!(!pause.paused());
         pause.clocks_stopped(true);
         assert!(pause.paused());
+        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
     }
 
     /// `SetPaused(1)` (0x00810304 MOV [ECX+0x94],AL) sets the manager's byte with the clocks running, and `Update`
-    /// (0x0080E280) then steps nothing.
+    /// (0x0080E280) then steps nothing. `SetPaused(0)` clears the byte even with the world clocks stopped (creation's
+    /// enter, 0x0071966D): the clock steps the capped real delta times the scale.
     #[test]
-    fn set_paused_true_sets_the_byte_and_stops_the_step() {
+    fn set_paused_sets_and_clears_the_byte_whatever_the_clocks() {
         let mut pause = AnimationPause::default();
         assert!(!pause.paused());
         pause.set_paused(true);
         assert!(pause.paused());
         assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
         assert_eq!(animation_step(0.5, 2.0, pause.paused()), 0.0);
-    }
-
-    /// `SetPaused(0)` clears the byte even with the world clocks stopped (creation's enter, 0x0071966D): the clock steps
-    /// the capped real delta times the scale.
-    #[test]
-    fn set_paused_false_clears_the_byte_with_the_clocks_stopped() {
         let mut pause = AnimationPause::default();
         pause.clocks_stopped(true);
         assert!(pause.paused());
@@ -305,6 +274,20 @@ mod tests {
         assert!(pause.paused());
     }
 
+    /// A scale held by creature 1, ramping to 0.5 over 0.1 s, half-way there: 0.75.
+    fn half_way_down() -> TimeScale {
+        let mut s = TimeScale::default();
+        s.acquire(1);
+        s.set_time_scale(0.5, 0.1, Some(1));
+        s.advance(0.05);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s
+    }
+
+    fn near(s: &TimeScale, scale: f32) -> bool {
+        (s.current() - scale).abs() < 1e-6
+    }
+
     /// Only a creature that holds the scale (a deathblow's) changes it, and when the last lets go the world is at full
     /// speed at once (0x005D81C0, 0x005D8240).
     #[test]
@@ -315,10 +298,10 @@ mod tests {
         s.acquire(7);
         s.animation_event("0.2", 7);
         s.advance(1.0);
-        assert!((s.current() - 0.2).abs() < 1e-6);
+        assert!(near(&s, 0.2));
         s.acquire(8);
         s.release(7);
-        assert!((s.current() - 0.2).abs() < 1e-6);
+        assert!(near(&s, 0.2));
         s.release(8);
         assert_eq!(s.current(), 1.0);
     }
@@ -342,64 +325,50 @@ mod tests {
         assert_eq!(s.current(), 1.0);
     }
 
-    /// 0x005D81C0 through 0x008663A0 with nobody holding the scale: the empty list contains no creature, so every
-    /// creature's call is dropped; the engine's own (-1) still goes through.
+    /// `SetTimeScale` 0x005D81C0 drops the call of a creature that holds nothing, through 0x008663A0, a row each (the
+    /// holders, the caller, whether its call goes through):
+    /// - With nobody holding the scale the empty list contains no creature, so every creature's call is dropped; the
+    ///   engine's own (-1) still goes through.
+    /// - 0x008663A0 finds a holder wherever it sits in the list: first, middle and last each set the scale.
+    /// - It scans the whole list and answers false for a creature not in it: its call is dropped.
+    /// - It compares whole 32-bit values (`CMP dword ptr [ESI],ECX`): 0 and 0xFFFFFFFF match only themselves, and a
+    ///   creature held twice is found.
+    /// - 0x00745DF0 pushes the creature's id (0x00745DFB): from then its calls go through, and an earlier holder's still do.
     #[test]
-    fn with_no_holder_no_creature_sets_the_scale() {
-        let mut s = TimeScale::default();
-        s.set_time_scale(0.5, 0.0, Some(7));
-        s.set_time_scale(0.5, 0.0, Some(0));
-        assert_eq!(s.current(), 1.0);
-        s.set_time_scale(0.5, 0.0, None);
-        assert_eq!(s.current(), 0.5);
-    }
-
-    /// 0x008663A0 finds a holder wherever it sits in the list: first, middle and last each set the scale.
-    #[test]
-    fn a_holder_anywhere_in_the_list_sets_the_scale() {
+    fn set_time_scale_0x005d81c0_takes_only_a_holders_call() {
+        let exact: &[u32] = &[0, 0xFFFF_FFFF, 9, 9];
+        let rows: [(&[u32], Option<u32>, bool); 15] = [
+            (&[], Some(7), false),
+            (&[], Some(0), false),
+            (&[], None, true),
+            (&[4, 5, 6], Some(4), true),
+            (&[4, 5, 6], Some(5), true),
+            (&[4, 5, 6], Some(6), true),
+            (&[4, 5, 6], Some(7), false),
+            (&[4, 5, 6], Some(3), false),
+            (exact, Some(1), false),
+            (exact, Some(0xFFFF_FFFE), false),
+            (exact, Some(0x7FFF_FFFF), false),
+            (exact, Some(0), true),
+            (exact, Some(0xFFFF_FFFF), true),
+            (exact, Some(9), true),
+            (&[4], Some(5), false),
+        ];
+        for (holders, by, taken) in rows {
+            let mut s = TimeScale::default();
+            for &h in holders {
+                s.acquire(h);
+            }
+            s.set_time_scale(0.5, 0.0, by);
+            assert_eq!(s.current(), if taken { 0.5 } else { 1.0 }, "{holders:?} {by:?}");
+        }
         let mut s = TimeScale::default();
         s.acquire(4);
         s.acquire(5);
-        s.acquire(6);
-        s.set_time_scale(0.4, 0.0, Some(4));
-        assert_eq!(s.current(), 0.4);
         s.set_time_scale(0.5, 0.0, Some(5));
         assert_eq!(s.current(), 0.5);
-        s.set_time_scale(0.6, 0.0, Some(6));
-        assert_eq!(s.current(), 0.6);
-    }
-
-    /// 0x008663A0 scans the whole list and answers false for a creature not in it: its call is dropped.
-    #[test]
-    fn a_creature_not_in_the_list_does_not_set_the_scale() {
-        let mut s = TimeScale::default();
-        s.acquire(4);
-        s.acquire(5);
-        s.acquire(6);
-        s.set_time_scale(0.3, 0.0, Some(7));
-        s.set_time_scale(0.3, 0.0, Some(3));
-        assert_eq!(s.current(), 1.0);
-    }
-
-    /// 0x008663A0 compares whole 32-bit values (`CMP dword ptr [ESI],ECX`): 0 and 0xFFFFFFFF match only themselves, and a
-    /// creature held twice is found.
-    #[test]
-    fn the_holder_test_is_exact_equality() {
-        let mut s = TimeScale::default();
-        s.acquire(0);
-        s.acquire(0xFFFF_FFFF);
-        s.acquire(9);
-        s.acquire(9);
-        s.set_time_scale(0.3, 0.0, Some(1));
-        s.set_time_scale(0.3, 0.0, Some(0xFFFF_FFFE));
-        s.set_time_scale(0.3, 0.0, Some(0x7FFF_FFFF));
-        assert_eq!(s.current(), 1.0);
-        s.set_time_scale(0.4, 0.0, Some(0));
-        assert_eq!(s.current(), 0.4);
-        s.set_time_scale(0.5, 0.0, Some(0xFFFF_FFFF));
-        assert_eq!(s.current(), 0.5);
-        s.set_time_scale(0.6, 0.0, Some(9));
-        assert_eq!(s.current(), 0.6);
+        s.set_time_scale(0.4, 0.0, Some(4));
+        assert_eq!(s.current(), 0.4, "4 still holds it");
     }
 
     /// 0x005D8240 asks 0x008663A0 first (`005d8251 CALL 0x008663a0 / TEST AL,AL / JZ 0x005d8288`): a creature that
@@ -416,40 +385,53 @@ mod tests {
         assert_eq!(s.current(), 0.3, "8 still holds it");
     }
 
-    /// 0x005D8240 with another holder left (`005d8268 CALL 0x0086bee0 / TEST AL,AL / JZ 0x005d8288`): no reset, so a
-    /// ramp under way keeps easing to its scale.
+    /// A ramp under way runs on to its scale where nothing resets it: 0x005D8240 with another holder left (`005d8268
+    /// CALL 0x0086bee0 / TEST AL,AL / JZ 0x005d8288`) does not reset; 0x00745DF0 only pushes, so taking hold leaves the
+    /// scale as it is; and 0x005D81DC JZ 0x005D8235 returns before any write for a call from a creature that holds
+    /// nothing, so the ramp is neither restarted nor redirected. The ramp eases between the scales and ends on the asked
+    /// one, never past it.
     #[test]
-    fn letting_go_with_another_holder_leaves_the_ramp_running() {
+    fn a_ramp_runs_on_through_a_release_with_holders_left_a_new_hold_and_a_dropped_call() {
         let mut s = TimeScale::default();
         s.acquire(1);
-        s.acquire(2);
         s.set_time_scale(0.5, 0.1, Some(1));
-        s.advance(0.05);
+        assert_eq!(s.current(), 1.0);
+        let mut s = half_way_down();
+        s.acquire(2);
+        assert!((s.current() - 0.75).abs() < 1e-5);
         s.release(1);
         assert!((s.current() - 0.75).abs() < 1e-5);
+        s.set_time_scale(0.2, 0.0, Some(9));
+        s.set_time_scale(0.2, 0.4, Some(9));
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.advance(0.05);
+        assert!(near(&s, 0.5));
         s.advance(10.0);
-        assert!((s.current() - 0.5).abs() < 1e-6);
+        assert!(near(&s, 0.5));
+        s.acquire(3);
+        assert!(near(&s, 0.5));
     }
 
-    /// The last to let go sets 1.0 with no ramp (`SetTimeScale(1.0, 0.0, -1)` at 0x005D8283): full speed at once, the ramp
-    /// under way given up, and later frames leave it at 1.0.
+    /// The last to let go sets 1.0 with no ramp (`SetTimeScale(1.0, 0.0, -1)` at 0x005D8283), and so does the reset
+    /// (0x005D8E72): full speed at once, the ramp under way given up, and later frames leave it at 1.0.
     #[test]
-    fn the_last_to_let_go_restores_full_speed_at_once_cancelling_a_ramp() {
-        let mut s = TimeScale::default();
-        s.acquire(1);
-        s.set_time_scale(0.5, 0.1, Some(1));
-        s.advance(0.05);
-        assert!((s.current() - 0.75).abs() < 1e-5);
-        s.release(1);
-        assert_eq!(s.current(), 1.0);
-        s.advance(0.02);
-        assert_eq!(s.current(), 1.0);
-        s.advance(10.0);
-        assert_eq!(s.current(), 1.0);
+    fn the_last_release_and_the_reset_restore_full_speed_at_once_cancelling_a_ramp() {
+        let ends: [fn(&mut TimeScale); 2] = [|s| s.release(1), TimeScale::reset_time_scale];
+        for end in ends {
+            let mut s = half_way_down();
+            end(&mut s);
+            assert_eq!(s.current(), 1.0);
+            s.advance(0.02);
+            assert_eq!(s.current(), 1.0);
+            s.advance(10.0);
+            assert_eq!(s.current(), 1.0);
+        }
     }
 
     /// 0x005D8E50 empties the holder list (0x005198D0 on +0x2DC, at 0x005D8E5B): every creature that held the scale,
-    /// once or twice, has its calls dropped afterwards.
+    /// once or twice, has its calls dropped afterwards, and a release by a former holder finds nothing (0x008663A0) and
+    /// resets nothing. A creature that takes hold again (`AcquireTimeScale` 0x00745DF0) sets the scale, and its release
+    /// as the only holder restores 1.0 (0x005D8240).
     #[test]
     fn a_reset_lets_go_of_every_hold() {
         let mut s = TimeScale::default();
@@ -460,21 +442,13 @@ mod tests {
         s.set_time_scale(0.5, 0.0, Some(7));
         s.set_time_scale(0.4, 0.0, Some(8));
         assert_eq!(s.current(), 1.0);
-    }
-
-    /// 0x005D8E72 `SetTimeScale(1.0, 0.0, -1)`: full speed at once, a ramp under way given up, later frames leave it.
-    #[test]
-    fn a_reset_restores_full_speed_at_once_cancelling_a_ramp() {
-        let mut s = TimeScale::default();
-        s.acquire(1);
-        s.set_time_scale(0.5, 0.1, Some(1));
-        s.advance(0.05);
-        assert!((s.current() - 0.75).abs() < 1e-5);
-        s.reset_time_scale();
-        assert_eq!(s.current(), 1.0);
-        s.advance(0.02);
-        assert_eq!(s.current(), 1.0);
-        s.advance(10.0);
+        s.set_time_scale(0.4, 0.0, None);
+        s.release(7);
+        assert_eq!(s.current(), 0.4);
+        s.acquire(7);
+        s.set_time_scale(0.5, 0.0, Some(7));
+        assert_eq!(s.current(), 0.5);
+        s.release(7);
         assert_eq!(s.current(), 1.0);
     }
 
@@ -492,103 +466,17 @@ mod tests {
         assert_eq!(s.current(), 1.0);
     }
 
-    /// After the reset a creature that takes hold again (`AcquireTimeScale` 0x00745DF0) sets the scale, and its release
-    /// as the only holder restores 1.0 (0x005D8240).
-    #[test]
-    fn after_a_reset_a_new_hold_sets_the_scale_again() {
-        let mut s = TimeScale::default();
-        s.acquire(7);
-        s.reset_time_scale();
-        s.acquire(7);
-        s.set_time_scale(0.5, 0.0, Some(7));
-        assert_eq!(s.current(), 0.5);
-        s.release(7);
-        assert_eq!(s.current(), 1.0);
-    }
-
-    /// The reset emptied the list, so a release by a former holder finds nothing (0x008663A0) and resets nothing.
-    #[test]
-    fn a_release_after_a_reset_changes_nothing() {
-        let mut s = TimeScale::default();
-        s.acquire(7);
-        s.reset_time_scale();
-        s.set_time_scale(0.4, 0.0, None);
-        s.release(7);
-        assert_eq!(s.current(), 0.4);
-    }
-
-    /// 0x00745DF0 pushes the creature's id (0x00745DFB): from then its calls go through, and an earlier holder's still do.
-    #[test]
-    fn taking_hold_lets_the_creature_set_the_scale() {
-        let mut s = TimeScale::default();
-        s.acquire(4);
-        s.set_time_scale(0.5, 0.0, Some(5));
-        assert_eq!(s.current(), 1.0, "5 holds nothing yet");
-        s.acquire(5);
-        s.set_time_scale(0.5, 0.0, Some(5));
-        assert_eq!(s.current(), 0.5);
-        s.set_time_scale(0.4, 0.0, Some(4));
-        assert_eq!(s.current(), 0.4, "4 still holds it");
-    }
-
-    /// 0x00745DF0 only pushes: the scale stays as it is, and a ramp under way runs on to its scale.
-    #[test]
-    fn taking_hold_leaves_the_scale_and_its_ramp() {
-        let mut s = TimeScale::default();
-        s.acquire(1);
-        s.set_time_scale(0.5, 0.1, Some(1));
-        s.advance(0.05);
-        s.acquire(2);
-        assert!((s.current() - 0.75).abs() < 1e-5);
-        s.advance(10.0);
-        assert!((s.current() - 0.5).abs() < 1e-6);
-        s.acquire(3);
-        assert!((s.current() - 0.5).abs() < 1e-6);
-    }
-
-    /// The ramp eases between the scales and ends on the asked one, never past it.
-    #[test]
-    fn the_ramp_eases_to_the_asked_scale() {
-        let mut s = TimeScale::default();
-        s.acquire(1);
-        s.set_time_scale(0.5, 0.1, Some(1));
-        assert_eq!(s.current(), 1.0);
-        s.advance(0.05);
-        assert!((s.current() - 0.75).abs() < 1e-5);
-        s.advance(10.0);
-        assert!((s.current() - 0.5).abs() < 1e-6);
-        s.advance(1.0);
-        assert!((s.current() - 0.5).abs() < 1e-6);
-    }
-
-    /// 0x005D81DC JZ 0x005D8235: a call from a creature that holds nothing returns before any write, so a ramp under way
-    /// is neither restarted nor redirected and runs on to its own scale.
-    #[test]
-    fn a_dropped_call_leaves_a_running_ramp() {
-        let mut s = TimeScale::default();
-        s.acquire(1);
-        s.set_time_scale(0.5, 0.1, Some(1));
-        s.advance(0.05);
-        s.set_time_scale(0.2, 0.0, Some(9));
-        s.set_time_scale(0.2, 0.4, Some(9));
-        assert!((s.current() - 0.75).abs() < 1e-5);
-        s.advance(0.05);
-        assert!((s.current() - 0.5).abs() < 1e-6);
-    }
-
     /// 0x005D8206-0x005D820D jumps to 0x005D8228 for a ramp of 0 or less: the scale is the current value at once, and the
     /// frame's advance (duration not above 0, 0x005CC4DD) leaves it there.
     #[test]
     fn no_ramp_or_a_negative_one_sets_the_scale_at_once() {
         let mut s = TimeScale::default();
-        s.set_time_scale(0.5, 0.0, None);
-        assert_eq!(s.current(), 0.5);
-        s.advance(1.0);
-        assert_eq!(s.current(), 0.5);
-        s.set_time_scale(0.25, -1.0, None);
-        assert_eq!(s.current(), 0.25);
-        s.advance(1.0);
-        assert_eq!(s.current(), 0.25);
+        for (scale, ramp) in [(0.5, 0.0), (0.25, -1.0)] {
+            s.set_time_scale(scale, ramp, None);
+            assert_eq!(s.current(), scale);
+            s.advance(1.0);
+            assert_eq!(s.current(), scale);
+        }
     }
 
     /// 0x005D820F-0x005D821E: with a ramp above 0 the current value stays as it was until the frame advances it, and then
@@ -600,11 +488,11 @@ mod tests {
         s.set_time_scale(1.5, 2.0, None);
         assert_eq!(s.current(), 0.5);
         s.advance(0.0);
-        assert!((s.current() - 0.5).abs() < 1e-6);
+        assert!(near(&s, 0.5));
         s.advance(1.0);
         assert!((s.current() - 1.0).abs() < 1e-5);
         s.advance(1.0);
-        assert!((s.current() - 1.5).abs() < 1e-6);
+        assert!(near(&s, 1.5));
     }
 
     /// A call mid-ramp restarts the fade (elapsed 0 at 0x005D8200) from where the scale stands now (0x005D81DE-0x005D81E4),
@@ -620,7 +508,7 @@ mod tests {
         s.advance(0.1);
         assert!((s.current() - 0.5).abs() < 1e-5);
         s.advance(0.1);
-        assert!((s.current() - 0.25).abs() < 1e-6);
+        assert!(near(&s, 0.25));
     }
 
     /// A text that isn't above zero changes nothing (0x00696D20).

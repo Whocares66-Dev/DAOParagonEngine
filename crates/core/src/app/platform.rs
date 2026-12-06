@@ -505,106 +505,76 @@ mod tests {
         assert_eq!(device.lost, Some(display()[0]));
     }
 
-    /// GetCursorEdge (0x004139C0): no client point (GetCursorPos or ScreenToClient failed) is false, no edge.
+    /// `GetCursorEdge` (0x004139C0), a row each (the client point, the back buffer, the edge): no client point
+    /// (GetCursorPos or ScreenToClient failed) is false, no edge. x under 1 (0 or off the left) is -1; x from the back
+    /// buffer's width less 1 (slot 0x40), on or past it, is 1; under it 0. y under 1 is -1 (the top: y counts down); y
+    /// from the back buffer's height less 1 (slot 0x3C) is 1 (the bottom); under it 0. Each axis on its own, x against
+    /// the width and y against the height (a corner is both; a point past the height but inside the width is not a right
+    /// edge).
     #[test]
-    fn no_cursor_point_reads_no_edge() {
-        assert_eq!(get_cursor_edge(None, [1920, 1080]), None);
-    }
-
-    /// GetCursorEdge: x under 1 (0 or off the left) is -1.
-    #[test]
-    fn cursor_x_under_one_is_the_left_edge() {
-        assert_eq!(get_cursor_edge(Some([0, 500]), [1920, 1080]), Some([-1, 0]));
-        assert_eq!(get_cursor_edge(Some([-40, 500]), [1920, 1080]), Some([-1, 0]));
-        assert_eq!(get_cursor_edge(Some([1, 500]), [1920, 1080]), Some([0, 0]));
-    }
-
-    /// GetCursorEdge: x from the back buffer's width less 1 (slot 0x40), on or past it, is 1; under it 0.
-    #[test]
-    fn cursor_x_from_width_less_one_is_the_right_edge() {
-        assert_eq!(get_cursor_edge(Some([1919, 500]), [1920, 1080]), Some([1, 0]));
-        assert_eq!(get_cursor_edge(Some([2500, 500]), [1920, 1080]), Some([1, 0]));
-        assert_eq!(get_cursor_edge(Some([1918, 500]), [1920, 1080]), Some([0, 0]));
-    }
-
-    /// GetCursorEdge: y under 1 is -1 (the top: y counts down).
-    #[test]
-    fn cursor_y_under_one_is_the_top_edge() {
-        assert_eq!(get_cursor_edge(Some([900, 0]), [1920, 1080]), Some([0, -1]));
-        assert_eq!(get_cursor_edge(Some([900, -3]), [1920, 1080]), Some([0, -1]));
-        assert_eq!(get_cursor_edge(Some([900, 1]), [1920, 1080]), Some([0, 0]));
-    }
-
-    /// GetCursorEdge: y from the back buffer's height less 1 (slot 0x3C) is 1 (the bottom); under it 0.
-    #[test]
-    fn cursor_y_from_height_less_one_is_the_bottom_edge() {
-        assert_eq!(get_cursor_edge(Some([900, 1079]), [1920, 1080]), Some([0, 1]));
-        assert_eq!(get_cursor_edge(Some([900, 1300]), [1920, 1080]), Some([0, 1]));
-        assert_eq!(get_cursor_edge(Some([900, 1078]), [1920, 1080]), Some([0, 0]));
-    }
-
-    /// GetCursorEdge: each axis on its own, x against the width and y against the height (a corner is both; a point
-    /// past the height but inside the width is not a right edge).
-    #[test]
-    fn cursor_axes_are_judged_apart() {
-        assert_eq!(get_cursor_edge(Some([0, 0]), [800, 600]), Some([-1, -1]));
-        assert_eq!(get_cursor_edge(Some([799, 599]), [800, 600]), Some([1, 1]));
-        assert_eq!(get_cursor_edge(Some([0, 599]), [800, 600]), Some([-1, 1]));
-        assert_eq!(get_cursor_edge(Some([700, 300]), [800, 600]), Some([0, 0]));
-        assert_eq!(get_cursor_edge(Some([300, 700]), [800, 600]), Some([0, 1]));
+    fn get_cursor_edge_0x004139c0_reads_each_axis_against_the_back_buffer() {
+        const HD: [i32; 2] = [1920, 1080];
+        const SVGA: [i32; 2] = [800, 600];
+        let rows = [
+            (None, HD, None),
+            (Some([0, 500]), HD, Some([-1, 0])),
+            (Some([-40, 500]), HD, Some([-1, 0])),
+            (Some([1, 500]), HD, Some([0, 0])),
+            (Some([1919, 500]), HD, Some([1, 0])),
+            (Some([2500, 500]), HD, Some([1, 0])),
+            (Some([1918, 500]), HD, Some([0, 0])),
+            (Some([900, 0]), HD, Some([0, -1])),
+            (Some([900, -3]), HD, Some([0, -1])),
+            (Some([900, 1]), HD, Some([0, 0])),
+            (Some([900, 1079]), HD, Some([0, 1])),
+            (Some([900, 1300]), HD, Some([0, 1])),
+            (Some([900, 1078]), HD, Some([0, 0])),
+            (Some([0, 0]), SVGA, Some([-1, -1])),
+            (Some([799, 599]), SVGA, Some([1, 1])),
+            (Some([0, 599]), SVGA, Some([-1, 1])),
+            (Some([700, 300]), SVGA, Some([0, 0])),
+            (Some([300, 700]), SVGA, Some([0, 1])),
+        ];
+        for (point, back_buffer, edge) in rows {
+            assert_eq!(
+                get_cursor_edge(point, back_buffer),
+                edge,
+                "{point:?} on {back_buffer:?}"
+            );
+        }
     }
 
     fn platform(full_screen: bool, clipped: bool) -> Platform {
         Platform { full_screen, clipped }
     }
 
-    /// Full screen (+0x5F set): `PumpMessages` (0x004147D5) calls vtable +0x2C, `ClipCursorToWindow` 0x00413900, which
-    /// clips the cursor to the window's client area (0x0041398E) and marks the clip (+0x5D, 0x00413995).
+    /// `PumpMessages` (0x004147D5) each frame, a row each (full screen, clipped, held; the clip asked; clipped after):
+    /// - Full screen (+0x5F set): vtable +0x2C, `ClipCursorToWindow` 0x00413900, clips the cursor to the window's client
+    ///   area (0x0041398E) and marks the clip (+0x5D, 0x00413995), every frame again, not only the first.
+    /// - With the cursor held (+0x5E), `ClipCursorToWindow` keeps the rect for the hold's release (0x00413971) and
+    ///   applies no clip, but still marks it (+0x5D, 0x0041397E).
+    /// - Not full screen: vtable +0x30, `UnclipCursor` 0x004139A0, lets go of the platform's own clip (`ClipCursor(NULL)`)
+    ///   and clears the mark; the cursor held, it releases nothing (the `CMP [+0x5E]` skips `ClipCursor`), so the orbit's
+    ///   lock stays, but the mark is cleared.
+    /// - Not full screen and nothing clipped by the platform: `UnclipCursor` does nothing, so a frame does not touch the
+    ///   cursor's grab (a grab made elsewhere is not released).
     #[test]
-    fn full_screen_confines_the_cursor_to_the_window_each_frame() {
-        let mut p = platform(true, false);
-        assert_eq!(p.pump_cursor(false), Some(CursorClip::Confined));
-        assert!(p.clipped);
-        // Every frame again, not only the first.
-        assert_eq!(p.pump_cursor(false), Some(CursorClip::Confined));
-        assert!(p.clipped);
-    }
-
-    /// With the cursor held (+0x5E), `ClipCursorToWindow` keeps the rect for the hold's release (0x00413971) and applies
-    /// no clip, but still marks it (+0x5D, 0x0041397E).
-    #[test]
-    fn full_screen_with_the_cursor_held_applies_no_clip_but_marks_it() {
-        let mut p = platform(true, false);
-        assert_eq!(p.pump_cursor(true), None);
-        assert!(p.clipped);
-    }
-
-    /// Not full screen: vtable +0x30, `UnclipCursor` 0x004139A0, lets go of the platform's own clip (`ClipCursor(NULL)`)
-    /// and clears the mark.
-    #[test]
-    fn windowed_lets_go_of_the_platforms_clip() {
-        let mut p = platform(false, true);
-        assert_eq!(p.pump_cursor(false), Some(CursorClip::None));
-        assert!(!p.clipped);
-    }
-
-    /// Not full screen, the cursor held: `UnclipCursor` releases nothing (the `CMP [+0x5E]` skips `ClipCursor`), so the
-    /// orbit's lock stays, but the mark is cleared.
-    #[test]
-    fn windowed_with_the_cursor_held_keeps_the_hold_and_clears_the_mark() {
-        let mut p = platform(false, true);
-        assert_eq!(p.pump_cursor(true), None);
-        assert!(!p.clipped);
-    }
-
-    /// Not full screen and nothing clipped by the platform: `UnclipCursor` does nothing, so a frame does not touch the
-    /// cursor's grab (a grab made elsewhere is not released).
-    #[test]
-    fn windowed_with_nothing_clipped_leaves_the_cursor_alone() {
-        let mut p = platform(false, false);
-        assert_eq!(p.pump_cursor(false), None);
-        assert_eq!(p.pump_cursor(true), None);
-        assert!(!p.clipped);
+    fn pump_messages_0x004147b0_clips_full_screen_and_lets_go_windowed() {
+        use CursorClip::{Confined, None as Free};
+        let rows = [
+            (true, false, false, Some(Confined), true),
+            (true, true, false, Some(Confined), true),
+            (true, false, true, None, true),
+            (false, true, false, Some(Free), false),
+            (false, true, true, None, false),
+            (false, false, false, None, false),
+            (false, false, true, None, false),
+        ];
+        for (full_screen, clipped, held, clip, after) in rows {
+            let mut p = platform(full_screen, clipped);
+            assert_eq!(p.pump_cursor(held), clip, "{p:?} held {held}");
+            assert_eq!(p.clipped, after, "{p:?} held {held}");
+        }
     }
 
     /// The hold and the clip together: a clip marked during a hold is applied on the first frame after the hold ends, and
@@ -698,36 +668,16 @@ mod tests {
         }
     }
 
-    /// Held, the platform's clip set (+0x5D): `ClipCursor(+0x34)`, the client area kept for the hold (0x0041470F).
+    /// `ReleaseCursor` 0x00414700, held, by the platform's clip (+0x5D): set, `ClipCursor(+0x34)`, the client area kept
+    /// for the hold (0x0041470F); clear, `ClipCursor(NULL)` (0x00414715). Either way `ShowCursor(TRUE)` (0x00414737),
+    /// which the rule asks for by returning a clip, whichever clip it is.
     #[test]
-    fn releasing_with_the_platforms_clip_gives_back_the_client_area() {
+    fn releasing_gives_back_the_platforms_clip_or_frees_the_cursor_and_shows_it() {
         for full_screen in [false, true] {
-            let mut held = true;
-            assert_eq!(
-                platform(full_screen, true).release_cursor(&mut held),
-                Some(CursorClip::Confined)
-            );
-        }
-    }
-
-    /// Held, no platform clip (+0x5D clear): `ClipCursor(NULL)` (0x00414715).
-    #[test]
-    fn releasing_without_the_platforms_clip_frees_the_cursor() {
-        for full_screen in [false, true] {
-            let mut held = true;
-            assert_eq!(
-                platform(full_screen, false).release_cursor(&mut held),
-                Some(CursorClip::None)
-            );
-        }
-    }
-
-    /// Held: `ShowCursor(TRUE)` (0x00414737), which the rule asks for by returning a clip, whichever clip it is.
-    #[test]
-    fn releasing_a_held_cursor_shows_it() {
-        for clipped in [false, true] {
-            let mut held = true;
-            assert!(platform(false, clipped).release_cursor(&mut held).is_some());
+            for (clipped, clip) in [(true, CursorClip::Confined), (false, CursorClip::None)] {
+                let mut held = true;
+                assert_eq!(platform(full_screen, clipped).release_cursor(&mut held), Some(clip));
+            }
         }
     }
 
