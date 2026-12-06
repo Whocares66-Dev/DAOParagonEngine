@@ -12,7 +12,6 @@ use bevy::prelude::*;
 use bevy::window::WindowEvent;
 use paragon_core::input::bindings::{
     Bindings, Devices, Mapper, Pressed, RawInput, Record, WHEEL_DELTA, held_cursor_point, swapped_mouse_code,
-    wheel_record_notches,
 };
 use paragon_core::input::tables::NumberedInput;
 use paragon_data::tables::Tables;
@@ -244,10 +243,6 @@ impl KeyMessage {
 #[derive(Resource, Debug, Default)]
 pub struct Inputs {
     down: HashSet<NumberedInput>,
-    /// The wheel's notches this frame, away from the player positive.
-    pub wheel: f32,
-    /// The mouse's movement this frame, in pixels.
-    pub motion: Vec2,
     /// Each pair-bound input's `AxisPair` this frame.
     pairs: HashMap<NumberedInput, (i32, i32)>,
 }
@@ -352,14 +347,6 @@ pub fn read(
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
     let records = records(window.read());
-    // The frame's notches, summed, for the camera's own read of the wheel (`Inputs::wheel`).
-    let notches: i32 = records
-        .iter()
-        .map(|record| match *record {
-            Record::Wheel(data) => wheel_record_notches(data),
-            _ => 0,
-        })
-        .sum();
     // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event.
     let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
     let raw = &mut registered.raw;
@@ -403,8 +390,6 @@ pub fn read(
     let frame = registered.bindings.read(&devices, |input| modes.allows_input(input));
     inputs.down = frame.down.into_iter().collect();
     inputs.pairs = frame.pairs.into_iter().collect();
-    inputs.wheel = notches as f32;
-    inputs.motion = motion.delta;
 }
 
 #[cfg(test)]
