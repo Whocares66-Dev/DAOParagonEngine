@@ -133,6 +133,7 @@ impl crate::world::World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::tests::{action, int, run, s};
     use crate::scripting::commands::gui::sound_tests_support::tests::{
         creature_world, run_script, sound_set, sound_world, stop_sound, text,
     };
@@ -141,9 +142,13 @@ mod tests {
     use crate::scripting::commands::names::PLAY_SOUND_SET;
     use crate::scripting::commands::names::SET_MUSIC_INTENSITY;
     use crate::scripting::commands::names::STOP_SOUND_OBJECT;
+    use crate::scripting::commands::names::{
+        ACTIVATE_SOUND_BY_TAG, SET_MUSIC_VOLUME_STATE_BY_TAG, SET_SOUND_SET, STOP_SOUND,
+    };
     use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
     use crate::world::World;
+    use crate::world::objects::trigger::{Trigger, TriggerClass};
     use crate::world::state::object::ObjectType;
     use std::cell::RefCell;
 
@@ -920,5 +925,203 @@ mod tests {
             assert_eq!(command(" "), (0, ""), "{name}");
             assert_eq!(command("  "), (0, " "), "{name}");
         }
+    }
+
+    #[test]
+    fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        // The template load: both (0x006C06F0).
+        crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_default");
+        assert_eq!(
+            crate::world::creature::set_sound_set::sound_set(&world, hero),
+            "ss_pc_default"
+        );
+        // SetSoundSet(oCreature, sSoundSet): the object popped first, the name as given, set and default.
+        let set = |o: u32, name: &str| vec![s(name), Op::Const(Value::Object(o)), action(SET_SOUND_SET, 2), Op::Retn];
+        let (log, stack) = run(&mut world, set(hero, "ss_pc_mHuman_wise"));
+        assert!(log.is_empty() && stack.is_empty(), "{log:?} {stack:?}");
+        let voice = &world.creature_data(hero).voice;
+        assert_eq!(voice.sound_set, "ss_pc_mHuman_wise");
+        assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
+        // Not a creature: nothing.
+        run(&mut world, set(chest, "ss_x"));
+        assert!(world.creature(chest).is_none_or(|c| c.voice.sound_set.is_empty()));
+        // The save load's 16951 (and the GUI's message): the set alone, the default kept.
+        crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
+        let voice = &world.creature_data(hero).voice;
+        assert_eq!(voice.sound_set, "ss_pc_mhuman_cocky");
+        assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
+        // The template's name cut at its first '.' (0x006C0972).
+        crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_mhuman_cocky.fev");
+        assert_eq!(
+            crate::world::creature::set_sound_set::sound_set(&world, hero),
+            "ss_pc_mhuman_cocky"
+        );
+        // The template load stores its default even when the set is the same name (+0x988 before the call).
+        crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_default", false);
+        crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_default");
+        assert_eq!(world.creature_data(hero).voice.default_sound_set, "ss_pc_default");
+    }
+
+    #[test]
+    fn sounds_kept_on_their_objects_and_queued_for_the_host() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
+        world.put_in_area(hero, area);
+        let other = world.add(ObjectType::Area, "other", "other", world.module(), Vec3::ZERO);
+        let fire = world.add(ObjectType::Sound, "fire", "fire", area, Vec3::new(1.0, 2.0, 3.0));
+        let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
+        let music = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
+        let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
+        world.insert_part(music, Trigger::made(crate::world::area::MUSIC_REGION));
+        run(
+            &mut world,
+            vec![
+                // PlaySound(fire, "amb/fire"); PlaySound(fire, ""); StopSound("amb/fire").
+                s("amb/fire"),
+                Op::Const(Value::Object(fire)),
+                action(PLAY_SOUND, 2),
+                s(""),
+                Op::Const(Value::Object(fire)),
+                action(PLAY_SOUND, 2),
+                s("amb/fire"),
+                action(STOP_SOUND, 1),
+                // ActivateSoundByTag("fire", FALSE) twice: the player's area alone, once.
+                int(0),
+                s("fire"),
+                action(ACTIVATE_SOUND_BY_TAG, 2),
+                int(0),
+                s("fire"),
+                action(ACTIVATE_SOUND_BY_TAG, 2),
+                // PlaySoundObject(fire): playing, Active left off.
+                Op::Const(Value::Object(fire)),
+                action(PLAY_SOUND_OBJECT, 1),
+                // SetMusicIntensity(3); SetMusicVolumeStateByTag("mus", 2).
+                int(3),
+                action(SET_MUSIC_INTENSITY, 1),
+                int(2),
+                s("mus"),
+                action(SET_MUSIC_VOLUME_STATE_BY_TAG, 2),
+                // PlaySoundSet(hero, 18, 0.0); on a sound object, nothing.
+                Op::Const(Value::Float(0.0)),
+                int(18),
+                Op::Const(Value::Object(hero)),
+                action(PLAY_SOUND_SET, 3),
+                Op::Const(Value::Float(0.0)),
+                int(18),
+                Op::Const(Value::Object(fire)),
+                action(PLAY_SOUND_SET, 3),
+                Op::Retn,
+            ],
+        );
+        assert_eq!(
+            world.told::<crate::gui::sound::SoundRequest>(),
+            [
+                SoundRequest::Play {
+                    event: "amb/fire".into(),
+                    area,
+                    position: Vec3::new(1.0, 2.0, 3.0)
+                },
+                SoundRequest::Stop {
+                    event: "amb/fire".into()
+                },
+                SoundRequest::ActivateObject {
+                    object: fire,
+                    active: false
+                },
+                SoundRequest::StartObject(fire),
+                SoundRequest::MusicIntensity(3.0),
+                SoundRequest::MusicVolumeState {
+                    trigger: music,
+                    state: 2
+                },
+                SoundRequest::SoundSet {
+                    creature: hero,
+                    entry: 18,
+                    probability: 0.0,
+                    force: false
+                },
+            ]
+        );
+        let flags = |id: u32| world.sound(id).cloned().map(|s| (s.active, s.playing));
+        assert_eq!(flags(fire), Some((false, true)));
+        assert_eq!(flags(far), Some((true, false)), "another area's, as it was made");
+        let enter_state = |id: u32| match world.trigger(id).map(|t| &t.class) {
+            Some(TriggerClass::MusicVolume(music)) => Some(music.enter_state),
+            _ => None,
+        };
+        assert_eq!((enter_state(music), enter_state(plain)), (Some(2), None));
+    }
+
+    /// The area's load makes each sound object of its own list an object of the area (`CCArea::ReadSoundList` 0x0067DA40, each
+    /// added by `CCSoundObject::AddToArea` 0x007C3110), so `ActivateSoundByTag` (0x0065D0C0 over `CCArea::ActivateSoundByTag`
+    /// 0x0067C230, which walks the area's list) finds it under the id it was read with: the `.are`'s ObjectId or a save's.
+    /// Read Active, a script's FALSE switches it off once and queues the host's stop. Read inactive, the same FALSE is no
+    /// change (`SetActive` 0x007C2190) and nothing is queued.
+    #[test]
+    fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
+        const FILE_ID: u32 = 0x7F00_0010;
+        const SAVED_OFF_ID: u32 = 0x7F00_0011;
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
+        world.put_in_area(hero, area);
+        let sound = |id, active| crate::world::area::SoundObject {
+            id: Some(id),
+            tag: "amb_fire",
+            at: Vec3::new(4.0, 5.0, 0.5),
+            turn: crate::math::Quat::IDENTITY,
+            active,
+        };
+        let lit = crate::world::area::add_sound(&mut world, area, sound(FILE_ID, true));
+        let off = crate::world::area::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
+        assert_eq!((lit, off), (FILE_ID, SAVED_OFF_ID), "the ids they were read with");
+        let flags = |w: &World, id: u32| w.sound(id).cloned().map(|s| (s.active, s.playing));
+        assert_eq!(
+            flags(&world, lit),
+            Some((true, false)),
+            "Active as read, the playing flag clear (0x007C1F10)"
+        );
+        assert_eq!(world.place(lit).unwrap().area, area);
+        run(
+            &mut world,
+            vec![int(0), s("amb_fire"), action(ACTIVATE_SOUND_BY_TAG, 2), Op::Retn],
+        );
+        assert_eq!(
+            world.told::<crate::gui::sound::SoundRequest>(),
+            [SoundRequest::ActivateObject {
+                object: lit,
+                active: false
+            }]
+        );
+        assert_eq!(
+            (flags(&world, lit), flags(&world, off)),
+            (Some((false, false)), Some((false, false)))
+        );
+    }
+
+    /// A sound object's flags as the audio host and a save read them: Active 1 and playing clear where none is given, as the
+    /// constructor (0x007C1F10) leaves them; the host reaches a sound object of the area it follows only, not an object of
+    /// another area or kind under the id.
+    #[test]
+    fn a_sound_objects_flags_and_its_object_of_the_area() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
+        let other_area = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
+        let bare = world.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let flags = |w: &World| w.sound(bare).cloned().map(|s| (s.active, s.playing));
+        assert_eq!(flags(&world), Some((true, false)), "none given: Active, not playing");
+        let sound = world.sound_mut(bare).unwrap();
+        (sound.active, sound.playing) = (false, true);
+        assert_eq!(flags(&world), Some((false, true)));
+        assert!(world.sound(creature).is_none(), "another class has no sound flags");
+        assert!(world.sound_object_mut(bare, area).is_some());
+        assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
+        assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");
     }
 }

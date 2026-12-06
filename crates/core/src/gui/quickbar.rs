@@ -848,16 +848,22 @@ mod tests {
     use crate::game::items::ItemData;
     use crate::game::items::ItemTemplate;
     use crate::game::party::item_abilities::ItemInstance;
+    use crate::gui::PHYSICS_DISABLED;
     use crate::gui::quickbar::QuickSlot;
     use crate::gui::quickbar::Quickbar;
+    use crate::gui::tests::{action, int, run, s};
     use crate::math::Vec3;
     use crate::scripting::commands::names::SET_QUICKSLOT;
     use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
+    use crate::scripting::commands::names::{
+        GET_QUICKSLOT, LOCK_QUICKSLOT_BAR, SET_PHYSICS_CONTROLLER, SET_QUICKSLOT_BAR,
+    };
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;
     use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::scripting::value::Value::{Object as O, String as S};
     use crate::test_support::world;
     use crate::world::World;
@@ -2809,6 +2815,180 @@ mod tests {
         assert!(!crate::game::party::item_abilities::has_ability_source(
             &r.w, r.hero, POTION, "potion", None
         ));
+    }
+
+    /// abi_base's row 500 as an item ability (AbilityType 4).
+    const POTION_ROW: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(1, "AbilityType", 500, 4), (1, crate::test_support::ANY_COLUMN, 500, 0)],
+        ..crate::test_support::Tables::NONE
+    };
+
+    /// SetQuickslot on a creature, as the script command makes it (no template).
+    fn put_slot(world: &mut World, o: u32, slot: i32, ability: i32, tag: &str) {
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&POTION_ROW);
+        set_quickslot(&mut f, o, slot, ability, tag, "");
+    }
+
+    /// An item slot holds its item by object id with copies of its tag and template (DAOLib dev/GUI.md, "The quickbar:
+    /// ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342; another item
+    /// of the same tag does not take its place (the item is resolved by id only); ability 0 empties the slot and its copies.
+    #[test]
+    fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let potion = |w: &mut World| {
+            let item = w.add(
+                ObjectType::Item,
+                "gen_im_potion",
+                "gen_im_cns_pot",
+                OBJECT_INVALID,
+                Vec3::ZERO,
+            );
+            let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+                stack: 1,
+                ..Default::default()
+            });
+            data.ability = 500;
+            data.owner = w.pack_of(hero);
+            w.insert_part(item, data);
+            let pack = w.pack_of(hero);
+            w.holdings_mut(pack).unwrap().inventory.push(item);
+            // The party's OnItemAdded gives the pool the item's ability (a quickbar slot is usable only with it).
+            crate::test_support::install_item_ability_types(w);
+            crate::game::party::item_abilities::on_item_added(w, item);
+            item
+        };
+        let item = potion(&mut world);
+        put_slot(&mut world, hero, 7, 500, "GEN_IM_POTION");
+        let bar = &world.interface().quickbars[&hero];
+        assert_eq!(
+            bar.slots[&(0, 7)],
+            QuickSlot {
+                ability: 500,
+                item,
+                tag: "GEN_IM_POTION".into(),
+                template: "gen_im_cns_pot".into(),
+                reason: -1,
+                // A new record is the constructor's, marked changed (`QuickslotEntry` 0x00629FD0, 0x0062A022).
+                changed: true,
+            }
+        );
+        let usable = |w: &mut World, slot: i32| {
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&POTION_ROW);
+            quickslot_usable(&mut f, hero, slot)
+        };
+        assert_eq!(usable(&mut world, 7), Ok(()));
+        world.destroy(item);
+        let bar = &world.interface().quickbars[&hero];
+        assert_eq!(
+            (bar.slots[&(0, 7)].ability, bar.slots[&(0, 7)].item),
+            (500, item),
+            "the id stays"
+        );
+        assert_eq!(bar.slots[&(0, 7)].tag, "GEN_IM_POTION", "the copies stay");
+        // The item gone, its instance with it: no source of the ability for the slot's tag (`HasAbilitySource` 0x0071C0A0).
+        assert_eq!(
+            usable(&mut world, 7),
+            Err(Some(crate::game::abilities::gate::REASON_NO_ITEM))
+        );
+        // Another of the tag in the pack gives the pool its instance again; the slot is asked by its tag (the record's, pushed
+        // by 0x0071D1B0), not its item id, so it is usable.
+        potion(&mut world);
+        assert_eq!(usable(&mut world, 7), Ok(()));
+        assert_eq!(usable(&mut world, 8), Err(None), "an empty slot");
+        put_slot(&mut world, hero, 7, 0, "");
+        let bar = &world.interface().quickbars[&hero];
+        assert!(!bar.slots.contains_key(&(0, 7)));
+    }
+
+    /// The quickbars (inventory.md, 748 / 330 / 328 / 329): only a pool member has them; slot -1 takes the first free
+    /// slot and nothing for an ability already there, a slot above 49 is refused, ability 0 empties, the getter reads the
+    /// current bar, a bar of 5 is not taken, a negative lock unlocks; SetPhysicsController writes PHYSICS_DISABLED.
+    #[test]
+    fn quickbars_are_the_party_datas() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let stranger = world.add(ObjectType::Creature, "x", "x", world.module(), Vec3::ZERO);
+        let o = |o: u32| Op::Const(Value::Object(o));
+        let set =
+            |c: u32, slot: i32, ability: i32| vec![s(""), int(ability), int(slot), o(c), action(SET_QUICKSLOT, 4)];
+        let get = |c: u32, slot: i32| vec![int(slot), o(c), action(GET_QUICKSLOT, 2)];
+        let two = |command: u16, c: u32, n: i32| vec![int(n), o(c), action(command, 2)];
+        let ops: Vec<Op> = [
+            set(hero, -1, 200),
+            set(hero, -1, 201),
+            set(hero, -1, 200),
+            set(hero, 50, 300),
+            get(hero, 0),
+            get(hero, 1),
+            get(hero, 2),
+            two(SET_QUICKSLOT_BAR, hero, 5),
+            get(hero, 0),
+            two(SET_QUICKSLOT_BAR, hero, 2),
+            get(hero, 0),
+            two(SET_QUICKSLOT_BAR, hero, 0),
+            set(hero, 0, 0),
+            get(hero, 0),
+            get(hero, 1),
+            set(stranger, 0, 7),
+            get(stranger, 0),
+            two(LOCK_QUICKSLOT_BAR, hero, 1),
+            two(SET_PHYSICS_CONTROLLER, hero, 0),
+            two(SET_PHYSICS_CONTROLLER, stranger, 0),
+            vec![Op::Retn],
+        ]
+        .concat();
+        // The hero has PHYSICS_DISABLED (as a template's load makes it); 839 writes it, and never makes it where there
+        // is none (create 0, effect_access.md "The create flag").
+        world
+            .script_state_mut(hero)
+            .unwrap()
+            .locals
+            .ints
+            .insert(PHYSICS_DISABLED.to_owned(), 0);
+        let (_, stack) = run(&mut world, ops);
+        let ints: Vec<i32> = stack
+            .iter()
+            .map(|v| if let Value::Int(i) = v { *i } else { -99 })
+            .collect();
+        // An empty bar's first free slot is 1 (0x0062AD80), then 0 below the key 1.
+        assert_eq!(ints, [201, 200, 0, 201, 0, 0, 200, 0]);
+        assert!(world.interface().quickbars[&hero].locked);
+        assert!(!world.interface().quickbars.contains_key(&stranger));
+        assert_eq!(
+            world.script_state(hero).unwrap().locals.ints.get(PHYSICS_DISABLED),
+            Some(&1)
+        );
+        assert_eq!(
+            world.script_state(stranger).unwrap().locals.ints.get(PHYSICS_DISABLED),
+            None
+        );
+        let _ = run(&mut world, [two(LOCK_QUICKSLOT_BAR, hero, -1), vec![Op::Retn]].concat());
+        assert!(!world.interface().quickbars[&hero].locked);
+    }
+
+    /// A lost ability leaves the CURRENT bar only (`RemoveQuickslotsFor` 0x0062BFA0 walks the bar +0x1B0 names), and no other
+    /// ability's slot.
+    #[test]
+    fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.add(ObjectType::Creature, "h", "h", area, Vec3::ZERO);
+        let bar = world.interface_mut().quickbars.entry(hero).or_default();
+        bar.current = 1;
+        for key in [(1, 0), (1, 5), (0, 3)] {
+            bar.slots.insert(key, QuickSlot::ability(300));
+        }
+        bar.slots.insert((1, 9), QuickSlot::ability(301));
+        remove_quickslots_for(&mut world, hero, 300, None);
+        let held: Vec<_> = {
+            let mut k: Vec<_> = world.interface().quickbars[&hero].slots.keys().copied().collect();
+            k.sort_unstable();
+            k
+        };
+        assert_eq!(held, [(0, 3), (1, 9)]);
     }
 }
 
