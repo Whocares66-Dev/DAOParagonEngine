@@ -12,8 +12,11 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use bevy::prelude::*;
+use paragon_core::game::abilities::gate::CURRENT_CLASS;
+use paragon_core::game::creature_update::LEVEL;
 use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
 use paragon_core::gui::tree::{HeroEntry, SaveEntry};
+use paragon_core::world::properties::PropertyValue;
 use paragon_data::tables::Tables;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -65,7 +68,7 @@ pub fn picture_path(stem: &str) -> PathBuf {
     crate::save::capture::saves_dir().join(format!("{stem}.dds"))
 }
 
-/// A duration as the screens show a time played.
+/// A time as seconds since the epoch (0 for one before it).
 fn unix_of(time: std::time::SystemTime) -> u64 {
     time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -225,6 +228,26 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
             .filter(|h| !h.is_empty()),
     );
     hero_folders(&mut names);
+    // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
+    // 0xB22D0123 at 16805): empty where the table has no such row or cell.
+    let row_name = |table: i32, row: i32, column: &str| -> String {
+        install
+            .worksheet_cell(table, row, column)
+            .ok()
+            .and_then(|c| c.number())
+            .and_then(|n| talks.string(n as u32))
+            .unwrap_or_default()
+    };
+    // The tables' getters by row ID and column hash, and the talk table, as the `ReadMeta*` readers take them.
+    let strref_cell = |table: i32, row: i32, column: u32| {
+        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+        cell.number().map(|n| n as u32)
+    };
+    let text_cell = |table: i32, row: i32, column: u32| {
+        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+        cell.text().map(str::to_owned)
+    };
+    let string = |id: u32| talks.string(id);
     let mut heroes: Vec<(u64, HeroEntry)> = Vec::new();
     for (at, hero) in names.into_iter().filter_map(|name| {
         // The newest over the four kinds, in order (0x006CF1B8 to 0x006CF230); a character with no valid save is left
@@ -234,41 +257,8 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
         for kind in 0..paragon_core::gui::panels::saves::FOLDER_KINDS.len() as i32 {
             paragon_core::gui::panels::saves::find_newest_save_of_kind(&mut found, kind, &saves, save_folder);
         }
-        let newest = Some(found?.clone());
-        let at = newest.as_ref().map_or(0, |e| e.at);
-        // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
-        // 0xB22D0123 at 16805): empty where the table has no such row or cell.
-        let row_name = |table: i32, row: i32, column: &str| -> String {
-            install
-                .worksheet_cell(table, row, column)
-                .ok()
-                .and_then(|c| c.number())
-                .and_then(|n| talks.string(n as u32))
-                .unwrap_or_default()
-        };
-        let meta = newest
-            .as_ref()
-            .and_then(|e| {
-                // An own save's sidecar keeps what the original's `.das.met` does (write_meta).
-                if let Some(stem) = e.load.strip_prefix("paragon:") {
-                    let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
-                    // The modules the engine writes into a single-player save's metadata (core's `SaveMeta` defaults).
-                    return Some(daolib_sys::save::Meta {
-                        character: own.hero,
-                        class: own.class_id,
-                        race: own.race,
-                        gender: own.gender,
-                        background: own.background,
-                        modules: "single player;".into(),
-                        module_overrides: "SP;".into(),
-                        ..Default::default()
-                    });
-                }
-                let dir = daolib_sys::save::find_save(&e.load)?;
-                let met = PathBuf::from(format!("{}.met", dir.display()));
-                paragon_data::savegame::meta(&std::fs::read(met).ok()?).ok()
-            })
-            .unwrap_or_default();
+        let newest = found?.clone();
+        let meta = save_meta(&newest).unwrap_or_default();
         if let Some(current) = for_import {
             let current = (!current.is_empty()).then_some(current);
             if paragon_core::gui::panels::saves::import_leaves_out(
@@ -284,56 +274,57 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
             race: row_name(5, meta.race, "Name"),
             // `ReadMetaGender` (0x006CC570): the genders' `Name` at the `.das.met`'s gender (16804), by the table's
             // getter by row ID and column hash.
-            gender: paragon_core::gui::views::read_meta_gender(
-                meta.gender,
-                |table, row, column| {
-                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
-                    cell.number().map(|n| n as u32)
-                },
-                |id| talks.string(id),
-            ),
+            gender: paragon_core::gui::views::read_meta_gender(meta.gender, strref_cell, string),
             // `ReadMetaBackground` (0x006CC6A0): background_names' cell at the `.das.met`'s background (16806), in the
             // column the races' `Label` of the `.das.met`'s race (16805) names, by the tables' getters by row ID and
             // column hash.
             background: paragon_core::gui::views::read_meta_background(
                 meta.race,
                 meta.background,
-                |table, row, column| {
-                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
-                    cell.text().map(str::to_owned)
-                },
-                |table, row, column| {
-                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
-                    cell.number().map(|n| n as u32)
-                },
-                |id| talks.string(id),
+                text_cell,
+                strref_cell,
+                string,
             ),
             // `ReadMetaClass` (0x006CC300): the classes' `NameStrRef` at the `.das.met`'s class (16803), by the table's
             // getter by row ID and column hash.
-            class: paragon_core::gui::views::read_meta_class(
-                meta.class,
-                |table, row, column| {
-                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
-                    cell.number().map(|n| n as u32)
-                },
-                |id| talks.string(id),
-            ),
-            class_id: newest.as_ref().map_or(0, |e| e.class_id),
-            level: newest.as_ref().map_or(0, |e| e.level),
-            time_played: newest.as_ref().map(|e| e.time_played.clone()).unwrap_or_default(),
-            last_played: newest.as_ref().map(|e| e.last_played.clone()).unwrap_or_default(),
-            location: newest.as_ref().map(|e| e.area.clone()).unwrap_or_default(),
-            screenshot: newest.map(|e| e.screenshot).unwrap_or_default(),
+            class: paragon_core::gui::views::read_meta_class(meta.class, strref_cell, string),
+            class_id: newest.class_id,
+            level: newest.level,
+            time_played: newest.time_played,
+            last_played: newest.last_played,
+            location: newest.area,
+            screenshot: newest.screenshot,
             // `ReadMetaName` (0x006CC090): the `.das.met`'s character name, else the folder (AddHero 0x006CEEFF).
             name: paragon_core::gui::views::read_meta_name(&meta.character, &name),
             folder: name,
         };
-        Some((at, hero))
+        Some((newest.at, hero))
     }) {
         // Each folder's hero before the first older one (`AddHero` 0x006CEA00).
         paragon_core::gui::panels::saves::add_hero(&mut heroes, at, hero);
     }
     heroes.into_iter().map(|(_, h)| h).collect()
+}
+
+/// The `.das.met` of a listed save, or what an own save's sidecar keeps of it (write_meta).
+fn save_meta(e: &SaveEntry) -> Option<daolib_sys::save::Meta> {
+    if let Some(stem) = e.load.strip_prefix("paragon:") {
+        let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
+        // The modules the engine writes into a single-player save's metadata (core's `SaveMeta` defaults).
+        return Some(daolib_sys::save::Meta {
+            character: own.hero,
+            class: own.class_id,
+            race: own.race,
+            gender: own.gender,
+            background: own.background,
+            modules: "single player;".into(),
+            module_overrides: "SP;".into(),
+            ..Default::default()
+        });
+    }
+    let dir = daolib_sys::save::find_save(&e.load)?;
+    let met = PathBuf::from(format!("{}.met", dir.display()));
+    paragon_data::savegame::meta(&std::fs::read(met).ok()?).ok()
 }
 
 /// A listed save's engine kind and its slot folder's name, by its load name: a profile's (`<hero>/<folder>`, its kind 10
@@ -379,6 +370,15 @@ fn party_hero(world: &paragon_core::world::World) -> paragon_core::gui::views::P
         folder: paragon_core::gui::panels::saves::hero_folder(&name),
         name,
     }
+}
+
+/// The hero `ChooseHero` takes where a game is played: the party and its hero object exist (0x006CBFD9, 0x006CBFF2), and
+/// then its folder name is chosen over the list's first.
+fn playing_hero(
+    t: &paragon_core::gui::tree::Tree,
+    world: &paragon_core::world::World,
+) -> Option<paragon_core::gui::views::PartyHero> {
+    (t.front_end != 0 && world.get(world.hero()).is_some()).then(|| party_hero(world))
 }
 
 /// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.
@@ -429,13 +429,10 @@ pub fn choose_hero_and_refresh_saves(
 ) {
     let mut t = tree.0.lock().unwrap();
     let t = &mut *t;
-    // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): its folder name is chosen over the list's first.
-    let playing = t.front_end != 0 && world.get(world.hero()).is_some();
-    let class_id = hero_class_id(t);
-    t.saves
-        .choose_hero_and_refresh_saves(playing.then(|| party_hero(world)), |saves| {
-            list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
-        });
+    let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
+    t.saves.choose_hero_and_refresh_saves(hero, |saves| {
+        list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
+    });
 }
 
 /// `SaveLoadProxy::RefreshSaves` (0x006D1160) on the tree: the chosen hero's saves listed again, the New Save entry's class
@@ -455,7 +452,7 @@ fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
     t.members
         .iter()
         .find(|m| m.id == t.hero)
-        .and_then(|m| m.attributes.get(&paragon_core::game::abilities::gate::CURRENT_CLASS))
+        .and_then(|m| m.attributes.get(&CURRENT_CLASS))
         .map_or(0, |a| a.1 as i32)
 }
 
@@ -561,16 +558,10 @@ pub fn message(
             // the list, another does nothing.
             let mut t = tree.0.lock().unwrap();
             let t = &mut *t;
-            // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
-            let playing = t.front_end != 0 && world.get(world.hero()).is_some();
-            let class_id = hero_class_id(t);
-            return t.saves.handle_message_set_save_load_mode_message(
-                mode,
-                playing.then(|| party_hero(world)),
-                |saves| {
-                    list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
-                },
-            );
+            let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
+            return t.saves.handle_message_set_save_load_mode_message(mode, hero, |saves| {
+                list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
+            });
         }
         "SaveLoad.RefreshHeroes" => {
             handle_message_refresh_heroes_message(tree, install, talks);
@@ -661,13 +652,11 @@ pub fn message(
         "SaveLoad.ResumeGame" => {
             let mut t = tree.0.lock().unwrap();
             let t = &mut *t;
-            // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
-            let playing = t.front_end != 0 && world.get(world.hero()).is_some();
-            let class_id = hero_class_id(t);
+            let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
             let load = paragon_core::save::ask::resume_game(
                 world,
                 &mut t.saves,
-                playing.then(|| party_hero(world)),
+                hero,
                 |saves| list_saves(saves, class_id, world.play_time(), install, talks), // RefreshSaves 0x006D1160
                 last_played,
                 loadable, // CanOpenForRead 0x006CB910
@@ -848,11 +837,11 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         area,
         seconds: w.play_time() as i32,
         saved_at: unix_of(std::time::SystemTime::now()),
-        class_id: w.property(h, 27, paragon_core::world::properties::PropertyValue::Total) as i32,
-        level: w.property(h, 15, paragon_core::world::properties::PropertyValue::Total) as i32,
+        class_id: w.property(h, CURRENT_CLASS, PropertyValue::Total) as i32,
+        level: w.property(h, LEVEL, PropertyValue::Total) as i32,
         race: w.creature(h).map_or(0, |o| o.identity.race),
         gender: paragon_core::world::creature::appearance::gender(w.creature(h)),
-        background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
+        background: w.property(h, 37, PropertyValue::Total) as i32,
     };
     if let Ok(json) = serde_json::to_vec(&meta) {
         let _ = std::fs::write(meta_path(&file_stem(name)), json);
@@ -1049,9 +1038,7 @@ mod tests {
             id: 5,
             ..Default::default()
         };
-        member
-            .attributes
-            .insert(paragon_core::game::abilities::gate::CURRENT_CLASS, (2.0, 2.0));
+        member.attributes.insert(CURRENT_CLASS, (2.0, 2.0));
         tree.members.push(member);
         assert_eq!(hero_class_id(&tree), 2);
         tree.hero = 6;
@@ -1086,64 +1073,50 @@ mod tests {
         assert!(world.get(chest).is_some(), "the container itself stays");
     }
 
-    /// A folder of the test's own under the temp dir, made empty.
-    fn scratch(name: &str) -> std::path::PathBuf {
+    /// A save file in a folder of the test's own under the temp dir, made empty: written with `x` where `there`.
+    fn scratch(name: &str, there: bool) -> (std::path::PathBuf, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("paragon-can-open-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        let file = dir.join("savegame.das");
+        if there {
+            std::fs::write(&file, b"x").unwrap();
+        }
+        (dir, file)
     }
 
     /// `CanOpenForRead` 0x006CB910: a file that is there opens for reading (the handle is not -1, 0x006CB931).
+    /// The handle is closed before the return (~FileAccess at 0x006CB93D): the file can be written over and deleted after.
     #[test]
-    fn a_file_that_is_there_can_be_opened_for_read() {
-        let dir = scratch("there");
-        let file = dir.join("savegame.das");
-        std::fs::write(&file, b"x").unwrap();
+    fn a_file_that_is_there_can_be_opened_for_read_and_is_left_free() {
+        let (dir, file) = scratch("there", true);
         assert!(can_open_for_read(&file));
+        std::fs::write(&file, b"y").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(!can_open_for_read(&file));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// OPEN_EXISTING (3): a path naming nothing fails, and nothing is made there.
+    /// OPEN_EXISTING (3): a path naming nothing fails, and nothing is made there. An empty path leaves the handle -1
+    /// (0x004C91DA): it fails.
     #[test]
-    fn a_missing_file_fails_and_is_not_created() {
-        let dir = scratch("missing");
-        let file = dir.join("savegame.das");
+    fn a_missing_file_or_an_empty_path_fails_and_nothing_is_created() {
+        let (dir, file) = scratch("missing", false);
         assert!(!can_open_for_read(&file));
         assert!(!file.exists());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// An empty path leaves the handle -1 (0x004C91DA): it fails.
-    #[test]
-    fn an_empty_path_fails() {
         assert!(!can_open_for_read(std::path::Path::new("")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The read shares reading only (FILE_SHARE_READ, 0x004C926B): a file held open for writing elsewhere fails.
     #[cfg(windows)]
     #[test]
     fn a_file_held_for_writing_fails() {
-        let dir = scratch("held");
-        let file = dir.join("savegame.das");
-        std::fs::write(&file, b"x").unwrap();
+        let (dir, file) = scratch("held", true);
         let writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
         assert!(!can_open_for_read(&file));
         drop(writer);
         assert!(can_open_for_read(&file));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The handle is closed before the return (~FileAccess at 0x006CB93D): the file can be written over and deleted after.
-    #[test]
-    fn the_test_leaves_the_file_free() {
-        let dir = scratch("free");
-        let file = dir.join("savegame.das");
-        std::fs::write(&file, b"x").unwrap();
-        assert!(can_open_for_read(&file));
-        std::fs::write(&file, b"y").unwrap();
-        std::fs::remove_file(&file).unwrap();
-        assert!(!can_open_for_read(&file));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
