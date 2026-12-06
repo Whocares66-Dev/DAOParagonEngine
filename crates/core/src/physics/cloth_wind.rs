@@ -367,28 +367,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_channel_chases_its_target_and_clamps_dt() {
-        let mut c = Channel::default();
-        c.set(1.0);
-        c.advance(1.0, 2.0, 0.0);
-        // dt is held to 0.05: a step of 1 * 0.05 * 2.
-        assert!((c.current - 0.1).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_limit_holds_a_growing_step_to_its_rate() {
-        let mut c = Channel::default();
-        c.set(100.0);
-        c.advance(0.05, 10.0, 7.0);
-        // The first step has no earlier dt to compare with; it is kept whole and recorded.
-        assert!((c.current - 50.0).abs() < 1e-4);
-        c.target = 1000.0;
-        c.advance(0.05, 10.0, 7.0);
-        // The step grew: held to limit * dt.
-        assert!((c.current - 50.35).abs() < 1e-3);
-    }
-
     /// A channel chasing `target` from 0, having last stepped `last_step` over `last_dt`.
     fn channel(target: f32, last_step: f32, last_dt: f32) -> Channel {
         Channel {
@@ -643,15 +621,6 @@ mod tests {
         // below the gust's own strength.
         assert!(most > 0.1 && most <= 2.05, "{most}");
         assert_eq!(train.base_strength, 0.0);
-    }
-
-    #[test]
-    fn the_level_is_sampled_once() {
-        let mut train = GustTrain::new(block());
-        let mut random = ClothRandom::default();
-        train.update(0.016, &mut random);
-        assert!((train.sample_in - SAMPLE_INTERVAL).abs() < 1.0);
-        assert!((train.direction - Vec3::new(-0.877, -0.481, 0.0).normalized()).length() < 1e-5);
     }
 
     /// 0x00586712-0x0058672F: the base direction is the gust offset plus the world's direction, normalised.

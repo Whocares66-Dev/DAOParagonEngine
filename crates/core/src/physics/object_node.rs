@@ -203,65 +203,52 @@ mod tests {
     use super::*;
     use crate::rendering::emitter::tag;
 
-    /// ObjectNode::GetExportValue 0x0055DBE0: tag 0 is the node's own rotation (LEA of +0xE0 at 0x0055DBFC), the owner
-    /// byte left 0 (0x0055DBE7).
+    /// ObjectNode::GetExportValue 0x0055DBE0, a row a tag: the field its number names, the node's counterpart it is not
+    /// (for the object's), and the owner byte.
     #[test]
-    fn get_export_value_0x0055dbe0_rotation_is_the_nodes_own() {
-        let field = get_export_value(tag::ROTATION).expect("a field");
-        assert_eq!(field, ExportValue::Node(NodeField::Rotation));
-        assert!(!field.owner_value());
-        assert_eq!(get_export_value(0), Some(field));
-    }
-
-    /// 0x0055DBE0: tag 1 is the node's own translation (LEA of +0x120 at 0x0055DC04), the owner byte left 0.
-    #[test]
-    fn get_export_value_0x0055dbe0_translation_is_the_nodes_own() {
-        let field = get_export_value(tag::TRANSLATION).expect("a field");
-        assert_eq!(field, ExportValue::Node(NodeField::Translation));
-        assert!(!field.owner_value());
-        assert_eq!(get_export_value(1), Some(field));
-    }
-
-    /// 0x0055DBE0: tag 27 is the node's own scale (LEA of +0x110 at 0x0055DC0C), the owner byte left 0.
-    #[test]
-    fn get_export_value_0x0055dbe0_scale_is_the_nodes_own() {
-        let field = get_export_value(tag::SCALE).expect("a field");
-        assert_eq!(field, ExportValue::Node(NodeField::Scale));
-        assert!(!field.owner_value());
-        assert_eq!(get_export_value(27), Some(field));
-    }
-
-    /// 0x0055DBE0: tag 4 is the turn of the node's object (the object read at 0x0055DC14, +0x120 of it at 0x0055DC1A),
-    /// not the node's rotation, and the owner byte is 1 (0x0055DC51).
-    #[test]
-    fn get_export_value_0x0055dbe0_gob_rotation_is_the_objects_turn() {
-        let field = get_export_value(tag::GOB_ROTATION).expect("a field");
-        assert_eq!(field, ExportValue::Object(ObjectField::Rotation));
-        assert_ne!(Some(field), get_export_value(tag::ROTATION));
-        assert!(field.owner_value());
-        assert_eq!(get_export_value(4), Some(field));
-    }
-
-    /// 0x0055DBE0: tag 5 is the place of the node's object (+0x100 of it, 0x0055DC27), not the node's translation, and
-    /// the owner byte is 1.
-    #[test]
-    fn get_export_value_0x0055dbe0_gob_translation_is_the_objects_place() {
-        let field = get_export_value(tag::GOB_TRANSLATION).expect("a field");
-        assert_eq!(field, ExportValue::Object(ObjectField::Translation));
-        assert_ne!(Some(field), get_export_value(tag::TRANSLATION));
-        assert!(field.owner_value());
-        assert_eq!(get_export_value(5), Some(field));
-    }
-
-    /// 0x0055DBE0: tag 26 is the uniform scale of the node's object (+0x5C of it, 0x0055DC34), not the node's scale,
-    /// and the owner byte is 1.
-    #[test]
-    fn get_export_value_0x0055dbe0_gob_scale_is_the_objects_scale() {
-        let field = get_export_value(tag::GOB_SCALE).expect("a field");
-        assert_eq!(field, ExportValue::Object(ObjectField::Scale));
-        assert_ne!(Some(field), get_export_value(tag::SCALE));
-        assert!(field.owner_value());
-        assert_eq!(get_export_value(26), Some(field));
+    fn get_export_value_0x0055dbe0_names_the_nodes_and_the_objects_fields() {
+        let rows = [
+            // ObjectNode::GetExportValue 0x0055DBE0: tag 0 is the node's own rotation (LEA of +0xE0 at 0x0055DBFC), the
+            // owner byte left 0 (0x0055DBE7).
+            (tag::ROTATION, 0, ExportValue::Node(NodeField::Rotation), None),
+            // 0x0055DBE0: tag 1 is the node's own translation (LEA of +0x120 at 0x0055DC04), the owner byte left 0.
+            (tag::TRANSLATION, 1, ExportValue::Node(NodeField::Translation), None),
+            // 0x0055DBE0: tag 27 is the node's own scale (LEA of +0x110 at 0x0055DC0C), the owner byte left 0.
+            (tag::SCALE, 27, ExportValue::Node(NodeField::Scale), None),
+            // 0x0055DBE0: tag 4 is the turn of the node's object (the object read at 0x0055DC14, +0x120 of it at
+            // 0x0055DC1A), not the node's rotation, and the owner byte is 1 (0x0055DC51).
+            (
+                tag::GOB_ROTATION,
+                4,
+                ExportValue::Object(ObjectField::Rotation),
+                Some(tag::ROTATION),
+            ),
+            // 0x0055DBE0: tag 5 is the place of the node's object (+0x100 of it, 0x0055DC27), not the node's
+            // translation, and the owner byte is 1.
+            (
+                tag::GOB_TRANSLATION,
+                5,
+                ExportValue::Object(ObjectField::Translation),
+                Some(tag::TRANSLATION),
+            ),
+            // 0x0055DBE0: tag 26 is the uniform scale of the node's object (+0x5C of it, 0x0055DC34), not the node's
+            // scale, and the owner byte is 1.
+            (
+                tag::GOB_SCALE,
+                26,
+                ExportValue::Object(ObjectField::Scale),
+                Some(tag::SCALE),
+            ),
+        ];
+        for (tag, number, want, not_the_nodes) in rows {
+            let field = get_export_value(tag).expect("a field");
+            assert_eq!(field, want);
+            assert_eq!(field.owner_value(), not_the_nodes.is_some(), "{want:?}");
+            if let Some(nodes) = not_the_nodes {
+                assert_ne!(Some(field), get_export_value(nodes));
+            }
+            assert_eq!(get_export_value(number), Some(field));
+        }
     }
 
     /// 0x0055DBE0: tags 2 and 3 are the least and greatest corners of the object's box (+0x140 at 0x0055DC3F, +0x150 at
@@ -323,32 +310,29 @@ mod tests {
         );
     }
 
-    /// ObjectNodeMesh::SetTintColor 0x0055A970: a channel above 1 is made TINT_CHANNEL_CAP (C0 alone, the stores at
-    /// 0x0055A9E4, 0x0055A9F4 and 0x0055AA03).
+    /// ObjectNodeMesh::SetTintColor 0x0055A970, a row a tint: the colour handed in and as it is left.
     #[test]
-    fn set_tint_color_0x0055a970_a_channel_above_one_is_capped() {
-        let mut tint = [1.5, 2.0, 100.0, 0.5];
-        set_tint_color(&mut tint);
-        assert_eq!(tint, [TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, 0.5]);
-    }
-
-    /// 0x0055A970: a channel of exactly 1 is capped too (C3 alone, odd parity, the store taken).
-    #[test]
-    fn set_tint_color_0x0055a970_a_channel_of_one_is_capped() {
-        let mut tint = [1.0, 1.0, 1.0, 0.5];
-        set_tint_color(&mut tint);
-        assert_eq!(tint, [TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, 0.5]);
-    }
-
-    /// 0x0055A970: a channel below 1 is left exactly as given (neither flag, JP past the store), the negative ones too.
-    #[test]
-    fn set_tint_color_0x0055a970_a_channel_below_one_is_kept() {
-        let mut tint = [0.99, 0.0, -3.0, 0.5];
-        set_tint_color(&mut tint);
-        assert_eq!(tint, [0.99, 0.0, -3.0, 0.5]);
-        let mut tint = [0.999_999_94, 0.98, 0.5, 0.5];
-        set_tint_color(&mut tint);
-        assert_eq!(tint, [0.999_999_94, 0.98, 0.5, 0.5]);
+    fn set_tint_color_0x0055a970_caps_each_channel_of_one_or_more() {
+        const CAP: f32 = TINT_CHANNEL_CAP;
+        let rows = [
+            // ObjectNodeMesh::SetTintColor 0x0055A970: a channel above 1 is made TINT_CHANNEL_CAP (C0 alone, the stores
+            // at 0x0055A9E4, 0x0055A9F4 and 0x0055AA03).
+            ([1.5, 2.0, 100.0, 0.5], [CAP, CAP, CAP, 0.5]),
+            // 0x0055A970: a channel of exactly 1 is capped too (C3 alone, odd parity, the store taken).
+            ([1.0, 1.0, 1.0, 0.5], [CAP, CAP, CAP, 0.5]),
+            // 0x0055A970: a channel below 1 is left exactly as given (neither flag, JP past the store), the negative ones
+            // too.
+            ([0.99, 0.0, -3.0, 0.5], [0.99, 0.0, -3.0, 0.5]),
+            ([0.999_999_94, 0.98, 0.5, 0.5], [0.999_999_94, 0.98, 0.5, 0.5]),
+            // 0x0055A970: each channel is tested on its own; only those at 1 or more change.
+            ([1.2, 0.3, 1.0, 0.5], [CAP, 0.3, CAP, 0.5]),
+            ([0.3, 4.0, 0.7, 0.5], [0.3, CAP, 0.7, 0.5]),
+        ];
+        for (given, want) in rows {
+            let mut tint = given;
+            set_tint_color(&mut tint);
+            assert_eq!(tint, want, "{given:?}");
+        }
     }
 
     /// 0x0055A970: a NaN channel is kept (unordered sets C0 and C3 both, even parity, JP taken), in all three channels:
@@ -364,17 +348,6 @@ mod tests {
                 assert_eq!(tint[other], 0.5, "channel {channel}, other {other}");
             }
         }
-    }
-
-    /// 0x0055A970: each channel is tested on its own; only those at 1 or more change.
-    #[test]
-    fn set_tint_color_0x0055a970_each_channel_is_capped_on_its_own() {
-        let mut tint = [1.2, 0.3, 1.0, 0.5];
-        set_tint_color(&mut tint);
-        assert_eq!(tint, [TINT_CHANNEL_CAP, 0.3, TINT_CHANNEL_CAP, 0.5]);
-        let mut tint = [0.3, 4.0, 0.7, 0.5];
-        set_tint_color(&mut tint);
-        assert_eq!(tint, [0.3, TINT_CHANNEL_CAP, 0.7, 0.5]);
     }
 
     /// 0x0055A970: the alpha (+0xC of the buffer) is never touched, whatever its value.
