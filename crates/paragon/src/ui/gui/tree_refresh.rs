@@ -286,7 +286,7 @@ pub(super) fn refresh_tree(
     } else if inventory_up || tree.full_screens.base() == Screen::Store {
         // The inventory's and the store's backpack views are over the backpack's location alone (0x00731330, 0x007296B0).
         paragon_core::gui::panels::item_list::refresh(
-            views(w.party_backpack(), &mut item_names),
+            views(w.party_backpack(), &mut *item_names),
             paragon_core::gui::panels::item_list::ItemFilter::from_key(tree.category),
             w.party_recipes(),
             tree.sort,
@@ -299,7 +299,7 @@ pub(super) fn refresh_tree(
     // by its constructor's mode.
     tree.plot_items = if inventory_up && !fake_loot() {
         paragon_core::gui::panels::item_list::refresh(
-            views(w.party_plot_items(), &mut item_names),
+            views(w.party_plot_items(), &mut *item_names),
             paragon_core::gui::panels::item_list::ItemFilter::All,
             w.party_recipes(),
             paragon_core::gui::panels::item_order::SORT_BY_TYPE,

@@ -25,7 +25,7 @@ pub const SORT_BY_NAME: i32 = 1;
 
 /// `Refresh`'s last step: the entries, in the order they were walked, sorted by the location's sort mode.
 pub fn sorted(items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
-    let less = match mode {
+    let less: fn(&ItemView, &ItemView) -> bool = match mode {
         SORT_BY_TYPE => by_type,
         SORT_BY_NAME => by_name,
         _ => return items,
