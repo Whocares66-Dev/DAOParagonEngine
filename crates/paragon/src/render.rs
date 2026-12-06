@@ -25,3 +25,35 @@ pub(crate) mod trails;
 pub(crate) mod trees;
 pub(crate) mod vfx;
 pub(crate) mod vignette;
+
+use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
+
+/// A picture of the install as the texture drawn: as stored, at its own size, its mips made.
+pub(crate) fn stored_image(picture: &daolib_sys::Picture) -> Image {
+    crate::convert::with_mips(picture, TextureFormat::Rgba8Unorm, |_| {})
+}
+
+/// The texture [`stored_image`] makes of the bytes read of `file`; none, said once, where they cannot be read or decoded.
+pub(crate) fn stored_texture(
+    file: &str,
+    read: daolib_sys::Result<Vec<u8>>,
+    images: &mut Assets<Image>,
+) -> Option<Handle<Image>> {
+    match read.and_then(|bytes| daolib_sys::Picture::decode(&bytes, false)) {
+        Ok(picture) => Some(images.add(stored_image(&picture))),
+        Err(e) => {
+            warn!("{file}: {e}");
+            None
+        }
+    }
+}
+
+/// The body of the WGSL function `name` in `shader`, from its `fn` to its closing brace at the line's start, for the
+/// tests that read what a ported shader does.
+#[cfg(test)]
+pub(crate) fn shader_fn_body<'a>(shader: &'a str, name: &str) -> &'a str {
+    let start = shader.find(&format!("fn {name}(")).expect("the function's entry");
+    let end = start + shader[start..].find("\n}").expect("its body's end");
+    &shader[start..end]
+}

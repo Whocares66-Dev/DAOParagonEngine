@@ -74,6 +74,32 @@ struct Drawn {
     crust_placed: bool,
 }
 
+impl Drawn {
+    /// An arrow just drawn, held in the hand or already flying.
+    fn new(shooter: u32, key: u32, row: i32, crust: i32, flying: bool) -> Self {
+        Self {
+            shooter,
+            key,
+            row,
+            flying,
+            landed: false,
+            stuck_in: None,
+            crust,
+            crust_placed: false,
+        }
+    }
+}
+
+/// A projectile's crust effect (+0x4AC, none for 0) placed on it once, a visual effect row owned by it at scale 1
+/// (`VfxManager::Place` from 0x007E7062), asked the frame after its model is made, once its nodes are drawn.
+fn place_crust(commands: &mut Commands, entity: Entity, crust: i32, placed: &mut bool) {
+    if !std::mem::replace(placed, true) && crust != 0 {
+        commands
+            .entity(entity)
+            .insert(crate::render::vfx::PlacedEffect(i64::from(crust)));
+    }
+}
+
 pub struct ArrowsPlugin;
 
 impl Plugin for ArrowsPlugin {
@@ -117,12 +143,7 @@ fn along(heading: Vec3) -> Quat {
 /// What the launch starts on the model (0x007E80E0): its tree's anim 501, vfxduration, which plays its emitters and lights
 /// (render/vfx/start.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail is [`arrow_trails`]'.
 fn launched(install: &daolib_sys::Index, row: i32) -> crate::render::vfx::ModelEffect {
-    let model = install
-        .worksheet_cell(PROJECTILES, row, "ModelName")
-        .ok()
-        .and_then(|c| c.text().map(|t| t.trim().to_owned()))
-        .unwrap_or_default();
-    crate::render::vfx::ModelEffect(model)
+    crate::render::vfx::ModelEffect(model_of(install, row).unwrap_or_default())
 }
 
 /// Each creature's projectile's frame, as its world object stands: made in the hand, moved in flight, and at its arrival
@@ -162,32 +183,16 @@ fn draw_arrows(
                 .find(|(_, d)| d.shooter == ev.shooter && d.key == ev.key)
                 .map(|(e, _)| e)
                 .or_else(|| made.get(&(ev.shooter, ev.key)).copied());
-            let model = || {
-                install
-                    .0
-                    .worksheet_cell(PROJECTILES, ev.row, "ModelName")
-                    .ok()
-                    .and_then(|c| c.text().map(|t| t.trim().to_owned()))
-                    .filter(|t| !t.is_empty())
-            };
+            let model = || model_of(&install.0, ev.row);
             let shooter_at = objects
                 .entity(ev.shooter)
                 .and_then(|e| globals.get(e).ok())
                 .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()));
             match ev.phase {
                 ArrowPhase::Held { at } => {
-                    let crust = ev.crust;
                     if let Some(entity) = found {
                         if let Ok((_, mut d)) = drawn.get_mut(entity) {
-                            // Its crust effect placed on it at scale 1 (0x007E7062), once its model's nodes are drawn.
-                            if !d.crust_placed {
-                                d.crust_placed = true;
-                                if crust != 0 {
-                                    commands
-                                        .entity(entity)
-                                        .insert(crate::render::vfx::PlacedEffect(i64::from(crust)));
-                                }
-                            }
+                            place_crust(&mut commands, entity, ev.crust, &mut d.crust_placed);
                         }
                         continue;
                     }
@@ -210,16 +215,7 @@ fn draw_arrows(
                     let entity = commands
                         .spawn((
                             Name::new(format!("arrow {model}")),
-                            Drawn {
-                                shooter: ev.shooter,
-                                key: ev.key,
-                                row: ev.row,
-                                flying: false,
-                                landed: false,
-                                stuck_in: None,
-                                crust: ev.crust,
-                                crust_placed: false,
-                            },
+                            Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, false),
                             Transform::from_translation(at),
                             if hidden {
                                 Visibility::Hidden
@@ -259,16 +255,7 @@ fn draw_arrows(
                             let entity = commands
                                 .spawn((
                                     Name::new(format!("arrow {model}")),
-                                    Drawn {
-                                        shooter: ev.shooter,
-                                        key: ev.key,
-                                        row: ev.row,
-                                        flying: true,
-                                        landed: false,
-                                        stuck_in: None,
-                                        crust: ev.crust,
-                                        crust_placed: false,
-                                    },
+                                    Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, true),
                                     place,
                                     Visibility::default(),
                                     DrawModel { model, at },
@@ -532,14 +519,8 @@ fn fired_frame(
                 if let Some(turn) = turn {
                     place.rotation = turn;
                 }
-                if !d.crust_placed {
-                    d.crust_placed = true;
-                    if d.crust != 0 {
-                        commands
-                            .entity(entity)
-                            .insert(crate::render::vfx::PlacedEffect(i64::from(d.crust)));
-                    }
-                }
+                let crust = d.crust;
+                place_crust(commands, entity, crust, &mut d.crust_placed);
             }
             None => {
                 d.landed = true;
@@ -700,14 +681,9 @@ mod tests {
 
     fn arrow(stuck_in: Option<u32>) -> Drawn {
         Drawn {
-            shooter: 1,
-            key: 0,
-            row: 1,
-            flying: true,
             landed: true,
             stuck_in,
-            crust: 0,
-            crust_placed: false,
+            ..Drawn::new(1, 0, 1, 0, true)
         }
     }
 
@@ -716,16 +692,7 @@ mod tests {
     /// and one in flight whose object went with no arrival lands where it is.
     #[test]
     fn an_arrow_whose_object_went_is_let_go_from_the_hand_and_lands_in_flight() {
-        let held = |key: u32| Drawn {
-            shooter: 1,
-            key,
-            row: 1,
-            flying: false,
-            landed: false,
-            stuck_in: None,
-            crust: 0,
-            crust_placed: false,
-        };
+        let held = |key: u32| Drawn::new(1, key, 1, 0, false);
         let mut world = paragon_core::world::World::default();
         let standing = world.add(
             paragon_core::world::state::object::ObjectType::Projectile,

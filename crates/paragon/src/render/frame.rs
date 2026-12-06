@@ -49,11 +49,12 @@ use daolib_sys::{
 };
 use paragon_core::rendering::frame_effects::areas::{AreaRow, Grade};
 use paragon_core::rendering::frame_effects::effect_file::{
-    Draw, EffectFiles, FloatResource, Program, RenderTarget, Source, Step, Surface, TargetSize, Texture, engine_value,
-    fb_eclipse_resource_set_attribute, float_default,
+    Draw, EffectFiles, FloatResource, Program, RenderTarget, Source, Step, Surface, TARGET_DEPTH, TARGET_FORMAT,
+    TARGET_SHARED, TargetSize, Texture, engine_value, fb_eclipse_resource_set_attribute, float_default,
 };
 use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep};
 use paragon_core::rendering::frame_target::{self, SharedTargets};
+use paragon_core::rendering::shadow_maps::graphics_detail_of;
 use paragon_core::rendering::texture_manager::texture_manager_load_file;
 use paragon_data::tables::AreaGrade;
 use std::collections::HashMap;
@@ -94,11 +95,8 @@ impl Plugin for FramePlugin {
 fn render_target<'a>(name: &'a str, target: &RenderTarget) -> frame_target::RenderTarget<'a> {
     frame_target::RenderTarget {
         name,
-        shared: target.flags & paragon_core::rendering::frame_effects::effect_file::TARGET_SHARED != 0,
-        own_texture: target.flags
-            & (paragon_core::rendering::frame_effects::effect_file::TARGET_FORMAT
-                | paragon_core::rendering::frame_effects::effect_file::TARGET_DEPTH)
-            != 0,
+        shared: target.flags & TARGET_SHARED != 0,
+        own_texture: target.flags & (TARGET_FORMAT | TARGET_DEPTH) != 0,
     }
 }
 
@@ -388,14 +386,12 @@ impl FramePlan {
 
 /// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370; core's rule), from the options as they
 /// now stand.
-#[cfg(any(feature = "gui", test))]
 pub fn apply_changed_options(
     effects: &mut FrameEffects,
     options: &paragon_core::gui::panels::options::Options,
 ) -> bool {
     let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
-    let detail = crate::render::shadow::detail_of(options);
-    effects.apply_changed_options(on, detail)
+    effects.apply_changed_options(on, graphics_detail_of(options))
 }
 
 /// The colour curves the frame is drawn through: the default, and the one core's current area names, loaded when it
@@ -423,25 +419,7 @@ impl ColourCurves {
 /// missing.
 fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
     let file = texture_manager_load_file(name, |f| install.has(f))?;
-    let read = install
-        .read_shipped(&file)
-        .and_then(|bytes| daolib_sys::Picture::decode(&bytes, false));
-    match read {
-        Ok(picture) => Some(images.add(curve_image(&picture))),
-        Err(e) => {
-            warn!("{file}: {e}");
-            None
-        }
-    }
-}
-
-/// A curve's picture as the texture drawn, as stored and at its own size.
-fn curve_image(picture: &daolib_sys::Picture) -> Image {
-    crate::convert::with_mips(
-        picture,
-        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
-        |_| {},
-    )
+    crate::render::stored_texture(&file, install.read_shipped(&file), images)
 }
 
 /// The default colour curve's texture, the string 0x00AE74EC Startup 0x00458B10 loads at 0x00458CDA.
@@ -459,11 +437,7 @@ fn frame_buffer_effects_startup(
     mut curves: ResMut<ColourCurves>,
     mut effects: ResMut<FrameEffects>,
 ) {
-    let options = crate::ui::options::load();
-    effects.apply_changed_options(
-        options.number("VideoOptions.EnableFrameBufferEffects") != 0.0,
-        (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3),
-    );
+    apply_changed_options(&mut effects, &crate::ui::options::load());
     if let Some(curve) = load_curve(&install.0, &mut images, DEFAULT_COLOR_CURVE) {
         curves.default = curve;
     }
@@ -538,27 +512,6 @@ mod tests {
     use crate::scripting::rules;
     use daolib_sys::read_frame_effects;
     use paragon_core::rendering::frame_effects::effect_file::{Runtime, parse_size};
-
-    /// When a frame's clocks are stepped, the frame effects shall hold the scene camera's far plane as their focal
-    /// plane.
-    #[test]
-    fn the_frame_caches_the_scene_cameras_far_plane() {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.init_resource::<Time<Real>>()
-            .add_systems(Update, (cache_frame_parameters, tick));
-        let far = 750.0;
-        app.world_mut().spawn((
-            GameFrameEffects,
-            Projection::Perspective(PerspectiveProjection { far, ..default() }),
-        ));
-        app.update();
-        assert_eq!(
-            rules::rules(app.world()).frame_effects().focal_plane(),
-            far,
-            "the camera's far plane was cached"
-        );
-    }
 
     /// Programs compiled from effect files' texts, given by name to core's lists.
     struct Compiled(Vec<Arc<Program>>);
@@ -848,68 +801,64 @@ mod tests {
         assert_eq!(i.float("Kept"), Some(9.0));
     }
 
-    /// SetAreaColorCurve 0x00458990: a curve the install has is loaded under the area's own name (0x004589BB).
+    /// The file a colour curve is loaded from (SetAreaColorCurve 0x00458990 for an area's, Startup 0x00458B10 for the
+    /// default), by the curve's name and the files the install has.
     #[test]
-    fn set_area_color_curve_0x00458990_loads_the_areas_own_curve_where_the_install_has_it() {
-        let has = |f: &str| f == "cc_lothering.dds";
-        assert_eq!(
-            texture_manager_load_file("cc_lothering", has).as_deref(),
-            Some("cc_lothering.dds")
-        );
+    fn set_area_color_curve_0x00458990_and_startup_0x00458b10_load_the_curves_file() {
+        let rows: [(&str, &str, &[&str], &str); 4] = [
+            // SetAreaColorCurve 0x00458990: a curve the install has is loaded under the area's own name (0x004589BB).
+            (
+                "the area's own",
+                "cc_lothering",
+                &["cc_lothering.dds"],
+                "cc_lothering.dds",
+            ),
+            // TextureManager::Load 0x00845D80 loads `default_missing` (0x00C39DA0, at 0x008461CA) for a name it does not
+            // find, and that, not the default curve, fills the area's slot (GetColorCurveTextureRef 0x004560D0 takes the
+            // default only empty).
+            (
+                "an area's the install lacks",
+                "cc_lothering",
+                &["default_missing.dds", "da_defaultcc.dds"],
+                "default_missing.dds",
+            ),
+            // Startup 0x00458B10: the default curve is da_defaultcc (0x00AE74EC at 0x00458CDA), loaded under its own name
+            // by Load 0x00458D04 where the install has it.
+            (
+                "the default",
+                DEFAULT_COLOR_CURVE,
+                &["da_defaultcc.dds"],
+                "da_defaultcc.dds",
+            ),
+            // Load 0x00845D80 answers a missing da_defaultcc with default_missing (0x00C39DA0, at 0x008461CA): the default
+            // slot 0x00C1EB20 is never left empty.
+            (
+                "a missing default",
+                DEFAULT_COLOR_CURVE,
+                &["default_missing.dds"],
+                "default_missing.dds",
+            ),
+        ];
+        for (case, name, files, loaded) in rows {
+            let has = |f: &str| files.iter().any(|g| *g == f);
+            assert_eq!(texture_manager_load_file(name, has).as_deref(), Some(loaded), "{case}");
+        }
     }
 
-    /// TextureManager::Load 0x00845D80 loads `default_missing` (0x00C39DA0, at 0x008461CA) for a name it does not find, and
-    /// that, not the default curve, fills the area's slot (GetColorCurveTextureRef 0x004560D0 takes the default only empty).
+    /// A curve's texture is drawn at the picture's own size, whatever it is.
     #[test]
-    fn set_area_color_curve_0x00458990_takes_default_missing_for_a_curve_the_install_lacks() {
-        let has = |f: &str| f == "default_missing.dds" || f == "da_defaultcc.dds";
-        let file = texture_manager_load_file("cc_lothering", has);
-        assert_eq!(file.as_deref(), Some("default_missing.dds"));
-    }
-
-    /// Nothing between Load (0x004589C1) and the store (0x004589DB) checks the texture's size: a curve not 256 wide is
-    /// drawn at its own size.
-    #[test]
-    fn set_area_color_curve_0x00458990_takes_a_curve_whatever_its_size() {
-        let picture = daolib_sys::Picture {
-            width: 4,
-            height: 1,
-            rgba: vec![9; 16],
-        };
-        let image = curve_image(&picture);
-        assert_eq!((image.width(), image.height()), (4, 1));
-    }
-
-    /// Startup 0x00458B10: the default curve is da_defaultcc (0x00AE74EC at 0x00458CDA), loaded under its own name by
-    /// Load 0x00458D04 where the install has it.
-    #[test]
-    fn startup_0x00458b10_loads_da_defaultcc_as_the_default_curve() {
-        let has = |f: &str| f == format!("{DEFAULT_COLOR_CURVE}.dds");
-        assert_eq!(
-            texture_manager_load_file(DEFAULT_COLOR_CURVE, has).as_deref(),
-            Some("da_defaultcc.dds")
-        );
-    }
-
-    /// Load 0x00845D80 answers a missing da_defaultcc with default_missing (0x00C39DA0, at 0x008461CA): the default slot
-    /// 0x00C1EB20 is never left empty.
-    #[test]
-    fn startup_0x00458b10_takes_default_missing_for_a_missing_default_curve() {
-        let has = |f: &str| f == "default_missing.dds";
-        let file = texture_manager_load_file(DEFAULT_COLOR_CURVE, has);
-        assert_eq!(file.as_deref(), Some("default_missing.dds"));
-    }
-
-    /// Nothing between Load 0x00458D04 and the store 0x00458D14 checks the default curve's size.
-    #[test]
-    fn startup_0x00458b10_takes_the_default_curve_whatever_its_size() {
-        let picture = daolib_sys::Picture {
-            width: 2,
-            height: 2,
-            rgba: vec![3; 16],
-        };
-        let image = curve_image(&picture);
-        assert_eq!((image.width(), image.height()), (2, 2));
+    fn set_area_color_curve_0x00458990_and_startup_0x00458b10_take_a_curve_whatever_its_size() {
+        // Nothing between Load (0x004589C1) and the store (0x004589DB) checks the texture's size: a curve not 256 wide is
+        // drawn at its own size. Nothing between Load 0x00458D04 and the store 0x00458D14 checks the default curve's size.
+        for (width, height) in [(4, 1), (2, 2)] {
+            let picture = daolib_sys::Picture {
+                width,
+                height,
+                rgba: vec![9; (width * height * 4) as usize],
+            };
+            let image = crate::render::stored_image(&picture);
+            assert_eq!((image.width(), image.height()), (width, height));
+        }
     }
 
     /// The renderer's start: da_distortion by its material, da_copybackbuffer by its `requires`, both on, the first list in
@@ -1315,16 +1264,22 @@ mod tests {
         )
     }
 
-    /// The copies `line` adds to its filter: FBParseCopy 0x00460A40 adds one, or nothing on a line it refuses.
-    fn copies(line: &str) -> Vec<FrameEffectInstruction> {
+    /// The instructions [`copy_file`]'s effect holding `line` reads.
+    fn instructions(line: &str) -> Vec<FrameEffectInstruction> {
         read_frame_effects(copy_file(line).as_bytes())
             .expect("read")
-            .iter()
-            .flat_map(|e| &e.stages)
-            .flat_map(|s| &s.filters)
-            .flat_map(|f| &f.instructions)
+            .into_iter()
+            .flat_map(|e| e.stages)
+            .flat_map(|s| s.filters)
+            .flat_map(|f| f.instructions)
+            .collect()
+    }
+
+    /// The copies `line` adds to its filter: FBParseCopy 0x00460A40 adds one, or nothing on a line it refuses.
+    fn copies(line: &str) -> Vec<FrameEffectInstruction> {
+        instructions(line)
+            .into_iter()
             .filter(|i| matches!(i, FrameEffectInstruction::Copy { .. }))
-            .cloned()
             .collect()
     }
 
@@ -1454,18 +1409,14 @@ mod tests {
     /// The binds `line` adds to its filter, as (subject, slot, viewport mode): FBParseBind 0x00460CE0 adds one, or
     /// nothing on a line it refuses.
     fn binds(line: &str) -> Vec<(BindSubject, i32, i32)> {
-        read_frame_effects(copy_file(line).as_bytes())
-            .expect("read")
-            .iter()
-            .flat_map(|e| &e.stages)
-            .flat_map(|s| &s.filters)
-            .flat_map(|f| &f.instructions)
+        instructions(line)
+            .into_iter()
             .filter_map(|i| match i {
                 FrameEffectInstruction::Bind {
                     subject,
                     slot,
                     viewport,
-                } => Some((subject.clone(), *slot, *viewport)),
+                } => Some((subject, slot, viewport)),
                 _ => None,
             })
             .collect()
@@ -1630,14 +1581,10 @@ mod tests {
     /// The dumps `line` adds to its filter, as (target, path): FBParseDump 0x00461190 adds one, or nothing on a line it
     /// refuses.
     fn dumps(line: &str) -> Vec<(String, String)> {
-        read_frame_effects(copy_file(line).as_bytes())
-            .expect("read")
-            .iter()
-            .flat_map(|e| &e.stages)
-            .flat_map(|s| &s.filters)
-            .flat_map(|f| &f.instructions)
+        instructions(line)
+            .into_iter()
             .filter_map(|i| match i {
-                FrameEffectInstruction::Dump { target, path } => Some((target.clone(), path.clone())),
+                FrameEffectInstruction::Dump { target, path } => Some((target, path)),
                 _ => None,
             })
             .collect()
@@ -1869,6 +1816,8 @@ mod tests {
         effects(app).loaded_effect("x").expect("x").time()
     }
 
+    /// When a frame's clocks are stepped, the frame effects shall hold the scene camera's far plane as their focal
+    /// plane.
     /// 0x00455D6F-0x00455D71: each frame, `scene_focalplane` is the scene camera's far plane as it is that frame.
     #[test]
     fn renderer_cache_frame_parameters_0x00455d50_gives_the_effects_the_scene_cameras_far_plane() {

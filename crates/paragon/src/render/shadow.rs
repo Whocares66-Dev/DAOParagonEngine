@@ -591,18 +591,12 @@ mod tests {
 
     /// The body of `map_place` in dao_shadow.wesl, where the receivers' matrix (+0x80) is applied.
     fn map_place_body() -> &'static str {
-        let shader = include_str!("shaders/dao_shadow.wesl");
-        let start = shader.find("fn map_place(").expect("map_place's entry");
-        let end = start + shader[start..].find("\n}").expect("its body's end");
-        &shader[start..end]
+        crate::render::shader_fn_body(include_str!("shaders/dao_shadow.wesl"), "map_place")
     }
 
     /// The body of `sun_shadow_taps` in dao_shadow.wesl, which reads the constants `StopPartition` (0x00452D40) loads.
     fn sun_shadow_taps_body() -> &'static str {
-        let shader = include_str!("shaders/dao_shadow.wesl");
-        let start = shader.find("fn sun_shadow_taps(").expect("sun_shadow_taps's entry");
-        let end = start + shader[start..].find("\n}").expect("its body's end");
-        &shader[start..end]
+        crate::render::shader_fn_body(include_str!("shaders/dao_shadow.wesl"), "sun_shadow_taps")
     }
 
     /// `StopPartition` 0x00452D40 to 0x00452D56: with the maps off nothing is loaded for the receivers, which then read
@@ -618,26 +612,26 @@ mod tests {
         assert!(guard + lit < near, "the switch is read before any map: {body}");
     }
 
-    /// 0x00452D93 to 0x00452DA3: c12 to c15 are the near partition's receivers' matrix (+0x80), so the near map is read
-    /// at the near cascade's place, in the sun's first layer.
+    /// Each map is read at its own partition's receivers' matrix (+0x80).
     #[test]
-    fn stop_partition_gives_the_near_map_the_near_partitions_matrix() {
+    fn stop_partition_gives_each_map_its_partitions_matrix() {
         let body = sun_shadow_taps_body();
-        assert!(
-            body.contains("near_shadow(base, map_place(0u, world), single)"),
-            "the near map at cascade 0: {body}"
-        );
-    }
-
-    /// 0x00452DE7 to 0x00452DF1: c16 to c19 are the far partition's receivers' matrix (+0x80), so the far map is read at
-    /// the far cascade's place, in the sun's second layer.
-    #[test]
-    fn stop_partition_gives_the_far_map_the_far_partitions_matrix() {
-        let body = sun_shadow_taps_body();
-        assert!(
-            body.contains("far_shadow(base + 1, map_place(1u, world), single)"),
-            "the far map at cascade 1: {body}"
-        );
+        for (case, read) in [
+            // 0x00452D93 to 0x00452DA3: c12 to c15 are the near partition's receivers' matrix (+0x80), so the near map is
+            // read at the near cascade's place, in the sun's first layer.
+            (
+                "the near map at cascade 0",
+                "near_shadow(base, map_place(0u, world), single)",
+            ),
+            // 0x00452DE7 to 0x00452DF1: c16 to c19 are the far partition's receivers' matrix (+0x80), so the far map is
+            // read at the far cascade's place, in the sun's second layer.
+            (
+                "the far map at cascade 1",
+                "far_shadow(base + 1, map_place(1u, world), single)",
+            ),
+        ] {
+            assert!(body.contains(read), "{case}: {body}");
+        }
     }
 
     /// 0x00452DA5 to 0x00452DE2: c20 is the near partition's plane (+0x160, normal minus forward, BuildFrustum

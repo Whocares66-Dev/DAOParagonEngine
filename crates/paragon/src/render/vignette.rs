@@ -77,17 +77,8 @@ impl Plugin for VignettePlugin {
 struct VignetteTexture(Handle<Image>);
 
 fn load_texture(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
-    let handle = match install
-        .0
-        .read("da_vignette.dds")
-        .and_then(|b| daolib_sys::Picture::decode(&b, false))
-    {
-        Ok(picture) => images.add(crate::convert::with_mips(&picture, TextureFormat::Rgba8Unorm, |_| {})),
-        Err(e) => {
-            warn!("da_vignette.dds: {e}");
-            Handle::default()
-        }
-    };
+    let file = "da_vignette.dds";
+    let handle = crate::render::stored_texture(file, install.0.read(file), &mut images).unwrap_or_default();
     commands.insert_resource(VignetteTexture(handle));
 }
 

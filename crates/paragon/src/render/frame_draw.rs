@@ -37,8 +37,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
-use paragon_core::rendering::frame_effects::effect_file::parse_size;
-use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
+use paragon_core::rendering::frame_effects::effect_file::{Surface, TargetSize, Texture, parse_size};
 use paragon_core::rendering::frame_effects::{PlannedStep, PlannedValue};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -319,16 +318,9 @@ pub struct FadeMasks {
 }
 
 fn load_masks(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
-    let mut load = |name: &str| match install
-        .0
-        .read_shipped(&format!("{name}.dds"))
-        .and_then(|b| daolib_sys::Picture::decode(&b, false))
-    {
-        Ok(picture) => images.add(crate::convert::with_mips(&picture, TextureFormat::Rgba8Unorm, |_| {})),
-        Err(e) => {
-            warn!("{name}.dds: {e}");
-            Handle::default()
-        }
+    let mut load = |name: &str| {
+        let file = format!("{name}.dds");
+        crate::render::stored_texture(&file, install.0.read_shipped(&file), &mut images).unwrap_or_default()
     };
     commands.insert_resource(FadeMasks {
         saturate: load("fadesaturatemask"),
@@ -559,7 +551,7 @@ fn prepare_frame(
     let main = view.main_texture().size();
     let format = view.main_texture_format();
     // INFERRED (#169): sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again is unread.
-    let sized = |t: &paragon_core::rendering::frame_effects::effect_file::TargetSize| {
+    let sized = |t: &TargetSize| {
         (
             parse_size(&t.width, main.width, main.height).max(1),
             parse_size(&t.height, main.width, main.height).max(1),
@@ -778,10 +770,7 @@ mod tests {
     /// read, and puts no alpha of its own in place of it.
     #[test]
     fn the_bloom_mask_scales_the_frame_alpha_with_its_colour() {
-        let shader = include_str!("shaders/dao_frame.wesl");
-        let start = shader.find("fn bloom_mask(").expect("the bloom mask's entry");
-        let end = start + shader[start..].find("\n}").expect("its body's end");
-        let body = &shader[start..end];
+        let body = crate::render::shader_fn_body(include_str!("shaders/dao_frame.wesl"), "bloom_mask");
         assert!(
             body.contains("let c = textureSample(source, point_sampler, in.uv);"),
             "the mask samples the whole texel, alpha included: {body}"
