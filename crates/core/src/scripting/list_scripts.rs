@@ -95,7 +95,7 @@ pub(crate) fn is_shared_stage(tag: &str) -> bool {
 /// The scripts a list takes from the table (0x006FBA00): its rows in order, those of "any" or the list's name, the
 /// memory band's only in the single player module. Empty scripts are dropped (the engine would push them and run
 /// nothing).
-pub fn list_scripts_of(rows: &[(i32, String, String)], list: &str, module_name: &str) -> Vec<String> {
+pub(crate) fn list_scripts_of(rows: &[(i32, String, String)], list: &str, module_name: &str) -> Vec<String> {
     rows.iter()
         .filter(|(_, area, _)| area.eq_ignore_ascii_case("any") || area.eq_ignore_ascii_case(list))
         .filter(|(_, _, script)| {

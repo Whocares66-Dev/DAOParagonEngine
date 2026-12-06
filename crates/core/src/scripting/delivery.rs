@@ -147,7 +147,7 @@ impl World {
     /// Runs a rule that needs scripts or tables, now, for a caller that was handed neither: `run` is called with the
     /// script functions over this world and the installed machine's scripts and tables (over none in a world with no
     /// machine). What the scripts printed is kept for the host's log.
-    pub fn with_script_host<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
+    pub(crate) fn with_script_host<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
         self.with_script_machine(|world, scripts, data| {
             let (answer, mut printed) = {
                 let mut functions = crate::scripting::delivery::functions(&mut *world);
@@ -236,7 +236,7 @@ impl World {
 
     /// What the deliveries made now through the installed machine ran and printed since the last call, for the
     /// host's log.
-    pub fn take_delivered_now(&mut self) -> Dispatched {
+    pub(crate) fn take_delivered_now(&mut self) -> Dispatched {
         std::mem::take(&mut self.delivered_now)
     }
 

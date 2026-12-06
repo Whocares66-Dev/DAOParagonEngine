@@ -135,7 +135,7 @@ pub fn run_event(
 
 /// script.ldf's `EVENT_TYPE_LISTENER`: what a listener is sent when an event it listens for has
 /// reached its target's script (`RegisterEventListener`).
-pub const LISTENER: i32 = 21;
+pub(crate) const LISTENER: i32 = 21;
 
 /// The table of the engine's events, engineevents.gda (m2da_base 114): a script by event type.
 const ENGINE_EVENTS: i32 = 114;
@@ -213,7 +213,7 @@ const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 /// at once (`AIMaster::DeliverNow` 0x0064AD80) is not part of the drain and never on the queue
 /// ([`World::deliver_now`]); what the deliveries at once since the last call ran and printed is handed back with this
 /// call's own.
-pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
+pub(crate) fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
     let mode = world.game_mode_controller().mode();
     let stopped = world.world_clocks_stopped();
     let area_steps = world.loading_routine() == Some(crate::game_modes::game_mode_loading::LoadRoutine::AreaLoadSteps);
@@ -256,7 +256,7 @@ pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Opt
 ///   delivers nothing of the world it leaves;
 /// - any other mode (a cutscene, a movie, the party picker, the fixed camera: slot +0x48 `Stub::ReturnFalse`
 ///   0x005C5E80), and no mode at all (`JZ` 0x00641FA4): nothing calls it, and the events wait for a mode that does.
-pub fn frame_drains(mode: GameMode, stopped: bool, held: bool, area_steps: bool) -> bool {
+pub(crate) fn frame_drains(mode: GameMode, stopped: bool, held: bool, area_steps: bool) -> bool {
     match mode {
         GameMode::CharGen => true,
         GameMode::Loading => area_steps && !held,

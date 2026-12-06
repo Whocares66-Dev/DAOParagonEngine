@@ -147,7 +147,7 @@ impl<'a> Functions<'a> {
     /// does (APPLY_EFFECT, REMOVE_EFFECT, COMMAND_PENDING): not queued, the object its OBJECT_SELF,
     /// the script engineevents.gda names for the type (rules_core for these), else the object's
     /// (events::event_script); then delivered as `deliver` says. No script runs nothing.
-    pub fn run_on_object(&mut self, object: u32, e: EventData) -> Result<(), String> {
+    pub(crate) fn run_on_object(&mut self, object: u32, e: EventData) -> Result<(), String> {
         self.run_on_object_with(object, e, None)
     }
 
@@ -186,7 +186,7 @@ impl<'a> Functions<'a> {
     /// none), as `AIMaster::DeliverNow` (0x0064AD80) hands it on: the script run in place of the object's own. The
     /// delivery is made inside this call: by this call's machine as a nested run where it has one (a script command's
     /// handler), else by the world's installed one ([`World::deliver_now`](crate::world::World::deliver_now)).
-    pub fn run_event_script_with(&mut self, object: u32, e: EventData, own: Option<&str>) {
+    pub(crate) fn run_event_script_with(&mut self, object: u32, e: EventData, own: Option<&str>) {
         let own = own.filter(|s| !s.is_empty());
         // An object with no event handler (the party, a world map, a pin: `AIMaster::ProcessEvent` 0x0064A8C0 finds no
         // `CCObject` behind it nor an area or module type, 0x0064A95C..0x0064A9BF) has the event freed, nothing run.
@@ -289,7 +289,7 @@ impl<'a> Functions<'a> {
 /// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>`
 /// by `resize(index + 1)` (0x0063D330, called at 0x00A5B9CF), which value-initialises the new slots to 0, not
 /// OBJECT_INVALID.
-pub const EVENT_OBJECT_FILL: u32 = 0;
+pub(crate) const EVENT_OBJECT_FILL: u32 = 0;
 
 /// AddCommand's behaviour when the call carries none: the handler's local starts at -1 (0x0066E165 path).
 pub(crate) const BEHAVIOUR_UNSET: i32 = -1;
