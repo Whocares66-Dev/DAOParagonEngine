@@ -303,8 +303,12 @@ pub struct Tree {
     /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode change's
     /// HUD in explore and combat hides the alerts (scene 0x2C).
     pub training: bool,
-    /// The party's pool (the hero first, then every follower with a state) and their names.
-    pub pool: Vec<(u32, String)>,
+    /// `Party.PoolMembers`: the party's pool (+0x244, the hero first, then every follower with a state), each read as a
+    /// creature, in camp the item upgrade's and always the store picker's list (panels/hud.rs).
+    pub pool_members: Vec<Member>,
+    /// `Party.Summons` (+0x100, `CCParty::RebuildBar` 0x00635B60): the bar's four slots, each slot's member's summon read as
+    /// a creature, none for a member with no summon or a slot with no member.
+    pub summons: [Option<Member>; crate::game::party::party_bar::BAR_SLOTS],
     /// The names `GetObjectNameByID` answers: the pool's, and any other object a pool member's tactics name.
     pub object_names: Vec<(u32, String)>,
     /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`: each

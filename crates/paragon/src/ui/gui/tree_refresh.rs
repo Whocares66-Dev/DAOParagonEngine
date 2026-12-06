@@ -485,6 +485,14 @@ pub(super) fn refresh_tree(
         })
     };
     tree.members = ids.iter().filter_map(|&id| view(id)).collect();
+    // The party's pool (+0x244), `Party.PoolMembers`, each a creature's view (a member of the bar's is the one just made),
+    // and the bar's summons (+0x100, `Party.Summons`), a slot each, as the bar's rebuild stores them (0x00635F2E).
+    let pool: Vec<Member> = paragon_core::game::party::membership::pool(w)
+        .into_iter()
+        .filter_map(|id| tree.members.iter().find(|m| m.id == id).cloned().or_else(|| view(id)))
+        .collect();
+    tree.pool_members = pool;
+    tree.summons = bar.summon_slots().map(&mut view);
     tree.selectable_members = bar.selectable;
     tree.selected_count = bar.selected;
     // The creature the creation screen works on, which StartCharGen publishes as `CharGenCreature` (0x0066B0E0, its +0x18
@@ -514,14 +522,10 @@ pub(super) fn refresh_tree(
     };
     // The GUI elements a tutorial's script marked (`HighlightGuiElement`), the movies' `GUI.GuiHighlights`.
     tree.gui_highlights = w.interface().gui_highlights;
-    // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
-    tree.pool = paragon_core::game::party::membership::pool(w)
-        .into_iter()
-        .filter_map(|id| Some((id, object_name(w.get(id)?, &talks))))
-        .collect();
     // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute): the movie asks
-    // for the objects a row's TargetID and ConditionID name, which a follower that left the pool may still be.
-    tree.object_names = tree.pool.clone();
+    // for the pool's, the tactics screen's per-follower targets and conditions, and for the objects a row's TargetID and
+    // ConditionID name, which a follower that left the pool may still be.
+    tree.object_names = tree.pool_members.iter().map(|m| (m.id, m.name.clone())).collect();
     for member in paragon_core::game::party::membership::pool(w) {
         let rows = paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, member).map_or(&[][..], |t| t.rows());
         for e in rows {

@@ -33,6 +33,10 @@ use super::observer::Walk;
 pub enum List {
     /// `Party.Members`: the party bar's creatures (`CCParty::RebuildBar` 0x00635B60).
     PartyMembers,
+    /// `Party.Summons`: the bar's summons, a slot each (`RebuildBar` 0x00635B60, `summons.Set` at 0x00635F2E).
+    PartySummons,
+    /// `Party.PoolMembers`: the party's pool (+0x244).
+    PoolMembers,
     /// A creature's `EffectList`, by the creature's id (`CCCreature::RefreshEffectList` 0x006B9470, run when its effects
     /// change, 0x006BBCB0).
     Effects(u32),
@@ -137,7 +141,13 @@ impl Tree {
         let l = &mut self.lists;
         l.set_selected_char(creature);
         l.set(List::PartyMembers, self.members.iter().map(|m| m.id));
-        for m in self.members.iter().chain(self.outsider.as_ref()) {
+        l.set(
+            List::PartySummons,
+            self.summons.iter().map(|s| s.as_ref().map(|m| m.id)),
+        );
+        l.set(List::PoolMembers, self.pool_members.iter().map(|m| m.id));
+        let bar = self.members.iter().chain(self.summons.iter().flatten());
+        for m in bar.chain(&self.pool_members).chain(self.outsider.as_ref()) {
             l.set(List::Effects(m.id), m.effects.iter().map(|i| (i.ability, i.hostile)));
         }
         let j = &self.journal;
@@ -214,10 +224,19 @@ impl Tree {
                 trail.push(l.selected_char_notices());
                 creature_tail(&mut trail, self.screens_creature(), rest);
             }
-            ["Party", "Members", rest @ ..] => {
-                trail.push(l.notices(List::PartyMembers));
+            ["Party", name @ ("Members" | "Summons" | "PoolMembers"), rest @ ..] => {
+                let list = match *name {
+                    "Members" => List::PartyMembers,
+                    "Summons" => List::PartySummons,
+                    _ => List::PoolMembers,
+                };
+                trail.push(l.notices(list));
                 if let [n, tail @ ..] = rest {
-                    let creature = n.parse::<usize>().ok().and_then(|n| self.members.get(n)).map(|m| m.id);
+                    let creature = n
+                        .parse()
+                        .ok()
+                        .and_then(|n| self.party_list_member(name, n))
+                        .map(|m| m.id);
                     creature_tail(&mut trail, creature, tail);
                 }
             }

@@ -36,7 +36,7 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
     };
     let creature = member.map(|m| paragon_core::game::items::can_use::RequirementsCreature {
         member: m,
-        in_pool: tree.pool.iter().any(|(id, _)| *id == m.id),
+        in_pool: tree.pool_members.iter().any(|p| p.id == m.id),
         condition: &condition,
     });
     paragon_core::game::items::can_use::get_item_requirements(&data, item, creature)

@@ -8,7 +8,7 @@ use crate::world::creature::pickable::is_pickable;
 
 /// The party bar's slots (CCParty+0xC8, built by 0x00635B60): the active party in its order, the first four (the four-entry
 /// arrays made at 0x00635B8F, the walk's `CMP dword ptr [ESP + 0x14], 0x4` at 0x00635CB7).
-pub(super) const BAR_SLOTS: usize = 4;
+pub const BAR_SLOTS: usize = 4;
 
 /// The party bar as the GUI's `Party.*` tokens read it (`CCParty::RebuildBar` 0x00635B60).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

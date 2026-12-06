@@ -493,7 +493,16 @@ fn ask(
     }
     let mut members: Vec<(u32, String)> = {
         let tree: std::sync::MutexGuard<Tree> = tree.0.lock().unwrap();
-        let mut subjects: Vec<(u32, String)> = tree.members.iter().map(|m| (m.id, m.tag.clone())).collect();
+        // The bar's members and their summons, each joining the active party rendered (`CCParty::Add` 0x00637560 calls
+        // `UpdatePortrait`), and in camp the rest of the pool (`UpdatePortraitsForArea` 0x00631EB0 ->
+        // `UpdateInactivePortraits` 0x00631710), whose portraits the camp's screens show.
+        let pool = tree.pool_members.iter().filter(|_| tree.in_camp);
+        let mut subjects: Vec<(u32, String)> = Vec::new();
+        for m in tree.members.iter().chain(tree.summons.iter().flatten()).chain(pool) {
+            if !subjects.iter().any(|s| s.0 == m.id) {
+                subjects.push((m.id, m.tag.clone()));
+            }
+        }
         // The party picker's followers, whose portraits its slots show (#147).
         if let Some(p) = &tree.picker {
             subjects.extend(
