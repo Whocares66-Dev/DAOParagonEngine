@@ -366,47 +366,17 @@ mod tests {
         let data = tables().int(1, "TargetType", 60, 4).int(1, "ShowInTactics", 60, 1);
         let offers = Offers::new(&w, &data);
         // Target 9 has no row: no command is offered for it, so only the fall-backs can make a command valid.
+        // (case, target, base, command, parameter, item given, valid)
+        #[rustfmt::skip]
         let cases: &[(&str, i32, i32, i32, i32, Option<u32>, bool)] = &[
             ("attack, offered for an enemy", 3, 1, 2, 999, None, true),
             ("attack, not offered for Self", 1, 1, 2, 0, None, false),
             ("Use Ability offered: any parameter", 1, 1, 4, 999, None, true),
-            (
-                "Use Ability not offered, the parameter an ability offered",
-                9,
-                1,
-                4,
-                50,
-                None,
-                true,
-            ),
-            (
-                "Use Ability not offered, an ability it has not",
-                9,
-                1,
-                4,
-                51,
-                None,
-                false,
-            ),
-            (
-                "Use Item offered for an enemy (ability 60's bit 4)",
-                3,
-                1,
-                7,
-                0,
-                None,
-                true,
-            ),
+            ("Use Ability not offered, the parameter an ability offered", 9, 1, 4, 50, None, true),
+            ("Use Ability not offered, an ability it has not", 9, 1, 4, 51, None, false),
+            ("Use Item offered for an enemy (ability 60's bit 4)", 3, 1, 7, 0, None, true),
             ("Use Item not offered, no item given", 9, 1, 7, item as i32, None, false),
-            (
-                "Use Item not offered, no item for the target",
-                9,
-                1,
-                7,
-                item as i32,
-                Some(item),
-                false,
-            ),
+            ("Use Item not offered, no item for the target", 9, 1, 7, item as i32, Some(item), false),
             ("a mode with none", 1, 1, 5, 0, None, false),
         ];
         for &(case, target, base, command, param, given, valid) in cases {

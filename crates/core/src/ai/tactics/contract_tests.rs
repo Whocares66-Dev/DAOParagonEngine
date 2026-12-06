@@ -17,6 +17,7 @@ use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::test_support::{ANY_COLUMN, TableRows};
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use Value::{Int as I, Object as O};
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 /// Ability, a mode, Use Item; a plain condition and a per-follower one under base 1, one under the AOE-filtering base
 /// 4; ability 50 to use, 51 a mode, 53 to use with an area.
 pub(super) fn tables() -> TableRows {
+    #[rustfmt::skip]
     let rows: &[(i32, i32, &[(&str, i32)])] = &[
         (140, 1, &[("FollowerAI", 1), ("Type", 1)]),
         (140, 2, &[("FollowerAI", 1), ("Type", 2)]),
@@ -33,51 +35,17 @@ pub(super) fn tables() -> TableRows {
         (140, 5, &[("FollowerAI", 1), ("Type", 16)]),
         (140, 6, &[("FollowerAI", 1), ("Type", 32), ("GeneratePerFollower", 1)]),
         (141, 2, &[("FollowerAI", 1), ("ValidForTarget", 4 | 16 | 32)]),
-        (
-            141,
-            4,
-            &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF), ("UseType", 4)],
-        ),
-        (
-            141,
-            5,
-            &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF), ("UseType", 2)],
-        ),
-        (
-            141,
-            7,
-            &[
-                ("FollowerAI", 1),
-                ("ValidForTarget", 0x3FFFF),
-                ("UseType", 4),
-                ("UseItem", 1),
-            ],
-        ),
+        (141, 4, &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF), ("UseType", 4)]),
+        (141, 5, &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF), ("UseType", 2)]),
+        (141, 7, &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF), ("UseType", 4), ("UseItem", 1)]),
         (137, 10, &[("FollowerAI", 1), ("ConditionBase", 1), ("ShowOnSelf", 1)]),
-        (
-            137,
-            11,
-            &[("FollowerAI", 1), ("ConditionBase", 1), ("GeneratePerFollower", 1)],
-        ),
+        (137, 11, &[("FollowerAI", 1), ("ConditionBase", 1), ("GeneratePerFollower", 1)]),
         (137, 20, &[("FollowerAI", 1), ("ConditionBase", 4), ("ShowOnSelf", 1)]),
         (139, 1, &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF)]),
-        (
-            139,
-            4,
-            &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF), ("FilterAOE", 1)],
-        ),
+        (139, 4, &[("FollowerAI", 1), ("ValidForTarget", 0x3FFFF), ("FilterAOE", 1)]),
         (1, 50, &[("AbilityType", 1), ("UseType", 4), ("ShowInTactics", 1)]),
         (1, 51, &[("AbilityType", 1), ("UseType", 2), ("ShowInTactics", 1)]),
-        (
-            1,
-            53,
-            &[
-                ("AbilityType", 1),
-                ("UseType", 4),
-                ("ShowInTactics", 1),
-                ("AOE_Type", 2),
-            ],
-        ),
+        (1, 53, &[("AbilityType", 1), ("UseType", 4), ("ShowInTactics", 1), ("AOE_Type", 2)]),
     ];
     let mut t = TableRows::default();
     for &(table, row, cells) in rows {
@@ -113,7 +81,11 @@ pub(super) fn party() -> (World, u32, u32, u32) {
 
 /// A script command run as `caller`'s with the tables, and the stack it leaves.
 pub(super) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    let data = tables();
+    run(w, caller, command, args, Some(&tables()))
+}
+
+/// A script command run as `caller`'s with `data` for the tables (none: the game's own), and the stack it leaves.
+fn run(w: &mut World, caller: u32, command: u16, args: &[Value], data: Option<&dyn Data>) -> Vec<Value> {
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
     ops.push(Op::Action {
         command,
@@ -124,7 +96,9 @@ pub(super) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> 
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&data);
+    if data.is_some() {
+        f.game.tables = data;
+    }
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -281,23 +255,8 @@ fn set_tactic_entry_writes_a_valid_row_and_leaves_an_invalid_one() {
     }
     // Without the tables nothing is taken: every flag reads 0 (0x00661714).
     let (mut w, hero, a, _) = party();
-    let mut machine = Machine::default();
-    let ops = [O(a), I(1), I(1), I(3), I(10), I(2), I(0)];
-    let mut code: Vec<Op> = ops.iter().rev().cloned().map(Op::Const).collect();
-    code.extend([
-        Op::Action {
-            command: SET_TACTIC_ENTRY,
-            args: 7,
-        },
-        Op::Retn,
-    ]);
-    machine.caller = hero;
-    machine
-        .run(
-            &Arc::new(Script::assemble("t", code)),
-            &mut crate::scripting::delivery::functions(&mut w),
-        )
-        .unwrap();
+    let row = [O(a), I(1), I(1), I(3), I(10), I(2), I(0)];
+    run(&mut w, hero, SET_TACTIC_ENTRY, &row, None);
     assert_eq!(row_ints(&mut w, a, 1), [0; 5]);
 }
 
@@ -537,33 +496,16 @@ fn the_item_refresh_follows_the_item() {
 
 /// An item's values with its owner and its ability, the rest as an item has them.
 pub(super) fn item_data(owner: u32, ability: i32) -> crate::game::items::ItemData {
-    crate::game::items::ItemData {
+    let template = crate::game::items::ItemTemplate {
         base_item: 1,
-        variation: 0,
-        material: 0,
-        material_progress: 0,
         stack: 1,
+        ability,
+        ..Default::default()
+    };
+    crate::game::items::ItemData {
         owner,
         droppable: true,
-        stealable: false,
-        indestructible: false,
-        irremovable: false,
-        plot: false,
-        unique: false,
-        damaged: false,
-        made: false,
-        no_template: false,
-        heraldry: 0,
-        newly_acquired: false,
-        value: 0,
-        base_cost: 0,
-        sub_group: 0,
-        store_mark: crate::game::store::StoreMark::Unmarked,
-        ability,
-        props: Default::default(),
-        runes: Vec::new(),
-        reservations: Vec::new(),
-        property_vfx: Default::default(),
+        ..crate::game::items::ItemData::of(&template)
     }
 }
 
