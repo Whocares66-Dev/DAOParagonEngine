@@ -1,6 +1,6 @@
 //! The physics answers of a safe-place search over the level's collision: IsLocationSafe's ray across a footprint
-//! ([`ray_clear`]), and the safe spot the commands and the snap ask for, whose rule is core's (`WalkGrid::get_safe_location_in`
-//! and `WalkGrid::nearest_free_in`, `CCArea::GetSafeLocation` 0x0073E370 and `NearestFree` 0x0073E7F0) over the area's
+//! ([`ray_clear`]), and the safe spot the commands and the snap ask for, whose rule is core's (`WalkGrid::get_safe_location`
+//! and `WalkGrid::nearest_free`, `CCArea::GetSafeLocation` 0x0073E370 and `NearestFree` 0x0073E7F0) over the area's
 //! scene ([`crate::movement::walkgrid::SceneOf`]).
 
 use crate::vector::ToCore;
@@ -9,8 +9,10 @@ use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::ai::pathfinding::placement::SafeLocationAsk;
 use paragon_core::world::placement::SafeSearch;
 
-/// A safe spot for a creature placed at run time with no mover of its own (a safe SetPosition, a jump): [`safe_spot_of`]
-/// for the default mover.
+/// The safe spot about `at` within `max_radius` over the area's scene: toward a direction (the snap of a moving creature,
+/// 0x006B18A9, which has no reachable flag) NearestFree's, else GetSafeLocation's with snap 1 and a least radius of 0, as
+/// every caller here asks it; the probe's radius is the mover's (`PlainApproachGoal` 0x007A31C0 passes
+/// `CCCreature::Movement`). None where nothing is safe.
 pub fn safe_spot(
     grid: &WalkGrid,
     at: [f32; 3],
@@ -19,44 +21,19 @@ pub fn safe_spot(
     toward: Option<Vec2>,
     probe: &paragon_core::world::placement::SafeProbe,
 ) -> Option<[f32; 3]> {
-    safe_spot_of(
-        grid,
-        at,
-        max_radius,
-        reachable,
-        toward,
-        probe,
-        paragon_core::ai::pathfinding::Mover::default(),
-    )
-}
-
-/// The safe spot about `at` within `max_radius` over the area's scene: toward a direction (the snap of a moving creature,
-/// 0x006B18A9, which has no reachable flag) NearestFree's, else GetSafeLocation's with snap 1 and a least radius of 0, as
-/// every caller here asks it; `mover` gives IsFree's stamp radius (`PlainApproachGoal` 0x007A31C0 passes
-/// `CCCreature::Movement`). None where nothing is safe.
-pub fn safe_spot_of(
-    grid: &WalkGrid,
-    at: [f32; 3],
-    max_radius: f32,
-    reachable: bool,
-    toward: Option<Vec2>,
-    probe: &paragon_core::world::placement::SafeProbe,
-    mover: paragon_core::ai::pathfinding::Mover,
-) -> Option<[f32; 3]> {
     let ground = crate::movement::ground::current();
     let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
     let at = paragon_core::math::Vec3::from_array(at);
     let spot = match toward {
-        Some(dir) => grid.nearest_free_in(&scene, at, dir.core(), max_radius, mover, probe),
+        Some(dir) => grid.nearest_free(Some(&scene), at, dir.core(), max_radius, probe),
         None => {
             let ask = SafeLocationAsk {
                 min_radius: 0.0,
                 max_radius,
-                stamp_radius: mover.stamp_radius(),
                 reachable,
                 snap: true,
             };
-            match grid.get_safe_location_in(&scene, at, ask, probe) {
+            match grid.get_safe_location(Some(&scene), at, ask, probe) {
                 SafeSearch::Found(spot) => Some(spot),
                 SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
             }
@@ -65,7 +42,7 @@ pub fn safe_spot_of(
     spot.map(|s| s.to_array())
 }
 
-/// `CCArea::GetSafeLocation` (0x0073E370, core's `WalkGrid::get_safe_location_in`) over the area's scene, as asked.
+/// `CCArea::GetSafeLocation` (0x0073E370, core's `WalkGrid::get_safe_location`) over the area's scene, as asked.
 pub fn get_safe_location(
     grid: &WalkGrid,
     at: [f32; 3],
@@ -74,7 +51,7 @@ pub fn get_safe_location(
 ) -> SafeSearch {
     let ground = crate::movement::ground::current();
     let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-    grid.get_safe_location_in(&scene, paragon_core::math::Vec3::from_array(at), ask, probe)
+    grid.get_safe_location(Some(&scene), paragon_core::math::Vec3::from_array(at), ask, probe)
 }
 
 /// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and 0x0067CFA0, mask 0x02011134): from

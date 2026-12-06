@@ -821,7 +821,7 @@ pub(crate) fn grid_call(
 }
 
 /// No safe spot anywhere.
-pub(crate) fn nowhere(_: &WalkGrid, _: Vec3, _: f32, _: Option<Vec2>, _: &SafeProbe, _: Mover) -> Option<Vec3> {
+pub(crate) fn nowhere(_: &WalkGrid, _: Vec3, _: f32, _: Option<Vec2>, _: &SafeProbe) -> Option<Vec3> {
     None
 }
 

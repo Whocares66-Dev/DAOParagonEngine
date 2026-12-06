@@ -4,11 +4,13 @@ use crate::ai::movement::path_search::Mover;
 use crate::ai::movement::path_search::UseRing;
 use crate::ai::pathfinding::grid::OFF_GRID;
 use crate::ai::pathfinding::grid::WalkGrid;
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::ai::pathfinding::placement::Scene;
 use crate::math::Quat;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::placement::SafeProbe;
+use crate::world::placement::SafeSearch;
 
 /// What `CCPlaceable::GetPatchUseSpot` (0x0074DFB0) answers its caller, `MeleeRingSpot` (0x0074F240).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,14 +195,19 @@ impl WalkGrid {
             size: ring.personal_space,
             ..Mover::default()
         };
-        // GetSafeLocation with reachable 0 about `p`, given at `z`: IsLocationSafe at the point (its z) and the rings'
-        // (their grid heights).
+        // GetSafeLocation with reachable 0 and snap 0 about `p`, given at `z`: IsLocationSafe at the point (its z) and the
+        // rings' (their grid heights).
         let safe_about = |p: Vec2, z: f32, reach: f32| {
-            let ray = |q: Vec2| {
-                let qz = if q == p { z } else { self.grid_height_at(q) };
-                self.is_location_safe_in(scene, q.extend(qz), probe)
+            let ask = SafeLocationAsk {
+                min_radius: 0.0,
+                max_radius: reach,
+                reachable: false,
+                snap: false,
             };
-            self.get_safe_location_with(p, 0.0, reach, m.stamp_radius(), None, &ray)
+            match self.get_safe_location(scene, p.extend(z), ask, probe) {
+                SafeSearch::Found(found) => Some(found.xy()),
+                SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
+            }
         };
         let accepted = spots
             .iter()

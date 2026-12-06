@@ -85,11 +85,15 @@ impl WalkGrid {
         // The way from the start to the goal, made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073EC32): (1, 0) where
         // the two are one point.
         let dir = (goal - start).normalized();
-        // IsLocationSafe's ray at a candidate, at the grid's height there (NearestFree's candidates' z is GetGridHeightAt).
-        let safe = |p: Vec2| self.is_location_safe_in(scene, p.extend(self.grid_height_at(p)), probe); // CALL 0x0073E9C5
+        // NearestFree about an end (0x0073E7F0, [`WalkGrid::nearest_free`]): the exe's ends carry the creature's z and the
+        // command's; these are on the grid (x and y), so each is asked at the grid's height there.
+        let nearest = |p: Vec2, dir: Vec2, reach: f32| {
+            self.nearest_free(scene, p.extend(self.grid_height_at(p)), dir, reach, probe)
+                .map(|found| found.xy())
+        };
         if !self.is_free(goal, m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.
-            if let Some(g) = self.nearest_free_with(goal, -dir, GOAL_REACH, m, &safe) {
+            if let Some(g) = nearest(goal, -dir, GOAL_REACH) {
                 goal = g;
             }
         }
@@ -113,7 +117,7 @@ impl WalkGrid {
                 // path starts at the spot the fan found.
                 start = s;
                 starts_away = true;
-            } else if let Some(s) = self.nearest_free_with(start, dir, START_REACH, m, &safe) {
+            } else if let Some(s) = nearest(start, dir, START_REACH) {
                 start = s;
                 moved_start = Some(s);
             }

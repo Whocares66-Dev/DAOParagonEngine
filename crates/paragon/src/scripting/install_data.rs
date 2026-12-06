@@ -281,12 +281,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         max_radius: f32,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
-        // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; IsFree's radius the default mover's, as
-        // `safe_spot` takes it.
+        // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; the radius the probe's.
         let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
             min_radius,
             max_radius,
-            stamp_radius: paragon_core::ai::pathfinding::Mover::default().stamp_radius(),
             reachable: true,
             snap: false,
         };
@@ -317,7 +315,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
             min_radius: 0.0,
             max_radius,
-            stamp_radius: probe.half,
             reachable: true,
             snap: true,
         };

@@ -39,12 +39,18 @@ pub fn free_toward(
     let at = if grid.is_free(from, mover.stamp_radius()) {
         from
     } else {
+        let probe = paragon_core::world::placement::SafeProbe {
+            half: mover.stamp_radius(),
+            ..Default::default()
+        };
         grid.nearest_free(
-            from,
+            None,
+            from.extend(grid.ground(from)),
             to - from,
             paragon_core::ai::pathfinding::request_path::GOAL_REACH,
-            mover,
+            &probe,
         )?
+        .xy()
     };
     // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
     // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone

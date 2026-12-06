@@ -193,7 +193,14 @@ fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
         }
     }
     let goal = centre(&walled, 40, 40);
-    assert_eq!(walled.nearest_free(goal, Vec2::X, GOAL_REACH, m), None);
+    let probe = SafeProbe {
+        half: m.stamp_radius(),
+        ..SafeProbe::default()
+    };
+    assert_eq!(
+        walled.nearest_free(None, goal.extend(0.0), Vec2::X, GOAL_REACH, &probe),
+        None
+    );
     let route = walled
         .find_route(centre(&walled, 1, 1), goal, m)
         .expect("as near as it goes");
@@ -215,9 +222,14 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
         g.is_free(route.points[0].xy(), m.stamp_radius()),
         "the path starts on free ground"
     );
+    let probe = SafeProbe {
+        half: m.stamp_radius(),
+        ..SafeProbe::default()
+    };
     let near = g
-        .nearest_free(blocked, open - blocked, START_REACH, m)
-        .expect("ground within 5 m");
+        .nearest_free(None, blocked.extend(0.0), open - blocked, START_REACH, &probe)
+        .expect("ground within 5 m")
+        .xy();
     assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= 5.0);
     // The fan finds nothing within 5 m; NearestFree's rows reach a pocket 6 m across the way: the creature is put there.
     let mut g = make(vec![OUTSIDE; 6400], 80);

@@ -3,18 +3,7 @@
 //! this is the area they ask ([`Area`]): the physics scene, the camera's focus and the safe-spot search (the tables are the
 //! game's, handed beside it).
 
-use super::install_data::InstallData;
 use crate::vector::ToGlam;
-
-/// The pathfinder's mover for a creature (core's `move_update::mover_of`), its personal space read from the install's tables.
-pub(crate) fn mover_of(
-    install: &daolib_sys::Index,
-    world: &paragon_core::world::World,
-    object: u32,
-) -> paragon_core::ai::pathfinding::Mover {
-    let data = InstallData::new(install, None);
-    paragon_core::ai::move_update::mover_of(world, &data, object)
-}
 
 /// The area a move update searches in, as core's `PathContext` asks it: the physics scene of the area shown
 /// ([`crate::movement::ground::current`]), the camera rig's focus ([`crate::camera::focus`]) and the safe-spot search
@@ -49,15 +38,14 @@ impl Area {
 }
 
 /// The safe-spot search a plain approach's goal asks (GetSafeLocation 0x0073E370 with reachable 0, or NearestFree 0x0073E7F0
-/// toward a direction): the level's ([`crate::movement::walk::safe_spot_of`]).
+/// toward a direction): the level's ([`crate::movement::walk::safe_location::safe_spot`]).
 fn safe_spot(
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     at: paragon_core::math::Vec3,
     radius: f32,
     toward: Option<paragon_core::math::Vec2>,
     probe: &paragon_core::world::placement::SafeProbe,
-    mover: paragon_core::ai::pathfinding::Mover,
 ) -> Option<paragon_core::math::Vec3> {
-    crate::movement::walk::safe_location::safe_spot_of(grid, at.to_array(), radius, false, toward.glam(), probe, mover)
+    crate::movement::walk::safe_location::safe_spot(grid, at.to_array(), radius, false, toward.glam(), probe)
         .map(paragon_core::math::Vec3::from_array)
 }

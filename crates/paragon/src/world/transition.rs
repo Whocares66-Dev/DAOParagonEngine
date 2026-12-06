@@ -282,33 +282,30 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
             facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
         };
         played = paragon_core::world::transition::place_party(script, arrival, |script, member, spot| {
-            let spot = spot.glam();
             let grid = grid.as_ref()?;
-            // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
-            // GetSafeLocation's reachable ray (CALL 0x0073E5A8).
-            let scene = crate::movement::ground::sight(); // the area's scene, 0x0073E5A8
-            let scene = crate::movement::walkgrid::SceneOf(scene.as_ref());
-            let reach = grid.reach_ray(Some(&scene), spot.truncate().core()); // 0x0073E5A8
-            let found = grid.get_safe_location(
-                spot.truncate().core(),
-                0.0,
-                paragon_core::ai::pathfinding::placement::ARRIVAL_REACH,
-                // The member's own size and ghost flag, as the walks the scripts give it have.
-                install
-                    .as_ref()
-                    .map_or_else(paragon_core::ai::pathfinding::Mover::default, |install| {
-                        crate::scripting::route::mover_of(install, script, member)
-                    }),
-                Some(&reach),
-            )?;
-            // The found point is put on the ground (0x0073E75B): the collision's, else the grid's.
-            let (row, column) = grid.cell_of(found);
-            let z = grid.height(row, column);
-            let mut spot = found.extend(z);
-            if let Some(ground) = &ground {
-                spot.z = ground.height([found.x, found.y, z]);
+            // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0): within
+            // 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing), reachable
+            // 1, snap 1, no creature check, a least radius of 0; over the area's scene.
+            let data = install
+                .as_deref()
+                .map(|i| crate::scripting::install_data::InstallData::new(i, None));
+            let tables: &dyn paragon_core::world::game::Data = match &data {
+                Some(d) => d,
+                None => &paragon_core::game::NoTables,
+            };
+            let probe = paragon_core::world::placement::safe_probe(script, tables, member, false);
+            let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
+                min_radius: 0.0,
+                max_radius: paragon_core::ai::pathfinding::placement::ARRIVAL_REACH,
+                reachable: true,
+                snap: true,
+            };
+            let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+            match grid.get_safe_location(Some(&scene), spot, ask, &probe) {
+                paragon_core::world::placement::SafeSearch::Found(found) => Some(found),
+                paragon_core::world::placement::SafeSearch::Stopped(_)
+                | paragon_core::world::placement::SafeSearch::Nothing => None,
             }
-            Some(spot)
         });
         // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps 0xD and
         // 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).

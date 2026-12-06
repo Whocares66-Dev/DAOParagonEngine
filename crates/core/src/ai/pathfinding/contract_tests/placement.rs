@@ -31,6 +31,64 @@ fn open_of(side: i32) -> WalkGrid {
     make(vec![0u8; (side * side) as usize], side)
 }
 
+/// The probe of a mover of the default size: its movement parameters' radius, nothing else.
+fn mover_probe() -> SafeProbe {
+    SafeProbe {
+        half: Mover::default().stamp_radius(),
+        ..SafeProbe::default()
+    }
+}
+
+/// A scene whose IsLocationSafe ray at a candidate is `ray` at its x and y and whose reach segment to it is `reach` at
+/// its far end's; heights are the points' own, and no line or sphere meets anything.
+struct ByRay<'a> {
+    ray: &'a dyn Fn(Vec2) -> bool,
+    reach: &'a dyn Fn(Vec2) -> bool,
+}
+
+/// Every candidate passes.
+fn always(_: Vec2) -> bool {
+    true
+}
+
+impl<'a> ByRay<'a> {
+    fn ray(ray: &'a dyn Fn(Vec2) -> bool) -> Self {
+        Self { ray, reach: &always }
+    }
+}
+
+impl Scene for ByRay<'_> {
+    fn ground_height(&self, at: Vec3) -> f32 {
+        at.z
+    }
+    fn segment_clear_except_creatures(&self, _: Vec3, to: Vec3) -> bool {
+        (self.reach)(to.xy())
+    }
+    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32, _: f32) -> bool {
+        true
+    }
+    fn location_ray_clear(&self, _: &SafeProbe, at: Vec3) -> bool {
+        (self.ray)(at.xy())
+    }
+    fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+        true
+    }
+}
+
+/// A search's spot in x and y, none where it wrote none or stopped.
+fn found_xy(search: SafeSearch) -> Option<Vec2> {
+    match search {
+        SafeSearch::Found(p) => Some(p.xy()),
+        SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
+    }
+}
+
+/// NearestFree about `at` (on the ground at 0) over `scene` for the default mover, in x and y.
+fn nearest(g: &WalkGrid, scene: Option<&dyn Scene>, at: Vec2, dir: Vec2, reach: f32) -> Option<Vec2> {
+    g.nearest_free(scene, at.extend(0.0), dir, reach, &mover_probe())
+        .map(|p| p.xy())
+}
+
 /// When the grid's height is asked at a point, the area shall immediately answer the cell's height, the first row's and
 /// column's below the base, 0 past the far edge and 0 on a grid of no rows or columns. [GetGridHeightAt 0x0073DE20;
 /// GetCellHeight 0x00A473A0: 0x00A473BB, 0x00A473C1; CellHeight 0x00A492D0]
@@ -96,7 +154,7 @@ fn nearest_free_tries_its_probe_then_its_rows_then_the_rings_about_the_start() {
         } else {
             g.centre(case.at.0, case.at.1).xy()
         };
-        let found = g.nearest_free(at, case.dir, case.reach, Mover::default());
+        let found = nearest(&g, None, at, case.dir, case.reach);
         match case.found {
             Some((r, c, off)) => {
                 let want = if off == Vec2::ZERO {
@@ -113,26 +171,77 @@ fn nearest_free_tries_its_probe_then_its_rows_then_the_rings_about_the_start() {
     let g = open_of(40);
     let at = g.centre(20, 20).xy();
     assert_near(
-        g.nearest_free(at, Vec2::new(0.0, -4.0), 3.0, Mover::default()).unwrap(),
+        nearest(&g, None, at, Vec2::new(0.0, -4.0), 3.0).unwrap(),
         at + Vec2::new(0.0, -0.25),
     );
     // The probe refused by the ray: the row at d = 0.25 (n = 1) at k = -1, a metre across.
     let probe = at + Vec2::new(0.25, 0.0);
-    let found = g.nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &|p| p.distance(probe) > NEAR);
+    let found = nearest(&g, Some(&ByRay::ray(&|p| p.distance(probe) > NEAR)), at, Vec2::X, 3.0);
     assert_near(found.expect("the next candidate"), at + Vec2::new(0.25, 1.0));
     // The ray passing the start alone: GetSafeLocation about it answers it where its cell is free, nothing where not.
     let g = blocked_but(&[(20, 10)]);
     let at = g.centre(20, 10).xy();
     let only_at = |p: Vec2| p.distance(at) < NEAR;
     assert_near(
-        g.nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &only_at)
-            .expect("at itself"),
+        nearest(&g, Some(&ByRay::ray(&only_at)), at, Vec2::X, 3.0).expect("at itself"),
         at,
     );
     assert_eq!(
-        blocked_but(&[]).nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &only_at),
+        nearest(&blocked_but(&[]), Some(&ByRay::ray(&only_at)), at, Vec2::X, 3.0),
         None
     );
+}
+
+/// Two floors over one grid cell height of 0: the ground asked from above [`Floors::BETWEEN`] is the upper floor's,
+/// else the lower's; IsLocationSafe's ray is clear everywhere and each point it is asked at is kept.
+struct Floors(std::cell::RefCell<Vec<Vec3>>);
+
+impl Floors {
+    /// Fixture: the upper floor's height, and the height between the floors.
+    const UPPER: f32 = 6.0;
+    const BETWEEN: f32 = 3.0;
+}
+
+impl Scene for Floors {
+    fn ground_height(&self, at: Vec3) -> f32 {
+        if at.z > Self::BETWEEN { Self::UPPER } else { 0.0 }
+    }
+    fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
+        true
+    }
+    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32, _: f32) -> bool {
+        true
+    }
+    fn location_ray_clear(&self, _: &SafeProbe, at: Vec3) -> bool {
+        self.0.borrow_mut().push(at);
+        true
+    }
+    fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+        true
+    }
+}
+
+/// When NearestFree tries its first probe, the area shall put the probe on the ground asked from the point's own height
+/// (not the grid's) and answer it as it stands, so a creature on an upper floor is given a spot on that floor.
+/// [NearestFree 0x0073E7F0: `candidate.z = GetGroundHeight(&candidate)` with the candidate the point plus a step of no
+/// height, then IsLocationSafe and `*out = candidate`, 0x0073E842-0x0073E8B1; GetGroundHeight 0x0073D520]
+#[test]
+fn nearest_frees_first_probe_stands_on_the_ground_under_the_points_own_height() {
+    let g = open_of(GRID_SIDE);
+    let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+    let floors = Floors(Default::default());
+    let found = g
+        .nearest_free(
+            Some(&floors),
+            at.extend(Floors::UPPER + 0.2),
+            Vec2::X,
+            3.0,
+            &mover_probe(),
+        )
+        .expect("the first probe");
+    let probe = (at + Vec2::X * (g.cell * 0.5)).extend(Floors::UPPER);
+    assert_eq!(found, probe, "on the upper floor, as found");
+    assert_eq!(*floors.0.borrow(), [probe], "the ray asked there alone");
 }
 
 /// The first `n` jitters FanSearch draws from a stream at 0, as the exe makes them: the seed stepped by `IMUL EAX, EAX,
@@ -505,10 +614,17 @@ const CENTRE_CELL: i32 = 10;
 /// Every point GetSafeLocation asks IsLocationSafe's ray about, in its order, with the answer `ray` gives.
 fn safe_asks(g: &WalkGrid, at: Vec2, min: f32, max: f32, ray: &dyn Fn(Vec2) -> bool) -> (Option<Vec2>, Vec<Vec2>) {
     let asked = std::cell::RefCell::new(Vec::new());
-    let found = g.get_safe_location_with(at, min, max, Mover::default().stamp_radius(), None, &|p| {
+    let record = |p: Vec2| {
         asked.borrow_mut().push(p);
         ray(p)
-    });
+    };
+    let ask = SafeLocationAsk {
+        min_radius: min,
+        max_radius: max,
+        reachable: false,
+        snap: false,
+    };
+    let found = found_xy(g.get_safe_location(Some(&ByRay::ray(&record)), at.extend(0.0), ask, &mover_probe()));
     (found, asked.into_inner())
 }
 
@@ -599,10 +715,21 @@ fn the_safe_location_takes_the_first_ring_point_safe_and_reachable() {
         reached.borrow_mut().push(p);
         reached.borrow().len() >= 2
     };
-    let found = g.get_safe_location_with(at, 0.5, 0.5, Mover::default().stamp_radius(), Some(&reach), &|_| {
+    let ray = |_: Vec2| {
         asked.set(asked.get() + 1);
         asked.get() >= 3
-    });
+    };
+    let reachable = |min: f32, max: f32| SafeLocationAsk {
+        min_radius: min,
+        max_radius: max,
+        reachable: true,
+        snap: false,
+    };
+    let scene = ByRay {
+        ray: &ray,
+        reach: &reach,
+    };
+    let found = found_xy(g.get_safe_location(Some(&scene), at.extend(0.0), reachable(0.5, 0.5), &mover_probe()));
     assert_eq!(found, Some(ring[3]));
     assert_eq!(asked.get(), 4, "nothing is asked after the winner");
     assert_eq!(
@@ -618,14 +745,12 @@ fn the_safe_location_takes_the_first_ring_point_safe_and_reachable() {
     );
     assert_eq!(safe_asks(&g, at, 0.0, 0.5, &only).0, None);
     let beyond = |p: Vec2| p.x - at.x > 0.9;
-    assert!(beyond(
-        g.get_safe_location(at, 1.0, 5.0, Mover::default(), Some(&beyond))
-            .expect("reachable ground")
-    ));
-    assert_eq!(
-        g.get_safe_location(at, 1.0, 5.0, Mover::default(), Some(&|_| false)),
-        None
-    );
+    let reached_by = |reach: &dyn Fn(Vec2) -> bool| {
+        let scene = ByRay { ray: &always, reach };
+        found_xy(g.get_safe_location(Some(&scene), at.extend(0.0), reachable(1.0, 5.0), &mover_probe()))
+    };
+    assert!(beyond(reached_by(&beyond).expect("reachable ground")));
+    assert_eq!(reached_by(&|_| false), None);
     // Over a walled box 1.25 m about the point the first free ring point is over 1 m out, on the low-y side.
     let mut g = open_of(GRID_SIDE);
     for r in 8..=12 {
@@ -634,12 +759,12 @@ fn the_safe_location_takes_the_first_ring_point_safe_and_reachable() {
         }
     }
     let m = Mover::default();
-    let found = g
-        .get_safe_location(at, 0.0, 5.0, m, None)
+    let found = safe_asks(&g, at, 0.0, 5.0, &|_| true)
+        .0
         .expect("free ground past the box");
     assert!(g.is_free(found, m.stamp_radius()) && found.y <= at.y && ring_of(found, at) > 1.0);
-    assert_eq!(g.get_safe_location(at, 0.0, 1.0, m, None), None);
-    let p = open_of(GRID_SIDE).get_safe_location(at, 1.0, 5.0, m, None).unwrap();
+    assert_eq!(safe_asks(&g, at, 0.0, 1.0, &|_| true).0, None);
+    let p = safe_asks(&open_of(GRID_SIDE), at, 1.0, 5.0, &|_| true).0.unwrap();
     assert_eq!(ring_of(p, at), 1.0, "a minimum skips the rings under it");
 }
 
@@ -655,7 +780,6 @@ fn a_safe_location_is_the_point_or_the_first_safe_ring_point_on_the_ground() {
     let ask = |max_radius: f32, reachable: bool, snap: bool| SafeLocationAsk {
         min_radius: 0.0,
         max_radius,
-        stamp_radius: 0.5,
         reachable,
         snap,
     };
@@ -664,18 +788,18 @@ fn a_safe_location_is_the_point_or_the_first_safe_ring_point_on_the_ground() {
     let at = centre(&g, 10, 10);
     let given = at.extend(7.0);
     assert_eq!(
-        g.get_safe_location_in(&ground, given, ask(20.0, false, true), &probe),
+        g.get_safe_location(Some(&ground), given, ask(20.0, false, true), &probe),
         SafeSearch::Found(at.extend(3.0)),
         "a safe point, snapped"
     );
     assert_eq!(
-        g.get_safe_location_in(&ground, given, ask(20.0, false, false), &probe),
+        g.get_safe_location(Some(&ground), given, ask(20.0, false, false), &probe),
         SafeSearch::Found(given),
         "a safe point keeps its z unsnapped"
     );
     g.set_kind(10, 10, WALL);
     assert_eq!(
-        g.get_safe_location_in(&ground, given, ask(20.0, false, true), &probe),
+        g.get_safe_location(Some(&ground), given, ask(20.0, false, true), &probe),
         SafeSearch::Found((at + Vec2::new(-0.5, -0.5)).extend(3.0)),
         "the second ring's first corner, the first safe point"
     );
@@ -684,17 +808,17 @@ fn a_safe_location_is_the_point_or_the_first_safe_ring_point_on_the_ground() {
         ..Ground::flat(3.0)
     };
     assert_eq!(
-        g.get_safe_location_in(&touching, given, ask(20.0, true, true), &probe),
+        g.get_safe_location(Some(&touching), given, ask(20.0, true, true), &probe),
         SafeSearch::Stopped(at.extend(3.0)),
         "a sphere in a shape stops the search"
     );
     assert_eq!(
-        g.get_safe_location_in(&ground, given, ask(0.25, false, true), &probe),
+        g.get_safe_location(Some(&ground), given, ask(0.25, false, true), &probe),
         SafeSearch::Nothing,
         "nothing safe within reach"
     );
     assert_eq!(
-        g.get_safe_location_in(&ground, given, ask(20.0, true, true), &probe),
+        g.get_safe_location(Some(&ground), given, ask(20.0, true, true), &probe),
         SafeSearch::Found((at + Vec2::new(-0.5, -0.5)).extend(3.0)),
         "a clear sphere under the reachable flag: the rings, every candidate reached"
     );
@@ -704,7 +828,7 @@ fn a_safe_location_is_the_point_or_the_first_safe_ring_point_on_the_ground() {
         ..ask(20.0, false, true)
     };
     assert_eq!(
-        g.get_safe_location_in(&ground, given, beyond_the_point, &probe),
+        g.get_safe_location(Some(&ground), given, beyond_the_point, &probe),
         SafeSearch::Stopped(at.extend(3.0)),
         "a grid of no cell size stops at the point"
     );

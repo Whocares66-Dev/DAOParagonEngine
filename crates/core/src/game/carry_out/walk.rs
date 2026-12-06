@@ -25,7 +25,7 @@ use super::step::CommandHost;
 use super::step::StepCx;
 use super::step::stand;
 use crate::ai::move_update;
-use crate::ai::move_update::{PathCall, mover_of, plain_goal};
+use crate::ai::move_update::{PathCall, plain_goal};
 use crate::ai::movement;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::ai::pathfinding::request_path::PathSearch;
@@ -264,8 +264,7 @@ pub(super) fn step_search<N>(
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {
-        let mover = mover_of(cx.game.world, cx.game.tables(), object);
-        search.goal = plain_goal(&cx.ctx, g, &probe, mover, search.goal, here.xy(), search.range);
+        search.goal = plain_goal(&cx.ctx, g, &probe, search.goal, here.xy(), search.range);
         // A re-goal moves vector 1 at once and keeps float 2 (0x007AA2F0).
         if search.kind == Search::Regoal
             && let Some(band) = walk.band.as_mut()

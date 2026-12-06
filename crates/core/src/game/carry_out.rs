@@ -510,7 +510,6 @@ pub fn saved_subaction_flags(kind: u32, flags: &[i32]) -> Vec<i32> {
 pub(crate) mod tests {
     use super::*;
     use crate::ai::movement::movement_controller::MovementController;
-    use crate::ai::pathfinding::Mover;
     use crate::ai::pathfinding::grid::WalkGrid;
     use crate::world::World;
 
@@ -726,7 +725,6 @@ pub(crate) mod tests {
         _: f32,
         _: Option<Vec2>,
         _: &crate::world::placement::SafeProbe,
-        _: Mover,
     ) -> Option<Vec3> {
         None
     }

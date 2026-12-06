@@ -475,7 +475,7 @@ fn plain_goal_asking(
     band: (f32, f32),
 ) -> (Vec3, Vec<Ask>) {
     let asks = std::cell::RefCell::new(Vec::new());
-    let search = |_: &WalkGrid, at: Vec3, radius: f32, toward: Option<Vec2>, _: &SafeProbe, _: Mover| {
+    let search = |_: &WalkGrid, at: Vec3, radius: f32, toward: Option<Vec2>, _: &SafeProbe| {
         asks.borrow_mut().push((at, radius, toward));
         answer(at, toward)
     };
@@ -483,7 +483,6 @@ fn plain_goal_asking(
         &walk_context(&search),
         &row_of_blocks(),
         &SafeProbe::default(),
-        Mover::default(),
         place,
         creature,
         band,

@@ -30,7 +30,7 @@
 
 use crate::ai::ai_level;
 use crate::ai::in_way::Blocked;
-use crate::ai::move_update::{PathCall, PathContext, mover_of, plain_goal, request_path};
+use crate::ai::move_update::{PathCall, PathContext, plain_goal, request_path};
 use crate::ai::movement;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::request_path::Answer;
@@ -637,13 +637,12 @@ pub fn first_goals(
         return places.to_vec();
     }
     let probe = placement::safe_probe(world, tables, object, false);
-    let mover = mover_of(world, tables, object);
     let Some(grid) = world.walk_grid_of(object) else {
         return places.to_vec();
     };
     places
         .iter()
-        .map(|&p| plain_goal(ctx, grid, &probe, mover, p, here, range))
+        .map(|&p| plain_goal(ctx, grid, &probe, p, here, range))
         .collect()
 }
 

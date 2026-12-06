@@ -27,9 +27,9 @@ use crate::world::placement;
 use crate::world::{World, placement::SafeProbe};
 
 /// The area's safe-spot search the goal's choice asks (`CCArea::GetSafeLocation` 0x0073E370 with reachable 0, or, with a
-/// direction, `CCArea::NearestFree` 0x0073E7F0 toward it): over the grid, about a point within a radius, for a probe and a
-/// mover; none where nothing is safe.
-pub type SafeSpot<'a> = &'a dyn Fn(&WalkGrid, Vec3, f32, Option<Vec2>, &SafeProbe, Mover) -> Option<Vec3>;
+/// direction, `CCArea::NearestFree` 0x0073E7F0 toward it): over the grid, about a point within a radius, for a probe (the
+/// mover's radius its [`SafeProbe::half`]); none where nothing is safe.
+pub type SafeSpot<'a> = &'a dyn Fn(&WalkGrid, Vec3, f32, Option<Vec2>, &SafeProbe) -> Option<Vec3>;
 
 /// What a move update asks of the area beyond the walk grid, the world and the tables: the physics scene, the camera rig's
 /// focus and the safe-spot search.
@@ -262,7 +262,6 @@ pub fn plain_goal(
     ctx: &PathContext<'_>,
     grid: &WalkGrid,
     probe: &SafeProbe,
-    mover: Mover,
     place: Vec3,
     creature: Vec2,
     (most, least): (f32, f32),
@@ -278,7 +277,7 @@ pub fn plain_goal(
     };
     let raw = place.xy() + direction * least;
     let radius = (most - least).max(PLAIN_GOAL_RADIUS);
-    let ask = |toward: Option<Vec2>| (ctx.safe_spot)(grid, raw.extend(place.z), radius, toward, probe, mover);
+    let ask = |toward: Option<Vec2>| (ctx.safe_spot)(grid, raw.extend(place.z), radius, toward, probe);
     let found = ask(None).or_else(|| {
         if length < least {
             ask(Some(direction))
