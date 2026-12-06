@@ -39,15 +39,3 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     let i = w.item(o.inventory[0]).unwrap();
     assert_eq!((i.stack, i.droppable), (4, true));
 }
-
-// `CCItem::ReadEntryFields` (0x00753710): a list entry's StackSize, Droppable, Stealable and Infinite read over the item
-// just made from its `.uti`, each with the item's own value as the default.
-
-// `Stub::GetDword_0xE8` (0x0069A0D0): the item holder's slot 2 (the holder at +0x70), its +0xE8, the item's +0x158: the
-// object's own effect record, the one the apply adds to and GetItemVisualEffectsIDs (0x00673BE0) lists.
-
-// `Stub::NoOp` (0x005BDCF0): the item's virtual slot +0x64, a bare `RET`, called last by the item's setters, its stack's
-// use and its entry reader. It changes nothing: what the caller set is all there is.
-
-// `CCCreature::LoadEquipItemList` (0x006BCC30): a template's Equip_ItemList equipped, each entry the slot refuses put in the
-// backpack, then with bReplaceInventory its ItemList loaded into the backpack.

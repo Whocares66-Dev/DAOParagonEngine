@@ -60,9 +60,6 @@
 //! L5. The store template's StoreGold and MaxBuyPrice are left at -1 by the app's `world/area.rs`, and the area file's
 //!     own store fields, which the exe reads over the template (0x007EB7F0, flags 2), are skipped by Paragon's area
 //!     load; the requirement on fields read over a store asks core's reader alone.
-//! L6. The crafted item is added through the inventory's routing add (`crafting.rs`, `add_item`), the exe through the
-//!     backpack's own add (0x0074014F): a product that is a plot item, money or a recipe would be routed in Paragon and
-//!     kept as an item in the exe. No shipped recipe makes one; no requirement states it.
 //! L7. The loot rules of the inventory (copper, recipes, merges) are also the inventory group's (items page contract 1
 //!     and 5); the loot file states them as the loot tests asked them, and the inventory group may fold its own tests
 //!     into them rather than state them twice.
@@ -85,8 +82,7 @@
 //!     (`remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks`,
 //!     `remove_items_by_tag_asks_the_plot_items_for_the_whole_count_when_the_backpack_is_short`), as the exe does and
 //!     Paragon matches; it looks like a vanilla bug (a leaked item) and is a candidate for an issue (vanilla-bugs
-//!     rule), not for a change of the requirement. Both tests cite this number in their docs. cite this number in their
-//!     docs.
+//!     rule), not for a change of the requirement. Both tests cite this number in their docs.
 //! N3. The at-once delivery of INVENTORY_REMOVED/INVENTORY_ADDED under the flag 0x400 is asserted for the owner's
 //!     script hearing it inside the call; the old tests also asserted what the handler then counts (the item gone at a
 //!     departure, 0x007633D0 before 0x007633D8). The area's recorder ("rec") prints the event's numbers and the active
