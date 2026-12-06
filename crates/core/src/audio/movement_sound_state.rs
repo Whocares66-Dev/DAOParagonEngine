@@ -1,0 +1,501 @@
+//! A creature's movement-sound state in its turn of the frame: `CCCreature::UpdateMovementSoundState` (0x006AD8F0), which
+//! the creature's client update (`CCCreature::AIUpdate` 0x006BD4D0) calls past its throttle (CALL at 0x006BD53A), before
+//! the clip events' hand-out (`DispatchAnimationEvents`, CALL at 0x006BD543) and the movement (slot 0x110, CALL at
+//! 0x006BD55A); and the vegetation's rustle of a position change (`CCCreature::OnPositionChanged` 0x006B5EF0), which the
+//! movement makes. The rules decide and draw here; what they choose to play is told to the host ([`VegetationSound`],
+//! [`EmitterReverb`], [`World::tell`]), which plays it with what it holds (the mixer, the emitters' sounds, the area's
+//! reverb regions).
+//!
+//! - [`update_movement_sound_state`]: `UpdateSoundEmitters` (0x006AA4D0), then the gait (+0x954,
+//!   [`movement_sound_gait`]). In a conversation or a cutscene, a creature with an animation is at its animation's place,
+//!   where, in an area, the cell's sound byte is read and the vegetation's rustle runs ([`update_vegetation_sound`]); then
+//!   the reverb's countdown (+0xA04, [`EmitterReverbCountdown`]), one `rand()` of the CRT stream as it runs out, after
+//!   which a creature in an area that is not the controlled one has both emitters take the reverb preset of the body
+//!   emitter's place ([`EmitterReverb`]). The emitters' places themselves are the host's, which holds the models
+//!   ([`crate::audio::emitters::body_emitter_at`], [`crate::audio::emitters::weapon_emitter_at`]).
+//! - [`position_changed`]: `OnPositionChanged`'s part of it: in an area, the cell's sound byte at the new place, 0 where the
+//!   area has no grid, then the rustle at the creature's own place.
+//!
+//! The host runs both for each creature whose client update runs, in the client pass's order, the state's and then the
+//! position's: a creature's draws of the CRT stream (a conversation's rustle, the reverb's countdown, a walk's rustle)
+//! all come in its own turn, in that order, before the next creature's (#577).
+
+use crate::audio::emitters::{EmitterReverbCountdown, body_emitter_at, emitters_take_reverb};
+use crate::audio::materials::{set_sound_materials, vegetation, vegetation_of};
+use crate::game::creature_update::{Rustle, movement_sound_gait, should_play_movement_sound};
+use crate::gui::GameMode;
+use crate::math::{Vec2, Vec3};
+use crate::world::World;
+use crate::world::game::Data;
+use crate::world::state::object::ObjectType;
+
+/// A creature's members its movement sounds keep, a component of its entity made at its first update: the gait (+0x954),
+/// the rustle's place and threshold (+0x9F0, +0xA00), the reverb's countdown (+0xA04) and the sound byte of the cell it was
+/// last found in (+0xB6C). Each begins as `CCCreature::InitMembers` (0x006B4070) sets it: the byte 0 (0x006B4143), the
+/// rustle at the origin with a threshold of 1 (0x006B42F2, 0x006B42F9, [`Rustle::default`]), the countdown 0 (0x006B4304).
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct MovementSoundState {
+    /// The walk/run parameter of its footsteps and foley, 0 to 1 ([`movement_sound_gait`]).
+    pub gait: f32,
+    pub rustle: Rustle,
+    pub reverb: EmitterReverbCountdown,
+    /// The ground's sound byte under it (`GetCellData` 0x00A46870's sound out parameter): the low nibble the footstep
+    /// surface, the high the vegetation (`GetVegetationSoundRow` 0x006A05A0, [`vegetation_of`]).
+    pub surface: u8,
+}
+
+/// The vegetation's rustle a creature made (`SoundManager::PlayOneShot(path, &position, false, null)`, CALL 0x006A5644 in
+/// `UpdateVegetationSound` 0x006A5510), told to the host ([`World::tell`]): the event `path` played once at `at`.
+#[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
+pub struct VegetationSound {
+    pub creature: u32,
+    pub path: String,
+    pub at: Vec3,
+}
+
+/// A creature's two emitters to take the reverb preset of its body emitter's place `at` (`CCArea::GetReverbPresetAtPoint`
+/// CALL 0x006AA776, then `SoundEmitter::SetReverbPresetName` on the body's emitter and the weapon's, CALLs 0x006AA787 and
+/// 0x006AA796), told to the host ([`World::tell`]), which holds the area's reverb regions and the emitters' sounds.
+#[derive(Clone, Copy, Debug, PartialEq, bevy_ecs::message::Message)]
+pub struct EmitterReverb {
+    pub creature: u32,
+    pub at: Vec3,
+}
+
+/// What the host holds of a creature for its movement sounds this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovementSoundHost {
+    /// Its place (+0x120) as the host holds it now.
+    pub place: Vec3,
+    /// Its animation's place (`AnimBase::GetPosition` 0x00A5D9B0, CALL at 0x006AA57B), none for a creature with no
+    /// animation (`GetAnimation`, slot of +0x70, CALL at 0x006AA561, answering null).
+    pub animation: Option<Vec3>,
+    /// Its mover's state byte (+0xB20, `MovementController::SetState` 0x00A63800's), 0 for a creature with none.
+    pub mover_state: u8,
+}
+
+impl World {
+    /// The movement-sound state of the creature `id`, none before its first update and for an id naming no creature.
+    pub fn movement_sound_state(&self, id: u32) -> Option<&MovementSoundState> {
+        self.part(id)
+    }
+}
+
+/// The creature's state taken to work on: its own, or the members' first values; none for an id naming no creature.
+fn taken(world: &World, id: u32) -> Option<MovementSoundState> {
+    world.creature(id)?;
+    Some(world.part::<MovementSoundState>(id).copied().unwrap_or_default())
+}
+
+/// The state given back to the creature.
+fn put(world: &mut World, id: u32, state: MovementSoundState) {
+    if let Some(kept) = world.made_part(id, MovementSoundState::default) {
+        *kept = state;
+    }
+}
+
+/// The creature's area (`GetArea`, slot 0xA0): the area object its place names, none where it names no area.
+fn area_of(world: &World, id: u32) -> Option<u32> {
+    let area = world.place(id)?.area;
+    world.get(area).filter(|a| a.kind == ObjectType::Area).map(|_| area)
+}
+
+/// `Pathfinding::World::GetCellData` (0x00A46870)'s sound out parameter at `at` in `area`: the byte of the cell the point
+/// is in on the area's grid (`AreaGridMap::Find` by the location's area id), none where the area has no grid or a grid of
+/// no rows or columns (0x00A4688B, 0x00A46891), the call's false.
+fn cell_sound(world: &World, area: u32, at: Vec3) -> Option<u8> {
+    world
+        .walk_grid(area)
+        .filter(|g| g.columns > 0 && g.rows > 0)
+        .map(|g| g.sound_byte(Vec2::new(at.x, at.y)))
+}
+
+/// `CCCreature::UpdateVegetationSound` (0x006A5510) for the creature `id` at `position`, its state `state`: where its
+/// movement sounds play (`Audio::ShouldPlayMovementSound` 0x007C4A80, CALL at 0x006A554D: its size, its model's level and
+/// the game's mode) and its rustle is due over vegetation ([`Rustle::due`], the row from the byte its last cell gave,
+/// `GetVegetationSoundRow` 0x006A05A0), the row is looked up under its size in sound_vegetation_type (table 0x9B, its
+/// slot 0x20 at 0x006A5629) and the rustle renewed with one `rand()` of the world's CRT stream (CALL 0x006A5655),
+/// whether a sound was found or not ([`crate::game::creature_update::update_vegetation_sound`]). A sound found is told
+/// ([`VegetationSound`]).
+///
+/// Left: the null rules (`g_rules`, tested at 0x006A55E5) and the table not found (`GdaStore::FindTable` CALL 0x006A55F5,
+/// tested at 0x006A55FC), which end the call before the draw: the rules are there through play and the install has the
+/// table.
+fn update_vegetation_sound(
+    world: &mut World,
+    data: &dyn Data,
+    id: u32,
+    state: &mut MovementSoundState,
+    position: Vec3,
+) {
+    let Some(materials) = world
+        .creature(id)
+        .zip(world.model_state(id))
+        .and_then(|(c, m)| set_sound_materials(data, c, m))
+    else {
+        return;
+    };
+    let allowed = should_play_movement_sound(
+        &materials.size,
+        world.get_model_lod_level(id),
+        world.game_mode_controller().mode(),
+    );
+    let row = vegetation_of(state.surface); // 0x006A05A0
+    let sound = |row| vegetation(data, &materials, row);
+    let random = &mut world.random;
+    let played =
+        crate::game::creature_update::update_vegetation_sound(&mut state.rustle, position, row, random, allowed, sound);
+    if let Some(path) = played {
+        world.tell(VegetationSound {
+            creature: id,
+            path,
+            at: position,
+        });
+    }
+}
+
+/// `CCCreature::UpdateMovementSoundState` (0x006AD8F0) for the creature `id`, its client update's `dt` seconds, with what
+/// the host holds of it ([`MovementSoundHost`]): `UpdateSoundEmitters` (CALL 0x006AD8FB), then the mover's state copied
+/// (+0x958, 0x006AD906) and the gait stepped by it (the switch at 0x006AD914, [`movement_sound_gait`]).
+///
+/// `UpdateSoundEmitters` (0x006AA4D0), the rules' part of it:
+/// - its place is its own (+0x120); in a conversation or a cutscene (`GameModeController::GetGameMode` CALL 0x006AA543,
+///   4 or 5 at 0x006AA548 and 0x006AA54D) one with an animation is at the animation's place (0x006AA57B), and there, in an
+///   area (`GetArea` CALL 0x006AA592), the cell's sound byte is read (`GetCellData` CALL 0x006AA5DE, kept only where it is
+///   read, 0x006AA5EB) and the vegetation's rustle runs at that place (CALL 0x006AA5F8);
+/// - the body emitter's place is that place raised by half the creature's height (0x006AA61C, [`body_emitter_at`]);
+/// - the countdown loses `dt` (0x006AA6D8) and, once below 0, is drawn again from the CRT stream (`rand` CALL 0x006AA6FE),
+///   for every creature, before its area (`GetArea` CALL 0x006AA72F) and the controlled creature
+///   (`GetControlledCreatureId` CALL 0x006AA747) are asked; for a creature in an area that is not the controlled one
+///   both emitters take the preset of the body's place ([`EmitterReverb`], [`emitters_take_reverb`]).
+///
+/// The emitters' places, and the sounds they hold moved with them, are the host's (it holds the models and the main hand's).
+/// Nothing for an id naming no creature.
+pub fn update_movement_sound_state(world: &mut World, data: &dyn Data, id: u32, dt: f32, host: MovementSoundHost) {
+    let Some(mut state) = taken(world, id) else {
+        return;
+    };
+    let mut position = host.place;
+    let in_conversation_or_cut = matches!(
+        world.game_mode_controller().mode(),
+        GameMode::Dialog | GameMode::Cutscene
+    );
+    if in_conversation_or_cut && let Some(animation) = host.animation {
+        position = animation;
+        if let Some(area) = area_of(world, id) {
+            if let Some(byte) = cell_sound(world, area, position) {
+                state.surface = byte; // 0x006AA5EB
+            }
+            update_vegetation_sound(world, data, id, &mut state, position); // 0x006AA5F8
+        }
+    }
+    let height = crate::world::objects::get_height(world, data, id, true); // 0x006AA61C
+    let body = body_emitter_at(position, Some(height));
+    let random = &mut world.random;
+    let ran_out = state.reverb.update(dt, || random.crt_rand()); // 0x006AA6FE
+    let controlled = crate::game::party::selection::controlled(world.party_state()) == id; // 0x006AA747
+    if ran_out && emitters_take_reverb(area_of(world, id).is_some(), controlled) {
+        world.tell(EmitterReverb { creature: id, at: body }); // 0x006AA776
+    }
+    state.gait = movement_sound_gait(host.mover_state, state.gait, dt); // 0x006AD914
+    put(world, id, state);
+}
+
+/// `CCCreature::OnPositionChanged` (0x006B5EF0), its movement sounds' part, for the creature `id` now at `place`: in an area
+/// (`GetArea`, 0x006B5FE7), the sound byte of the cell it is in (`GetCellData` CALL 0x006B6084), 0 where the area has
+/// no grid (the out parameter's 0, 0x006B6038), kept whatever the call answered (0x006B608F); then the vegetation's rustle
+/// at its own place (`UpdateVegetationSound` with no position, CALL 0x006B60F8). Nothing for an id naming no creature.
+///
+/// The exe runs it at every change of the creature's place, inside the call that changes it; the host runs it in the
+/// creature's turn of the client pass, after its movement, for a place changed since it last ran.
+pub fn position_changed(world: &mut World, data: &dyn Data, id: u32, place: Vec3) {
+    let Some(mut state) = taken(world, id) else {
+        return;
+    };
+    if let Some(area) = area_of(world, id) {
+        state.surface = cell_sound(world, area, place).unwrap_or(0);
+    }
+    update_vegetation_sound(world, data, id, &mut state, place);
+    put(world, id, state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::pathfinding::grid::{Grid, WalkGrid};
+    use std::sync::Arc;
+
+    /// Fixture: the vegetation row of the grid's cells, and the event its row gives a creature of no listed size.
+    const GRASS: i32 = 3;
+    const RUSTLE: &str = "fx/veg/grass";
+    /// Fixture: a cell's side in metres, and the grid's side in cells.
+    const CELL: f32 = 2.0;
+    const SIDE: i32 = 10;
+
+    /// sound_vegetation_type's one row, under the size a creature with no apr_base cell reads ("Unknown").
+    struct Tables;
+
+    impl Data for Tables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+
+        fn m2da_string(&self, _: i32, column: &str, row: i32, file: &str) -> Option<String> {
+            (file == "sound_vegetation_type" && row == GRASS && column.eq_ignore_ascii_case("Unknown"))
+                .then(|| RUSTLE.to_owned())
+        }
+    }
+
+    /// No placeable types: the test's area has no placeables.
+    struct NoTypes;
+
+    impl crate::world::objects::walk_patch::PlaceableTypes for NoTypes {
+        fn walk_patches(&self, _: i32) -> Option<Arc<Vec<crate::ai::pathfinding::placeable_patch::WalkPatch>>> {
+            None
+        }
+
+        fn removed_when_dead(&self, _: i32) -> bool {
+            false
+        }
+
+        fn is_door(&self, _: i32) -> bool {
+            false
+        }
+    }
+
+    /// A world with an area whose grid is grass everywhere, and `count` creatures in it at the origin: (world, area,
+    /// creatures).
+    fn grassland(count: usize) -> (World, u32, Vec<u32>) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cells = (SIDE * SIDE) as usize;
+        let grid = WalkGrid::new(Grid {
+            columns: SIDE,
+            rows: SIDE,
+            cell_size: CELL,
+            padding: CELL / 2.0,
+            cells: vec![0; cells],
+            heights: vec![0; cells],
+            sounds: vec![(GRASS << 4) as i8; cells],
+            ..Grid::default()
+        });
+        w.set_walk_grid(area, grid, Arc::new(NoTypes));
+        let creatures = (0..count)
+            .map(|_| w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO))
+            .collect();
+        (w, area, creatures)
+    }
+
+    /// The host's view of a creature standing at `place`, with no animation and no mover.
+    fn standing(place: Vec3) -> MovementSoundHost {
+        MovementSoundHost {
+            place,
+            animation: None,
+            mover_state: 0,
+        }
+    }
+
+    /// Fixture: a place far enough from the origin that a creature's first rustle there is due (a squared distance past
+    /// the first threshold of 1).
+    const AWAY: Vec3 = Vec3::new(5.0, 5.0, 0.0);
+    /// Fixture: a frame's seconds, which run out a countdown at 0 (0 itself is not below 0) and no drawn one (0.3 s and up).
+    const FRAME: f32 = 0.016;
+
+    /// A frame's client update of each creature in turn, as the host runs it: the state's part with the frame's seconds,
+    /// then the position's at `place`.
+    fn turns(w: &mut World, creatures: &[u32], dt: f32, place: Vec3) {
+        for &c in creatures {
+            update_movement_sound_state(w, &Tables, c, dt, standing(place));
+            position_changed(w, &Tables, c, place);
+        }
+    }
+
+    /// When a frame's client pass runs two creatures that have just walked into grass, each with its reverb's countdown
+    /// run out, the CRT stream shall be drawn in the creatures' order, each creature's draws in its own turn: the first's
+    /// reverb countdown (`UpdateSoundEmitters` 0x006AA4D0, `rand` at 0x006AA6FE, from `UpdateMovementSoundState` at
+    /// 0x006BD53A), then its rustle (`OnPositionChanged` 0x006B5EF0 from its movement, `UpdateVegetationSound` 0x006A5510,
+    /// `rand` at 0x006A5655), then the second's two the same, so each takes the draws the exe gives it.
+    #[test]
+    fn a_frames_movement_sound_draws_are_each_creatures_in_its_turn_reverb_then_rustle() {
+        let (mut w, _, creatures) = grassland(2);
+        let start = w.random;
+        turns(&mut w, &creatures, FRAME, AWAY);
+        let mut stream = start;
+        let draws: Vec<u32> = (0..4).map(|_| stream.crt_rand()).collect();
+        let [first, second] = [creatures[0], creatures[1]].map(|c| *w.movement_sound_state(c).unwrap());
+        let reverb = |draw: u32| {
+            let mut countdown = EmitterReverbCountdown::default();
+            countdown.update(FRAME, || draw);
+            countdown
+        };
+        let rustle = |draw: u32| {
+            let mut r = Rustle::default();
+            r.rustled(AWAY, draw);
+            r
+        };
+        assert_eq!(
+            first.reverb,
+            reverb(draws[0]),
+            "the first creature's reverb, the frame's first draw"
+        );
+        assert_eq!(first.rustle, rustle(draws[1]), "its rustle, the second");
+        assert_eq!(
+            second.reverb,
+            reverb(draws[2]),
+            "the second creature's reverb, the third"
+        );
+        assert_eq!(second.rustle, rustle(draws[3]), "its rustle, the fourth");
+        assert_eq!(w.random, stream, "four draws of the CRT stream and no other");
+        let told: Vec<u32> = w.told::<VegetationSound>().iter().map(|s| s.creature).collect();
+        assert_eq!(told, creatures, "each rustle told in its creature's turn");
+    }
+
+    /// In a conversation or a cutscene, `UpdateSoundEmitters` (0x006AA4D0) runs the rustle at the animation's place itself
+    /// (0x006AA5F8), before the reverb's draw (0x006AA6FE): a creature with an animation, its countdown run out, draws its
+    /// rustle and then its reverb in that order; in the explore mode the same creature draws only the reverb there.
+    #[test]
+    fn in_a_conversation_the_animations_rustle_comes_before_the_reverb() {
+        let (mut w, _, creatures) = grassland(1);
+        let c = creatures[0];
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
+        let host = MovementSoundHost {
+            animation: Some(AWAY),
+            ..standing(Vec3::ZERO)
+        };
+        let mut stream = w.random;
+        update_movement_sound_state(&mut w, &Tables, c, FRAME, host);
+        let (rustle_draw, reverb_draw) = (stream.crt_rand(), stream.crt_rand());
+        let state = *w.movement_sound_state(c).unwrap();
+        let mut rustle = Rustle::default();
+        rustle.rustled(AWAY, rustle_draw);
+        assert_eq!(
+            state.rustle, rustle,
+            "the rustle at the animation's place, the first draw"
+        );
+        let mut reverb = EmitterReverbCountdown::default();
+        reverb.update(FRAME, || reverb_draw);
+        assert_eq!(state.reverb, reverb, "the reverb, the second");
+        assert_eq!(w.random, stream);
+        assert_eq!(
+            w.told::<VegetationSound>(),
+            [VegetationSound {
+                creature: c,
+                path: RUSTLE.into(),
+                at: AWAY
+            }]
+        );
+
+        let (mut explore, _, creatures) = grassland(1);
+        let mut stream = explore.random;
+        update_movement_sound_state(&mut explore, &Tables, creatures[0], FRAME, host);
+        stream.crt_rand();
+        assert_eq!(
+            explore.random, stream,
+            "the reverb's draw alone outside a conversation or a cut"
+        );
+        assert!(explore.told::<VegetationSound>().is_empty());
+    }
+
+    /// `UpdateSoundEmitters` (0x006AA6D8..0x006AA735) draws the countdown for every creature as it runs out and asks for the
+    /// preset only of one in an area (0x006AA733) that is not the controlled one: the preset of the body emitter's place, the
+    /// creature's raised by half its height (0x006AA61C); a countdown not run out draws nothing and asks nothing.
+    #[test]
+    fn the_reverb_is_asked_at_the_body_emitters_place_of_a_creature_in_an_area() {
+        let (mut w, _, creatures) = grassland(1);
+        let c = creatures[0];
+        update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
+        let height = crate::world::objects::get_height(&w, &Tables, c, true);
+        assert_eq!(
+            w.take_told::<EmitterReverb>(),
+            [EmitterReverb {
+                creature: c,
+                at: body_emitter_at(AWAY, Some(height))
+            }]
+        );
+        let after = w.random;
+        update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
+        assert_eq!(
+            w.random, after,
+            "a countdown drawn at 0.3 s or more not run out by a frame draws nothing"
+        );
+        assert!(w.told::<EmitterReverb>().is_empty());
+
+        let mut nowhere = World::default();
+        let c = nowhere.add(ObjectType::Creature, "c", "c", nowhere.module(), Vec3::ZERO);
+        let mut stream = nowhere.random;
+        update_movement_sound_state(&mut nowhere, &Tables, c, FRAME, standing(AWAY));
+        stream.crt_rand();
+        assert_eq!(nowhere.random, stream, "drawn in no area too");
+        assert!(nowhere.told::<EmitterReverb>().is_empty(), "but no preset asked");
+
+        // 0x006AA747..0x006AA74C: the controlled creature (`GetControlledCreatureId`, the selection's first) draws and asks
+        // nothing of the area's reverb.
+        let (mut w, _, creatures) = grassland(1);
+        let c = creatures[0];
+        crate::game::party::selection::set_selection(&mut w, c, false);
+        let mut stream = w.random;
+        update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
+        stream.crt_rand();
+        assert_eq!(
+            w.random, stream,
+            "the controlled creature's countdown drawn all the same"
+        );
+        assert!(w.told::<EmitterReverb>().is_empty(), "and no preset asked of it");
+    }
+
+    /// `OnPositionChanged` (0x006B5EF0) reads the cell under the new place (0x006B6084) and rustles there (0x006B60F8): a
+    /// creature that has not moved past its threshold since its last rustle neither draws nor plays, and one on bare
+    /// ground (row 0) neither, its threshold kept.
+    #[test]
+    fn a_position_change_rustles_only_past_the_threshold_and_over_vegetation() {
+        let (mut w, area, creatures) = grassland(1);
+        let c = creatures[0];
+        position_changed(&mut w, &Tables, c, AWAY);
+        let once = w.random;
+        let near = Vec3::new(AWAY.x + 0.1, AWAY.y, 0.0);
+        position_changed(&mut w, &Tables, c, near);
+        assert_eq!(w.random, once, "within the threshold: no draw");
+        assert_eq!(w.take_told::<VegetationSound>().len(), 1);
+
+        let cells = (SIDE * SIDE) as usize;
+        let bare = WalkGrid::new(Grid {
+            columns: SIDE,
+            rows: SIDE,
+            cell_size: CELL,
+            padding: CELL / 2.0,
+            cells: vec![0; cells],
+            heights: vec![0; cells],
+            sounds: vec![0; cells],
+            ..Grid::default()
+        });
+        w.set_walk_grid(area, bare, Arc::new(NoTypes));
+        let before = *w.movement_sound_state(c).unwrap();
+        position_changed(&mut w, &Tables, c, Vec3::ZERO);
+        assert_eq!(w.random, once, "bare ground: no draw");
+        assert_eq!(w.movement_sound_state(c).unwrap().rustle, before.rustle);
+        assert!(w.told::<VegetationSound>().is_empty());
+    }
+
+    /// `UpdateMovementSoundState` (0x006AD8F0) steps the gait by the mover's state after the emitters, with the update's
+    /// seconds: a run builds it up.
+    #[test]
+    fn the_gait_is_stepped_by_the_movers_state_in_the_turn() {
+        let (mut w, _, creatures) = grassland(1);
+        let c = creatures[0];
+        let running = MovementSoundHost {
+            mover_state: 2,
+            ..standing(Vec3::ZERO)
+        };
+        update_movement_sound_state(&mut w, &Tables, c, 0.25, running);
+        assert_eq!(w.movement_sound_state(c).unwrap().gait, 0.25);
+        assert_eq!(
+            w.movement_sound_state(c).unwrap().surface,
+            0,
+            "no cell read outside a conversation or a cut"
+        );
+    }
+}

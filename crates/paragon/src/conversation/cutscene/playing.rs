@@ -328,6 +328,9 @@ pub(super) struct StepHost<'a> {
     ground: Option<crate::movement::ground::Ground>,
     /// Each actor's animation actions whose clip is an overlay.
     overlays: &'a [std::collections::HashSet<usize>],
+    /// The world's random streams for the step, whose CRT stream a shake's noise reseeds and draws as it is made
+    /// ([`crate::conversation::shake::tables`]); the caller takes them from the world and gives them back after.
+    random: &'a std::cell::Cell<paragon_core::random::Randoms>,
 }
 
 impl step::Host for StepHost<'_> {
@@ -367,7 +370,10 @@ impl step::Host for StepHost<'_> {
     }
 
     fn shake_tables(&self, actor: usize, action: usize) -> Vec<Vec<f32>> {
-        crate::conversation::shake::tables(&self.cut.actors[actor].actions[action])
+        let mut random = self.random.get();
+        let tables = crate::conversation::shake::tables(&self.cut.actors[actor].actions[action], &mut random);
+        self.random.set(random);
+        tables
     }
 
     fn trace_ground_height(&self, place: paragon_core::math::Vec3, range: f32) -> Option<f32> {
@@ -835,7 +841,11 @@ impl Playing {
                 self.stop_sounds();
             }
             let t = self.player.time();
-            self.step_to(t, step.dt, step.play_all);
+            // The world's streams lent to the step: a shake made in it draws the CRT stream (`CutsceneShake_MakeNoise`
+            // 0x00A3C530), where the frame's other callers of `rand` find it.
+            let random = std::cell::Cell::new(world.random);
+            self.step_to(t, step.dt, step.play_all, &random);
+            world.random = random.get();
             self.start_actions(step.play_all, before, t);
         }
         update
@@ -910,7 +920,7 @@ impl Playing {
     /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
     /// jump's (`seek_marker`) and the cut's first, which leave out the actions that skip when seeking ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]).
     /// `dt` is `Step`'s seconds (the clock's step): the window starts at `t - dt` (0x007DA0F0, [`paragon_core::conversation::cutscene::actor_list::step_window_start`]).
-    fn step_to(&mut self, t: f32, dt: f32, play_all: bool) {
+    fn step_to(&mut self, t: f32, dt: f32, play_all: bool, random: &std::cell::Cell<paragon_core::random::Randoms>) {
         self.stepped = t;
         let before = paragon_core::conversation::cutscene::actor_list::step_window_start(t, dt);
         // The step's own time is among them (0x007DA0F0's final rule).
@@ -920,7 +930,7 @@ impl Playing {
             fog: self.fog_action,
             offset: self.offset.core(),
         };
-        self.with_step_ctx(|ctx, host, actors| {
+        self.with_step_ctx(random, |ctx, host, actors| {
             // `Step` keeps where each actor stands before its times (+0xD0, 0x007DD59D), for the room pass at its end.
             let before: Vec<paragon_core::math::Vec3> = (0..actors.len())
                 .map(|a| step::get_position(ctx, a, &actors[a].state))
@@ -956,8 +966,13 @@ impl Playing {
     }
 
     /// `f` over the cut as core's step reads it (`step::Ctx`, over the app's [`StepHost`]: the stage, its file, the ground,
-    /// the actors' heights and clips) and the actors' state, which it may change: the step's and the bind's.
-    pub(super) fn with_step_ctx<R>(&mut self, f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted]) -> R) -> R {
+    /// the actors' heights and clips, the world's random streams `random`) and the actors' state, which it may change: the
+    /// step's and the bind's.
+    pub(super) fn with_step_ctx<R>(
+        &mut self,
+        random: &std::cell::Cell<paragon_core::random::Randoms>,
+        f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted]) -> R,
+    ) -> R {
         let heights: Vec<f32> = self
             .actors
             .iter()
@@ -997,6 +1012,7 @@ impl Playing {
             order: &self.step_order,
             ground: crate::movement::ground::current(),
             overlays: &overlays,
+            random,
         };
         let grid = crate::movement::walk::current();
         let ctx = step::Ctx {
@@ -1072,7 +1088,8 @@ impl Playing {
     /// A step to `t` as a normal frame makes it (tests).
     #[cfg(test)]
     pub(super) fn run_to(&mut self, t: f32) {
-        self.step_to(t, t - self.stepped, true);
+        let random = std::cell::Cell::new(paragon_core::random::Randoms::default());
+        self.step_to(t, t - self.stepped, true, &random);
     }
 
     /// An actor's animations live at t, each its action, weight and clip time.

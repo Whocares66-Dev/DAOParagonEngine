@@ -25,9 +25,12 @@
 //! 4. The client pass (`ClientAIMaster::Update` 0x0064A2D0, CALL at 0x00641FC0): its timer (0x0064A2D9), then each shown
 //!    object's client update in the list's order (`UpdateFade` at 0x0064A44C, slot +0x160 at 0x0064A463; a creature's is
 //!    `CCCreature::AIUpdate` 0x006BD4D0):
-//!    - (a) the host's part, [`HostPart::Client`]: the clip events handed out (`DispatchAnimationEvents` 0x0069A600), the
-//!      movement (slot 0x110, `UpdateMovement` 0x006BB890, with the root motion and the blocked tick), the body tilt
-//!      (0x006A7AE0), the look-at, the fade [world `a_shown_object_gets_its_client_update_every_frame_outside_the_levels`];
+//!    - (a) the host's part, [`HostPart::Client`]: the movement sounds' state (`UpdateMovementSoundState` 0x006AD8F0 at
+//!      0x006BD53A), the clip events handed out (`DispatchAnimationEvents` 0x0069A600), the movement (slot 0x110,
+//!      `UpdateMovement` 0x006BB890, with the root motion, the blocked tick and the position change's rustle), the body
+//!      tilt (0x006A7AE0), the look-at, the fade [world `a_shown_object_gets_its_client_update_every_frame_outside_the_levels`].
+//!      The movement sounds are core's ([`crate::audio::movement_sound_state`]), each creature's run by the host in its
+//!      turn after its movement;
 //!    - (b) core's parts ([`client_parts`], #536): the shown corpses' decay (0x006BD58C), the cooldowns (`TickCooldowns`
 //!      0x0071CA70), the quickbar (0x006BD6B0, 0x006BD6BE) [scripting `the_frames_drain_comes_after_the_client_pass`];
 //!    - (c) last, the projectiles (`CProjectileManager::Update` 0x00679D20, 0x0064A4D2 to 0x0064A4F2), the host's part

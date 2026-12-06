@@ -421,7 +421,7 @@ impl Rustle {
     }
 
     /// The end of a call that went on (0x006A5655), whether the table had a sound for the row or not: the place stored and the
-    /// threshold drawn from the C runtime's `rand() % 100` (`draw`, the shared stream, `crt_rand`) as `0.8 + 0.004 * n`.
+    /// threshold drawn from the C runtime's `rand() % 100` (`draw`, the CRT stream, `crt_rand`) as `0.8 + 0.004 * n`.
     pub fn rustled(&mut self, position: Vec3, draw: u32) {
         self.last = position;
         self.threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;

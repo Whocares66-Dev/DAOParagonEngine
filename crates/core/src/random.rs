@@ -51,8 +51,16 @@ pub struct Randoms {
     /// `Random`'s generator: the four words.
     words: [u32; 4],
     /// The C runtime's `rand` (0x008E6A8E: the thread's `_holdrand`, 1 until seeded), a state of its own that neither
-    /// `RandomFloat`'s inlined copy of the same generator (0x00C349AC) nor `Random` shares. The exe seeds it from the
-    /// clock (`srand(time)`) at start-up (`CClientExoApp::Initialize`) and again as trees are built.
+    /// `RandomFloat`'s inlined copy of the same generator (0x00C349AC) nor `Random` shares. Every reseed of it, the six
+    /// callers of `srand` (0x008E6A81), which writes the seed over the state ([`Randoms::crt_srand`]):
+    /// - `CClientExoApp::Initialize` (0x005DB7F0): the clock, once at start-up ([`Randoms::from_entropy`]);
+    /// - `GUI::GUIMap::StampBrush` (0x0072F040): the bits of the stamp's `x * 10 + y`, before its one draw, for every
+    ///   explored cell the map's mask is stamped with (`crate::gui::panels::fog::stamp_angle`);
+    /// - `CutsceneShake_MakeNoise` (0x00A3C530, a type 0 noise) and `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0, types 1
+    ///   and 2: the shake's seed, then each octave's own drawn seed), as a shake action is made
+    ///   (`crate::conversation::cutscene::shake::noise`);
+    /// - `GraphicsStructures::SpeedTreeInstance::SpeedTreeInstance` (0x00531D00) and `EC::CExteriorChunk::BuildTreeForests`
+    ///   (0x005CBDE0), as the trees are made: not here, the trees being the host's baked drawing with no rule of theirs.
     crt: u32,
     /// The stream at 0x00C31994 that `RandomBelow` (0x0053DF70) and `RandomUnitFloat` (0x0053DEF0) draw: the same MSVC
     /// generator, never seeded (0 at launch), and shared with the particle's birth (0x0053F980). The look-at's glance roll and its
@@ -118,6 +126,12 @@ impl Randoms {
             .map_or(1, |d| d.as_secs() as u32);
         randoms.crt = clock;
         randoms
+    }
+
+    /// The C runtime's `srand(seed)` (0x008E6A81): the seed written over the stream's state (`_holdrand`), so the next
+    /// [`Randoms::crt_rand`] is the seed's first draw. Its callers are listed at the stream ([`Randoms`]' `crt`).
+    pub fn crt_srand(&mut self, seed: u32) {
+        self.crt = seed;
     }
 
     /// The C runtime's `rand()`: `_holdrand * 0x343FD + 0x269EC3`, bits 16 to 30 (0 to 32767); what the idle twitch's
@@ -430,6 +444,33 @@ mod tests {
         assert_eq!(r.crt_rand(), 18467);
         let mut untouched = Randoms::default();
         assert_eq!((r.unit(), r.next_word()), (untouched.unit(), untouched.next_word()));
+    }
+
+    /// `srand` (0x008E6A81) writes the seed over the C runtime's state and nothing else: the next draw is the seed's first
+    /// (`srand(0)` gives 38, `srand(1)` 41), whatever was drawn before, and the other streams are where they were.
+    #[test]
+    fn srand_0x008e6a81_restarts_the_crt_stream_from_its_seed_alone() {
+        let mut r = Randoms::default();
+        r.crt_rand();
+        r.crt_rand();
+        r.random_below(10);
+        let before = r;
+        r.crt_srand(0);
+        assert_eq!(r.crt_rand(), 38);
+        r.crt_srand(1);
+        assert_eq!(r.crt_rand(), 41);
+        assert_eq!(r.crt_rand(), 18467);
+        let mut other = before;
+        other.crt_srand(1);
+        other.crt_rand();
+        other.crt_rand();
+        assert_eq!(r, other, "the state after the seed's draws, whatever came before");
+        let mut shared = before;
+        assert_eq!(
+            r.random_below(30_000),
+            shared.random_below(30_000),
+            "the shared stream untouched"
+        );
     }
 
     /// The shared stream and the look-at's own are two generators from 0: the first draws are the textbook ones (41, 18467) of

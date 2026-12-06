@@ -30,6 +30,9 @@ fn each_told(v: &mut impl EachTold) {
     // The sound: the projects' loads and unloads in the order called, and the sound functions' requests.
     v.each::<crate::audio::sound_set::ProjectStep>();
     v.each::<crate::gui::sound::SoundRequest>();
+    // A creature's movement sounds of its turn: the vegetation's rustles and its emitters' reverb presets asked.
+    v.each::<crate::audio::movement_sound_state::VegetationSound>();
+    v.each::<crate::audio::movement_sound_state::EmitterReverb>();
     // The camera's shakes and the projectiles stuck in a creature whose appearance changed.
     v.each::<crate::game::effects::CameraShakeApplied>();
     v.each::<crate::game::combat::projectile_manager::StuckRemoval>();

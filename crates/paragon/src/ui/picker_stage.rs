@@ -114,10 +114,13 @@ impl Plugin for PickerStagePlugin {
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
             .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write))
-            // After the clips are written and before the bones' places are made, as the creatures' look-at is.
+            // The entries' update is the mode's (`GameModePartyPicker::Update` 0x0076C720), before the interface's.
+            .add_systems(Update, look.in_set(crate::frame::ModeUpdateSet))
+            // The parts' pose after the clips are written and before the bones' places are made, as the creatures' look-at is.
             .add_systems(
                 PostUpdate,
-                look.after(bevy::app::AnimationSystems)
+                pose_looks
+                    .after(bevy::app::AnimationSystems)
                     .after(crate::creature::lookat::look_at)
                     .before(bevy::transform::TransformSystems::Propagate),
             );
@@ -1073,6 +1076,11 @@ fn lighting(
 /// clone's and puts the mode's look target in its slot 2 (core's `stage_clone_look_slots`), the object the mode's update
 /// keeps at its rig's place (0x0076CC08), and each entry's update runs it (`PartyPickerEntry::Update` 0x00765880,
 /// `UpdateLookAt`) on the mode's clock, the real one. The clone's eyes are its model's hooks as last drawn.
+///
+/// In the mode's update (`GameModePartyPicker::Update` 0x0076C720, the frame's `ModeUpdateSet`): after the world pass and
+/// before the interface's update (`UpdateGUI`), so its draws of the world's streams (the look-at's own 0x00C35780 and the
+/// shared 0x00C31994, `LookAt::Update` 0x006CAD80) come where the exe's do. Its parts' pose is drawn on the bones after the
+/// animation ([`pose_looks`]).
 fn look(
     time: Res<Time<Real>>,
     stage: Res<PickerStage>,
@@ -1083,7 +1091,7 @@ fn look(
     children: Query<&Children>,
     hooks: Query<(&crate::creature::model_parts::CrustHook, &GlobalTransform)>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
-    mut bones: Query<&mut Transform, Without<crate::creature::lookat::LookAt>>,
+    places: Query<&Transform, Without<crate::creature::lookat::LookAt>>,
 ) {
     if !stage.placed {
         return;
@@ -1107,7 +1115,7 @@ fn look(
         if !clones.contains(of.0) {
             continue;
         }
-        let Ok(at) = bones.get(of.0).copied() else { continue };
+        let Ok(at) = places.get(of.0).copied() else { continue };
         let pose = paragon_core::animation::look_at::ModelPose {
             hooks: children
                 .iter_descendants(of.0)
@@ -1120,7 +1128,20 @@ fn look(
                 .collect(),
             turn: at.rotation.core(),
         };
-        look.update_by_owner(&at, Some(&pose), slots, dt, random, &mut bones);
+        look.update_by_owner(&at, Some(&pose), slots, dt, random);
+    }
+}
+
+/// The clones' look-at parts drawn on their bones over the pose the animation wrote, in the frames [`look`] updated them.
+fn pose_looks(
+    clones: Query<(), With<PickerClone>>,
+    mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
+    mut bones: Query<&mut Transform, Without<crate::creature::lookat::LookAt>>,
+) {
+    for (of, mut look) in &mut figures {
+        if clones.contains(of.0) {
+            look.write_by_owner(&mut bones);
+        }
     }
 }
 
@@ -1167,9 +1188,9 @@ mod tests {
     use super::*;
     use bevy::ecs::schedule::ScheduleLabel;
 
-    /// Whether the schedule of `label` runs the clones' look-at, as the stage's plugin places it.
-    fn runs_look(app: &mut App, label: impl ScheduleLabel) -> bool {
-        let look_type = IntoSystem::into_system(look).system_type();
+    /// Whether the schedule of `label` runs `system`, as the stage's plugin places it.
+    fn runs<M>(app: &mut App, label: impl ScheduleLabel, system: impl IntoSystem<(), (), M>) -> bool {
+        let wanted = IntoSystem::into_system(system).system_type();
         app.world_mut()
             .try_schedule_scope(label, |world, schedule| {
                 if let Err(error) = schedule.initialize(world) {
@@ -1177,23 +1198,51 @@ mod tests {
                 }
                 schedule
                     .systems()
-                    .is_ok_and(|mut systems| systems.any(|(_, system)| system.system_type() == look_type))
+                    .is_ok_and(|mut systems| systems.any(|(_, system)| system.system_type() == wanted))
             })
             .unwrap_or(false)
     }
 
     /// While the party picker's stage is up, the clones' look-at (`PartyPickerEntry::Update` 0x00765880, `UpdateLookAt`)
-    /// shall draw the world's random numbers after the frame's rules have drawn theirs: in the frame's `PostUpdate`, once
-    /// `Update`'s world pass, mode's update and interface's update are done, and in no other schedule of the frame. A move
-    /// of the draw changes which number every later draw of the frame takes.
+    /// shall draw the world's random numbers in the mode's update (`GameModePartyPicker::Update` 0x0076C720): in `Update`,
+    /// in the frame's `ModeUpdateSet`, after the world pass and before the interface's update (`UpdateGUI`), and in no
+    /// other schedule of the frame; its parts' pose shall be drawn on the bones in `PostUpdate`, after the animation, and
+    /// draw nothing. A move of the draw changes which number every later draw of the frame takes.
     #[test]
-    fn a_figures_look_draws_after_the_frames_rules() {
+    fn a_figures_look_draws_in_the_modes_update_before_the_interfaces() {
         let mut app = App::new();
         app.add_plugins(PickerStagePlugin);
-        assert!(runs_look(&mut app, PostUpdate), "drawn in PostUpdate");
-        assert!(!runs_look(&mut app, First), "not in First");
-        assert!(!runs_look(&mut app, PreUpdate), "not in PreUpdate");
-        assert!(!runs_look(&mut app, Update), "not in Update, with the rules");
-        assert!(!runs_look(&mut app, Last), "not in Last");
+        assert!(runs(&mut app, Update, look), "drawn in Update");
+        assert!(!runs(&mut app, First, look), "not drawn in First");
+        assert!(!runs(&mut app, PreUpdate, look), "not drawn in PreUpdate");
+        assert!(
+            !runs(&mut app, PostUpdate, look),
+            "not drawn in PostUpdate, after the interface"
+        );
+        assert!(!runs(&mut app, Last, look), "not drawn in Last");
+        assert!(runs(&mut app, PostUpdate, pose_looks), "posed in PostUpdate");
+        assert!(!runs(&mut app, Update, pose_looks), "not posed in Update");
+        let world = app.world_mut();
+        let mut schedules = world.remove_resource::<bevy::ecs::schedule::Schedules>().unwrap();
+        let update = schedules.get_mut(Update).unwrap();
+        update.initialize(world).unwrap();
+        let look_key = *update
+            .graph()
+            .systems_in_set(look.into_system_set().intern())
+            .unwrap()
+            .iter()
+            .next()
+            .expect("the look is in Update");
+        let in_mode = update
+            .graph()
+            .systems_in_set(crate::frame::ModeUpdateSet.intern())
+            .unwrap();
+        assert!(in_mode.contains(&look_key), "in the mode's update");
+        let in_interface = update
+            .graph()
+            .systems_in_set(crate::frame::InterfaceUpdateSet.intern())
+            .unwrap();
+        assert!(!in_interface.contains(&look_key), "not in the interface's update");
+        world.insert_resource(schedules);
     }
 }

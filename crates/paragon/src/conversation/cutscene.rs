@@ -1614,7 +1614,8 @@ mod tests {
             curves: vec![base(1.0), base(0.0), base(0.5)],
             ..blank_action(Kind::Shake(noise(2)))
         };
-        let table = crate::conversation::shake::tables(&action).swap_remove(0);
+        let table =
+            crate::conversation::shake::tables(&action, &mut paragon_core::random::Randoms::default()).swap_remove(0);
         let stage = (Vec3::ZERO, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
         let track = |kind_type: u8, x: f32| Action {
             stop: 10.0,

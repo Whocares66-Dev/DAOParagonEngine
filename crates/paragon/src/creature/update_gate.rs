@@ -72,6 +72,10 @@ pub struct UpdateGateSet;
 #[derive(Resource, Default)]
 pub struct ClientAiMaster {
     timer: paragon_core::world::state::timer::ObjectTimer,
+    /// The creatures whose update runs past the throttle this frame, in the pass's order: each one's drawing, its object
+    /// and the seconds it runs with. The parts of slot 0x160 that are systems of their own after the gate (the movement
+    /// sounds, audio/creature_sound.rs) walk it in that order.
+    pub(crate) turns: Vec<(Entity, u32, f32)>,
 }
 
 /// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
@@ -195,6 +199,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
     let mut flags = Vec::new();
     let mut pass = Vec::new();
     let mut fresh = Vec::new();
+    let mut turns = Vec::new();
     for seen in creatures {
         let object = seen.object;
         if !rules::rules(world)
@@ -231,7 +236,8 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
         let runs = gate.dt;
         pass.push((object, runs));
         // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
-        if runs.is_some() && !held {
+        if let (Some(dt), false) = (runs, held) {
+            turns.push((seen.entity, object, dt));
             let room = world
                 .get_resource::<crate::movement::ground::Ground>()
                 .and_then(|g| g.room_of(rules::rules(world), object));
@@ -250,6 +256,9 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
         if let Ok(mut creature) = world.get_entity_mut(entity) {
             creature.insert(UpdateGate::default());
         }
+    }
+    if let Some(mut client) = world.get_resource_mut::<ClientAiMaster>() {
+        client.turns = turns;
     }
     let w = rules::rules_mut(world);
     w.slice_mut().set_flagged(flags);

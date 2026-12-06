@@ -254,7 +254,9 @@ pub trait Host {
     /// orientation list (+0xA4), whatever the keys' times; each none where its list is empty.
     fn travel_last_keys(&self, actor: usize, action: usize) -> (Option<Vec3>, Option<Quat>);
     /// A shake's noise tables, one for each of its curves ([`super::shake::action_shake`], 0x007DA990), made once by its first
-    /// update.
+    /// update. Their noise reseeds and draws the world's CRT stream ([`crate::random::Randoms::crt_srand`]), which the host
+    /// lends the step. The exe makes them in the action's constructor, as the cut's actions are read from its file, so
+    /// its draws come at the cut's load, before its first update (a difference of timing, #577).
     fn shake_tables(&self, actor: usize, action: usize) -> Vec<Vec<f32>>;
     /// `TraceGroundHeight` (0x007D8EB0): the highest accepted hit of the physics scene's ray down from `range` above the
     /// place; none where nothing accepted is met or the area has no scene.

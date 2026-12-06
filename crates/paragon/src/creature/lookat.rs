@@ -257,6 +257,9 @@ pub struct LookAt {
     /// Run by its owner's own update and not by the creatures' pass ([`update_look_at`]): a party picker's stage clone
     /// (`PartyPickerEntry::Update` 0x00765880 calls `UpdateLookAt` on its clone, on the mode's clock).
     by_owner: bool,
+    /// Its owner updated it this frame ([`LookAt::update_by_owner`]) and its parts' clips are yet to be drawn on the bones
+    /// ([`LookAt::write_by_owner`]).
+    owner_updated: bool,
 }
 
 /// The look-at of a creature drawn with these bones (by name in lower case): the three parts' settings from the look_at table,
@@ -341,6 +344,7 @@ pub fn make(
         look: paragon_core::animation::looking::LookAt::new(config, lengths, globals),
         written: HashMap::default(),
         by_owner: false,
+        owner_updated: false,
     })
 }
 
@@ -380,6 +384,7 @@ impl LookAt {
             ),
             written: HashMap::default(),
             by_owner: false,
+            owner_updated: false,
         }
     }
 }
@@ -397,16 +402,16 @@ impl LookAt {
     /// `CCCreature::UpdateLookAt` (0x0069EAF0) for a creature its owner updates, the party picker's stage clone
     /// (`PartyPickerEntry::Update` 0x00765880, core's `LookAt::update_as_stage_clone`). `at` is the owner's place and turn and
     /// `pose` its model as last drawn (its eyes' hook), `slots` the four candidates' places (a stage clone's: core's
-    /// `stage_clone_look_slots`), `dt` the owner's clock's step; the parts' clips are then drawn on the bones.
+    /// `stage_clone_look_slots`), `dt` the owner's clock's step, `random` the world's streams its target's change draws.
+    /// The parts' clips are drawn on the bones after the animation has posed them ([`Self::write_by_owner`]).
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-    pub(crate) fn update_by_owner<F: bevy::ecs::query::QueryFilter>(
+    pub(crate) fn update_by_owner(
         &mut self,
         at: &Transform,
         pose: Option<&ModelPose>,
         slots: [Option<paragon_core::math::Vec3>; 4],
         dt: f32,
         random: &mut paragon_core::random::Randoms,
-        bones: &mut Query<&mut Transform, F>,
     ) {
         let placement = object_eye_placement(
             pose.filter(|pose| !pose.hooks.is_empty()),
@@ -416,7 +421,16 @@ impl LookAt {
             None,
         );
         self.look.update_as_stage_clone(&placement, slots, dt, random);
-        self.write(bones);
+        self.owner_updated = true;
+    }
+
+    /// The parts' clips of a look-at its owner updated this frame ([`Self::update_by_owner`]) drawn on the bones, over what
+    /// the animation left there; nothing in a frame its owner did not update it.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub(crate) fn write_by_owner<F: bevy::ecs::query::QueryFilter>(&mut self, bones: &mut Query<&mut Transform, F>) {
+        if std::mem::take(&mut self.owner_updated) {
+            self.write(bones);
+        }
     }
 
     /// The parts' clips' deltas put on the bones, each over what the animation left there: where a bone still holds what was

@@ -5,6 +5,8 @@
 //! - Every table of one action is the same noise, restarted from the same seed: only the curve at `start + k x 0.01` (0x007D30B0,
 //!   multiplied at 0x007DAC45) tells the axes apart. n = trunc(duration / 0.01) + 1 samples at 100 Hz, the CRT's `rand()` (0x008E6A8E,
 //!   `x = x * 0x343FD + 0x269EC3`) turned to `rand() / 16383.5 - 1` (0x00A3C030), so -1 to 1.
+//! - The CRT's stream is the process's own, the one every other caller of `rand` draws ([`Randoms`]' `crt`): the noise
+//!   reseeds it with `srand` and draws it, and leaves it where its last draw left it, as the exe does.
 //! - Type 0 is white; correlated it is filtered (0x00A3C110): out\[k\] = (1 / 2m) x the sum over i < 2m of exp(-((m - i) / m)^2) x
 //!   noise[k + i], m = max(1, trunc(1 / (0.01 f))), over n + 2m white values. It divides by 2m, not by the weights' sum, so the
 //!   amplitude falls.
@@ -20,6 +22,7 @@
 //! [`action_shake`].
 
 use crate::math::Vec3;
+use crate::random::Randoms;
 /// A float's 0.01 as the double the engine multiplies by (0x00AE7FF0).
 pub const DT: f64 = 0.009_999_999_776_482_582;
 /// The double holding pi's float (0x00AF14C8), which the cosine interpolation multiplies by.
@@ -40,24 +43,11 @@ pub fn cutscene_shake_cosine_interpolate(a: f32, b: f32, x: f32) -> f32 {
     (weight * f64::from(b) + f64::from(a) * (1.0 - weight)) as f32
 }
 
-/// The CRT's `rand()`.
-struct Rand(u32);
-
-impl Rand {
-    fn srand(&mut self, seed: u32) {
-        self.0 = seed;
-    }
-
-    fn rand(&mut self) -> i32 {
-        self.0 = self.0.wrapping_mul(214_013).wrapping_add(2_531_011);
-        i32::try_from((self.0 >> 16) & 0x7FFF).unwrap_or(0)
-    }
-}
-
-/// `white` (0x00A3C030).
-fn white(rand: &mut Rand, count: usize) -> Vec<f32> {
+/// `CutsceneShake_FillRandom` (0x00A3C030): `count` draws of the CRT's stream (`rand` at 0x00A3C041), each
+/// `rand() / 16383.5 - 1`.
+fn white(random: &mut Randoms, count: usize) -> Vec<f32> {
     (0..count)
-        .map(|_| (f64::from(rand.rand()) / 16383.5 - 1.0) as f32)
+        .map(|_| (f64::from(random.crt_rand()) / 16383.5 - 1.0) as f32)
         .collect()
 }
 
@@ -85,9 +75,11 @@ const QUARTER: f64 = 0.25;
 const THREE_QUARTERS: f64 = 0.75;
 
 /// `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0): `octaves + 1` octaves summed over `n` samples. The smoothing and the fraction
-/// between coarse samples are x87 sums of floats rounded once to a float, exact in doubles.
+/// between coarse samples are x87 sums of floats rounded once to a float, exact in doubles. The CRT's stream is reseeded
+/// with `seed` (`srand` at 0x00A3C1EB), each octave's seed drawn from it (`rand` at 0x00A3C220), then reseeded with each
+/// octave's in turn (`srand` at 0x00A3C268) before its coarse values are drawn.
 fn fractal(
-    rand: &mut Rand,
+    random: &mut Randoms,
     duration: f32,
     seed: u32,
     freq: f32,
@@ -96,16 +88,16 @@ fn fractal(
     octaves: usize,
     n: usize,
 ) -> Vec<f32> {
-    rand.srand(seed);
-    let seeds: Vec<u32> = (0..=octaves).map(|_| rand.rand() as u32).collect();
+    random.crt_srand(seed); // 0x00A3C1EB
+    let seeds: Vec<u32> = (0..=octaves).map(|_| random.crt_rand()).collect(); // 0x00A3C220
     let mut table = vec![0.0f32; n];
     for (o, &octave_seed) in seeds.iter().enumerate() {
-        rand.srand(octave_seed);
+        random.crt_srand(octave_seed); // 0x00A3C268
         let frequency = 2.0f32.powi(o as i32) * freq;
         let amplitude = roughness.powi(o as i32);
         let period = 1.0f32 / frequency;
         let size = (f64::from(duration) / f64::from(period)) as usize + 2;
-        let mut coarse = white(rand, size);
+        let mut coarse = white(random, size);
         if correlated {
             let before: Vec<f64> = coarse.iter().map(|&v| f64::from(v)).collect();
             for j in 1..size - 1 {
@@ -166,9 +158,11 @@ pub fn correlated_half_width(freq: f32) -> usize {
 }
 
 /// `CutsceneShake_MakeNoise` (0x00A3C530): the noise of a shake before the curves, for `n` samples of a run of `duration`
-/// seconds, ramped in and out: n = trunc(duration / 0.01) + 1 (0x00A3C543..0x00A3C553).
+/// seconds, ramped in and out: n = trunc(duration / 0.01) + 1 (0x00A3C543..0x00A3C553). Its draws are the CRT stream's of
+/// `random`, reseeded with `seed` (`srand` at 0x00A3C659 for a type 0, [`fractal`]'s for types 1 and 2) and left after its
+/// last draw.
 ///
-/// None for a type other than 0, 1 or 2. The engine fills nothing for one (0x00A3C591 jumps past every generator): it
+/// None for a type other than 0, 1 or 2, with the stream untouched. The engine fills nothing for one (0x00A3C591 jumps past every generator): it
 /// ramps and returns the table as the allocator gave it, heap garbage that no reading of the code defines, so no table is
 /// made here and the shake does nothing.
 ///
@@ -185,23 +179,23 @@ pub fn noise(
     roughness: f32,
     ramp_in: f32,
     ramp_out: f32,
+    random: &mut Randoms,
 ) -> Option<Vec<f32>> {
     let n = (f64::from(duration) / 0.01) as usize + 1;
-    let mut rand = Rand(0);
     let mut table = match kind {
         0 => {
-            rand.srand(seed);
+            random.crt_srand(seed); // 0x00A3C659
             if correlated {
                 let m = correlated_half_width(freq);
-                let source = white(&mut rand, n + 2 * m);
+                let source = white(random, n + 2 * m);
                 filtered(n, m, &source)
             } else {
-                white(&mut rand, n)
+                white(random, n)
             }
         }
-        1 => fractal(&mut rand, duration, seed, freq, correlated, 0.0, 0, n),
+        1 => fractal(random, duration, seed, freq, correlated, 0.0, 0, n),
         2 => fractal(
-            &mut rand,
+            random,
             duration,
             seed,
             freq,
@@ -254,13 +248,21 @@ pub struct ShakeNoise {
 /// action's start and stop, sample k then multiplied by `eval_curve(i, float(k x 0.01))` (`Action::EvalCurve` 0x007D30B0: curve
 /// i at the action's start plus that; the multiply at 0x007DAC45, stored as a float). The update reads only the first three
 /// (0x007D0ED0), and none where there are fewer. A noise type the engine makes no table of gives none here.
+///
+/// The noise draws `random`'s CRT stream ([`noise`]). Each curve's call reseeds it with the same seed and draws as many,
+/// so the stream after the last call is the stream after the first: the noise is made once and shared. With no curves the
+/// loop does not run (0x007DAB73), and the stream is not touched.
 pub fn action_shake(
     start: f32,
     stop: f32,
     curves: usize,
     shake: &ShakeNoise,
+    random: &mut Randoms,
     eval_curve: impl Fn(usize, f32) -> f32,
 ) -> Vec<Vec<f32>> {
+    if curves == 0 {
+        return Vec::new();
+    }
     let Some(base) = noise(
         stop - start,
         shake.seed,
@@ -270,6 +272,7 @@ pub fn action_shake(
         shake.roughness,
         shake.ramp_in,
         shake.ramp_out,
+        random,
     ) else {
         return Vec::new();
     };
@@ -300,20 +303,21 @@ mod tests {
     /// The CRT's generator: srand(1) then rand().
     #[test]
     fn the_generator_is_the_crts() {
-        let mut rand = Rand(1);
-        assert_eq!([(); 5].map(|()| rand.rand()), [41, 18467, 6334, 26500, 19169]);
+        let mut random = Randoms::default();
+        random.crt_srand(1);
+        assert_eq!([(); 5].map(|()| random.crt_rand()), [41, 18467, 6334, 26500, 19169]);
     }
 
     /// The white noise from seed 1 (the first samples read from the engine's formula, `rand() / 16383.5 - 1`), a run of one second.
     #[test]
     fn white_noise_is_the_generators_values_scaled() {
-        let table = noise(1.0, 1, 10.0, 0, false, 0.0, 0.0, 0.0).expect("white");
+        let table = noise(1.0, 1, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("white");
         assert_eq!(table.len(), 101);
         for (got, want) in table.iter().zip([-0.997_497_5, 0.127_170_62, -0.613_391_5]) {
             assert!((got - want).abs() < 1e-6, "{got} against {want}");
         }
         // An undefined type has no table.
-        assert!(noise(1.0, 1, 10.0, 3, false, 0.0, 0.0, 0.0).is_none());
+        assert!(noise(1.0, 1, 10.0, 3, false, 0.0, 0.0, 0.0, &mut Randoms::default()).is_none());
     }
 
     /// The other noises and the ramps are checked against reader a's transcription of the routine (not a live table of the game):
@@ -321,7 +325,7 @@ mod tests {
     #[test]
     fn the_other_noises_agree_with_the_readers_transcription() {
         // Type 2, correlated, run 2 s, seed 7, frequency 4, roughness 0.5, ramps 0.2 and 0.3.
-        let fractal = noise(2.0, 7, 4.0, 2, true, 0.5, 0.2, 0.3).expect("fractal");
+        let fractal = noise(2.0, 7, 4.0, 2, true, 0.5, 0.2, 0.3, &mut Randoms::default()).expect("fractal");
         assert_eq!(fractal.len(), 201);
         assert_eq!((fractal[0], fractal[200]), (0.0, 0.0), "the ramps' ends");
         for (at, want) in [(50, 0.339_787_42), (100, -0.087_006_35)] {
@@ -332,12 +336,12 @@ mod tests {
             );
         }
         // Type 1, one octave, no ramps.
-        let smooth = noise(2.0, 7, 4.0, 1, false, 0.0, 0.0, 0.0).expect("smooth");
+        let smooth = noise(2.0, 7, 4.0, 1, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("smooth");
         for (at, want) in [(0, -0.985_534_25), (50, 0.807_184_04), (200, -0.887_142_5)] {
             assert!((smooth[at] - want).abs() < 1e-4, "{at}: {} against {want}", smooth[at]);
         }
         // Type 0 correlated: the filtered white, its amplitude below the white's.
-        let correlated = noise(1.0, 3, 20.0, 0, true, 0.0, 0.0, 0.0).expect("correlated");
+        let correlated = noise(1.0, 3, 20.0, 0, true, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("correlated");
         for (at, want) in [(0, -0.067_980_565), (50, -0.145_937_87)] {
             assert!(
                 (correlated[at] - want).abs() < 1e-4,
@@ -397,11 +401,12 @@ mod tests {
     /// (x = 0), and one between two of them lies between them. One octave at 1 Hz over 2 s: coarse values at 0 s and 1 s.
     #[test]
     fn the_fractal_noise_reads_its_coarse_values_by_the_interpolation() {
-        let table = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0).expect("smooth");
-        let mut rand = Rand(7);
-        let octave_seed = rand.rand() as u32;
-        rand.srand(octave_seed);
-        let coarse = white(&mut rand, 4);
+        let table = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("smooth");
+        let mut random = Randoms::default();
+        random.crt_srand(7);
+        let octave_seed = random.crt_rand();
+        random.crt_srand(octave_seed);
+        let coarse = white(&mut random, 4);
         assert_eq!(table[0], coarse[0]);
         let fraction = (0.25f64 * 100.0 * DT) as f32;
         let want = cutscene_shake_cosine_interpolate(coarse[0], coarse[1], fraction);
@@ -410,11 +415,11 @@ mod tests {
 
     /// Octave `o`'s coarse white noise as the exe draws it: srand(seed), octaves + 1 draws, srand(draw o), then `size` values.
     fn octave_white(seed: u32, octaves: usize, o: usize, size: usize) -> Vec<f32> {
-        let mut rand = Rand(0);
-        rand.srand(seed);
-        let draws: Vec<u32> = (0..=octaves).map(|_| rand.rand() as u32).collect();
-        rand.srand(draws[o]);
-        white(&mut rand, size)
+        let mut random = Randoms::default();
+        random.crt_srand(seed);
+        let draws: Vec<u32> = (0..=octaves).map(|_| random.crt_rand()).collect();
+        random.crt_srand(draws[o]);
+        white(&mut random, size)
     }
 
     fn make(
@@ -426,7 +431,16 @@ mod tests {
         octaves: usize,
         n: usize,
     ) -> Vec<f32> {
-        fractal(&mut Rand(0), duration, seed, freq, correlated, roughness, octaves, n)
+        fractal(
+            &mut Randoms::default(),
+            duration,
+            seed,
+            freq,
+            correlated,
+            roughness,
+            octaves,
+            n,
+        )
     }
 
     /// The table has exactly `count` samples.
@@ -566,7 +580,8 @@ mod tests {
     fn make_noise_0x00a3c530_has_a_sample_every_hundredth_and_one_more() {
         for (duration, n) in [(1.0, 101), (0.5, 51), (2.0, 201), (0.0, 1), (0.015, 2)] {
             for kind in [0, 1, 2] {
-                let table = noise(duration, 3, 10.0, kind, false, 0.5, 0.0, 0.0).expect("a table");
+                let table =
+                    noise(duration, 3, 10.0, kind, false, 0.5, 0.0, 0.0, &mut Randoms::default()).expect("a table");
                 assert_eq!(table.len(), n, "{duration} s, type {kind}");
             }
         }
@@ -575,9 +590,12 @@ mod tests {
     /// 0x00A3C659, 0x00A3C66A: type 0, uncorrelated, is n white values from srand(seed).
     #[test]
     fn make_noise_0x00a3c530_type_0_is_white_from_the_seed() {
-        assert_eq!(noise(1.0, 9, 10.0, 0, false, 0.5, 0.0, 0.0), Some(crt_white(9, 101)));
         assert_eq!(
-            noise(0.5, 1234, 3.0, 0, false, 0.0, 0.0, 0.0),
+            noise(1.0, 9, 10.0, 0, false, 0.5, 0.0, 0.0, &mut Randoms::default()),
+            Some(crt_white(9, 101))
+        );
+        assert_eq!(
+            noise(0.5, 1234, 3.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()),
             Some(crt_white(1234, 51))
         );
     }
@@ -588,13 +606,16 @@ mod tests {
     fn make_noise_0x00a3c530_type_0_correlated_is_the_filtered_white() {
         let white = crt_white(5, 101 + 2);
         let e = (-1.0f64).exp() as f32;
-        let table = noise(1.0, 5, 100.0, 0, true, 0.0, 0.0, 0.0).expect("correlated");
+        let table = noise(1.0, 5, 100.0, 0, true, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("correlated");
         assert_eq!(table.len(), 101);
         for (k, got) in table.iter().enumerate() {
             assert_eq!(*got, (e * white[k] + white[k + 1]) / 2.0, "sample {k}");
         }
         // Past 100 Hz, 1 / (0.01 f) truncates to 0, and m is held at 1.
-        assert_eq!(noise(1.0, 5, 1000.0, 0, true, 0.0, 0.0, 0.0), Some(table));
+        assert_eq!(
+            noise(1.0, 5, 1000.0, 0, true, 0.0, 0.0, 0.0, &mut Randoms::default()),
+            Some(table)
+        );
     }
 
     /// 0x00A3C61F..0x00A3C645: type 1 is one octave with roughness 0: the coarse values of the octave seeded by the first
@@ -602,21 +623,30 @@ mod tests {
     /// roughness (FLDZ at 0x00A3C635) in place of the action's, so two roughnesses give the same table.
     #[test]
     fn make_noise_0x00a3c530_type_1_is_one_octave_ignoring_the_roughness() {
-        let table = noise(2.0, 7, 1.0, 1, false, 0.3, 0.0, 0.0).expect("smooth");
+        let table = noise(2.0, 7, 1.0, 1, false, 0.3, 0.0, 0.0, &mut Randoms::default()).expect("smooth");
         let octave_seed = crt(7)();
         assert_eq!(table[0], crt_white(octave_seed, 1)[0]);
         // At 1 Hz sample 100 is on coarse value 1.
         assert_eq!(table[100], crt_white(octave_seed, 2)[1]);
-        assert_eq!(Some(table), noise(2.0, 7, 1.0, 1, false, 0.9, 0.0, 0.0));
+        assert_eq!(
+            Some(table),
+            noise(2.0, 7, 1.0, 1, false, 0.9, 0.0, 0.0, &mut Randoms::default())
+        );
     }
 
     /// 0x00A3C597..0x00A3C612: type 2 is the same octave noise with more octaves and the action's roughness: with roughness 0
     /// every octave past the first adds nothing and it is type 1; with a roughness they add.
     #[test]
     fn make_noise_0x00a3c530_type_2_is_the_octave_noise_with_the_roughness() {
-        let one = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0);
-        assert_eq!(noise(2.0, 7, 1.0, 2, false, 0.0, 0.0, 0.0), one);
-        assert_ne!(noise(2.0, 7, 1.0, 2, false, 0.5, 0.0, 0.0), one);
+        let one = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0, &mut Randoms::default());
+        assert_eq!(
+            noise(2.0, 7, 1.0, 2, false, 0.0, 0.0, 0.0, &mut Randoms::default()),
+            one
+        );
+        assert_ne!(
+            noise(2.0, 7, 1.0, 2, false, 0.5, 0.0, 0.0, &mut Randoms::default()),
+            one
+        );
     }
 
     /// 0x00A3C59F..0x00A3C5D4: trunc(log2(1 / (0.01 f))) + 1, the reciprocal and both logs stored as floats. At 12.5 + 2^-20 the
@@ -666,8 +696,8 @@ mod tests {
         assert_eq!(correlated_half_width(1e-12), 1);
         assert_eq!(correlated_half_width(-5.0), 1);
         assert_eq!(
-            noise(1.0, 5, 0.0, 0, true, 0.0, 0.0, 0.0),
-            noise(1.0, 5, 100.0, 0, true, 0.0, 0.0, 0.0)
+            noise(1.0, 5, 0.0, 0, true, 0.0, 0.0, 0.0, &mut Randoms::default()),
+            noise(1.0, 5, 100.0, 0, true, 0.0, 0.0, 0.0, &mut Randoms::default())
         );
     }
 
@@ -676,7 +706,7 @@ mod tests {
     #[test]
     fn make_noise_0x00a3c530_ramps_in_over_its_first_samples() {
         let white = crt_white(2, 101);
-        let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.05, 0.0).expect("white");
+        let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.05, 0.0, &mut Randoms::default()).expect("white");
         for k in 0..=5 {
             assert_eq!(table[k], (k as f64 * DT) as f32 / 0.05 * white[k], "sample {k}");
         }
@@ -688,7 +718,7 @@ mod tests {
     #[test]
     fn make_noise_0x00a3c530_ramps_out_over_its_last_samples() {
         let white = crt_white(2, 101);
-        let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.0, 0.6).expect("white");
+        let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.0, 0.6, &mut Randoms::default()).expect("white");
         let from = 1.0 - f64::from(0.6f32);
         for (k, (got, v)) in table.iter().zip(&white).enumerate() {
             let at = k as f64 * DT;
@@ -708,8 +738,8 @@ mod tests {
     #[test]
     fn make_noise_0x00a3c530_a_ramp_longer_than_the_run_stops_at_the_tables_end() {
         let white = crt_white(8, 3);
-        let ramped_in = noise(0.025, 8, 10.0, 0, false, 0.0, 0.5, 0.0).expect("white");
-        let ramped_out = noise(0.025, 8, 10.0, 0, false, 0.0, 0.0, 0.5).expect("white");
+        let ramped_in = noise(0.025, 8, 10.0, 0, false, 0.0, 0.5, 0.0, &mut Randoms::default()).expect("white");
+        let ramped_out = noise(0.025, 8, 10.0, 0, false, 0.0, 0.0, 0.5, &mut Randoms::default()).expect("white");
         assert_eq!((ramped_in.len(), ramped_out.len()), (3, 3));
         for k in 0..3 {
             let at = (k as f64 * DT) as f32;
@@ -723,7 +753,7 @@ mod tests {
     #[test]
     fn make_noise_0x00a3c530_a_sample_under_both_ramps_takes_both() {
         let white = crt_white(4, 101);
-        let table = noise(1.0, 4, 10.0, 0, false, 0.0, 0.7, 0.7).expect("white");
+        let table = noise(1.0, 4, 10.0, 0, false, 0.0, 0.7, 0.7, &mut Randoms::default()).expect("white");
         let k = 50;
         let at = (k as f64 * DT) as f32;
         let ramped_in = at / 0.7 * white[k];
@@ -736,9 +766,15 @@ mod tests {
     #[test]
     fn make_noise_0x00a3c530_a_ramp_of_a_thousandth_or_less_does_nothing() {
         let white = crt_white(6, 101);
-        assert_eq!(noise(1.0, 6, 10.0, 0, false, 0.0, 0.0009, 0.0009), Some(white.clone()));
-        assert_eq!(noise(1.0, 6, 10.0, 0, false, 0.0, 0.0, 0.0), Some(white.clone()));
-        let table = noise(1.0, 6, 10.0, 0, false, 0.0, 0.001, 0.001).expect("white");
+        assert_eq!(
+            noise(1.0, 6, 10.0, 0, false, 0.0, 0.0009, 0.0009, &mut Randoms::default()),
+            Some(white.clone())
+        );
+        assert_eq!(
+            noise(1.0, 6, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()),
+            Some(white.clone())
+        );
+        let table = noise(1.0, 6, 10.0, 0, false, 0.0, 0.001, 0.001, &mut Randoms::default()).expect("white");
         assert_eq!((table[0], table[100]), (0.0, 0.0));
         assert_eq!(table[1..100], white[1..100]);
     }
@@ -756,7 +792,7 @@ mod tests {
     #[test]
     fn action_shake_0x007da990_makes_one_table_for_each_curve() {
         for curves in [1, 3, 4] {
-            let tables = action_shake(2.0, 3.0, curves, &white_shake(), |_, _| 1.0);
+            let tables = action_shake(2.0, 3.0, curves, &white_shake(), &mut Randoms::default(), |_, _| 1.0);
             assert_eq!(tables.len(), curves);
             assert!(tables.iter().all(|t| t.len() == 101));
         }
@@ -765,7 +801,7 @@ mod tests {
     /// 0x007DAB73: with no curves the loop does not run, and there is no table.
     #[test]
     fn action_shake_0x007da990_with_no_curves_makes_no_table() {
-        assert!(action_shake(2.0, 3.0, 0, &white_shake(), |_, _| 1.0).is_empty());
+        assert!(action_shake(2.0, 3.0, 0, &white_shake(), &mut Randoms::default(), |_, _| 1.0).is_empty());
     }
 
     /// 0x007DABEF: every table is the noise remade from the same seed over stop - start; with every curve 1 they are all it.
@@ -780,8 +816,8 @@ mod tests {
             ramp_in: 0.2,
             ramp_out: 0.3,
         };
-        let want = noise(1.0, 5, 4.0, 2, true, 0.5, 0.2, 0.3).expect("fractal");
-        let tables = action_shake(2.0, 3.0, 3, &shake, |_, _| 1.0);
+        let want = noise(1.0, 5, 4.0, 2, true, 0.5, 0.2, 0.3, &mut Randoms::default()).expect("fractal");
+        let tables = action_shake(2.0, 3.0, 3, &shake, &mut Randoms::default(), |_, _| 1.0);
         for table in &tables {
             assert_eq!(table, &want);
         }
@@ -791,8 +827,8 @@ mod tests {
     /// `EvalCurve` 0x007D30B0 adds to the start).
     #[test]
     fn action_shake_0x007da990_multiplies_sample_k_by_the_curve_at_k_hundredths() {
-        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0).expect("white");
-        let tables = action_shake(2.0, 3.0, 1, &white_shake(), |_, local| local);
+        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("white");
+        let tables = action_shake(2.0, 3.0, 1, &white_shake(), &mut Randoms::default(), |_, local| local);
         for (k, (got, v)) in tables[0].iter().zip(&base).enumerate() {
             assert_eq!(*got, v * (k as f64 * DT) as f32, "sample {k}");
         }
@@ -802,8 +838,10 @@ mod tests {
     /// 0x007DAC40: `EvalCurve(curveIndex, ..)`: table i is shaped by curve i and by no other.
     #[test]
     fn action_shake_0x007da990_table_i_is_shaped_by_curve_i() {
-        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0).expect("white");
-        let tables = action_shake(2.0, 3.0, 3, &white_shake(), |i, _| [2.0, 0.0, -0.5][i]);
+        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("white");
+        let tables = action_shake(2.0, 3.0, 3, &white_shake(), &mut Randoms::default(), |i, _| {
+            [2.0, 0.0, -0.5][i]
+        });
         for (table, scale) in tables.iter().zip([2.0f32, 0.0, -0.5]) {
             let want: Vec<f32> = base.iter().map(|v| v * scale).collect();
             assert_eq!(table, &want);
@@ -813,8 +851,10 @@ mod tests {
     /// 0x007D0ED0 reads tables 0 to 2 where there are three or more: a fourth curve's table is never read.
     #[test]
     fn a_shake_of_four_curves_is_read_from_its_first_three_tables() {
-        let tables = action_shake(2.0, 3.0, 4, &white_shake(), |i, _| (i + 1) as f32);
-        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0).expect("white");
+        let tables = action_shake(2.0, 3.0, 4, &white_shake(), &mut Randoms::default(), |i, _| {
+            (i + 1) as f32
+        });
+        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("white");
         assert_eq!(
             sample(&tables, 0.25),
             Some(Vec3::new(base[25], base[25] * 2.0, base[25] * 3.0))
@@ -824,7 +864,7 @@ mod tests {
     /// 0x007D0ED0's `2 < count`: a shake of fewer than three curves has fewer tables and gives nothing.
     #[test]
     fn a_shake_of_fewer_than_three_curves_gives_nothing() {
-        let tables = action_shake(2.0, 3.0, 2, &white_shake(), |_, _| 1.0);
+        let tables = action_shake(2.0, 3.0, 2, &white_shake(), &mut Randoms::default(), |_, _| 1.0);
         assert_eq!(tables.len(), 2);
         assert_eq!(sample(&tables, 0.25), None);
     }
@@ -836,5 +876,57 @@ mod tests {
         assert_eq!(sample(&tables, 0.015), Some(Vec3::new(2.0, 5.0, 8.0)));
         assert_eq!(sample(&tables, 5.0), Some(Vec3::new(3.0, 6.0, 9.0)));
         assert_eq!(sample(&tables[..2], 0.0), None);
+    }
+
+    /// The shake's noise draws the process's CRT stream, not one of its own: made from a stream anywhere, it is the same
+    /// table (each type reseeds first: `srand` at 0x00A3C659 for a type 0, 0x00A3C1EB and 0x00A3C268 for types 1 and 2),
+    /// and it leaves the stream where its last draw (`rand` 0x008E6A8E, 0x00A3C041) leaves it, which the next caller of
+    /// `rand` takes up. A type the exe makes nothing of leaves the stream as it was.
+    #[test]
+    fn make_noise_0x00a3c530_reseeds_and_draws_the_crt_stream() {
+        let mut fresh = Randoms::default();
+        let mut busy = Randoms::default();
+        for _ in 0..17 {
+            busy.crt_rand();
+        }
+        for kind in [0, 1, 2] {
+            let (mut a, mut b) = (fresh, busy);
+            assert_eq!(
+                noise(1.0, 9, 10.0, kind, false, 0.5, 0.0, 0.0, &mut a),
+                noise(1.0, 9, 10.0, kind, false, 0.5, 0.0, 0.0, &mut b),
+                "type {kind}: the seed alone decides the table"
+            );
+            assert_eq!(a, b, "type {kind}: the stream is left where the seed's draws leave it");
+        }
+        // Type 0, uncorrelated: srand(9), then 101 draws; the stream's next draw is the 102nd of srand(9).
+        let mut after = Randoms::default();
+        noise(1.0, 9, 10.0, 0, false, 0.5, 0.0, 0.0, &mut after);
+        let mut want = crt(9);
+        for _ in 0..101 {
+            want();
+        }
+        assert_eq!(after.crt_rand(), want());
+        let before = fresh;
+        assert!(noise(1.0, 9, 10.0, 3, false, 0.5, 0.0, 0.0, &mut fresh).is_none());
+        assert_eq!(fresh, before, "a type of no table draws nothing");
+    }
+
+    /// 0x007DAB73..0x007DABEF: the constructor makes the noise once for each curve, each call reseeding the CRT stream with
+    /// the same seed: the stream after it is the stream after one noise, whatever the curves; with no curves no noise is
+    /// made and the stream is untouched.
+    #[test]
+    fn action_shake_0x007da990_leaves_the_crt_stream_as_one_noise_does() {
+        let mut one = Randoms::default();
+        noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0, &mut one);
+        for curves in [1, 3] {
+            let mut random = Randoms::default();
+            action_shake(2.0, 3.0, curves, &white_shake(), &mut random, |_, _| 1.0);
+            assert_eq!(random, one, "{curves} curves");
+        }
+        let mut untouched = Randoms::default();
+        untouched.crt_rand();
+        let before = untouched;
+        action_shake(2.0, 3.0, 0, &white_shake(), &mut untouched, |_, _| 1.0);
+        assert_eq!(untouched, before);
     }
 }

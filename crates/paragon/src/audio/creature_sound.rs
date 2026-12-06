@@ -10,6 +10,9 @@
 //!
 //! The walk/run parameter is ramped by the creature's movement state (`UpdateMovementSoundState` 0x006AD8F0, read from the
 //! creature's controller: [`paragon_core::ai::movement::movement_controller::MovementController::sound_state`]), not from its speed.
+//! That function's rules (the gait, the vegetation's rustle, the reverb's countdown) are core's
+//! ([`paragon_core::audio::movement_sound_state`]), run in each creature's turn of the client pass ([`movement_sound_turns`]);
+//! the rustles and the presets they tell are played here ([`play_vegetation`], [`update_sound_emitters`]).
 //!
 //! Each sound plays on one of the creature's two emitters, the body's or the main-hand weapon's, which
 //! `UpdateSoundEmitters` (0x006AA4D0, [`update_sound_emitters`]) places every update and gives the reverb preset of their
@@ -32,6 +35,7 @@ use paragon_core::audio::clip_sounds::clip_name;
 use paragon_core::audio::clip_sounds::release_clip_attachments;
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::materials::{self as sound_tables, Materials, set_sound_materials};
+use paragon_core::audio::movement_sound_state::{EmitterReverb, MovementSoundHost, VegetationSound};
 use paragon_core::audio::movement_sounds::FOLEY_GAP_MS;
 use paragon_core::audio::movement_sounds::STEP_GAP_MS;
 use paragon_core::audio::movement_sounds::gap_passed;
@@ -382,15 +386,11 @@ struct Voice {
     weapon: Vec<VoiceId>,
     /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
     places: Option<(Vec3, Vec3)>,
-    /// The countdown to the emitters' next reverb preset (+0xA04).
-    reverb: paragon_core::audio::emitters::EmitterReverbCountdown,
     /// The reverb preset name the body's emitter holds (its first member, which `SoundEmitter::SetReverbPresetName`
     /// 0x005B76B0 writes at 0x005B7704 after handing it to the instances): empty until `update_sound_emitters` gives one.
     body_reverb_preset: String,
-    /// The walk/run parameter, 0 to 1.
-    gait: f32,
-    /// Where it last rustled in the vegetation and the distance for the next (`CCCreature` +0x9F0 and +0xA00).
-    rustle: Option<paragon_core::game::creature_update::Rustle>,
+    /// The place its last position change was heard at ([`movement_sound_turns`]), none before its first turn.
+    heard_at: Option<paragon_core::math::Vec3>,
 }
 
 impl Voice {
@@ -466,10 +466,20 @@ impl Plugin for CreatureSoundPlugin {
             .init_resource::<Flights>()
             .add_message::<ProjectileSound>()
             .add_message::<StopAllSounds>()
+            // The movement sounds' part of each creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL at
+            // 0x006BD53A in `AIUpdate` 0x006BD4D0), past its throttle, with the movement's position change after it: in
+            // the client pass, after the gate and the movement with its root motion, before the look-at.
+            .add_systems(
+                crate::scripting::world_pass::ClientPass,
+                movement_sound_turns
+                    .after(crate::creature::update_gate::UpdateGateSet)
+                    .after(crate::creature::root_motion::RootMotionSet)
+                    .before(crate::creature::lookat::update_look_at),
+            )
             .add_systems(
                 Update,
                 (
-                    vegetation_rules.pipe(gait_and_vegetation),
+                    play_vegetation,
                     emitter_rules.pipe(update_sound_emitters),
                     release_clip_sounds,
                     clip_rules.pipe(clip_sounds),
@@ -560,111 +570,114 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
     to_game(g.translation())
 }
 
-/// Each creature's gait from its movement state (`CCCreature::UpdateMovementSoundState` 0x006AD8F0,
-/// [`paragon_core::game::creature_update::movement_sound_gait`]: the walk/run parameter ramps over a second), and the vegetation's rustle as it goes
-/// through it (`CCCreature::UpdateVegetationSound` 0x006A5510, [`paragon_core::game::creature_update::update_vegetation_sound`], called from
-/// `OnPositionChanged` 0x006B5EF0 and `UpdateSoundEmitters`, so for every creature at every update with no test of speed or
-/// distance to the listener): the one-shot it answers is played at the creature's place.
+/// What the movement sounds' turns read of the app: each drawing's place as it stands (its transforms brought up to date,
+/// [`crate::transforms::world_transform`]: the client pass runs before the frame's propagation) and its walker.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct TurnFrame<'w, 's> {
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
+    walkers: Query<'w, 's, &'static crate::world::level::hero::Walker>,
+}
+
+/// The movement sounds' part of each creature's client update, in the client pass's order (the gate's, its
+/// [`crate::creature::update_gate::ClientAiMaster`] turns), each creature's whole before the next's (#577):
+/// `UpdateMovementSoundState` (0x006AD8F0, core's [`paragon_core::audio::movement_sound_state::update_movement_sound_state`]:
+/// `UpdateSoundEmitters`' rustle in a conversation or a cut and its reverb countdown, then the gait), then, where its place
+/// changed since its last turn, the position change's rustle (`OnPositionChanged` 0x006B5EF0, core's
+/// [`paragon_core::audio::movement_sound_state::position_changed`]). So the CRT stream's draws of the creatures' movement
+/// sounds come in the exe's order, inside the rules' frame.
 ///
-/// Each creature's materials and whether its movement sounds play are read from the rules' world first
-/// ([`vegetation_rules`]); the rustle's draws are the world's random's. Its place is where it stands this frame, its
-/// transforms brought up to date ([`crate::transforms::world_transform`]): this runs in `Update`, before the frame's
-/// propagation, and a rustle a frame late draws from the shared stream after the next frame's draws.
-fn gait_and_vegetation(
-    In(read): In<HashMap<Entity, (Materials, bool)>>,
-    time: Res<Time>,
-    install: Res<Install>,
-    mut world_state: rules::StateMut,
-    listener: Res<Listener>,
-    mut mixer: ResMut<Mixer>,
-    mut voices: ResMut<Voices>,
-    creatures: Query<(Entity, Option<&crate::world::level::hero::Walker>), (Drawing, With<GlobalTransform>)>,
-    transforms: bevy::transform::helper::TransformHelper,
-) {
-    let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
-    let dt = time.delta_secs();
-    // `UpdateMovementSoundState` (0x006AD8F0), every creature's every update, a listener placed or not: by the mover's state
-    // byte (+0xB20), the controller's, 0 for a creature with none.
-    for (entity, walker) in &creatures {
-        let state = walker.map_or(0, |w| w.sound_state());
-        let v = voices.0.entry(entity).or_default();
-        v.gait = paragon_core::game::creature_update::movement_sound_gait(state, v.gait, dt);
-    }
-    if !listener.placed {
+/// What the host gives core: the creature's place is its drawing's, which is its model's and its object's alike here, so
+/// the animation's place (`AnimBase::GetPosition`) is the same; its mover's state byte is its walker's (0 with none).
+///
+/// Differences of timing, each a host's: the exe's `UpdateMovementSoundState` runs before the creature's movement (0x006BD53A
+/// against slot 0x110 at 0x006BD55A) and reads its place before the step, which this turn, after the movement, reads after
+/// it; and the exe rustles inside every call that changes the place, where a place changed outside the movement (a
+/// script's jump in the world update) is heard here at the creature's next turn.
+pub(crate) fn movement_sound_turns(world: &mut World, frame: &mut bevy::ecs::system::SystemState<TurnFrame>) {
+    let _phase = daolib_sys::profile::phase("sys creature_sound::movement_sound_turns");
+    let turns = world
+        .get_resource_mut::<crate::creature::update_gate::ClientAiMaster>()
+        .map(|mut client| std::mem::take(&mut client.turns))
+        .unwrap_or_default();
+    if !rules::has_rules(world) {
         return;
     }
-    let data = InstallData::new(&install.0, None);
-    // The layout's sound bytes, of the world's grid of the area shown.
-    let grid = crate::movement::walk::current();
-    for (entity, _) in &creatures {
-        let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
-            continue;
-        };
-        let at = game_at(&g);
-        let v = voices.0.entry(entity).or_default();
-        let veg = sound_tables::vegetation_of(surface_byte(grid.as_deref(), at)); // 0x006A5510
-        let rustle = v
-            .rustle
-            .get_or_insert_with(paragon_core::game::creature_update::Rustle::default);
-        let Some((m, allowed)) = read.get(&entity) else {
-            continue;
-        };
-        let allowed = *allowed;
-        let sound = |row| sound_tables::vegetation(&data, m, row);
-        let random = &mut world_state.random;
-        if let Some(path) =
-            paragon_core::game::creature_update::update_vegetation_sound(rustle, at.core(), veg, random, allowed, sound)
-        {
-            // 0x006A5644: played at the creature's place, whoever it is.
-            play_event(&mut mixer, &listener, &path, at, true, &[], "vegetation");
+    let Some(install) = world.get_resource::<Install>().map(|i| i.0.clone()) else {
+        return;
+    };
+    let hosts: Vec<(Entity, u32, f32, MovementSoundHost)> = {
+        let Ok(f) = frame.get(world) else { return };
+        turns
+            .into_iter()
+            .filter_map(|(entity, id, dt)| {
+                let place = game_at(&crate::transforms::world_transform(&f.transforms, entity)?).core();
+                let mover_state = f.walkers.get(entity).map_or(0, |w| w.sound_state());
+                let host = MovementSoundHost {
+                    place,
+                    animation: Some(place),
+                    mover_state,
+                };
+                Some((entity, id, dt, host))
+            })
+            .collect()
+    };
+    let data = InstallData::new(&install, None);
+    for (entity, id, dt, host) in hosts {
+        paragon_core::audio::movement_sound_state::update_movement_sound_state(
+            rules::rules_mut(world),
+            &data,
+            id,
+            dt,
+            host,
+        );
+        let heard = world.get_resource_mut::<Voices>().map(|mut voices| {
+            let voice = voices.0.entry(entity).or_default();
+            voice.heard_at.replace(host.place)
+        });
+        if heard.is_some_and(|was| was != Some(host.place)) {
+            paragon_core::audio::movement_sound_state::position_changed(rules::rules_mut(world), &data, id, host.place);
         }
     }
 }
 
-/// What [`gait_and_vegetation`] reads of the rules' world, by each creature's entity, once the listener is placed: the
-/// creature's sound materials (`SetSoundMaterials`) and whether its movement sounds play (`ShouldPlayMovementSound`).
-fn vegetation_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, (Materials, bool)> {
-    let (Some(install), true) = (
-        world.get_resource::<Install>(),
-        world.get_resource::<Listener>().is_some_and(|l| l.placed),
-    ) else {
-        return HashMap::default();
-    };
-    if !rules::has_rules(world) {
-        return HashMap::default();
+/// The vegetation's rustles the creatures' turns told (core's [`VegetationSound`], `PlayOneShot` 0x006A5644 in
+/// `UpdateVegetationSound` 0x006A5510), each played once at its place, whoever the creature, in the order told; read every
+/// frame, played only once the listener is placed.
+fn play_vegetation(mut told: MessageReader<VegetationSound>, listener: Res<Listener>, mut mixer: ResMut<Mixer>) {
+    for sound in told.read() {
+        if listener.placed {
+            play_event(
+                &mut mixer,
+                &listener,
+                &sound.path,
+                sound.at.glam(),
+                true,
+                &[],
+                "vegetation",
+            );
+        }
     }
-    let w = rules::rules(world);
-    let data = InstallData::new(&install.0, None);
-    creatures
-        .iter()
-        .filter_map(|(entity, draws)| {
-            let id = draws.id(world)?;
-            let m = materials(&data, w, id)?;
-            let allowed = movement_sound_allowed(w, id, &m);
-            Some((entity, (m, allowed)))
-        })
-        .collect()
 }
 
 /// `CCCreature::UpdateSoundEmitters` (0x006AA4D0), each creature's update: its two emitters placed
 /// ([`paragon_core::audio::emitters`]), the body's at the creature raised by half its height, the weapon's at its main hand's
-/// model, and every 0.3 to 0.5 s, for a creature in an area that is not the controlled one, the reverb preset of the body's
-/// place given to every sound either holds. The cell's sound byte and the vegetation's rustle it also reads are
-/// [`gait_and_vegetation`]'s and [`surface_byte`]'s.
+/// model; and the reverb preset of the body's place given to every sound either holds where the creature's turn asked it
+/// (core's [`EmitterReverb`], every 0.3 to 0.5 s for a creature in an area that is not the controlled one: the countdown,
+/// its draw and the test are core's, [`movement_sound_turns`]).
 ///
 /// A sound an emitter holds is moved with it: the emitter keeps its place and marks itself changed (+0x1D, 0x006AA65B and
 /// 0x006AA6D4), and the sound manager's update hands a changed place to every instance it holds
 /// (`SoundEmitter::FlushTransformToInstances` 0x005B7710, from `SoundManager::Update` 0x005BD880).
 ///
-/// Each creature's area, whether it is the hero and its height are read from the rules' world first
-/// ([`emitter_rules`]); the countdowns' draws are the world's random's. The body's emitter is at the creature's place
-/// as it stands this frame (+0x120, the object's own), its transforms brought up to date
+/// Each creature's height is read from the rules' world first ([`emitter_rules`]). The body's emitter is at the creature's
+/// place as it stands this frame (+0x120, the object's own), its transforms brought up to date
 /// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation); the main hand's model
-/// is read as the graphics last placed it (`GetPlace` 0x0054F6F0).
+/// is read as the graphics last placed it (`GetPlace` 0x0054F6F0). The preset asked is of the place core's turn gave
+/// (the body's emitter as the turn found it). The asks are read every frame.
 fn update_sound_emitters(
-    In(read): In<HashMap<Entity, EmitterRules>>,
-    time: Res<Time>,
-    mut world_state: rules::StateMut,
+    In(heights): In<HashMap<Entity, f32>>,
+    mut asked: MessageReader<EmitterReverb>,
+    drawings: crate::scripting::objects::ObjectDrawings,
     shown: Res<crate::world::level::AreaToShow>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
@@ -673,20 +686,14 @@ fn update_sound_emitters(
     weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
-    use paragon_core::audio::emitters::{body_emitter_at, emitters_take_reverb, weapon_emitter_at};
+    use paragon_core::audio::emitters::{body_emitter_at, weapon_emitter_at};
     let _phase = daolib_sys::profile::phase("sys creature_sound::update_sound_emitters");
-    let elapsed = time.delta_secs();
     voices.0.retain(|e, _| creatures.contains(*e));
     for entity in &creatures {
         let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
             continue;
         };
-        let Some(&EmitterRules {
-            has_area,
-            controlled,
-            height,
-        }) = read.get(&entity)
-        else {
+        let Some(&height) = heights.get(&entity) else {
             continue;
         };
         let body = body_emitter_at(game_at(&g).core(), Some(height)).glam();
@@ -710,38 +717,31 @@ fn update_sound_emitters(
         for &v in &state.weapon {
             mixer.set_at(v, weapon);
         }
-        // 0x006AA6D8..0x006AA735: the countdown runs out and is drawn again for every creature, before the area and the
-        // controlled creature are asked.
-        let ran_out = state.reverb.update(elapsed, || world_state.random.crt_rand());
-        if !ran_out || !emitters_take_reverb(has_area, controlled) {
-            continue;
-        }
+    }
+    for ask in asked.read() {
         // `CCArea::GetReverbPresetAtPoint` (CALL 0x006AA776) at the body's place, then `SetReverbPresetName` on both emitters
         // (CALL 0x006AA787 on +0x870, CALL 0x006AA796 on +0x8D0).
-        let Some(area) = shown.0.as_ref() else { continue };
+        let (Some(area), Some(entity)) = (shown.0.as_ref(), drawings.entity(ask.creature)) else {
+            continue;
+        };
         let preset = crate::audio::ambience::reverb_preset_at(
             &area.reverb_preset,
             area.triggers
                 .iter()
                 .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
-            body.truncate(),
+            ask.at.glam().truncate(),
         );
         // The body's emitter keeps the name, which a sound-set line's voice takes from it (0x0069FF3F).
-        state.set_reverb_preset_name(&mut mixer, preset);
+        voices
+            .0
+            .entry(entity)
+            .or_default()
+            .set_reverb_preset_name(&mut mixer, preset);
     }
 }
 
-/// What [`update_sound_emitters`] reads of a creature in the rules' world: whether its area is an area, whether it is the
-/// hero, and its height (`GetHeight(0)`).
-#[derive(Clone, Copy)]
-struct EmitterRules {
-    has_area: bool,
-    controlled: bool,
-    height: f32,
-}
-
-/// [`EmitterRules`] of each creature that is a creature of the rules' world, by its entity.
-fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, EmitterRules> {
+/// What [`update_sound_emitters`] reads of each creature of the rules' world, by its entity: its height (`GetHeight(0)`).
+fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, f32> {
     let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
         return HashMap::default();
     };
@@ -753,21 +753,9 @@ fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<E
             let o = world
                 .get::<paragon_core::world::state::object::Object>(draws.0)
                 .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)?;
-            let at = world.get::<paragon_core::world::state::object::place::Place>(draws.0)?;
-            let has_area = w
-                .get(at.area)
-                .is_some_and(|a| a.kind == paragon_core::world::state::object::ObjectType::Area);
-            let controlled = o.id == w.hero();
             // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
             let height = paragon_core::world::objects::get_height(w, &data, o.id, true); // 0x006AA61C
-            Some((
-                entity,
-                EmitterRules {
-                    has_area,
-                    controlled,
-                    height,
-                },
-            ))
+            Some((entity, height))
         })
         .collect()
 }
@@ -844,6 +832,9 @@ struct ClipRules {
     party_controlled: bool,
     stealthed: bool,
     appearance: i32,
+    /// The creature's walk/run parameter (+0x954), as its turn's `UpdateMovementSoundState` left it (core's
+    /// `MovementSoundState`), 0 before its first.
+    gait: f32,
     hit: Option<Option<String>>,
 }
 
@@ -883,6 +874,7 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
                 party_controlled: id == paragon_core::game::party::selection::controlled(w.party_state()),
                 stealthed: w.creature(id).is_some_and(|o| o.concealment.stealth_mode != 0),
                 appearance: w.model_state(id).map_or(0, |o| o.appearance),
+                gait: w.movement_sound_state(id).map_or(0.0, |s| s.gait),
                 hit,
                 materials,
             })
@@ -1033,12 +1025,12 @@ fn clip_sounds(
                 if !paragon_core::game::creature_update::build_foot_down_sound_key(
                     party_controlled,
                     read.appearance,
-                    state.gait,
+                    read.gait,
                 ) {
                     continue;
                 }
                 let path = sound_tables::footstep(&data, &m, surface, &ev.text);
-                let walk_run = state.gait;
+                let walk_run = read.gait;
                 let parameters = paragon_core::audio::movement_sounds::movement_sound_parameters(walk_run);
                 if new_step {
                     // The spider's step (0x006B64F2..0x006B65CF): the body's emitter holds it, nothing keeps it, no foot
@@ -1064,7 +1056,7 @@ fn clip_sounds(
                 if !gap_passed(state.last_foley, now, FOLEY_GAP_MS) || ev.text.trim().is_empty() {
                     continue;
                 }
-                let walk_run = state.gait;
+                let walk_run = read.gait;
                 started.borrow_mut().clear();
                 play(
                     sound_tables::foley(&data, &m, &ev.text),
@@ -1618,6 +1610,10 @@ mod tests {
         w.put_in_area(creature, area);
         w.place_mut(creature).unwrap().position = CoreVec3::new(10.0, 20.0, 0.0);
         w.model_state_mut(creature).unwrap().appearance = 1;
+        if controlled {
+            // `GetControlledCreatureId` (0x005D5CA0): the selection's first, as `SetSelection` makes it.
+            paragon_core::game::party::selection::set_selection(&mut w, creature, false);
+        }
         let mut app = App::new();
         rules::rules_into(app.world_mut(), w);
         let entity = crate::scripting::objects::spawn_drawing(
@@ -1654,10 +1650,31 @@ mod tests {
         (app, entity)
     }
 
+    /// The creature's turn of the client pass for its movement sounds, as [`movement_sound_turns`] runs it (core's
+    /// `update_movement_sound_state`), a frame of 16 ms at its drawn place, (10, 20, 0).
+    fn turn(app: &mut App, entity: Entity) {
+        let install = app.world().resource::<Install>().0.clone();
+        let data = InstallData::new(&install, None);
+        let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+        let place = paragon_core::math::Vec3::new(10.0, 20.0, 0.0);
+        let host = MovementSoundHost {
+            place,
+            animation: Some(place),
+            mover_state: 0,
+        };
+        paragon_core::audio::movement_sound_state::update_movement_sound_state(
+            rules::rules_mut(app.world_mut()),
+            &data,
+            id,
+            0.016,
+            host,
+        );
+    }
+
     /// `UpdateSoundEmitters` (0x006AA4D0) over the install's apr_base: the body's emitter is the creature's place raised by half its
     /// `GetHeight(0)`, and the sounds the body's emitter holds (a footstep's slot with them) are moved there; the weapon's emitter is the
-    /// body's where the figure holds nothing in its main hand. The first update runs out the countdown of `InitMembers` and gives
-    /// every sound either holds the preset of the body's place.
+    /// body's where the figure holds nothing in its main hand. The first turn runs out the countdown of `InitMembers` and asks
+    /// the preset of the body's place, which every sound either holds is given.
     #[test]
     fn the_emitters_are_placed_at_half_the_creatures_height_and_take_their_places_reverb() {
         let Some(install) = crate::test_support::install() else {
@@ -1673,6 +1690,7 @@ mod tests {
         state.body.push(body);
         state.weapon.push(weapon);
         state.feet[1].push(foot);
+        turn(&mut app, entity);
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_millis(16));
@@ -1714,7 +1732,7 @@ mod tests {
     }
 
     /// 0x006AA74C: the controlled creature's emitters are placed but their sounds are given no preset, and the countdown is drawn
-    /// all the same (0x006AA6FE comes before the test): the shared stream moves on.
+    /// all the same (0x006AA6FE comes before the test): the CRT stream moves on, in the creature's turn.
     #[test]
     fn the_controlled_creatures_emitters_take_no_preset() {
         let Some(install) = crate::test_support::install() else {
@@ -1734,14 +1752,66 @@ mod tests {
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_millis(16));
         let mut stream = rules::rules(app.world()).random;
+        turn(&mut app, entity);
         app.update();
         let (at, preset) = app.world().resource::<Mixer>().place_and_preset(body).expect("alive");
         assert!(at.is_some_and(|p| p.z > 0.0), "{at:?}");
         assert_eq!(preset, "");
         stream.crt_rand();
         assert_eq!(rules::rules(app.world()).random, stream);
-        let countdown = app.world().resource::<Voices>().0[&entity].reverb.0;
+        let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+        let countdown = rules::rules(app.world()).movement_sound_state(id).unwrap().reverb.0;
         assert!((0.3..0.5).contains(&countdown), "{countdown}");
+    }
+
+    /// The movement sounds' part of a creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL 0x006BD53A in
+    /// `AIUpdate` 0x006BD4D0) shall run in the client pass, after the gate (`ThrottleUpdate` 0x006A5200, whose turns it walks)
+    /// and the movement with its root motion, and before the look-at (`UpdateLookAt` 0x0069EAF0, CALL 0x006BD575); and in no
+    /// schedule of `Update` itself, where it would draw the CRT stream outside the rules' frame (#577).
+    #[test]
+    fn the_movement_sounds_turns_run_in_the_client_pass_before_the_look_at() {
+        let mut app = App::new();
+        app.add_plugins((
+            crate::frame::FrameOrderPlugin,
+            CreatureSoundPlugin,
+            crate::creature::root_motion::RootMotionPlugin,
+            crate::creature::lookat::LookAtPlugin,
+            crate::creature::update_gate::UpdateGatePlugin,
+        ));
+        let order = app
+            .world_mut()
+            .schedule_scope(crate::scripting::world_pass::ClientPass, |world, pass| {
+                pass.initialize(world).unwrap();
+                let key = |set: bevy::ecs::schedule::InternedSystemSet| {
+                    *pass
+                        .graph()
+                        .systems_in_set(set)
+                        .unwrap()
+                        .iter()
+                        .next()
+                        .expect("in the pass")
+                };
+                let turns = key(movement_sound_turns.into_system_set().intern());
+                let look = key(crate::creature::lookat::update_look_at.into_system_set().intern());
+                let gate = key(crate::creature::update_gate::UpdateGateSet.intern());
+                let roots = key(crate::creature::root_motion::RootMotionSet.intern());
+                // The built pass's systems in their run order.
+                let order: Vec<_> = pass.systems().unwrap().map(|(k, _)| k).collect();
+                let at = |k| order.iter().position(|&o| o == k).unwrap();
+                (at(gate), at(roots), at(turns), at(look))
+            });
+        let (gate, roots, turns, look) = order;
+        assert!(gate < turns, "after the gate: {order:?}");
+        assert!(roots < turns, "after the root motion: {order:?}");
+        assert!(turns < look, "before the look-at: {order:?}");
+        let turns_type = IntoSystem::into_system(movement_sound_turns).system_type();
+        let in_update = app.world_mut().schedule_scope(Update, |world, schedule| {
+            schedule.initialize(world).unwrap();
+            schedule
+                .systems()
+                .is_ok_and(|mut systems| systems.any(|(_, system)| system.system_type() == turns_type))
+        });
+        assert!(!in_update, "not in Update");
     }
 
     /// Runs one update of `update_sound_emitters` a frame on.

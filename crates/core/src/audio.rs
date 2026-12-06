@@ -6,7 +6,8 @@
 //!   mode, the pause and each category's sounds ([`ducking`], [`categories`], [`mixer`]), the limits on how many play
 //!   ([`playback_limits`], the ambient voice count in [`voice`]), occlusion ([`occlusion`]), the listener ([`listener`]),
 //!   the options' volumes, a creature's footsteps, movement and clip sounds ([`movement_sounds`], [`clip_sounds`],
-//!   [`materials`], [`emitters`]), its sound set ([`sound_set`]) and a line's voice ([`voice_play`]);
+//!   [`materials`], [`emitters`], [`movement_sound_state`]), its sound set ([`sound_set`]) and a line's voice
+//!   ([`voice_play`]);
 //! - music and the area's ambience: the music controller and its theme ([`music_controller`], [`music_theme`]), the
 //!   music-state regions ([`music_volume_trigger`]), the area's reverb and its regions ([`reverb_regions`]), the
 //!   player's three reverbs ([`reverb_groups`]) and the sound objects ([`sound_object`], [`sound_object_pannable`],
@@ -27,6 +28,7 @@ pub mod event_properties;
 pub mod listener;
 pub mod materials;
 pub mod mixer;
+pub mod movement_sound_state;
 pub mod movement_sounds;
 pub mod music_controller;
 pub mod music_ducks;

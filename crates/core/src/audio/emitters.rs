@@ -1,7 +1,8 @@
 //! A creature's two sound emitters, as `CCCreature::UpdateSoundEmitters` (0x006AA4D0) places them each update (DAOLib
 //! dev/AUDIO.md, Q8 "The emitters"): the body's (+0x870) and the main-hand weapon's (+0x8D0), and the reverb preset of its
-//! place that a creature not controlled gives both every 0.3 to 0.5 s. The cell's sound byte and the vegetation's rustle
-//! the same function reads and plays are [`crate::game::creature_update::Rustle`]'s and the host's walk grid's.
+//! place that a creature not controlled gives both every 0.3 to 0.5 s. The function's rules in the creature's turn (the
+//! cell's sound byte, the vegetation's rustle, the countdown's draw and the preset asked) are
+//! [`crate::audio::movement_sound_state`]'s.
 
 use crate::conversation::cutscene::player::{EMITTER_LIFT_NO_RECORD, EMITTER_LIFT_OF_HEIGHT};
 use crate::math::Vec3;
@@ -81,7 +82,7 @@ pub struct EmitterReverbCountdown(pub f32);
 
 impl EmitterReverbCountdown {
     /// One update of `elapsed` seconds (0x006AA6D8..0x006AA735). The countdown loses `elapsed`; once it is below 0 it is drawn
-    /// again from the C runtime's `rand() % 100` (`draw`, asked only then, of every creature: the shared stream,
+    /// again from the C runtime's `rand() % 100` (`draw`, asked only then, of every creature: the CRT stream,
     /// [`crate::random::Randoms::crt_rand`]) as `0.3 + 0.002 * n`, and the answer is true: the emitters are to take the
     /// preset of the creature's place, where it has an area and is not the controlled creature
     /// ([`emitters_take_reverb`]). 0 is not below 0 (`FCOMPP`, `TEST AH, 0x41` at 0x006AA6F5).

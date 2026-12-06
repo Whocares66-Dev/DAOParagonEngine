@@ -166,12 +166,14 @@ pub struct Batch {
 }
 
 /// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the area's
-/// explored cells where they changed, the creatures' icons as a batch moved them, and whether a map screen is up.
+/// explored cells where they changed, the creatures' icons as a batch moved them, the world's random streams as the mask's
+/// stamps left them (each stamp reseeds and draws the CRT stream, core's `stamp_angle`), and whether a map screen is up.
 #[derive(Default)]
 pub struct MapViewTold {
     revealed: Option<u32>,
     explored: Option<(String, Vec<u8>)>,
     icons: Option<std::collections::HashMap<u32, Option<(f32, f32)>>>,
+    random: Option<paragon_core::random::Randoms>,
     screens_up: bool,
 }
 
@@ -285,10 +287,14 @@ pub fn map_view(
                     }),
             );
         }
+        // The stamps draw the world's CRT stream (`StampBrush` 0x0072F040's `srand` and `rand`): a copy of the streams, which
+        // [`world_map_view`] gives back to the world in the same system's run, nothing drawing between.
+        let mut random = world.random;
         let mask = match (&fog.grid, fog.brush.as_ref().and_then(Option::as_ref)) {
-            (Some(grid), Some((alpha, w, h))) => Some(grid.mask(alpha, *w, *h)),
+            (Some(grid), Some((alpha, w, h))) => Some(grid.mask(alpha, *w, *h, &mut random)),
             _ => None,
         };
+        told.random = mask.is_some().then_some(random);
         if fog.picture.as_ref().is_none_or(|(t, _)| *t != map.texture) {
             let image = install
                 .0
@@ -428,7 +434,11 @@ pub fn world_map_view(
     mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
     install: Res<Install>,
     talks: Res<Talks>,
+    mut state: rules::StateMut,
 ) {
+    if let Some(random) = told.random {
+        state.random = random;
+    }
     if let Some(area) = told.revealed {
         interface.revealed_maps.retain(|a| *a != area);
     }
