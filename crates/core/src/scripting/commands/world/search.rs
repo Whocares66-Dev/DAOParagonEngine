@@ -260,7 +260,8 @@ mod tests {
             ids(&call(w, hero, GET_CREATURES_IN_AOE, &[Value::Object(aoe)]))
         }
 
-        /// 0x00672D8A: with no tag the area's own list (+0x690), in its x order.
+        /// 0x00672D8A: with no tag the area's own list (+0x690), in its x order. `JLE` at 0x00672D3A: a call of one
+        /// argument pops no tag, the cell under the area is left on the stack, and the area's whole list is the answer.
         #[test]
         fn get_objects_in_area_or_aoe_0x00672cc0_no_tag_lists_the_area_by_x() {
             let mut w = World::default();
@@ -270,16 +271,6 @@ mod tests {
             let near = w.add(ObjectType::Placeable, "q", "q", area, Vec3::new(2.0, 0.0, 0.0));
             w.add(ObjectType::Placeable, "p", "p", other, Vec3::ZERO);
             assert_eq!(in_area(&mut w, area, ""), [near, far]);
-        }
-
-        /// `JLE` at 0x00672D3A: a call of one argument pops no tag, the cell under the area is left on the stack, and
-        /// the area's whole list is the answer.
-        #[test]
-        fn get_objects_in_area_or_aoe_0x00672cc0_one_argument_pops_no_tag() {
-            let mut w = World::default();
-            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-            let far = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(5.0, 0.0, 0.0));
-            let near = w.add(ObjectType::Placeable, "q", "q", area, Vec3::new(2.0, 0.0, 0.0));
             let hero = w.hero();
             // The string under the area is not the call's: were it popped as the tag, only `far` would be listed.
             let cells = [Value::Object(area), Value::String(Arc::from("p"))];
@@ -319,30 +310,22 @@ mod tests {
         }
 
         /// 0x00672E02 (`GetCreaturesInside` 0x007E5E60): the area's creatures listed in the area of effect, no other.
+        /// `GetAreaOfEffectObjectById` (0x005D5B90) null (`JZ` at 0x00672DF9): an empty array for an id that is no area
+        /// of effect, even one a creature's list holds.
         #[test]
         fn get_objects_in_area_or_aoe_0x00672cc0_aoe_lists_the_creatures_inside() {
             let mut w = World::default();
             let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
             w.insert_part(aoe, AoeData::default());
+            let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
             let inside = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.creature_data_mut(inside).regions.push(aoe);
+            w.creature_data_mut(inside).regions.extend([aoe, trigger]);
             w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
             assert_eq!(in_aoe(&mut w, aoe), [inside]);
-        }
-
-        /// `GetAreaOfEffectObjectById` (0x005D5B90) null (`JZ` at 0x00672DF9): an empty array for an id that is no area
-        /// of effect, even one a creature's list holds.
-        #[test]
-        fn get_objects_in_area_or_aoe_0x00672cc0_aoe_lists_nothing_for_an_id_that_is_no_aoe() {
-            let mut w = World::default();
-            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-            let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.creature_data_mut(c).regions.push(trigger);
-            assert!(in_aoe(&mut w, trigger).is_empty());
-            assert!(in_aoe(&mut w, area).is_empty());
-            assert!(in_aoe(&mut w, 0x7FFF_0000).is_empty());
+            for none in [trigger, area, 0x7FFF_0000] {
+                assert!(in_aoe(&mut w, none).is_empty(), "{none:x}");
+            }
         }
     }
 

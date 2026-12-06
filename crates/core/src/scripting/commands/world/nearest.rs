@@ -265,29 +265,24 @@ mod tests {
     }
 
     /// The source is found by `GetObjectById` (0x006717B7): an area is none, and the empty array is pushed (`JZ` at
-    /// 0x006717C0), though objects stand in the area that holds it.
+    /// 0x006717C0), though objects stand in the area that holds it. A source whose area id names no area
+    /// (`CCObject::Area` 0x00695180 at 0x006717C4, `JZ` at 0x006717CB) finds nothing, though another object shares its
+    /// area id.
     #[test]
-    fn get_nearest_objects_from_an_area_is_empty() {
+    fn get_nearest_objects_from_an_area_or_an_object_in_no_area_is_empty() {
         let (mut w, area, me, _) = nearest_scene();
         w.add(ObjectType::Area, "b", "b", w.module(), Vec3::new(1.0, 0.0, 0.0));
-        let got = call(
-            &mut w,
-            me,
-            GET_NEAREST_OBJECT,
-            &[O(area), I(-1), I(5), I(0), I(0), I(0)],
-        );
-        assert_eq!(got, [objects_cell()]);
-    }
-
-    /// A source whose area id names no area (`CCObject::Area` 0x00695180 at 0x006717C4, `JZ` at 0x006717CB) finds
-    /// nothing, though another object shares its area id.
-    #[test]
-    fn get_nearest_objects_from_an_object_in_no_area_is_empty() {
-        let mut w = World::default();
-        let me = w.add(ObjectType::Creature, "me", "", w.module(), Vec3::ZERO);
+        let lost = w.add(ObjectType::Creature, "lost", "", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "other", "", w.module(), Vec3::new(1.0, 0.0, 0.0));
-        let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
-        assert_eq!(got, [objects_cell()]);
+        for source in [area, lost] {
+            let got = call(
+                &mut w,
+                me,
+                GET_NEAREST_OBJECT,
+                &[O(source), I(-1), I(5), I(0), I(0), I(0)],
+            );
+            assert_eq!(got, [objects_cell()], "{source}");
+        }
     }
 
     /// 434 pops a location (0x006715DC), then the type mask and the count, and searches the location's area from the

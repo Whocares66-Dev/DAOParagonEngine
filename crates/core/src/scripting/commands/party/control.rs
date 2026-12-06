@@ -404,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn leader_control_and_party_ai() {
+    fn leader_and_control() {
         let mut w = World::default();
         let hero = w.hero();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
@@ -439,8 +439,5 @@ mod tests {
         // SetControllable on a placeable keeps nothing.
         call(&mut w, hero, SET_CONTROLLABLE, &[O(door), I(0)]);
         assert!(w.creature(door).is_none_or(|c| c.control.controllable));
-        // IsPartyAIEnabled: a pool member's tactics' Enabled; FALSE for anything with no tactics.
-        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(a)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(door)]), [I(0)]);
     }
 }

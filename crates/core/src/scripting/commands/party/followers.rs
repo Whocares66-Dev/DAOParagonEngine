@@ -300,14 +300,13 @@ mod tests {
     use crate::gui::interface_queues::take_approval_notices;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{
-        ADD_NON_PARTY_FOLLOWER, ADD_TACTIC_PRESET_ID, ADD_TO_PARTY, ADJUST_FOLLOWER_APPROVAL, END_HEARTBEAT,
-        GET_AUTO_LEVEL_FOLLOWERS, GET_FOLLOW_PARTY_LEADER, GET_FOLLOWER_APPROVAL, GET_FOLLOWER_STATE,
-        GET_FOLLOWER_SUB_STATE, GET_FOLLOWER_WOULD_BE_LOCATION, GET_MAIN_CONTROLLED, GET_NUM_TACTICS, GET_PARTY_LEADER,
-        GET_PARTY_LIST, GET_PARTY_POOL_LIST, GET_PARTY_SIZE, GET_TACTIC_COMMAND, INIT_HEARTBEAT, IS_CONTROLLED,
-        IS_FOLLOWER, IS_FOLLOWER_LOCKED, IS_PARTY_AI_ENABLED, IS_TACTIC_ENABLED, REMOVE_FROM_PARTY,
-        REMOVE_NON_PARTY_FOLLOWER, SET_CONTROLLABLE, SET_FOLLOW_PARTY_LEADER, SET_FOLLOWER_APPROVAL_DESCRIPTION,
-        SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_LOCKED, SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_GROUP_ID,
-        SET_NUM_TACTICS, SET_PRIMARY_CONTROLLED,
+        ADD_NON_PARTY_FOLLOWER, ADD_TACTIC_PRESET_ID, ADD_TO_PARTY, ADJUST_FOLLOWER_APPROVAL, GET_AUTO_LEVEL_FOLLOWERS,
+        GET_FOLLOW_PARTY_LEADER, GET_FOLLOWER_APPROVAL, GET_FOLLOWER_STATE, GET_FOLLOWER_SUB_STATE,
+        GET_FOLLOWER_WOULD_BE_LOCATION, GET_MAIN_CONTROLLED, GET_NUM_TACTICS, GET_PARTY_LEADER, GET_PARTY_LIST,
+        GET_PARTY_POOL_LIST, GET_PARTY_SIZE, GET_TACTIC_COMMAND, IS_CONTROLLED, IS_FOLLOWER, IS_FOLLOWER_LOCKED,
+        IS_PARTY_AI_ENABLED, IS_TACTIC_ENABLED, REMOVE_FROM_PARTY, REMOVE_NON_PARTY_FOLLOWER, SET_CONTROLLABLE,
+        SET_FOLLOW_PARTY_LEADER, SET_FOLLOWER_APPROVAL_DESCRIPTION, SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_LOCKED,
+        SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_GROUP_ID, SET_NUM_TACTICS, SET_PRIMARY_CONTROLLED,
     };
     use crate::scripting::commands::party::tests_support::tests::{adjust_approval_on, approving_follower, record_ids};
     use crate::scripting::contract_tests::{Ran, call_counted};
@@ -762,21 +761,11 @@ mod tests {
             call(&mut w, hero, GET_PARTY_POOL_LIST, &[]),
             [Value::array(OBJECTS, vec![O(hero), O(f)])]
         );
-        // Approval moves only once enabled, within -100..100, and is lost when disabled.
-        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(10), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
-        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
-        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(150), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(APPROVAL)]);
-        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
-        // Disabling then enabling again: approval 0 and no description.
+        // Disabled then enabled again, the record starts anew: approval 0 and no description (the approval's own
+        // rules are setfollowerapprovalenabled's and adjustfollowerapproval's tests').
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-30), I(1)]);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(-30)]);
-        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(-30)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
@@ -792,11 +781,6 @@ mod tests {
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(f)]);
         assert!(w.party_state().membership.non_party().is_empty());
         assert!(w.activity(f).unwrap().active);
-        // The heartbeat is kept until ended.
-        call(&mut w, hero, INIT_HEARTBEAT, &[O(f), F(2.0)]);
-        assert_eq!(w.creature_data(f).heartbeat, Some(2.0));
-        call(&mut w, hero, END_HEARTBEAT, &[O(f)]);
-        assert_eq!(w.creature_data(f).heartbeat, None);
     }
 
     #[test]
@@ -1201,9 +1185,6 @@ mod tests {
         let f = newcomer(&mut w, "f");
         let stranger = newcomer(&mut w, "s");
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
-        // Party AI: on for a follower, false for one with no tactics.
-        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
-        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(stranger)]), [I(0)]);
         call(&mut w, hero, SET_NUM_TACTICS, &[O(f), I(3), I(0)]);
         // A row is in use only with a target, a condition and a command (written as the screen writes them: the
         // scripts' write needs the tables).
