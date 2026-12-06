@@ -128,47 +128,35 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         .is_some_and(|t| t.contains("combat_humanoid"));
     let gui = |g: i32, c: &str| d.m2da_int(GUI_TYPES, c, g, "").unwrap_or(0);
     let mut out: Vec<ChainEntry> = Vec::new();
-    let mut counter = 0;
-    let mut closed = false;
-    // The walk: roots are the rows with no prerequisite.
-    struct Walk<'a> {
-        rows: &'a [Row],
-    }
+    // The walk (`Walk` 0x0062DCD0): roots are the rows with no prerequisite; a node is filed, its record and its state, in
+    // its visit. `row` is the row counter and whether a sibling's subtree has just closed (the exe's function-level
+    // static `s_justClosed`): the counter goes on before every walked sibling but the first.
     fn visit(
-        w: &Walk<'_>,
+        rows: &[Row],
         node: Option<&Row>,
         depth: i32,
-        out: &mut Vec<(usize, i32, i32)>,
-        counter: &mut i32,
-        closed: &mut bool,
+        out: &mut Vec<ChainEntry>,
+        row: &mut (i32, bool),
         allowed: &dyn Fn(&Row) -> bool,
+        entry: &dyn Fn(&Row, i32, i32) -> ChainEntry,
     ) {
         let emitted = node.is_some_and(|n| n.gui_type != 12);
         if let Some(n) = node.filter(|n| n.gui_type != 12) {
-            let at = w.rows.iter().position(|r| r.id == n.id).unwrap_or(0);
             // Row, the counter (0x0062DD74), and Column, the depth (0x0062DD84).
-            out.push((at, *counter, depth));
+            out.push(entry(n, row.0, depth));
         }
-        *closed = false;
+        row.1 = false;
         let parent = node.map_or(0, |n| n.id);
-        for child in w.rows.iter().filter(|r| r.prereq == parent) {
+        for child in rows.iter().filter(|r| r.prereq == parent) {
             if !allowed(child) {
                 continue;
             }
-            if *closed {
-                *counter += 1;
-                *closed = false;
+            if row.1 {
+                row.0 += 1;
+                row.1 = false;
             }
-            visit(
-                w,
-                Some(child),
-                depth + i32::from(emitted),
-                out,
-                counter,
-                closed,
-                allowed,
-            );
-            *closed = true;
+            visit(rows, Some(child), depth + i32::from(emitted), out, row, allowed, entry);
+            row.1 = true;
         }
     }
     let allowed = |r: &Row| {
@@ -187,42 +175,25 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         }
         !(gui(r.gui_type, "Orphanage") != 0 && !has(r.id))
     };
-    let mut walked: Vec<(usize, i32, i32)> = Vec::new();
-    visit(
-        &Walk { rows: &rows },
-        None,
-        0,
-        &mut walked,
-        &mut counter,
-        &mut closed,
-        &allowed,
-    );
-    for (at, row, column) in walked {
-        let r = &rows[at];
+    let entry = |r: &Row, row: i32, column: i32| ChainEntry {
+        id: r.id,
         // The record's UseType (+0x78, `GetAbilityAttributes` 0x00714570), which `Find` holds to 1 to 4; Build listed only
         // rows with a record.
-        let use_type = crate::game::combat::gui_ability_record_use_type(d, r.id).unwrap_or(0);
-        let icon = d.m2da_string(ABI_BASE, "Icon", r.id, "").unwrap_or_default();
-        out.push(ChainEntry {
-            id: r.id,
-            use_type,
-            icon,
-            gui_type: r.gui_type,
-            prereq: r.prereq,
-            state: 0,
-            column,
-            row,
-        });
-    }
-    for e in &mut out {
-        e.state = if has(e.id) {
+        use_type: crate::game::combat::gui_ability_record_use_type(d, r.id).unwrap_or(0),
+        icon: d.m2da_string(ABI_BASE, "Icon", r.id, "").unwrap_or_default(),
+        gui_type: r.gui_type,
+        prereq: r.prereq,
+        state: if has(r.id) {
             1
-        } else if crate::game::combat::ability_available(f.game.world, f.game.tables(), creature, e.id) {
+        } else if crate::game::combat::ability_available(f.game.world, d, creature, r.id) {
             2
         } else {
             3
-        };
-    }
+        },
+        column,
+        row,
+    };
+    visit(&rows, None, 0, &mut out, &mut (0, false), &allowed, &entry);
     out
 }
 
