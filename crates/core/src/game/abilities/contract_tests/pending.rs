@@ -247,6 +247,7 @@ fn the_cast_start_runs_on_ability_core_with_the_item() {
                 (w, hero, hero, item, POULTICE, TableRows::default().with(&ITEM_ROWS))
             }
         };
+        crate::test_support::declare_recorded(&mut w, caster);
         let mut scripts = Scripts::default().with(keeper(ABILITY_CORE, Vec::new()));
         let started = rule_in(&mut w, &rows, Some(&mut scripts), |f| {
             cast_start(&mut f.game, caster, ability, target, item)
@@ -285,6 +286,7 @@ fn the_launch_runs_on_ability_core_with_the_caster_alone() {
             item,
             ..CastRecord::RESET
         };
+        crate::test_support::declare_recorded(&mut w, caster);
         let mut scripts = Scripts::default().with(keeper(ABILITY_CORE, Vec::new()));
         rule_in(&mut w, &rows, Some(&mut scripts), |f| {
             projectile_launched(&mut f.game, caster, Some(&record))
