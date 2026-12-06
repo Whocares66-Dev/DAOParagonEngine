@@ -21,7 +21,7 @@ impl World {
 }
 
 #[cfg(test)]
-mod clock_tests {
+mod tests {
     use super::*;
 
     /// `CommandPool::New` (0x007468C0): a command gets the counter, and the counter goes up by one (0x007468D6 to 0x007468E1).
