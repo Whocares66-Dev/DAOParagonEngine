@@ -278,15 +278,6 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
 struct AddIns;
 
 impl crate::world::game::Data for AddIns {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn addin_whole(&self, uid: &str) -> bool {
         uid.eq_ignore_ascii_case("DAO_PRC_CP_1")
     }
@@ -312,15 +303,6 @@ impl crate::world::game::Data for AddIns {
 struct RunCutscene;
 
 impl crate::world::game::Data for RunCutscene {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn ini_value(&self, section: &str, key: &str) -> Option<String> {
         AddIns.ini_value(section, key)
     }
@@ -3391,15 +3373,6 @@ fn openfademap_0x00665010_pops_and_pushes_nothing() {
 struct Slides;
 
 impl crate::world::game::Data for Slides {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn conversation_opens(&self, name: &str) -> bool {
         matches!(name, "epi_slides" | "cir_slides")
     }
@@ -4845,12 +4818,6 @@ fn an_achievement_counter_unlocks_at_its_threshold_once() {
 fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
     struct Table;
     impl crate::world::game::Data for Table {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             let names = ["ACH_A", "ACH_B", ""];
             (table == 268 && column == "AchievementID")

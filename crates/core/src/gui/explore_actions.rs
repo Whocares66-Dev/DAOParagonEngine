@@ -931,9 +931,6 @@ mod tests {
                 _ => crate::game::commands::queue::CommandsGda.m2da_int(table, column, row, s),
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == ABILITIES_TABLE && column == "BlendTree" && row == STANCE).then(|| TREE.to_owned())
         }
@@ -1315,12 +1312,6 @@ mod explore_mode_tests {
     }
 
     impl crate::world::game::Data for Cursors {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
             (table == super::PLACEABLE_INTERACTIONS).then(|| column.to_owned())
         }

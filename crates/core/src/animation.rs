@@ -279,9 +279,6 @@ mod tests {
                 _ => None,
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == 0 && column == "AnimName")
                 .then(|| self.rows.iter().find(|r| r.0 == row).and_then(|r| r.2))

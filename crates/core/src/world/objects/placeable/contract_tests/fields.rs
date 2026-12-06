@@ -177,15 +177,6 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
     /// A template `lever.utp` with its own tag, script, state and appearance.
     struct Lever;
     impl Data for Lever {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
             (resref == "lever.utp").then(|| crate::world::game::ObjectTemplate {
                 tag: "the_lever".into(),

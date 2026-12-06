@@ -1084,15 +1084,6 @@ mod physics_tests {
     /// A host whose ground is at [`GROUND_Z`] everywhere, and nothing overlaps.
     struct Ground2;
     impl Data for Ground2 {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn ground_height(&self, _: CoreVec3) -> Option<f32> {
             Some(GROUND_Z)
         }

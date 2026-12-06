@@ -833,9 +833,6 @@ mod appearance_tests {
     }
 
     impl crate::world::game::Data for AppearanceRow {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
             self.m2da_float_hashed(table, column_hash(column) as i32, row)
         }

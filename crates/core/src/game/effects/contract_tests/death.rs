@@ -95,15 +95,6 @@ const BLEEDING: Tables = Tables {
 struct DecayRows;
 
 impl Data for DecayRows {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
         Some(if appearance == 2 { 2 } else { 0 })
     }

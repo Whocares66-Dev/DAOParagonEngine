@@ -239,12 +239,6 @@ mod tests {
                 _ => Some(0),
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
             (table == ABI_BASE).then_some(self.0.len() as i32)
         }

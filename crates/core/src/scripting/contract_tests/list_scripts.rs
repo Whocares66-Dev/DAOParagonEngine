@@ -136,15 +136,6 @@ fn list_names_are_equal_folding_ascii_letters_alone() {
 struct PrcTable(Vec<(i32, String, String)>);
 
 impl crate::world::game::Data for PrcTable {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn list_scripts(&self) -> Vec<(i32, String, String)> {
         self.0.clone()
     }

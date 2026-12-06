@@ -767,15 +767,6 @@ fn a_loaded_holder_makes_the_visuals_its_effects_name() {
 struct Files(VisualClips);
 
 impl crate::world::game::Data for Files {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn visual_clip_seconds(&self, row: i32) -> Option<VisualClips> {
         (row == ROW).then_some(self.0)
     }

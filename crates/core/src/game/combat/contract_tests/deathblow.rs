@@ -118,15 +118,6 @@ fn a_deathblows_end_takes_its_attacker_off_the_follow_list_by_its_flag() {
 struct Unsafe;
 
 impl crate::world::game::Data for Unsafe {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn snap_location(
         &self,
         at: Vec3,
@@ -163,15 +154,6 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
 struct SearchedFrom(std::cell::RefCell<Vec<Vec3>>);
 
 impl crate::world::game::Data for SearchedFrom {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(crate::test_support::GROUND_UNDER)
     }
@@ -323,9 +305,6 @@ impl crate::world::game::Data for Rows {
         }
         let one = i32::from(matches!(column, "PiercingType" | "WeaponWield"));
         (table == TABLE_SYNC_DEATH && row == 1).then_some(one)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == crate::TABLE_APPEARANCE && column == "CombatModelTree" && row == 1).then(|| "combat_humanoid".into())
@@ -981,12 +960,6 @@ impl Data for Table102 {
             .iter()
             .position(|c| *c == column)?;
         self.rows.iter().find(|(id, _)| *id == row)?.1[column]
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
     }
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
         (table == TABLE_SYNC_DEATH).then_some(self.count)

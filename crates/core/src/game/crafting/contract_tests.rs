@@ -49,9 +49,6 @@ impl Data for Tables {
             _ => 0,
         })
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         if table != TABLE_RECIPES || !(1..=2).contains(&row) {
             return None;

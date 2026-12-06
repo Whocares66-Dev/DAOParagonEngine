@@ -364,9 +364,6 @@ mod tests {
                     _ => None,
                 }
             }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
             fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
                 (table == crate::tables::anim_base::ID && column == "AnimName" && row == COMM).then(|| "comm_v1".into())
             }
@@ -402,9 +399,6 @@ mod tests {
         impl Data for Trees {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
                 (table == crate::tables::anim_base::ID && column == "Type" && row == ROW).then_some(1)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
             }
             fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
                 (table == crate::tables::anim_base::ID && column == "AnimName" && row == ROW).then(|| "row".into())

@@ -315,15 +315,6 @@ mod tests {
     struct EveryModelHasAKind;
 
     impl crate::world::game::Data for EveryModelHasAKind {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn model_takes_appearance(&self, _: i32, _: i32) -> Option<bool> {
             Some(true)
         }

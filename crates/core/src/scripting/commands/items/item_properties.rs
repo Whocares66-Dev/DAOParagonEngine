@@ -92,12 +92,6 @@ mod tests {
                 _ => None,
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
     }
 
     /// An item worn by the hero with the properties (ids with powers), each with an effect of its own on the hero, made

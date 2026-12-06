@@ -89,15 +89,6 @@ fn controlled_in(world: &mut World, area: u32) -> u32 {
 struct Rays(std::cell::RefCell<Vec<(Vec3, Vec3)>>);
 
 impl crate::world::game::Data for Rays {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn line_of_sight(&self, from: Vec3, to: Vec3) -> Option<bool> {
         self.0.borrow_mut().push((from, to));
         Some(from.x < 5.0)
@@ -170,15 +161,6 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
 struct Crate;
 
 impl crate::world::game::Data for Crate {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(7.0)
     }
@@ -405,15 +387,6 @@ fn create_creature(world: &mut World, data: &dyn crate::world::game::Data, area:
 struct WolfTemplate;
 
 impl crate::world::game::Data for WolfTemplate {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
         (resref == "wolf.utc").then(|| crate::world::game::ObjectTemplate {
             tag: "grey_wolf".into(),
@@ -706,12 +679,6 @@ impl crate::world::game::Data for Templates {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         // The demon's two abilities are talents (abi_base AbilityType), which `AddAbility` files.
         (table == crate::TABLE_ABILITIES && column == "AbilityType" && matches!(row, 90081 | 90102)).then_some(1)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
     }
     fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
         // A template whose DialogResRef the file spells with capitals.
@@ -1014,15 +981,6 @@ fn location(area: u32, x: f32, y: f32, facing: f32) -> Vec<Op> {
 struct Walled;
 
 impl crate::world::game::Data for Walled {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn location_safe(&self, at: Vec3, probe: &crate::world::placement::SafeProbe) -> Option<bool> {
         // The command's own radius reaches the host as the probe's half.
         assert_eq!(probe.half, 0.5);
@@ -1887,15 +1845,6 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
 struct Conversations(&'static [&'static str]);
 
 impl crate::world::game::Data for Conversations {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn conversation_opens(&self, name: &str) -> bool {
         self.0.contains(&name)
     }

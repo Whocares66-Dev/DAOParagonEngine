@@ -702,12 +702,6 @@ mod tests {
                 0
             })
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
     }
 
     /// ItemsScaled (+0xCC4) comes back with the creature, as the engine's load 0x006BEDE5 restores it, so a later
@@ -1612,18 +1606,12 @@ mod tests {
         const WOMAN: f32 = 1.55;
         struct Heights;
         impl paragon_core::world::game::Data for Heights {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
             fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
                 match (table, column, row) {
                     (paragon_core::tables::apr_base::ID, "Height", ROW) => Some(MAN),
                     (paragon_core::tables::apr_base::ID, "Height_F", ROW) => Some(WOMAN),
                     _ => None,
                 }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
             }
         }
         let (mut world, id) = creature_alone();

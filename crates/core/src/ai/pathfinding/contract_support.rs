@@ -682,9 +682,6 @@ impl Data for PushTables {
     fn m2da_float(&self, _: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         (column == "PerSpace").then(|| (self.per_space)(row))
     }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn snap_location(&self, at: Vec3, reach: f32, _: Option<Vec2>, _: &SafeProbe) -> Option<Option<Vec3>> {
         self.asked.set(Some((at, reach)));
         Some(self.found.unwrap_or(Some(at)))
@@ -796,15 +793,6 @@ pub(crate) const BIG_PATCH: i32 = 2;
 pub(crate) const EMPTY_PATCH: i32 = 3;
 
 impl Data for Patches {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn walk_patch(&self, appearance: i32, state: i32) -> Option<WalkPatch> {
         if state != 0 {
             return None;
@@ -1097,15 +1085,6 @@ impl SnapHost {
 }
 
 impl Data for SnapHost {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(SNAP_GROUND)
     }

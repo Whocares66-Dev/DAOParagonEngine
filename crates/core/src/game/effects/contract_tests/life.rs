@@ -372,12 +372,6 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
                 _ => None,
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
     }
     let first = crate::game::effects::LAST_NATIVE + 1;
     struct Case {

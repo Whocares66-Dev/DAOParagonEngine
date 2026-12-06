@@ -74,9 +74,6 @@ impl Data for Tables {
             _ => 1,
         })
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == apr_base::ID && column == "CorpseModel" && row == COIN_BAG_APPEARANCE)
             .then(|| COIN_BAG_MODEL.to_owned())

@@ -135,9 +135,6 @@ impl Data for Doors {
             _ => None,
         }
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
         // Every animation row is named, so the type's tree decides whether a clip loops (`AnimBase::IsAnimationLooping`
         // 0x00A5E966).
@@ -447,9 +444,6 @@ impl Data for FourStates {
             _ => None,
         }
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         // Every animation row has a name, so a model's tree decides (`AnimBase::IsAnimationLooping` 0x00A5E966).
         (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
@@ -538,9 +532,6 @@ impl Data for Arrival {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         (table == 93 && column == "RemoveWhenDead").then_some(i32::from(row == 5))
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == 100 && column == "Label" && row == 1).then(|| "Use".to_owned())
     }
@@ -596,9 +587,6 @@ impl Data for Interactions {
             _ => None,
         }
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == 100 && row != 3).then(|| format!("{column}{row}"))
     }
@@ -618,15 +606,6 @@ impl Data for Interactions {
 pub(crate) struct Offers;
 
 impl Data for Offers {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
         Some([appearance / 100 + state, 0, 0, appearance % 100, 0, 0, 0])
     }
@@ -640,12 +619,6 @@ impl Data for Offers {
 pub(crate) struct UnlockLabels;
 
 impl Data for UnlockLabels {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, _: i32, column: &str, _: i32, _: &str) -> Option<String> {
         Some(column.to_owned())
     }
@@ -662,15 +635,6 @@ impl Data for UnlockLabels {
 pub(crate) struct Chest;
 
 impl Data for Chest {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
         Offers.placeable_state(appearance, state)
     }
@@ -713,15 +677,6 @@ pub(crate) fn stale_marker(w: &mut World, o: u32) {
 pub(crate) struct Patches;
 
 impl Data for Patches {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
         if state != 0 {
             return None;
@@ -753,12 +708,6 @@ pub(crate) struct Masked {
 impl Data for Masked {
     fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
         (column == "RemoveWhenDead").then_some(i32::from(self.removed_when_dead))
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
     }
     fn placeable_groups_mask(&self, _: i32) -> Option<u32> {
         self.mask
@@ -910,12 +859,6 @@ impl Data for Install {
             (PLOT_TYPES, "IsTutorial") => Some((row == TUTORIAL_TYPE).into()),
             _ => None,
         }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
     }
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
         use crate::world::codex::CODEX_GROUP_TABLE;

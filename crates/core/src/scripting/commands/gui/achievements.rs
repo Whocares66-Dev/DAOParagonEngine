@@ -275,9 +275,6 @@ mod tests {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             (table == crate::gui::script_commands::ACHIEVEMENTS && column == "UnlockedAt" && row == 3).then_some(5)
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == crate::tables::achievements::ID && column == "AchievementID" && row == 3)
                 .then(|| "ACH_C".to_owned())

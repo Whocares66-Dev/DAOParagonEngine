@@ -402,10 +402,6 @@ impl crate::world::game::Data for Book {
         }
     }
 
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
         // `meleering3` has no row for any appearance; `meleering5` to `meleering9` are not in the install.
         matches!(table, MELEERING_1 | MELEERING_2 | MELEERING_3 | MELEERING_4).then_some(1)

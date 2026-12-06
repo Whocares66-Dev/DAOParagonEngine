@@ -236,14 +236,6 @@ mod tests {
     struct Tables;
 
     impl Data for Tables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-
         fn m2da_string(&self, _: i32, column: &str, row: i32, file: &str) -> Option<String> {
             (file == "sound_vegetation_type" && row == GRASS && column.eq_ignore_ascii_case("Unknown"))
                 .then(|| RUSTLE.to_owned())

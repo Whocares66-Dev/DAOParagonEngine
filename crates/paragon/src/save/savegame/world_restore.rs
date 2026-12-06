@@ -570,12 +570,6 @@ mod tests {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
                 (table == RACES_TABLE && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
             }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
         }
         let load = |race: i32, original: Option<i32>| {
             let mut world = World::default();

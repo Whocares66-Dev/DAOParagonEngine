@@ -927,15 +927,6 @@ mod tests {
     /// A host whose DecayBehaviour is 2 for appearance 2 and 0 for any other.
     struct Decays;
     impl crate::world::game::Data for Decays {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
             Some(if appearance == 2 { 2 } else { 0 })
         }
@@ -1182,18 +1173,12 @@ mod tests {
         }
     }
     impl crate::world::game::Data for Walled {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
         fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
             match column {
                 "Height" => Some(1.5),
                 "PerSpace" => Some(0.5),
                 _ => None,
             }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
         }
         fn controller_extents_overlap(&self, _: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
             Some(radius > *self.blocked_over.lock().unwrap())
@@ -1269,18 +1254,12 @@ mod tests {
     fn the_capsule_tested_is_the_controllers_at_the_position_given() {
         struct Record(std::sync::Mutex<Option<(Vec3, f32, f32, f32)>>);
         impl crate::world::game::Data for Record {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
             fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
                 match column {
                     "Height" => Some(1.5),
                     "PerSpace" => Some(0.5),
                     _ => None,
                 }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
             }
             fn capsule_overlaps(&self, feet: Vec3, radius: f32, height: f32, above: f32) -> Option<bool> {
                 *self.0.lock().unwrap() = Some((feet, radius, height, above));
@@ -1591,15 +1570,6 @@ mod tests {
     /// overlaps: the ground the cache (`CCObject::RefreshGroundCache` 0x006954C0) holds under a place for the snap.
     struct Slope;
     impl crate::world::game::Data for Slope {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn ground_height(&self, at: Vec3) -> Option<f32> {
             (at.x < 10.0).then_some(at.x / 2.0)
         }

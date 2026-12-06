@@ -1308,12 +1308,6 @@ mod tests {
         /// Label, the floor plate's tag (seen in the running game, aoe.rs's `AoeData::shaped`).
         struct Persistent;
         impl paragon_core::world::game::Data for Persistent {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
             fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
                 (table == 96 && column == "Label" && row == 10).then(|| "AOE_PRESSURE_PLATE_SQR_DWF".to_owned())
             }

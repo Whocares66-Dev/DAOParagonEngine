@@ -398,15 +398,6 @@ impl Ground {
 }
 
 impl crate::world::game::Data for Ground {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn ground_height(&self, at: Vec3) -> Option<f32> {
         (at.x < 10.0).then_some(at.x / 2.0)
     }

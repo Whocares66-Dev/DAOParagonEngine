@@ -135,12 +135,6 @@ impl Data for Scan {
             .then(|| self.0.get(usize::try_from(index).ok()?).map(|r| r.0))
             .flatten()
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
 }
 
 const T: i32 = TRAINED;

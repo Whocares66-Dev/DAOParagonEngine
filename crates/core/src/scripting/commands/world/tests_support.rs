@@ -20,15 +20,6 @@ pub(crate) mod tests {
     }
 
     impl Data for Sight {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn line_of_sight(&self, from: Vec3, to: Vec3) -> Option<bool> {
             self.rays.borrow_mut().push((from, to));
             Some(self.clear)

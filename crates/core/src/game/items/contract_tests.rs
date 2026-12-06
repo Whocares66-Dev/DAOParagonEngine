@@ -1030,12 +1030,6 @@ impl Data for StoreTables {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         (table == BITM_BASE && column.eq_ignore_ascii_case("StackSize")).then_some(if row == 27 { 99 } else { 1 })
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
         let (base, value) = match resref {
             "sword" => (2, 7),

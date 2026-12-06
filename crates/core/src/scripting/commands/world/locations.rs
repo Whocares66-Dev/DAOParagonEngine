@@ -239,15 +239,6 @@ pub(crate) mod tests {
     struct Search(SafeSearch);
 
     impl Data for Search {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn safe_search(&self, _: Vec3, reach: f32, probe: &SafeProbe) -> Option<SafeSearch> {
             assert_eq!(reach, GET_SAFE_LOCATION_RADIUS);
             assert_eq!(probe.half, LOCATION_SAFE_RADIUS);
@@ -387,15 +378,6 @@ pub(crate) mod tests {
     }
 
     impl Data for Safe {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn location_safe(&self, at: Vec3, probe: &SafeProbe) -> Option<bool> {
             self.asked.lock().unwrap().push((
                 at,

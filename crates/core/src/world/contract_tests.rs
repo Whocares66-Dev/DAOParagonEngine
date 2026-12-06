@@ -1351,15 +1351,6 @@ pub(super) fn joins_party(w: &mut World, c: u32) {
 pub(super) struct Templates;
 
 impl crate::world::game::Data for Templates {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(GROUND_Z)
     }
@@ -1479,15 +1470,6 @@ impl Ground {
 }
 
 impl crate::world::game::Data for Ground {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(GROUND_Z)
     }
@@ -2035,15 +2017,6 @@ pub(super) fn ran(
 pub(super) struct OneListScript;
 
 impl crate::world::game::Data for OneListScript {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn list_scripts(&self) -> Vec<(i32, String, String)> {
         vec![(LIST_SCRIPT_EVENT, "any".into(), "list_script".into())]
     }
@@ -2669,15 +2642,6 @@ pub(super) fn three_rooms(round: bool) -> crate::world::rooms::RoomVisibility {
 pub(super) struct Doors;
 
 impl crate::world::game::Data for Doors {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
         match state {
             OPEN => Some([0; 7]),

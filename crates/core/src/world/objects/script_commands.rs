@@ -1417,15 +1417,6 @@ mod clear_type2_effect_visuals_in_area_tests {
     /// A host whose placeable state rows offer the placeable's appearance as Action0 and nothing else.
     struct Chests;
     impl crate::world::game::Data for Chests {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn placeable_state(&self, appearance: i32, _: i32) -> Option<[i32; 7]> {
             Some([appearance, 0, 0, 0, 0, 0, 0])
         }
@@ -1678,15 +1669,6 @@ mod creature_set_active_tests {
     }
 
     impl crate::world::game::Data for Ground {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn ground_height(&self, _: Vec3) -> Option<f32> {
             Some(GROUND)
         }

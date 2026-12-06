@@ -1341,15 +1341,6 @@ fn the_purses_event_names_no_target_and_is_queued_by_the_module() {
 fn an_object_is_in_a_members_room_by_its_rooms() {
     struct Rooms(Vec<(u32, Vec<i32>)>);
     impl crate::world::game::Data for Rooms {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn object_rooms(&self, _: &World, o: u32) -> Vec<i32> {
             self.0
                 .iter()

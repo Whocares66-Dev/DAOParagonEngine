@@ -88,9 +88,6 @@ mod tests {
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             self.float.or(self.int.map(|i| i as f32))
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn m2da_cell_is_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<bool> {
             Some(self.float.is_some())
         }

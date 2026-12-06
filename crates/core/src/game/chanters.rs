@@ -723,9 +723,6 @@ mod tests {
                 _ => None,
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             match (table, column) {
                 (115, "Label") => match row {
@@ -828,9 +825,6 @@ mod tests {
                 (JOB_BOARD_PLOTS, "AcceptedFlag") => self.plot_row(row)?.3,
                 _ => None,
             }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             let s = match (table, column) {

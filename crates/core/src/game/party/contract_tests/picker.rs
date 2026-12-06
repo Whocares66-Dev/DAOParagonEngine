@@ -177,12 +177,6 @@ impl Data for Transitions {
             _ => None,
         }
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
 }
 
 /// When the picker opens, each figure shall immediately rest in the TransitionTo of its AddAnimation if chosen or

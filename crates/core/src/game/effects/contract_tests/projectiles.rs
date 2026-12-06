@@ -1910,9 +1910,6 @@ impl crate::world::game::Data for Projectiles {
             _ => None,
         }
     }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn projectile_width(&self, projectile: i32) -> Option<f32> {
         (projectile == WIDE_ROW).then_some(WIDE)
     }
@@ -1933,14 +1930,8 @@ struct ModelRows;
 const MEASURED_ROW: i32 = 4;
 
 impl crate::world::game::Data for ModelRows {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
     fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
         (table == TABLE_PROJECTILES && matches!(column, "InitialSpeed" | "TopSpeed")).then_some(10.0)
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
     }
     fn projectile_length(&self, projectile: i32) -> Option<f32> {
         (projectile == MEASURED_ROW).then_some(0.9)

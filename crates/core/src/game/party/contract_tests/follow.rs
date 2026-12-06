@@ -207,12 +207,6 @@ impl crate::world::game::Data for SlotGrid {
         // commands.gda's add behaviours, as the follow's commands are queued with them.
         crate::world::game::Data::m2da_int(&crate::game::commands::queue::CommandsGda, table, column, row, label)
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn free_formation_spot(&self, _: Vec3, _: Vec3) -> Option<Vec3> {
         self.free
     }

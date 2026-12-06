@@ -367,15 +367,6 @@ mod tests {
     /// template (`MoveLootToBag` 0x006B9620 makes the money as copper by `CreateItemsFromTemplate` 0x007595A0).
     struct Behaviours;
     impl crate::world::game::Data for Behaviours {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
             Some(appearance)
         }
@@ -932,15 +923,6 @@ mod tests {
     /// A host whose placeables offer Loot (3) as their primary action in every state, and whose creatures all decay.
     struct Lootable;
     impl crate::world::game::Data for Lootable {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn decay_behaviour(&self, _: i32) -> Option<i32> {
             Some(0)
         }

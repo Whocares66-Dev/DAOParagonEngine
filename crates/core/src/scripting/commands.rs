@@ -1013,15 +1013,6 @@ mod tests {
     struct Ini;
 
     impl Data for Ini {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn ini_value(&self, section: &str, key: &str) -> Option<String> {
             match (section, key) {
                 ("GameOptions", "Locale") => Some("en".into()),

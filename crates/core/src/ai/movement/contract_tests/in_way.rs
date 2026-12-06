@@ -579,9 +579,6 @@ fn a_bump_level_the_table_lacks_is_100() {
         fn m2da_float(&self, table: i32, column: &str, row: i32, prefix: &str) -> Option<f32> {
             self.0.m2da_float(table, column, row, prefix)
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn snap_location(&self, at: Vec3, reach: f32, toward: Option<Vec2>, probe: &SafeProbe) -> Option<Option<Vec3>> {
             self.0.snap_location(at, reach, toward, probe)
         }

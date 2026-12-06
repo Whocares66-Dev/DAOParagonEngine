@@ -188,15 +188,6 @@ const NAMED_TEXT: &str = "Duncan";
 struct Named;
 
 impl crate::world::game::Data for Named {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
         matches!(resref, "named.utc" | "wolf.utc").then(Default::default)
     }

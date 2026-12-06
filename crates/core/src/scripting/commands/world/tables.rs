@@ -103,15 +103,6 @@ mod tests {
     }
 
     impl Data for Rows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
             self.asked.borrow_mut().push((table, file.to_owned()));
             match (table, file) {
@@ -187,15 +178,6 @@ mod tests {
     }
 
     impl Data for RowIds {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
             self.asked.borrow_mut().push((table, index, file.to_owned()));
             let rows: &[i32] = match (table, file) {
@@ -325,15 +307,6 @@ mod tests {
     }
 
     impl Data for Plots {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn string(&self, id: i32) -> Option<String> {
             match id {
                 10 => Some(self.text.clone()),
@@ -611,14 +584,8 @@ mod tests {
     struct RingOffset(f32);
 
     impl Data for RingOffset {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
         fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
             (column == "MeleeRingOffset").then_some(self.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
         }
     }
 
@@ -1075,15 +1042,6 @@ mod tests {
     }
 
     impl Data for Cells {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
             self.asked.borrow_mut().push((table, column_hash, row));
             match (table, column_hash, row) {

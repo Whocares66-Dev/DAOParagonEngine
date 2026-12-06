@@ -617,15 +617,6 @@ const SWORD_TEXT: &str = "Longsword";
 struct NamedItems;
 
 impl crate::world::game::Data for NamedItems {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
         matches!(resref, "sword" | "plain").then(|| ItemTemplate {
             tag: resref.to_owned(),

@@ -625,15 +625,6 @@ pub(super) fn tracking_leader(level: f32, abilities: &[i32]) -> (World, u32, u32
 pub(super) struct RoomsSee(pub(super) bool);
 
 impl crate::world::game::Data for RoomsSee {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn room_views(&self, _: &World, _: u32, _: u32) -> Option<bool> {
         Some(self.0)
     }

@@ -921,15 +921,6 @@ mod tests {
     struct Hints;
 
     impl crate::world::game::Data for Hints {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
             if column_hash != crate::gui::script_commands::STRREF_HASH as i32 {
                 return None;

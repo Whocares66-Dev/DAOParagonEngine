@@ -396,17 +396,8 @@ mod tests {
     struct Unfit;
 
     impl crate::world::game::Data for Unfit {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
         fn model_takes_appearance(&self, _: i32, new: i32) -> Option<bool> {
             Some(new != UNFIT_ROW)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
         }
     }
 
@@ -415,9 +406,6 @@ mod tests {
     struct Kinds;
 
     impl crate::world::game::Data for Kinds {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
         fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
             // A first row of no kind (0) has no animation base, so no test (AnimBase::Create 0x00A61770).
             let mask = |row| match row {
@@ -427,12 +415,6 @@ mod tests {
             };
             let kind = |row| if row == BEAR { 1 } else { 8 };
             (mask(first) != 0).then(|| kind(new) & mask(first) != 0)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
         }
     }
 

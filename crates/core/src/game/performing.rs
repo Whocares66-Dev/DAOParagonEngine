@@ -2237,12 +2237,6 @@ mod tests {
                 _ => None,
             }
         }
-        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
-            None
-        }
     }
 
     /// `GdaTables::GetAnimTransitionTo` (0x005CA6B0):

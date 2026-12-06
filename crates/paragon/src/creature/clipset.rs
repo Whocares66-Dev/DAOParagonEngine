@@ -1201,12 +1201,6 @@ mod tests {
                 _ => None,
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
     }
 
     /// 0x00A6ACA8: after the pause's play `EnterIdle` stores 1 in the next animation (+0x140), whatever the table's
@@ -1770,12 +1764,6 @@ mod tests {
     struct HeldName;
 
     impl Data for HeldName {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == crate::scripting::performer::clips::TABLE_ANIMATIONS && column == "AnimName" && row == HELD_ROW)
                 .then(|| HELD_NAME.to_owned())

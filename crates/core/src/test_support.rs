@@ -495,15 +495,6 @@ impl Placeables {
 pub(crate) struct EveryTemplate;
 
 impl crate::world::game::Data for EveryTemplate {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
         Some(crate::world::game::ObjectTemplate::default())
     }
@@ -582,32 +573,13 @@ impl Fixture {
     }
 }
 
-/// The three table reads every [`Data`] must give, for a concern that has no tables.
-///
-/// [`Data`]: crate::world::game::Data
-macro_rules! no_tables {
-    () => {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    };
-}
-
 impl crate::world::game::Data for Strings {
-    no_tables!();
     fn string(&self, id: i32) -> Option<String> {
         self.get(id)
     }
 }
 
 impl crate::world::game::Data for Placeables {
-    no_tables!();
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
         self.get(appearance, state)
     }
@@ -671,14 +643,12 @@ macro_rules! collision_answers {
 }
 
 impl crate::world::game::Data for Clips {
-    no_tables!();
     fn animation_length(&self, appearance: i32, _gender: i32, row: i32) -> Option<f32> {
         self.get(appearance, row)
     }
 }
 
 impl crate::world::game::Data for Collision {
-    no_tables!();
     collision_answers!();
 }
 

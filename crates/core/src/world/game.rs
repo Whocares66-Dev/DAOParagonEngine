@@ -36,11 +36,18 @@ pub struct PlaceableTransition {
 }
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
-/// (with a table file's name for one of a group), its column and its row's id.
+/// (with a table file's name for one of a group), its column and its row's id. Every method answers none (or
+/// nothing) where the host has no such data, so a host gives only what it has.
 pub trait Data {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
-    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
-    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
+    fn m2da_int(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
+        None
+    }
     /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none
     /// where the host has no models.
     fn projectile_length(&self, _projectile: i32) -> Option<f32> {

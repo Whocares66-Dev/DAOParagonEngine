@@ -1091,12 +1091,6 @@ mod tests {
             }
             self.0.iter().find(|r| r.0 == Some(row))?.1
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
             (table == PLOT_ACTION_DEFINES).then_some(self.0.len() as i32)
         }
@@ -1120,12 +1114,6 @@ mod tests {
         impl crate::world::game::Data for Other {
             fn m2da_int(&self, table: i32, _: &str, _: i32, _: &str) -> Option<i32> {
                 (table != PLOT_ACTION_DEFINES).then_some(1)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
             }
             fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
                 (table != PLOT_ACTION_DEFINES).then_some(3)

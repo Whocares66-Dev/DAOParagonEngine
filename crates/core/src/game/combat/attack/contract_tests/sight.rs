@@ -331,15 +331,6 @@ fn a_block_just_short_of_the_end_lets_the_sight_through() {
 fn an_attacks_sight_ignores_its_target() {
     struct IgnoresOnly(u32);
     impl crate::world::game::Data for IgnoresOnly {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
         fn attack_line_of_sight(&self, _: Vec3, _: Vec3, ignore: u32, _: Vec3, _: u32) -> Option<bool> {
             Some(ignore == self.0)
         }

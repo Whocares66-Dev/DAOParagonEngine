@@ -1158,9 +1158,6 @@ fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
         fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
             Data::m2da_int(&ROWS, table, column, row, file)
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))
         }
@@ -1323,9 +1320,6 @@ impl Data for ChainRows {
             ("TransitionTo", TO_ZERO) => Some(0),
             _ => None,
         }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))

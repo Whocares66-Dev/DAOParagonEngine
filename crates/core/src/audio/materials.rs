@@ -449,10 +449,6 @@ mod tests {
             self.ints.get(&Self::key(table, file, row, column)).copied()
         }
 
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-
         fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
             self.texts.get(&Self::key(table, file, row, column)).cloned()
         }

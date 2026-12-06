@@ -673,15 +673,6 @@ const DECAYS: i32 = 0;
 struct Decay(i32);
 
 impl Data for Decay {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn decay_behaviour(&self, _: i32) -> Option<i32> {
         Some(self.0)
     }

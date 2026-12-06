@@ -3469,9 +3469,6 @@ const APR_UNFIT: i32 = 60;
 struct ModelKinds;
 
 impl crate::world::game::Data for ModelKinds {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
     fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
         let mask = |row| match row {
             0 => 0,
@@ -3484,12 +3481,6 @@ impl crate::world::game::Data for ModelKinds {
             _ => 8,
         };
         (mask(first) != 0).then(|| kind(new) & mask(first) != 0)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
     }
 }
 

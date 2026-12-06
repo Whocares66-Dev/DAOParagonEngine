@@ -288,9 +288,6 @@ impl crate::world::game::Data for Modes {
     fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
         (table == crate::TABLE_ABILITIES && column == "AutoCancel").then_some(1)
     }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == crate::TABLE_ABILITIES && column == "BlendTree").then(|| format!("t{row}"))
     }
@@ -327,15 +324,6 @@ fn into_combat(w: &mut World, c: u32) {
 struct Covering;
 
 impl crate::world::game::Data for Covering {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
     fn walk_patch(&self, _: i32, _: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
         Some(crate::ai::pathfinding::placeable_patch::WalkPatch {
             columns: 20,
