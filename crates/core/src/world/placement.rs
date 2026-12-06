@@ -94,7 +94,8 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// `CreatePhysicsController` (0x006B1ED0) from the creature's height and personal space: s = 0.6 PerSpace
+    /// `CreatePhysicsController` (0x006B1ED0) from the creature's controller height (`GetControllerHeight` 0x0069EE10, capped
+    /// once by the caller, [`controller_wanted`]; an active party member's then floored) and personal space: s = 0.6 PerSpace
     /// (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the cylinder h - 2 s - 0.2, at
     /// least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder / 2 + 0.1 over the feet (+0x784,
     /// 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor is the exe's compare: a NaN keeps
@@ -103,11 +104,10 @@ impl Controller {
     /// [`SPACE_SHARE`], [`TENTH`], [`CYLINDER_TRIM`]) and each of s, the cylinder and the centre is rounded to a float where
     /// it is stored (0x006B202E, 0x006B20A1, 0x006B20C3), so the sums are made in f64 here.
     pub fn new(height: f32, personal_space: f32) -> Self {
-        let h = get_controller_height(height);
         let s = (f64::from(personal_space) * SPACE_SHARE) as f32;
         let radius = if s < LEAST_RADIUS { LEAST_RADIUS } else { s };
         let least = f64::from(radius) + TENTH;
-        let cylinder = f64::from(h) - (f64::from(s) + f64::from(s)) - CYLINDER_TRIM;
+        let cylinder = f64::from(height) - (f64::from(s) + f64::from(s)) - CYLINDER_TRIM;
         let cylinder = (if cylinder < least { least } else { cylinder }) as f32;
         Controller {
             radius,
@@ -867,7 +867,7 @@ mod tests {
         let none = heights(None, None);
         assert_eq!(
             controller_under(&none, None),
-            Controller::new(crate::gui::floaty_stats::APPEARANCE_HEIGHT, 0.5)
+            Controller::new(get_controller_height(crate::gui::floaty_stats::APPEARANCE_HEIGHT), 0.5)
         );
         assert_eq!(controller_under(&none, None), Controller::new(HEIGHT_CAP, 0.5));
     }
@@ -949,7 +949,7 @@ mod tests {
     /// PerSpace 0.5: radius 0.3, cylinder max(1.7 - 0.6 - 0.2, 0.4) = 0.9, centre 0.3 + 0.45 + 0.1.
     #[test]
     fn the_capsule_is_sized_as_the_engine_sizes_it() {
-        let c = Controller::new(1.9, 0.5);
+        let c = Controller::new(get_controller_height(1.9), 0.5);
         assert!((c.radius - 0.3).abs() < 1e-6);
         assert!((c.height - 0.9).abs() < 1e-6);
         assert!((c.above - 0.85).abs() < 1e-6);
@@ -1209,7 +1209,7 @@ mod tests {
     /// 1.7 - 0.12 - 0.2 = 1.38, centre 0.06 + 0.69 + 0.1 = 0.85.
     #[test]
     fn the_cylinder_and_centre_take_the_unfloored_share_of_personal_space() {
-        let c = Controller::new(1.9, 0.1);
+        let c = Controller::new(get_controller_height(1.9), 0.1);
         assert_eq!(c.radius, LEAST_RADIUS);
         assert!((c.height - 1.38).abs() < 1e-6);
         assert!((c.above - 0.85).abs() < 1e-6);
