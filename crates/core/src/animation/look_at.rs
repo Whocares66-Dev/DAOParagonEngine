@@ -719,14 +719,16 @@ pub fn get_model_placement(
 }
 
 /// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its model's hook, else
-/// its own place.
+/// its own place. The model is the object's whatever its class (`CCObject::GetCurrentModel` 0x006958D0 reads the AnimBase every
+/// object with a model makes, `CreateAnimBase` 0x00694DB0, a placeable's too), so a placeable is aimed at its hook 5, 6 or 1, and
+/// the slot's distance and in-front tests measure to it (`LookAt::Update` 0x006CAD80, LookAt.cpp:722). Of the install's 486
+/// placeable models 278 have hook 1 and one (plc_dummystraw_01_0) hook 5; the rest have none and give their origin.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
     let (_, at, model) = (world.get(object)?, world.place(object)?, world.model_state(object)?);
-    // An object of another class holds no model pose: its own place.
-    let pose = world.creature(object).map(|_| ModelPose::of(&model.posed));
+    let pose = ModelPose::of(&model.posed);
     // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
     let facing = Vec3::from_angle(at.facing());
-    Some(object_eye_placement(pose.as_ref(), at.position, facing, None, aim).position)
+    Some(object_eye_placement(Some(&pose), at.position, facing, None, aim).position)
 }
 
 /// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the object it holds
@@ -3469,6 +3471,20 @@ mod tests {
         assert_eq!(eyes_of(&world, creature, None), Some(Vec3::new(2.0, 0.0, 0.0)));
         let named = AimInfo { hook: 1, point: None };
         assert_eq!(eyes_of(&world, creature, Some(&named)), Some(Vec3::new(1.0, 0.0, 0.0)));
+    }
+
+    /// `LookAt::GetObjectEyePlacement` (0x006CABF0) asks the object's current model (`CCObject::GetCurrentModel` 0x006958D0)
+    /// whatever its class: a placeable posed with hook 1 has its eyes there, not at its origin; one with no hook has its origin.
+    #[test]
+    fn at_0x006cabf0_a_placeables_eyes_are_its_models_hook() {
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "p", "", area, Vec3::new(9.0, 9.0, 0.0));
+        assert_eq!(eyes_of(&world, chest, None), Some(Vec3::new(9.0, 9.0, 0.0)));
+        world.model_state_mut(chest).unwrap().posed.crust_nodes = vec![(1, Vec3::new(9.0, 9.0, 0.6))];
+        assert_eq!(eyes_of(&world, chest, None), Some(Vec3::new(9.0, 9.0, 0.6)));
     }
 
     /// `ECDynArray::At` (0x00544CB0): an id with no node gives no element (JNC 0x00544CC9), so `FindCrustHookNode` finds nothing
