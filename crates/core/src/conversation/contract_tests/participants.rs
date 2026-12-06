@@ -36,7 +36,7 @@ impl Watch {
     fn enters_dialogue(&self) -> Vec<&Told> {
         self.told
             .iter()
-            .filter(|t| t.event.kind == crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE)
+            .filter(|t| t.event.kind == crate::scripting::event_types::creature_enters_dialogue::KIND)
             .collect()
     }
 }

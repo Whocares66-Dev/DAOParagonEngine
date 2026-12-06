@@ -10,7 +10,7 @@ use crate::conversation::walk::abort_conversation;
 use crate::math::{Quat, Vec2};
 
 /// Fixture: EVENT_TYPE_CREATURE_ENTERS_DIALOGUE.
-const ENTERS_DIALOGUE: i32 = crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE;
+const ENTERS_DIALOGUE: i32 = crate::scripting::event_types::creature_enters_dialogue::KIND;
 
 /// The stage of [`line_reply_line`] played to its end: line 0, the worded reply, line 2, its continue skipped.
 fn played_through() -> Stage {
