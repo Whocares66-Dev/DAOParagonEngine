@@ -88,18 +88,17 @@ impl FadeAssets<'_> {
             commands.entity(entity).try_remove::<CameraFaded>();
             return;
         };
-        let original = match faded {
-            Some(f) => f.original.clone(),
-            None => {
-                let original = materials.clone();
-                let own = self.own(&original);
-                *materials = own.clone();
-                commands.entity(entity).try_insert(CameraFaded {
-                    original: original.clone(),
-                    own,
-                });
-                original
-            }
+        let original = if let Some(f) = faded {
+            f.original.clone()
+        } else {
+            let original = materials.clone();
+            let own = self.own(&original);
+            *materials = own.clone();
+            commands.entity(entity).try_insert(CameraFaded {
+                original: original.clone(),
+                own,
+            });
+            original
         };
         self.write(materials, &original, Some(alpha), mode);
     }

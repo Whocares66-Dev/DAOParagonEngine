@@ -105,23 +105,20 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
         let mut w = world();
         let a = area(&mut w);
         let c = object_in(&mut w, a, ObjectType::Creature, "c", "rec");
-        let o = match char_type {
-            Some(t) => {
-                if let Some(t) = t {
-                    w.creature_data_mut(c).profile.char_type = t;
-                }
-                c
+        let o = if let Some(t) = char_type {
+            if let Some(t) = t {
+                w.creature_data_mut(c).profile.char_type = t;
             }
-            None => {
-                let item = w.add(ObjectType::Item, "potion", "potion", OBJECT_INVALID, Vec3::ZERO);
-                let mut data = ItemData::of(&ItemTemplate {
-                    stack: 2,
-                    ..Default::default()
-                });
-                data.owner = c;
-                w.insert_part(item, data);
-                item
-            }
+            c
+        } else {
+            let item = w.add(ObjectType::Item, "potion", "potion", OBJECT_INVALID, Vec3::ZERO);
+            let mut data = ItemData::of(&ItemTemplate {
+                stack: 2,
+                ..Default::default()
+            });
+            data.owner = c;
+            w.insert_part(item, data);
+            item
         };
         let mut book = reporters(&["rec"]);
         let before = w.place(o).map(|x| (x.area, x.position));

@@ -44,9 +44,10 @@ impl Drop for Drawing<'_, '_, '_, '_> {
     fn drop(&mut self) {
         let _phase = daolib_sys::profile::phase("waiting for the pool's clips");
         for (handle, waiting) in std::mem::take(&mut self.made_clips) {
-            match waiting.wait() {
-                Some(clip) => _ = self.clips.insert(handle.id(), clip),
-                None => warn!("a clip was not made"),
+            if let Some(clip) = waiting.wait() {
+                _ = self.clips.insert(handle.id(), clip);
+            } else {
+                warn!("a clip was not made");
             }
         }
     }

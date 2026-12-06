@@ -27,19 +27,18 @@ pub fn safe_spot(
     let ground = walk_scene();
     let scene = SceneOf(ground.as_ref());
     let at = CoreVec3::from_array(at);
-    let spot = match toward {
-        Some(dir) => grid.nearest_free(Some(&scene), at, dir.core(), max_radius, probe),
-        None => {
-            let ask = SafeLocationAsk {
-                min_radius: 0.0,
-                max_radius,
-                reachable,
-                snap: true,
-            };
-            match grid.get_safe_location(Some(&scene), at, ask, probe) {
-                SafeSearch::Found(spot) => Some(spot),
-                SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
-            }
+    let spot = if let Some(dir) = toward {
+        grid.nearest_free(Some(&scene), at, dir.core(), max_radius, probe)
+    } else {
+        let ask = SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius,
+            reachable,
+            snap: true,
+        };
+        match grid.get_safe_location(Some(&scene), at, ask, probe) {
+            SafeSearch::Found(spot) => Some(spot),
+            SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
         }
     };
     spot.map(paragon_core::math::Vec3::to_array)

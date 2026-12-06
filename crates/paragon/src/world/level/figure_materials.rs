@@ -300,18 +300,15 @@ impl Loader<'_> {
         // Baked once for the figures alike (issue #93), on the pool, as stored for the character shader (the shader
         // works in the game's gamma space).
         let key = format!("{kind:?} {look:?}");
-        let stored = match self.cache.bakes.get(&key) {
-            Some(made) => {
-                if daolib_sys::profile::enabled() {
-                    REUSED_BAKES.lock().unwrap().push(made.id());
-                }
-                made.clone()
+        let stored = if let Some(made) = self.cache.bakes.get(&key) {
+            if daolib_sys::profile::enabled() {
+                REUSED_BAKES.lock().unwrap().push(made.id());
             }
-            None => {
-                let made = self.bake(kind, look);
-                self.cache.bakes.insert(key, made.clone());
-                made
-            }
+            made.clone()
+        } else {
+            let made = self.bake(kind, look);
+            self.cache.bakes.insert(key, made.clone());
+            made
         };
         let normal_map = textures
             .iter()

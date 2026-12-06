@@ -42,15 +42,16 @@ pub(in crate::scripting) fn trace_clips(
             continue;
         };
         let (object, tag) = (o.id, o.tag.as_str());
-        match row {
-            Some((row, length)) => info!(
+        if let Some((row, length)) = row {
+            info!(
                 "anim {:.2} s: object {object} {tag} row {row}, {length:.2} s",
                 time.elapsed_secs()
-            ),
-            None => info!(
+            );
+        } else {
+            info!(
                 "anim {:.2} s: object {object} {tag} a clip of no row (walk, run or a cut's)",
                 time.elapsed_secs()
-            ),
+            );
         }
     }
 }

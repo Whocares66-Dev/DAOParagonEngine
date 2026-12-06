@@ -79,14 +79,13 @@ pub fn get_anim_id<R: IntoIterator<Item = (i32, Option<String>)>>(
     load: impl FnOnce() -> Option<R>,
     name: &str,
 ) -> i32 {
-    let names = match names.get() {
-        Some(names) => names,
-        None => {
-            let Some(rows) = load() else {
-                return 0;
-            };
-            names.get_or_init(|| load_anim_names(rows))
-        }
+    let names = if let Some(names) = names.get() {
+        names
+    } else {
+        let Some(rows) = load() else {
+            return 0;
+        };
+        names.get_or_init(|| load_anim_names(rows))
     };
     names.get(&name.to_ascii_lowercase()).copied().unwrap_or(0)
 }

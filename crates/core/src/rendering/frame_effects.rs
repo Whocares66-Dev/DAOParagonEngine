@@ -194,13 +194,12 @@ impl FrameEffects {
     /// each load with its own unshared targets ([`loaded`]). None where the game has no such file.
     fn program(&mut self, name: &str, files: &mut dyn EffectFiles) -> Option<Arc<Program>> {
         let key = name.to_ascii_lowercase();
-        let read = match self.library.get(&key) {
-            Some(found) => found.clone(),
-            None => {
-                let read = files.load_effect_file(name, &mut self.shared_targets);
-                self.library.insert(key, read.clone());
-                read
-            }
+        let read = if let Some(found) = self.library.get(&key) {
+            found.clone()
+        } else {
+            let read = files.load_effect_file(name, &mut self.shared_targets);
+            self.library.insert(key, read.clone());
+            read
         };
         read.map(|program| loaded(program, &mut self.shared_targets))
     }

@@ -246,10 +246,10 @@ fn an_attacks_turn_goes_on_only_with_the_command_result_1() {
         let got = turn(&mut w, &mut scripts, owner, target);
         assert!(pending_ran(&w, owner), "{case}");
         assert_eq!(got.is_ok(), goes_on, "{case}");
-        if !goes_on {
-            assert_eq!(got.unwrap_err(), FAILED, "{case}");
-        } else {
+        if goes_on {
             assert_eq!(w.orders(owner).unwrap().command_result, 1, "{case}: not reset");
+        } else {
+            assert_eq!(got.unwrap_err(), FAILED, "{case}");
         }
     }
 }

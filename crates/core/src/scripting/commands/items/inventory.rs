@@ -81,7 +81,9 @@ impl Functions<'_> {
                 } else {
                     Vec::new()
                 };
-                let backpack = if option != OPTION_EQUIPPED {
+                let backpack = if option == OPTION_EQUIPPED {
+                    Vec::new()
+                } else {
                     // The Inventory attribute (+0xBF0, 0x00672660). Without bIgnorePlotItems its iterator
                     // (`Inventory::CreateIterator` 0x00740530): the Backpack's items, then the PlotItems', no Money.
                     let mut listed = crate::game::items::inventory::location_items(self.game.world, o);
@@ -95,8 +97,6 @@ impl Functions<'_> {
                         });
                     }
                     listed
-                } else {
-                    Vec::new()
                 };
                 // Each item: the base type (the item's +0x464 as a word, 0x006725D1) when one is asked, then the tag.
                 let wanted = |i: u32| {

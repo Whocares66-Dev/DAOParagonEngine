@@ -292,10 +292,13 @@ fn char_gen_save_info(
                 }
             }
             SaveInfoStep::RefreshPaperdoll => chargen.character_portrait_due = true,
-            SaveInfoStep::WriteCharFile(path) => match path {
-                Some(path) => info!("character file: {} is not written (no GFF4 writer)", path.display()),
-                None => warn!("character file: the hero's name cannot name a file"),
-            },
+            SaveInfoStep::WriteCharFile(path) => {
+                if let Some(path) = path {
+                    info!("character file: {} is not written (no GFF4 writer)", path.display());
+                } else {
+                    warn!("character file: the hero's name cannot name a file");
+                }
+            }
             SaveInfoStep::CloseScene(_) => {
                 if let Some(saving) = saving.as_mut().filter(|s| s.screen.movie) {
                     saving.screen.outro = true;

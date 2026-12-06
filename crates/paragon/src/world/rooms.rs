@@ -362,10 +362,10 @@ fn apply_rooms(
     // Show(darkness != 1) of each room (`CRoom::ApplyDarknessLevel` 0x005D2800 from `CRoom::UpdateDarkness`
     // 0x005D2DF0).
     for (node, mut visibility) in &mut nodes {
-        let wanted = if !room_shown(vis.dark_of(node.0)) {
-            Visibility::Hidden
-        } else {
+        let wanted = if room_shown(vis.dark_of(node.0)) {
             Visibility::Inherited
+        } else {
+            Visibility::Hidden
         };
         if *visibility != wanted {
             *visibility = wanted;

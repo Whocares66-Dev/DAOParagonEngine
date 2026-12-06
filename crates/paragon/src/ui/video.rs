@@ -654,7 +654,10 @@ fn present(
     {
         active.ahead = Some(f);
     }
-    if !active.started {
+    if active.started {
+        // The movie's own pace (BinkWait 0x00468680), a cut's as any other.
+        active.clock += time.delta_secs();
+    } else {
         // Starts with the first frame decoded, the sound with it.
         if active.ahead.is_none() {
             return;
@@ -669,9 +672,6 @@ fn present(
             let sound = volumes.as_ref().is_none_or(|v| v.movie_sound);
             active.sound = Some(commands.spawn((AudioPlayer(handle), movie_playback(sound))).id());
         }
-    } else {
-        // The movie's own pace (BinkWait 0x00468680), a cut's as any other.
-        active.clock += time.delta_secs();
     }
     // The external clock (+0x48): a cut's time since its movie began, 0 for any other (`Play` 0x00469390 clears it).
     let external = cut_t.zip(active.cut_began).map_or(0.0, |(t, began)| t - began);

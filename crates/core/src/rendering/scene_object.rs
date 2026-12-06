@@ -274,7 +274,7 @@ impl ObjectBounds {
             ..Self::default()
         };
         let times_reciprocal = |[x, y, z, w]: Vec4| {
-            let f = if w != 0.0 { 1.0 / w } else { 1.0 };
+            let f = if w == 0.0 { 1.0 } else { 1.0 / w };
             [x * f, y * f, z * f]
         };
         for part in parts {

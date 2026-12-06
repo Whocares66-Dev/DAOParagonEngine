@@ -352,24 +352,21 @@ impl Approach {
             spaces,
             stop_left,
         } = run;
-        let mut band = match self.band {
-            Some(mut band) => {
-                if goal_moved(Some(self.seen), here, target, stop_left) {
-                    band.goal = regoal();
-                    self.seen = target;
-                    self.regoaled = true;
-                }
-                band
-            }
-            None => {
-                let (most, least) = clamp_range(most, least);
-                if sight && crate::game::combat::melee_ring::within_band(here, target, most, least) {
-                    return true;
-                }
+        let mut band = if let Some(mut band) = self.band {
+            if goal_moved(Some(self.seen), here, target, stop_left) {
+                band.goal = regoal();
                 self.seen = target;
                 self.regoaled = true;
-                Band::ranged(regoal(), most, least)
             }
+            band
+        } else {
+            let (most, least) = clamp_range(most, least);
+            if sight && crate::game::combat::melee_ring::within_band(here, target, most, least) {
+                return true;
+            }
+            self.seen = target;
+            self.regoaled = true;
+            Band::ranged(regoal(), most, least)
         };
         let (arrived, float2, gave_up) =
             crate::game::combat::attack::reach::ranged_run(band.holds(here), sight, band.float2, spaces);

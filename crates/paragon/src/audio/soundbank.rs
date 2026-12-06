@@ -305,18 +305,17 @@ impl SoundBank {
         let path = path.replace('\\', "/");
         let project = path.split('/').next()?;
         let fev = self.project(project)?;
-        let (index, line) = match fev.position(&path) {
-            Some(index) => (index, None),
-            None => {
-                let line = resolve_voice_template(asked, |template| {
-                    let event = &fev.events[fev.position(template)?].event;
-                    match &event.property(ALL_LINES_LIST)?.value {
-                        fev::PropertyValue::Text(list) => Some(list.clone()),
-                        fev::PropertyValue::Integer(_) | fev::PropertyValue::Float(_) => None,
-                    }
-                })?;
-                (fev.position(&line.template)?, Some(line))
-            }
+        let (index, line) = if let Some(index) = fev.position(&path) {
+            (index, None)
+        } else {
+            let line = resolve_voice_template(asked, |template| {
+                let event = &fev.events[fev.position(template)?].event;
+                match &event.property(ALL_LINES_LIST)?.value {
+                    fev::PropertyValue::Text(list) => Some(list.clone()),
+                    fev::PropertyValue::Integer(_) | fev::PropertyValue::Float(_) => None,
+                }
+            })?;
+            (fev.position(&line.template)?, Some(line))
         };
         Some(EventRef {
             fev,

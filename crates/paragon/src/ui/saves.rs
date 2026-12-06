@@ -609,9 +609,10 @@ pub fn message(
                 .iter()
                 .find(|e| e.slot == slot && e.kind == kind)
                 .map(|e| e.load.clone());
-            match load {
-                Some(l) => job.load = Some(l),
-                None => warn!("save screen: no save at slot {slot} kind {kind}"),
+            if let Some(l) = load {
+                job.load = Some(l);
+            } else {
+                warn!("save screen: no save at slot {slot} kind {kind}");
             }
         }
         // `<slot>`: -1 a new one, which takes the open slot; the name is what the movie wrote to `SaveLoad.SaveName`. The
@@ -662,12 +663,11 @@ pub fn message(
                 last_played,
                 loadable, // CanOpenForRead 0x006CB910
             );
-            match load {
-                Some(load) => {
-                    info!("resume: {load}");
-                    job.load = Some(load); // LoadGameFromFile, CALL 0x005DA7B0 at 0x006D1679
-                }
-                None => warn!("resume: nothing to load"),
+            if let Some(load) = load {
+                info!("resume: {load}");
+                job.load = Some(load); // LoadGameFromFile, CALL 0x005DA7B0 at 0x006D1679
+            } else {
+                warn!("resume: nothing to load");
             }
         }
         _ => return false,

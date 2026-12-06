@@ -126,21 +126,18 @@ pub(super) fn talk_key(
         })
         .filter(|(_, d, _)| *d < 4.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
-    match nearest {
-        Some((id, _, file)) => {
-            let tag = world.get(id).map(|o| o.tag.clone()).unwrap_or_default();
-            Some(StartConversation {
-                owner: id,
-                other: paragon_core::scripting::value::OBJECT_INVALID,
-                tag,
-                file: file.to_owned(),
-                forced: false,
-            })
-        }
-        None => {
-            info!("no one to talk to within 4 m");
-            None
-        }
+    if let Some((id, _, file)) = nearest {
+        let tag = world.get(id).map(|o| o.tag.clone()).unwrap_or_default();
+        Some(StartConversation {
+            owner: id,
+            other: paragon_core::scripting::value::OBJECT_INVALID,
+            tag,
+            file: file.to_owned(),
+            forced: false,
+        })
+    } else {
+        info!("no one to talk to within 4 m");
+        None
     }
 }
 
@@ -158,18 +155,17 @@ pub(super) fn test_talk(time: Res<Time>, mut done: Local<bool>, world: &World) -
         warn!("PARAGON_TALK: no object tagged {tag}");
         return None;
     };
-    match rules::asking::conversation_resref(world, object) {
-        Some(file) => Some(StartConversation {
+    if let Some(file) = rules::asking::conversation_resref(world, object) {
+        Some(StartConversation {
             owner: object,
             other: paragon_core::scripting::value::OBJECT_INVALID,
             tag,
             file: file.to_owned(),
             forced: false,
-        }),
-        None => {
-            warn!("PARAGON_TALK: {tag} has no conversation");
-            None
-        }
+        })
+    } else {
+        warn!("PARAGON_TALK: {tag} has no conversation");
+        None
     }
 }
 

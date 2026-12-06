@@ -197,16 +197,15 @@ impl World {
             return;
         };
         let key = pool_key(&name);
-        let at = match self.pools.iter().position(|p| p.area == area && p.name == key) {
-            Some(at) => at,
-            None => {
-                self.pools.push(AreaPool {
-                    area,
-                    name: key,
-                    slots: Vec::new(),
-                });
-                self.pools.len() - 1
-            }
+        let at = if let Some(at) = self.pools.iter().position(|p| p.area == area && p.name == key) {
+            at
+        } else {
+            self.pools.push(AreaPool {
+                area,
+                name: key,
+                slots: Vec::new(),
+            });
+            self.pools.len() - 1
         };
         let slots = &mut self.pools[at].slots;
         if !slots.contains(&id) {

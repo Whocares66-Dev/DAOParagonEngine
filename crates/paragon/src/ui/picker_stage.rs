@@ -1040,17 +1040,14 @@ fn lighting(
                 material.params.tint = tinted(material.params.tint, state);
                 // The stage scene's fog, not the area's the figure was copied from: the constants a character's material
                 // is made with (level.rs), the colour and the intensity squared, one less the cap, the flag; none, the flag off.
-                match set.fog {
-                    Some((colour, intensity, cap)) => {
-                        material.params.fog_colour = colour.extend(intensity * intensity);
-                        material.params.fog.x = 1.0 - cap;
-                        material.params.fog.y = 1.0;
-                    }
-                    None => {
-                        material.params.fog_colour = Vec4::ZERO;
-                        material.params.fog.x = 0.0;
-                        material.params.fog.y = 0.0;
-                    }
+                if let Some((colour, intensity, cap)) = set.fog {
+                    material.params.fog_colour = colour.extend(intensity * intensity);
+                    material.params.fog.x = 1.0 - cap;
+                    material.params.fog.y = 1.0;
+                } else {
+                    material.params.fog_colour = Vec4::ZERO;
+                    material.params.fog.x = 0.0;
+                    material.params.fog.y = 0.0;
                 }
             }
             if let Ok(handle) = static_materials.get(part)

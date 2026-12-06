@@ -221,21 +221,20 @@ impl Observers {
     /// text in the engine (+0x80), so `RemoveTokenObserverByID` 0x0051ABC0 on it erases the new observer's label entry
     /// (0x0051ABE7): that is that function's, and no text is kept here for it.
     fn add(&mut self, id: i64, path: String, delay: f32) {
-        match self.list.iter_mut().find(|o| o.id == id) {
-            Some(entry) => entry.token.retarget(path),
-            None => {
-                let label = tokens::batch_label(id);
-                for other in &mut self.list {
-                    if other.label.as_ref() == Some(&label) {
-                        other.label = None;
-                    }
+        if let Some(entry) = self.list.iter_mut().find(|o| o.id == id) {
+            entry.token.retarget(path);
+        } else {
+            let label = tokens::batch_label(id);
+            for other in &mut self.list {
+                if other.label.as_ref() == Some(&label) {
+                    other.label = None;
                 }
-                self.list.push(Observer {
-                    id,
-                    label: Some(label),
-                    token: TokenObserver::new(path, delay),
-                });
             }
+            self.list.push(Observer {
+                id,
+                label: Some(label),
+                token: TokenObserver::new(path, delay),
+            });
         }
     }
 }

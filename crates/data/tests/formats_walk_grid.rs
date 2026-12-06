@@ -157,9 +157,7 @@ fn the_installs_walk_patches_read_as_daolib_reads_them() {
             (Ok(theirs), Ok(ours)) => {
                 files += 1;
                 states += ours.len();
-                if theirs.len() != ours.len() {
-                    Err(format!("{} states against {}", theirs.len(), ours.len()))
-                } else {
+                if theirs.len() == ours.len() {
                     theirs
                         .iter()
                         .zip(&ours)
@@ -171,6 +169,8 @@ fn the_installs_walk_patches_read_as_daolib_reads_them() {
                                 || t.cells != o.cells
                         })
                         .map_or(Ok(()), |state| Err(format!("state {state}'s patch differs")))
+                } else {
+                    Err(format!("{} states against {}", theirs.len(), ours.len()))
                 }
             }
             (Err(_), Err(_)) => Ok(()),

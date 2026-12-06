@@ -37,12 +37,11 @@ fn create_object_makes_a_creature_or_a_placeable_of_the_masks_highest_bit() {
         let (mut w, here) = creating_world();
         let before = object_count(&w);
         let id = create(&mut w, Some(&Templates), Made::of(row.bits, row.template), spot(here));
-        match row.made {
-            Some(kind) => assert_eq!(made_as(&w, id).0, kind, "{}", row.name),
-            None => {
-                assert_eq!(id, OBJECT_INVALID, "{}", row.name);
-                assert_eq!(object_count(&w), before, "{}: nothing left behind", row.name);
-            }
+        if let Some(kind) = row.made {
+            assert_eq!(made_as(&w, id).0, kind, "{}", row.name);
+        } else {
+            assert_eq!(id, OBJECT_INVALID, "{}", row.name);
+            assert_eq!(object_count(&w), before, "{}: nothing left behind", row.name);
         }
     }
 }

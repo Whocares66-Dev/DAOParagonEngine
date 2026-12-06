@@ -221,8 +221,8 @@ impl<'a> Functions<'a> {
         while let Some(listener) = events::next_listener(self.game.world, object, kind, &mut next) {
             let mut e = EventData::new(events::LISTENER);
             e.creator = object;
-            heard = heard.and(match self.game.world.get(listener).map(|o| o.kind) {
-                Some(ObjectType::Area | ObjectType::Module) => {
+            heard = heard.and(
+                if let Some(ObjectType::Area | ObjectType::Module) = self.game.world.get(listener).map(|o| o.kind) {
                     let name = self
                         .game
                         .world
@@ -230,12 +230,11 @@ impl<'a> Functions<'a> {
                         .map(|o| o.script.clone())
                         .unwrap_or_default();
                     self.handle_event(listener, e, &name)
-                }
-                _ => {
+                } else {
                     let name = events::event_script(self.game.world, self.game.tables, listener, e.kind, None);
                     self.deliver(listener, e, &name)
-                }
-            });
+                },
+            );
         }
         ran.and(heard)
     }

@@ -85,20 +85,19 @@ pub(crate) fn fade_part(
     use crate::render::material_fade::{ENDED_MULTIPLIER, faded_state};
     use crate::render::render_path::Vanilla;
     use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opacity};
-    let own = match fading {
-        Some(fading) => fading.0,
-        None => {
-            let Vanilla::Character(handle) = &materials.vanilla else {
-                return;
-            };
-            let Some(own) = characters.get(handle).cloned() else {
-                return;
-            };
-            let state = own.state;
-            materials.vanilla = Vanilla::Character(characters.add(own));
-            commands.entity(part).insert(Fading(state));
-            state
-        }
+    let own = if let Some(fading) = fading {
+        fading.0
+    } else {
+        let Vanilla::Character(handle) = &materials.vanilla else {
+            return;
+        };
+        let Some(own) = characters.get(handle).cloned() else {
+            return;
+        };
+        let state = own.state;
+        materials.vanilla = Vanilla::Character(characters.add(own));
+        commands.entity(part).insert(Fading(state));
+        state
     };
     if let Vanilla::Character(handle) = &materials.vanilla
         && let Some(mut m) = characters.get_mut(handle)

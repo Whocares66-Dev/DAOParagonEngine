@@ -510,25 +510,22 @@ fn script_world(
     new_game: bool,
     options: &paragon_core::gui::panels::options::Options,
 ) -> paragon_core::world::World {
-    let mut world = match loaded {
-        Some(l) => {
-            // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
-            // built ([`take_the_load`]): the area's build is the load's routine, in the loading mode.
-            let mut world = l.world(game, index, talks, 0.0, None);
-            world.ask_game_load();
-            world
+    let mut world = if let Some(l) = loaded {
+        // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
+        // built ([`take_the_load`]): the area's build is the load's routine, in the loading mode.
+        let mut world = l.world(game, index, talks, 0.0, None);
+        world.ask_game_load();
+        world
+    } else {
+        let mut world = scripting::world_of_campaign(game, index);
+        // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for
+        // it and the start menu does not hold the module back: the controller takes it before the area is built
+        // ([`take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's
+        // are.
+        if new_game {
+            world.ask_new_game();
         }
-        None => {
-            let mut world = scripting::world_of_campaign(game, index);
-            // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for
-            // it and the start menu does not hold the module back: the controller takes it before the area is built
-            // ([`take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's
-            // are.
-            if new_game {
-                world.ask_new_game();
-            }
-            world
-        }
+        world
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
     *world.random_mut() = paragon_core::random::Randoms::from_entropy();
@@ -1065,14 +1062,13 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
     let placed: Option<Vec<f32>> = std::env::var("PARAGON_CAMERA")
         .ok()
         .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect());
-    let (eye, target) = match placed.as_deref() {
-        Some([x, y, z, tx, ty, tz]) => (Vec3::new(*x, *y, *z), Vec3::new(*tx, *ty, *tz)),
+    let (eye, target) = if let Some([x, y, z, tx, ty, tz]) = placed.as_deref() {
+        (Vec3::new(*x, *y, *z), Vec3::new(*tx, *ty, *tz))
+    } else {
         // From above the box's south side, looking at its middle.
-        _ => {
-            let centre = (bounds.min + bounds.max) / 2.0;
-            let size = (bounds.max - bounds.min).max_element().max(10.0);
-            (centre + Vec3::new(0.0, size * 0.6, size * 0.6), centre)
-        }
+        let centre = (bounds.min + bounds.max) / 2.0;
+        let size = (bounds.max - bounds.min).max_element().max(10.0);
+        (centre + Vec3::new(0.0, size * 0.6, size * 0.6), centre)
     };
     commands.spawn((
         // The depth buffer is read after the main pass by da_dof (dof.rs).

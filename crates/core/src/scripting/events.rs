@@ -554,25 +554,22 @@ fn tell_listeners(
     while let Some(listener) = next_listener(world, target, kind, &mut next) {
         let mut heard = EventData::new(LISTENER);
         heard.creator = target;
-        match world.get(listener).map(|o| o.kind) {
-            Some(ObjectType::Area | ObjectType::Module) => {
-                let name = world
-                    .script_state(listener)
-                    .map(|o| o.script.clone())
-                    .unwrap_or_default();
-                if !name.is_empty() {
-                    run_logged(world, scripts, data, done, &name, listener, heard);
-                }
+        if let Some(ObjectType::Area | ObjectType::Module) = world.get(listener).map(|o| o.kind) {
+            let name = world
+                .script_state(listener)
+                .map(|o| o.script.clone())
+                .unwrap_or_default();
+            if !name.is_empty() {
+                run_logged(world, scripts, data, done, &name, listener, heard);
             }
-            _ => {
-                let at = world.world_ms();
-                let queued = Queued {
-                    at,
-                    event: heard,
-                    script: None,
-                };
-                deliver(world, scripts, data, done, listener, queued);
-            }
+        } else {
+            let at = world.world_ms();
+            let queued = Queued {
+                at,
+                event: heard,
+                script: None,
+            };
+            deliver(world, scripts, data, done, listener, queued);
         }
     }
 }

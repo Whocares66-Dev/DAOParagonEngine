@@ -551,15 +551,12 @@ impl EffectLibrary {
 
 /// The level's fog in a VFX material: mml_vFogParams as the level's shaders take it.
 fn fog_into(params: &mut DaoVfxParams, look: &AreaLook) {
-    match look.fog {
-        Some((colour, intensity, cap)) => {
-            params.fog_colour = colour.extend(intensity * intensity);
-            params.misc.x = 1.0 - cap;
-        }
-        None => {
-            params.fog_colour = Vec4::ZERO;
-            params.misc.x = 0.0;
-        }
+    if let Some((colour, intensity, cap)) = look.fog {
+        params.fog_colour = colour.extend(intensity * intensity);
+        params.misc.x = 1.0 - cap;
+    } else {
+        params.fog_colour = Vec4::ZERO;
+        params.misc.x = 0.0;
     }
 }
 

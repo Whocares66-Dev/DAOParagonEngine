@@ -250,10 +250,10 @@ impl<C: GobClip> RootMotion<C> {
         };
         let place = self.place + frame.rotate(translation_ms(clip, self.time_ms)) * self.translation_scale;
         let gob = rotation_ms(clip, self.time_ms);
-        let gob = if self.yaw_scale != 1.0 {
-            scaled(gob, self.yaw_scale)
-        } else {
+        let gob = if self.yaw_scale == 1.0 {
             gob
+        } else {
+            scaled(gob, self.yaw_scale)
         };
         (place, (gob * self.base).y_axis())
     }

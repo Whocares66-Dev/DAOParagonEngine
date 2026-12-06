@@ -491,30 +491,27 @@ impl LookAt {
             LookStep::Run if bound => {
                 stepped = true;
                 hold = frame.cut_steps.is_empty();
-                match tracking {
-                    Some(track) => {
-                        if self.cut
-                            != (Cut::Bound {
-                                track: Some(track.start),
-                            })
-                        {
-                            self.cut = Cut::Bound {
-                                track: Some(track.start),
-                            };
-                            self.parts.set_turn_speed_multiplier(track.speed);
-                            // Its first update with no target: the neutral itself (`SetNeutralOffset(0, 0)`, CALL 0x007D0D6D).
-                            if track.eyes.is_none() {
-                                self.aim.set_neutral_offset(0.0, 0.0);
-                            }
+                if let Some(track) = tracking {
+                    if self.cut
+                        != (Cut::Bound {
+                            track: Some(track.start),
+                        })
+                    {
+                        self.cut = Cut::Bound {
+                            track: Some(track.start),
+                        };
+                        self.parts.set_turn_speed_multiplier(track.speed);
+                        // Its first update with no target: the neutral itself (`SetNeutralOffset(0, 0)`, CALL 0x007D0D6D).
+                        if track.eyes.is_none() {
+                            self.aim.set_neutral_offset(0.0, 0.0);
                         }
-                        track.eyes
                     }
+                    track.eyes
+                } else {
                     // A tracking whose last update fell within the frame took its steps toward the target it set then,
                     // which the aim still holds.
-                    None => {
-                        keep_target = true;
-                        None
-                    }
+                    keep_target = true;
+                    None
                 }
             }
             LookStep::Run => {

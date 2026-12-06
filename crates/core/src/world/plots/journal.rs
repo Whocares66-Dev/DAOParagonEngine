@@ -293,15 +293,12 @@ impl Journal {
     /// A heading named (`Journal::AddPlotGroup` 0x006F1DF0): the heading of that resref, found ignoring case, given the
     /// name, or a new one appended.
     pub fn add_plot_group(&mut self, resref: &str, name: u32) -> &mut PlotGroup {
-        let at = match self.groups.iter().position(|g| g.resref.eq_ignore_ascii_case(resref)) {
-            Some(at) => {
-                self.groups[at].name = name;
-                at
-            }
-            None => {
-                self.groups.push(PlotGroup::new(resref, name));
-                self.groups.len() - 1
-            }
+        let at = if let Some(at) = self.groups.iter().position(|g| g.resref.eq_ignore_ascii_case(resref)) {
+            self.groups[at].name = name;
+            at
+        } else {
+            self.groups.push(PlotGroup::new(resref, name));
+            self.groups.len() - 1
         };
         &mut self.groups[at]
     }
@@ -345,14 +342,13 @@ impl Journal {
         if tag.is_empty() {
             return;
         }
-        match self.destinations.iter().position(|(t, _)| t == tag) {
-            Some(at) => self.destinations[at].1.push(guid.to_owned()),
-            None => {
-                let place = self
-                    .destinations
-                    .partition_point(|(t, _)| t.encode_utf16().lt(tag.encode_utf16()));
-                self.destinations.insert(place, (tag.to_owned(), vec![guid.to_owned()]));
-            }
+        if let Some(at) = self.destinations.iter().position(|(t, _)| t == tag) {
+            self.destinations[at].1.push(guid.to_owned());
+        } else {
+            let place = self
+                .destinations
+                .partition_point(|(t, _)| t.encode_utf16().lt(tag.encode_utf16()));
+            self.destinations.insert(place, (tag.to_owned(), vec![guid.to_owned()]));
         }
     }
 

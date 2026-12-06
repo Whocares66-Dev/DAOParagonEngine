@@ -188,16 +188,13 @@ pub(super) fn play_events(
                     line: play.text,
                     voiced: voice.is_some(),
                 };
-                let entity = match entity_of(play.owner, &made) {
-                    Some(entity) => {
-                        commands.entity(entity).insert((bark, Text::new(text)));
-                        entity
-                    }
-                    None => {
-                        let entity = commands.spawn((bark, bark_text(text))).id();
-                        made.push((play.owner, entity));
-                        entity
-                    }
+                let entity = if let Some(entity) = entity_of(play.owner, &made) {
+                    commands.entity(entity).insert((bark, Text::new(text)));
+                    entity
+                } else {
+                    let entity = commands.spawn((bark, bark_text(text))).id();
+                    made.push((play.owner, entity));
+                    entity
                 };
                 if let Some(clip) = voice {
                     out.speak.push(Speak {

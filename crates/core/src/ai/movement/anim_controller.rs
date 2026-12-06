@@ -309,23 +309,20 @@ impl<N> MovementAnimController<N> {
         // The backward bit of the flags this update acts on (+0x40, kept by `Self::update_flags` before the loops are
         // weighed).
         let backward = self.kept_flags.backward;
-        match self.weights.as_mut() {
-            Some(w) => {
-                w.set(run, straight, lean);
-                w.set_backward(backward);
-            }
-            None => {
-                let (left, right) = lean.unwrap_or((NO_LEAN, NO_LEAN));
-                self.weights = Some(MoveTweens::at_facing(
-                    MoveWeights {
-                        run,
-                        straight: straight.unwrap_or(ALL_OF_RUNF),
-                        left,
-                        right,
-                    },
-                    backward,
-                ));
-            }
+        if let Some(w) = self.weights.as_mut() {
+            w.set(run, straight, lean);
+            w.set_backward(backward);
+        } else {
+            let (left, right) = lean.unwrap_or((NO_LEAN, NO_LEAN));
+            self.weights = Some(MoveTweens::at_facing(
+                MoveWeights {
+                    run,
+                    straight: straight.unwrap_or(ALL_OF_RUNF),
+                    left,
+                    right,
+                },
+                backward,
+            ));
         }
     }
 

@@ -7,7 +7,7 @@ pub type Vec4 = [f32; 4];
 /// `Math::Vector4f::NormalizeW` (0x004D4650): the vector over its w, every lane, so a w that is not 0 comes out 1; a w of
 /// 0 (a direction) leaves the vector as it is.
 pub fn normalize_w(v: Vec4) -> Vec4 {
-    let w = if v[3] != 0.0 { v[3] } else { 1.0 };
+    let w = if v[3] == 0.0 { 1.0 } else { v[3] };
     v.map(|lane| lane / w)
 }
 

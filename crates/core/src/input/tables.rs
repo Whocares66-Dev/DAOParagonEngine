@@ -3886,16 +3886,15 @@ pub fn write_ini_value(ini: &str, section: &str, key: &str, value: &str) -> Stri
         l.split_once('=')
             .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))
     });
-    match found {
-        Some(i) => lines[start + 1 + i] = line,
-        None => {
-            // After the section's last line that is not blank.
-            let last = lines[start + 1..end]
-                .iter()
-                .rposition(|l| !l.trim().is_empty())
-                .map_or(start + 1, |i| start + 2 + i);
-            lines.insert(last, line);
-        }
+    if let Some(i) = found {
+        lines[start + 1 + i] = line;
+    } else {
+        // After the section's last line that is not blank.
+        let last = lines[start + 1..end]
+            .iter()
+            .rposition(|l| !l.trim().is_empty())
+            .map_or(start + 1, |i| start + 2 + i);
+        lines.insert(last, line);
     }
     lines.join(INI_LINE_END) + INI_LINE_END
 }

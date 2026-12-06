@@ -175,15 +175,15 @@ pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignmen
     // The comparisons follow the flags the exe tests, so an unordered one (a NaN) goes where the exe sends it: the speed not
     // under the target takes the alignment branch (0x00A63611), and a step is kept unless it passes the target (0x00A6362A,
     // 0x00A6369A).
-    if speed.partial_cmp(&target) != Some(Ordering::Less) {
+    if speed.partial_cmp(&target) == Some(Ordering::Less) {
+        let raised = step + speed;
+        if raised > target { target } else { raised }
+    } else {
         if alignment < 0.0 {
             return target;
         }
         let lowered = speed - step;
         if lowered < target { target } else { lowered }
-    } else {
-        let raised = step + speed;
-        if raised > target { target } else { raised }
     }
 }
 

@@ -656,31 +656,28 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
         b.with(|f| crate::game::items::inventory::put_in(&mut f.game, c, item));
         let before = b.data(item).clone();
         b.with(|f| crate::game::items::inventory::consume_one(&mut f.game, item));
-        match left {
-            Some(n) => {
-                assert_eq!(b.data(item).clone(), ItemData { stack: n, ..before }, "{case}");
-                assert!(b.w.holdings(c).unwrap().inventory.contains(&item), "{case}");
-            }
-            None => {
-                assert!(
-                    !b.w.holdings(c).unwrap().inventory.contains(&item),
-                    "{case}: out of its holder"
-                );
-                b.w.get(item).expect("not destroyed before its event");
-                assert!(b.w.activity(item).unwrap().destroy_pending, "{case}");
-                assert_eq!(
-                    (b.w.item(item).unwrap().owner, b.w.item(item).unwrap().stack),
-                    (OBJECT_INVALID, stack.max(0)),
-                    "{case}"
-                );
-                assert_eq!(
-                    crate::world::destroy::due_at(&b.w, item),
-                    Some(b.w.world_ms()),
-                    "{case}"
-                );
-                b.w.destroy_due();
-                assert!(b.w.get(item).is_none(), "{case}");
-            }
+        if let Some(n) = left {
+            assert_eq!(b.data(item).clone(), ItemData { stack: n, ..before }, "{case}");
+            assert!(b.w.holdings(c).unwrap().inventory.contains(&item), "{case}");
+        } else {
+            assert!(
+                !b.w.holdings(c).unwrap().inventory.contains(&item),
+                "{case}: out of its holder"
+            );
+            b.w.get(item).expect("not destroyed before its event");
+            assert!(b.w.activity(item).unwrap().destroy_pending, "{case}");
+            assert_eq!(
+                (b.w.item(item).unwrap().owner, b.w.item(item).unwrap().stack),
+                (OBJECT_INVALID, stack.max(0)),
+                "{case}"
+            );
+            assert_eq!(
+                crate::world::destroy::due_at(&b.w, item),
+                Some(b.w.world_ms()),
+                "{case}"
+            );
+            b.w.destroy_due();
+            assert!(b.w.get(item).is_none(), "{case}");
         }
     }
 }

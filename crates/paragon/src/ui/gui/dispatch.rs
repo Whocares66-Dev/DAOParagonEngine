@@ -333,9 +333,10 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
             // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
             let name = paragon_core::gui::panels::messages::name_of(&message).to_owned();
             if f.logged.insert(name.clone()) {
-                match paragon_core::gui::panels::messages::find(&name) {
-                    Some(known) => info!("gui: {name} ({}): no handler in Paragon: {message}", known.name),
-                    None => info!("gui: unknown message {message}"),
+                if let Some(known) = paragon_core::gui::panels::messages::find(&name) {
+                    info!("gui: {name} ({}): no handler in Paragon: {message}", known.name);
+                } else {
+                    info!("gui: unknown message {message}");
                 }
             }
         }

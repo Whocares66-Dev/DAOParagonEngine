@@ -72,14 +72,13 @@ fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
     if at.translation != translation {
         at.translation = translation;
     }
-    let rotation = match kind {
-        ObjectType::Creature => crate::vector::yaw_rotation(place.orientation),
-        _ => {
-            // The bearing of the drawing's +y now and the one its place asks.
-            let ahead = at.rotation * Vec3::Y;
-            let bearing = (-ahead.x).atan2(ahead.y);
-            Quat::from_rotation_z(place.facing().to_radians() - bearing) * at.rotation
-        }
+    let rotation = if kind == ObjectType::Creature {
+        crate::vector::yaw_rotation(place.orientation)
+    } else {
+        // The bearing of the drawing's +y now and the one its place asks.
+        let ahead = at.rotation * Vec3::Y;
+        let bearing = (-ahead.x).atan2(ahead.y);
+        Quat::from_rotation_z(place.facing().to_radians() - bearing) * at.rotation
     };
     if at.rotation != rotation {
         at.rotation = rotation;

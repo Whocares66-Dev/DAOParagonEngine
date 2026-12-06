@@ -83,18 +83,17 @@ impl FrameEffects {
         }
         for action in live {
             let key = action.key();
-            let id = match self.cut_actions.iter().find(|(k, _)| *k == key) {
-                Some((_, id)) => *id,
-                None => {
-                    let Some(id) = self.make(&action.effect, files) else {
-                        continue;
-                    };
-                    self.effect_mut(id).hold_time();
-                    self.set_enabled(id, true);
-                    self.screen.add(id, &self.effects);
-                    self.cut_actions.push((key, id));
-                    id
-                }
+            let id = if let Some((_, id)) = self.cut_actions.iter().find(|(k, _)| *k == key) {
+                *id
+            } else {
+                let Some(id) = self.make(&action.effect, files) else {
+                    continue;
+                };
+                self.effect_mut(id).hold_time();
+                self.set_enabled(id, true);
+                self.screen.add(id, &self.effects);
+                self.cut_actions.push((key, id));
+                id
             };
             self.set_enabled(id, action.enabled);
             update_values(self.effect_mut(id), action);
@@ -129,12 +128,11 @@ fn update_values(effect: &mut Effect, action: &CutEffect) {
         if effect.vector(&p.name).is_none() {
             continue;
         }
-        let at = match vectors.iter().position(|(name, ..)| *name == p.name) {
-            Some(at) => at,
-            None => {
-                vectors.push((&p.name, [0.0; 4], [UNLISTED_ELEMENT_CURVE; 4]));
-                vectors.len() - 1
-            }
+        let at = if let Some(at) = vectors.iter().position(|(name, ..)| *name == p.name) {
+            at
+        } else {
+            vectors.push((&p.name, [0.0; 4], [UNLISTED_ELEMENT_CURVE; 4]));
+            vectors.len() - 1
         };
         vectors[at].1[element] = p.value;
         vectors[at].2[element] = p.curve;

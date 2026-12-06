@@ -947,19 +947,18 @@ fn clip_sounds(
             continue;
         };
         if ev.id == PLACEABLE_SOUND {
-            match read.placeable {
-                Some(path) => {
-                    // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place
-                    // (+0x120).
-                    let at = centres
-                        .get(ev.entity)
-                        .map_or_else(|_| game_at(g), |c| to_game(g.transform_point(c.0)));
-                    // 0x0074C6A9: `ForScript_PlaySound(event, position, 0, 0)` (0x005BC7F0): no volume, pitch or
-                    // parameter block, the 3-D position set (`Set3DPosition`), so the event's own rolloff applies:
-                    // `attenuated` follows its 3-D mode.
-                    play_event(&mut mixer, &listener, &path, at, true, &[], "placeable");
-                }
-                None => debug!("sound: placeable {} has no {:?}", read.object, ev.text),
+            if let Some(path) = read.placeable {
+                // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place
+                // (+0x120).
+                let at = centres
+                    .get(ev.entity)
+                    .map_or_else(|_| game_at(g), |c| to_game(g.transform_point(c.0)));
+                // 0x0074C6A9: `ForScript_PlaySound(event, position, 0, 0)` (0x005BC7F0): no volume, pitch or
+                // parameter block, the 3-D position set (`Set3DPosition`), so the event's own rolloff applies:
+                // `attenuated` follows its 3-D mode.
+                play_event(&mut mixer, &listener, &path, at, true, &[], "placeable");
+            } else {
+                debug!("sound: placeable {} has no {:?}", read.object, ev.text);
             }
             continue;
         }
@@ -1001,8 +1000,8 @@ fn clip_sounds(
         let stealthed = read.stealthed;
         // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
-        let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
-            Some(p) => {
+        let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| {
+            if let Some(p) = path {
                 tried.set(true);
                 // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a
                 // movement slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the
@@ -1030,11 +1029,12 @@ fn clip_sounds(
                 }
                 emitted.borrow_mut().extend(voices.iter().copied());
                 *started.borrow_mut() = voices;
+            } else {
+                debug!(
+                    "sound: {what} of {} has no event (surface {surface}, {:?})",
+                    read.object, m
+                );
             }
-            None => debug!(
-                "sound: {what} of {} has no event (surface {surface}, {:?})",
-                read.object, m
-            ),
         };
         // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and
         // is attached to the clip that played it (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle`
@@ -1225,9 +1225,10 @@ fn projectile_sounds(
                     .ok()
                     .and_then(|c| c.number())
                     .map(|v| v as i32);
-                match sound_tables::wall_impact(&data, material, surface) {
-                    Some(p) => play_event(&mut mixer, &listener, &p, at, true, &[], "projectile on a wall"),
-                    None => debug!("sound: projectile {} on surface {surface} has no impact event", ev.row),
+                if let Some(p) = sound_tables::wall_impact(&data, material, surface) {
+                    play_event(&mut mixer, &listener, &p, at, true, &[], "projectile on a wall");
+                } else {
+                    debug!("sound: projectile {} on surface {surface} has no impact event", ev.row);
                 }
             }
             ProjectilePhase::Arrived { ended } => {
@@ -1245,9 +1246,10 @@ fn projectile_sounds(
                 }
                 // The object it ended on plays its impact where the projectile is (0x007E9147).
                 let Some((on, at)) = ended else { continue };
-                match impact {
-                    Some(p) => play_event(&mut mixer, &listener, &p, at, true, &[], "projectile hit"),
-                    None => debug!("sound: projectile {} on {on} has no hit event", ev.row),
+                if let Some(p) = impact {
+                    play_event(&mut mixer, &listener, &p, at, true, &[], "projectile hit");
+                } else {
+                    debug!("sound: projectile {} on {on} has no hit event", ev.row);
                 }
             }
         }

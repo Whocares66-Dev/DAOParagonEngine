@@ -152,12 +152,11 @@ impl Cooldowns {
             if 0.0 < left {
                 return true;
             }
-            match entry.standing {
-                Standing::Orphaned => false,
-                _ => {
-                    entry.standing = Standing::Idle;
-                    true
-                }
+            if entry.standing == Standing::Orphaned {
+                false
+            } else {
+                entry.standing = Standing::Idle;
+                true
             }
         });
     }

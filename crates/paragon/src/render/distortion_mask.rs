@@ -559,33 +559,32 @@ fn make_view_mask(
         )),
     );
     let key = (format, samples);
-    let id = match composites.ids.get(&key) {
-        Some(id) => *id,
-        None => {
-            let descriptor = RenderPipelineDescriptor {
-                label: Some("dao_distortion_composite".into()),
-                layout: vec![composites.layout.clone()?],
-                vertex: composites.vertex.clone()?,
-                fragment: Some(FragmentState {
-                    shader: composites.shader.clone(),
-                    entry_point: Some("composite".into()),
-                    targets: vec![Some(ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: ColorWrites::ALL,
-                    })],
-                    ..default()
-                }),
-                multisample: MultisampleState {
-                    count: samples,
-                    ..default()
-                },
+    let id = if let Some(id) = composites.ids.get(&key) {
+        *id
+    } else {
+        let descriptor = RenderPipelineDescriptor {
+            label: Some("dao_distortion_composite".into()),
+            layout: vec![composites.layout.clone()?],
+            vertex: composites.vertex.clone()?,
+            fragment: Some(FragmentState {
+                shader: composites.shader.clone(),
+                entry_point: Some("composite".into()),
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
                 ..default()
-            };
-            let id = cache.queue_render_pipeline(descriptor);
-            composites.ids.insert(key, id);
-            id
-        }
+            }),
+            multisample: MultisampleState {
+                count: samples,
+                ..default()
+            },
+            ..default()
+        };
+        let id = cache.queue_render_pipeline(descriptor);
+        composites.ids.insert(key, id);
+        id
     };
     debug!(
         "the distortion mask's targets for {entity}: {}x{} x{samples}",

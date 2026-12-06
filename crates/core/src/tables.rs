@@ -161,16 +161,15 @@ impl Interaction {
     /// so a mod's table may carry it); 0 where absent (the out value set 0 at 0x007A4BFC).
     pub fn pose(&self, tables: &dyn Data, sync: bool, n: i32, row: i32) -> i32 {
         let declared = if sync { &self.pose_syncs } else { &self.poses };
-        match n
+        if let Some(column) = n
             .checked_sub(1)
             .and_then(|i| usize::try_from(i).ok())
             .and_then(|i| declared.get(i))
         {
-            Some(column) => column(tables, row),
-            None => {
-                let column = format!("Pose{}{n}", if sync { "Sync" } else { "" });
-                tables.m2da_int(self.table, &column, row, "").unwrap_or(0)
-            }
+            column(tables, row)
+        } else {
+            let column = format!("Pose{}{n}", if sync { "Sync" } else { "" });
+            tables.m2da_int(self.table, &column, row, "").unwrap_or(0)
         }
     }
 }

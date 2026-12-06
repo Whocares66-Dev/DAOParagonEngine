@@ -1112,17 +1112,16 @@ fn drive_movies(
         callbacks
     };
     for call in left {
-        match movies
+        if let Some(gui) = movies
             .0
             .iter_mut()
             .find(|m| m.name == call.movie)
             .and_then(|m| m.gui.as_mut())
         {
-            Some(gui) => {
-                let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
-                gui.invoke(&call.object, &call.method, &args);
-            }
-            None => debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method),
+            let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
+            gui.invoke(&call.object, &call.method, &args);
+        } else {
+            debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method);
         }
     }
     // The posted stops the loop above has left (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in the GUI update
@@ -1139,9 +1138,10 @@ fn drive_movies(
         let loaded: Vec<usize> = (0..movies.0.len()).filter(|i| movies.0[*i].gui.is_some()).collect();
         let names: Vec<&str> = loaded.iter().map(|i| movies.0[*i].name.as_str()).collect();
         let (found, _handled) = paragon_core::gui::views::handle_message_stop_movie_message(&stop.movie, &names);
-        match found {
-            Some(place) => stop_movie(&mut movies.0[loaded[place]], at),
-            None => debug!("gui: no movie {} to stop", stop.movie),
+        if let Some(place) = found {
+            stop_movie(&mut movies.0[loaded[place]], at);
+        } else {
+            debug!("gui: no movie {} to stop", stop.movie);
         }
     }
     scripted(movies);

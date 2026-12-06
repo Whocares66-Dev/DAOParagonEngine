@@ -174,22 +174,19 @@ pub(crate) fn aim_wait_failure(
     sees_point: impl FnOnce(crate::game::combat::attack::line_of_sight::SightRay) -> bool,
 ) -> Option<i32> {
     let here = world.place(shooter)?.position;
-    let there = match world.place(target) {
-        Some(t) => {
-            if world.creature_dead(target) {
-                return Some(crate::game::combat::attack::TARGET_DESTROYED);
-            }
-            if !sees() {
-                return Some(crate::game::combat::attack::FAILED);
-            }
-            t.position
+    let there = if let Some(t) = world.place(target) {
+        if world.creature_dead(target) {
+            return Some(crate::game::combat::attack::TARGET_DESTROYED);
         }
-        None => {
-            let point = point.unwrap_or(Vec3::ZERO);
-            match crate::game::combat::attack::line_of_sight::point_sight_ray(world, shooter, point) {
-                Some(ray) if sees_point(ray) => point,
-                _ => return Some(crate::game::combat::attack::FAILED),
-            }
+        if !sees() {
+            return Some(crate::game::combat::attack::FAILED);
+        }
+        t.position
+    } else {
+        let point = point.unwrap_or(Vec3::ZERO);
+        match crate::game::combat::attack::line_of_sight::point_sight_ray(world, shooter, point) {
+            Some(ray) if sees_point(ray) => point,
+            _ => return Some(crate::game::combat::attack::FAILED),
         }
     };
     past_aim_cone(orientation, there - here).then_some(crate::game::combat::attack::FAILED)

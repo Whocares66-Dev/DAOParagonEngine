@@ -54,16 +54,15 @@ fn find_in_list(list: &[ItemInstance], ability: i32, tag: &str) -> Option<usize>
 fn add_or_update(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
     let tag = item.map_or("", |(_, t)| t);
     // The search is `FindInList` (0x0062D81D): an empty tag takes the ability's first instance, whatever its tag.
-    let at = match find_in_list(list, ability, tag) {
-        Some(at) => at,
-        None => {
-            list.push(ItemInstance {
-                ability,
-                tag: String::new(),
-                item: crate::scripting::value::OBJECT_INVALID,
-            });
-            list.len() - 1
-        }
+    let at = if let Some(at) = find_in_list(list, ability, tag) {
+        at
+    } else {
+        list.push(ItemInstance {
+            ability,
+            tag: String::new(),
+            item: crate::scripting::value::OBJECT_INVALID,
+        });
+        list.len() - 1
     };
     if let Some((id, tag)) = item {
         list[at].item = id;

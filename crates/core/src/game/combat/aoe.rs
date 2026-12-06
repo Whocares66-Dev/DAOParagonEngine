@@ -200,15 +200,15 @@ fn nearest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
     // stored (0x004EEE12): the sums wider than a float, done in f64 here.
     let square = |v: f32| wide(v * v);
     let len2 = ((square(aby) + square(abx)) + square(abz)) as f32;
-    let t = if len2 != 0.0 {
+    let t = if len2 == 0.0 {
+        len2
+    } else {
         // p - a by SUBPS (0x004EEE31).
         let (apx, apy, apz) = (px - ax, py - ay, pz - az);
         // The products and sums kept on the x87 stack, the dot stored as a float (0x004EEE4F), then divided
         // (0x004EEE53).
         let dot = (wide(apy) * wide(aby) + wide(abx) * wide(apx) + wide(abz) * wide(apz)) as f32;
         dot / len2
-    } else {
-        len2
     };
     // Over 1 taken as 1 (0x004EEE5F), under 0 as 0 (0x004EEE78); a NaN fails both compares and is kept, as clamp keeps
     // it.

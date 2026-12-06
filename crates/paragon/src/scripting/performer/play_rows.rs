@@ -443,9 +443,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
         };
         let one_shot = !body_animation_loops(&data, trees.as_ref(), shown);
         let playing = transitions.play(&mut recorded, &mut player, shown, node, blend);
-        if !one_shot {
-            playing.repeat();
-        } else {
+        if one_shot {
             // The clip's TransitionTo when it is done (Done, 0x00696C50), and on from a one-shot of its own: a gesture
             // back to the pause, an enter clip on to its loop (800 to 802).
             let pause = performer.pause;
@@ -468,6 +466,8 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                     .map(|c| c.0)
                 },
             );
+        } else {
+            playing.repeat();
         }
         if let Some(active) = player.animation_mut(node) {
             active.set_speed(played.speed);

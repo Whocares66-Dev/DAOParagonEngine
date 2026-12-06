@@ -27,12 +27,11 @@ pub struct Pending {
 impl Pending {
     /// `QueueTokenValue` 0x00519AA0: a value waits for its id; a later one for an id already waiting replaces it.
     pub fn queue_token_value(&mut self, id: i64, value: String) {
-        match self.ids.iter().position(|i| *i == id) {
-            Some(at) => self.values[at] = value,
-            None => {
-                self.ids.push(id);
-                self.values.push(value);
-            }
+        if let Some(at) = self.ids.iter().position(|i| *i == id) {
+            self.values[at] = value;
+        } else {
+            self.ids.push(id);
+            self.values.push(value);
         }
     }
 

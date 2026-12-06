@@ -97,12 +97,11 @@ pub fn redraw_worn(
         );
         // The first look at a creature takes the hands it was drawn with; a change after that is a weapon switch or an
         // equip.
-        let rearmed = match hands {
-            Some(drawn) => *drawn != held,
-            None => {
-                commands.entity(entity).insert(DrawnHands(held.0.clone()));
-                false
-            }
+        let rearmed = if let Some(drawn) = hands {
+            *drawn != held
+        } else {
+            commands.entity(entity).insert(DrawnHands(held.0.clone()));
+            false
         };
         if now == was && !rearmed {
             continue;

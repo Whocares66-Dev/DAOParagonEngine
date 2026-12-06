@@ -10,21 +10,20 @@ use serde_json::{Value, json};
 /// A saved game of the original loaded (issue #20): `save` as `<character>/<slot>` (`Hero/Slot_4`), or `character`,
 /// `kind` (manual, auto, quick) and `number` as Eluvian's game_saves lists them.
 pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let name = match param_str(&params, "save") {
-        Some(save) => save.to_owned(),
-        None => {
-            let character = param_str(&params, "character")
-                .ok_or_else(|| bad("load wants a save, or a character, kind and number"))?;
-            let number = param_i64(&params, "number").unwrap_or(1);
-            // The engine's save kinds (manual 0, auto 1, quick 2), named as their folders are (`SaveGame::SlotPrefix`).
-            let kind = match param_str(&params, "kind").unwrap_or("manual") {
-                "auto" => 1,
-                "quick" => 2,
-                _ => 0,
-            };
-            let prefix = paragon_core::gui::panels::saves::slot_prefix(kind);
-            format!("{character}/{prefix}{number}")
-        }
+    let name = if let Some(save) = param_str(&params, "save") {
+        save.to_owned()
+    } else {
+        let character =
+            param_str(&params, "character").ok_or_else(|| bad("load wants a save, or a character, kind and number"))?;
+        let number = param_i64(&params, "number").unwrap_or(1);
+        // The engine's save kinds (manual 0, auto 1, quick 2), named as their folders are (`SaveGame::SlotPrefix`).
+        let kind = match param_str(&params, "kind").unwrap_or("manual") {
+            "auto" => 1,
+            "quick" => 2,
+            _ => 0,
+        };
+        let prefix = paragon_core::gui::panels::saves::slot_prefix(kind);
+        format!("{character}/{prefix}{number}")
     };
     let gate = LoadGate::open(world);
     let area = crate::save::savegame::loading::load_game(world, &name).map_err(bad);

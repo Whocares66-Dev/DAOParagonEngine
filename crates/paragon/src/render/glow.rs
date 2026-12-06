@@ -128,10 +128,10 @@ fn hover(
 ) -> Option<u32> {
     let w = rules::rules(world);
     let selected = w.input().explore.selected_target;
-    let before = if std::mem::replace(&mut *last_selected, selected) != selected {
-        selected
-    } else {
+    let before = if std::mem::replace(&mut *last_selected, selected) == selected {
         glow.hover
+    } else {
+        selected
     };
     if w.game_mode_controller().mode().is_explore_or_combat() {
         let cursor = under.object();

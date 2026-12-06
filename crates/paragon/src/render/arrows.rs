@@ -230,42 +230,39 @@ fn draw_arrows(
                 }
                 ArrowPhase::Flying { at, heading } | ArrowPhase::Arrived { at, heading, .. } => {
                     let place = Transform::from_translation(at).with_rotation(along(heading));
-                    let entity = match found {
-                        Some(entity) => {
-                            // Detached from the hand at the launch, flying from where it was held (0x007E817A).
-                            if let Ok((_, mut d)) = drawn.get_mut(entity) {
-                                if !d.flying {
-                                    d.flying = true;
-                                    commands.entity(entity).insert((
-                                        ChildOf(root),
-                                        Visibility::default(),
-                                        launched(&install.0, ev.row),
-                                    ));
-                                }
-                                if let Ok(mut t) = places.p0().get_mut(entity) {
-                                    *t = place;
-                                }
-                            } else {
-                                commands.entity(entity).insert((ChildOf(root), place));
-                            }
-                            entity
-                        }
-                        None => {
-                            let Some(model) = model() else { continue };
-                            let entity = commands
-                                .spawn((
-                                    Name::new(format!("arrow {model}")),
-                                    Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, true),
-                                    place,
-                                    Visibility::default(),
-                                    DrawModel { model, at },
-                                    launched(&install.0, ev.row),
+                    let entity = if let Some(entity) = found {
+                        // Detached from the hand at the launch, flying from where it was held (0x007E817A).
+                        if let Ok((_, mut d)) = drawn.get_mut(entity) {
+                            if !d.flying {
+                                d.flying = true;
+                                commands.entity(entity).insert((
                                     ChildOf(root),
-                                ))
-                                .id();
-                            made.insert((ev.shooter, ev.key), entity);
-                            entity
+                                    Visibility::default(),
+                                    launched(&install.0, ev.row),
+                                ));
+                            }
+                            if let Ok(mut t) = places.p0().get_mut(entity) {
+                                *t = place;
+                            }
+                        } else {
+                            commands.entity(entity).insert((ChildOf(root), place));
                         }
+                        entity
+                    } else {
+                        let Some(model) = model() else { continue };
+                        let entity = commands
+                            .spawn((
+                                Name::new(format!("arrow {model}")),
+                                Drawn::new(ev.shooter, ev.key, ev.row, ev.crust, true),
+                                place,
+                                Visibility::default(),
+                                DrawModel { model, at },
+                                launched(&install.0, ev.row),
+                                ChildOf(root),
+                            ))
+                            .id();
+                        made.insert((ev.shooter, ev.key), entity);
+                        entity
                     };
                     let ArrowPhase::Arrived { target, kept, hook, .. } = ev.phase else {
                         continue;
@@ -514,18 +511,15 @@ fn fired_frame(
         if let Some(at) = object.at {
             place.translation = at;
         }
-        match object.flying {
-            Some(turn) => {
-                if let Some(turn) = turn {
-                    place.rotation = turn;
-                }
-                let crust = d.crust;
-                place_crust(commands, entity, crust, &mut d.crust_placed);
+        if let Some(turn) = object.flying {
+            if let Some(turn) = turn {
+                place.rotation = turn;
             }
-            None => {
-                d.landed = true;
-                commands.entity(entity).insert(landed(d.row));
-            }
+            let crust = d.crust;
+            place_crust(commands, entity, crust, &mut d.crust_placed);
+        } else {
+            d.landed = true;
+            commands.entity(entity).insert(landed(d.row));
         }
     }
     for p in seen.new {

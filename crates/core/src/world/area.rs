@@ -717,10 +717,10 @@ pub fn add_trigger(
     }
     world.read_instance_reactions(id, t.reactions);
     // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
-    if !t.restored {
-        world.add_to_area(id);
-    } else {
+    if t.restored {
         world.mark_spawned(id);
+    } else {
+        world.add_to_area(id);
     }
     id
 }

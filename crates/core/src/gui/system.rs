@@ -422,9 +422,10 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
     };
     let mut rest = args;
     let mut failed = false;
-    let mut int = |rest: &mut &str| match (!failed).then(|| crate::game::combat::read_int(rest)).flatten() {
-        Some(v) => v,
-        None => {
+    let mut int = |rest: &mut &str| {
+        if let Some(v) = (!failed).then(|| crate::game::combat::read_int(rest)).flatten() {
+            v
+        } else {
             failed = true;
             CELL_ASK_NO_INT
         }

@@ -208,17 +208,14 @@ impl<'t> FloatStream<'t> {
             self.at += 1;
         }
         let from = self.at + usize::from(b.get(self.at) == Some(&b'+'));
-        match self.text.get(from..).and_then(tags::from_chars) {
-            Some((value, len)) => {
-                self.at = from + len;
-                self.at_end = self.at >= b.len();
-                Some(value)
-            }
-            None => {
-                self.failed = true;
-                self.at_end = self.at_end || from >= b.len();
-                None
-            }
+        if let Some((value, len)) = self.text.get(from..).and_then(tags::from_chars) {
+            self.at = from + len;
+            self.at_end = self.at >= b.len();
+            Some(value)
+        } else {
+            self.failed = true;
+            self.at_end = self.at_end || from >= b.len();
+            None
         }
     }
 }

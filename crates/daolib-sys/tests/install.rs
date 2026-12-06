@@ -1323,15 +1323,14 @@ fn a_missing_row_plays_its_replacement_once() {
     for row in 1..1200 {
         let exact = index.anim_clip_exact(1, 1, row);
         let played = index.anim_clip(1, 1, row);
-        match &exact {
-            Some(own) => assert_eq!(played.as_deref(), Some(own.as_str()), "row {row} has its own clip"),
-            None => {
-                let wanted = (replacement(row) != 0)
-                    .then(|| index.anim_clip_exact(1, 1, replacement(row)))
-                    .flatten();
-                assert_eq!(played, wanted, "row {row} plays its replacement once");
-                fell_back += usize::from(played.is_some());
-            }
+        if let Some(own) = &exact {
+            assert_eq!(played.as_deref(), Some(own.as_str()), "row {row} has its own clip");
+        } else {
+            let wanted = (replacement(row) != 0)
+                .then(|| index.anim_clip_exact(1, 1, replacement(row)))
+                .flatten();
+            assert_eq!(played, wanted, "row {row} plays its replacement once");
+            fell_back += usize::from(played.is_some());
         }
     }
     assert!(fell_back > 0, "some row of the humanoid falls back");

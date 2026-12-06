@@ -18,9 +18,8 @@ fn main() {
             other => println!("{column}: {other:?}"),
         }
     }
-    let tree = match index.table_cell("apr_base.gda", appearance, "CombatMoveTree") {
-        Ok(Cell::Text(t)) => t,
-        _ => return,
+    let Ok(Cell::Text(tree)) = index.table_cell("apr_base.gda", appearance, "CombatMoveTree") else {
+        return;
     };
     for node in [
         "walkf",

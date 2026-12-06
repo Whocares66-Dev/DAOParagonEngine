@@ -195,12 +195,11 @@ impl PlotManager {
             source,
             flags,
         };
-        match self.by_guid.get(guid) {
-            Some(&at) => self.entries[at] = entry,
-            None => {
-                self.by_guid.insert(guid.to_owned(), self.entries.len());
-                self.entries.push(entry);
-            }
+        if let Some(&at) = self.by_guid.get(guid) {
+            self.entries[at] = entry;
+        } else {
+            self.by_guid.insert(guid.to_owned(), self.entries.len());
+            self.entries.push(entry);
         }
     }
 

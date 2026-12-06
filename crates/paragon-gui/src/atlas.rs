@@ -120,15 +120,12 @@ fn decode(value: &str) -> String {
             "apos" => Some('\''),
             _ => None,
         });
-        match (character, reference) {
-            (Some(c), Some((_, end))) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+        if let (Some(c), Some((_, end))) = (character, reference) {
+            out.push(c);
+            rest = &rest[end + 1..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
         }
     }
     out.push_str(rest);

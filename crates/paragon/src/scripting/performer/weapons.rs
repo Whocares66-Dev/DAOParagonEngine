@@ -125,13 +125,12 @@ pub(in crate::scripting) fn play_stance(
                 o.combat
                     .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
             }
-            match unarmed {
-                Some(row) => play(performer, player, transitions, rows, row).map(|(seconds, _)| seconds),
-                None => {
-                    // 0x007A296D: `SetCombatTrees(!drawn)`.
-                    performer.stance_wanted = drawn;
-                    None
-                }
+            if let Some(row) = unarmed {
+                play(performer, player, transitions, rows, row).map(|(seconds, _)| seconds)
+            } else {
+                // 0x007A296D: `SetCombatTrees(!drawn)`.
+                performer.stance_wanted = drawn;
+                None
             }
         }
     }

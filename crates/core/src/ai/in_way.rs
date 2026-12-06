@@ -154,15 +154,15 @@ pub fn project_on_line(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
     // stored (0x004EE6A6): the sums wider than a float, done in f64 here.
     let square = |v: f32| wide(v * v);
     let len2 = ((square(aby) + square(abx)) + square(abz)) as f32;
-    let t = if len2 != 0.0 {
+    let t = if len2 == 0.0 {
+        len2
+    } else {
         // p - a by SUBPS (0x004EE6BF).
         let (apx, apy, apz) = (px - ax, py - ay, pz - az);
         // The products and sums kept on the x87 stack, the dot stored as a float (0x004EE6DD), then divided
         // (0x004EE6E5) and stored (0x004EE6E9).
         let dot = (wide(apy) * wide(aby) + wide(abx) * wide(apx) + wide(abz) * wide(apz)) as f32;
         dot / len2
-    } else {
-        len2
     };
     // Each t * (b - a) stored as a float (0x004EE700-0x004EE710), added to `a` by ADDPS (0x004EE719).
     Vec3::new(ax + t * abx, ay + t * aby, az + t * abz)

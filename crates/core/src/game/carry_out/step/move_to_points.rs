@@ -71,12 +71,11 @@ impl PointsWalk {
     pub(in crate::game::carry_out) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
         let mut from = command.clone();
         let place = record.data.ints().get(PLACE_INT).copied().unwrap_or(0).max(0);
-        match from.ints.get_mut(1) {
-            Some(first) => *first = place,
-            None => {
-                from.ints.resize(2, 0);
-                from.ints[1] = place;
-            }
+        if let Some(first) = from.ints.get_mut(1) {
+            *first = place;
+        } else {
+            from.ints.resize(2, 0);
+            from.ints[1] = place;
         }
         let mode = record.data.ints().get(MODE_INT).copied().unwrap_or(0);
         Points::of(&from, mode).map(Self::new)

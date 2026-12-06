@@ -135,12 +135,11 @@ impl Alerts {
     /// 0x00628500), left as it is; else a new one of the type (`New` true, as `Alert::Alert` 0x00627DD0 makes it)
     /// appended (0x00629BD5). The list is not notified here: each caller notifies once it has written the alert.
     fn get_or_create_by_type(&mut self, kind: i32) -> &mut AlertView {
-        let at = match self.list.iter().position(|a| a.kind == kind) {
-            Some(at) => at,
-            None => {
-                self.list.push(AlertView::of(kind));
-                self.list.len() - 1
-            }
+        let at = if let Some(at) = self.list.iter().position(|a| a.kind == kind) {
+            at
+        } else {
+            self.list.push(AlertView::of(kind));
+            self.list.len() - 1
         };
         &mut self.list[at]
     }
@@ -306,13 +305,12 @@ impl Alerts {
         if mode == GameMode::Loading {
             return;
         }
-        let at = match self.list.iter().position(|a| a.kind == ALERT_MONEY) {
-            Some(at) => at,
-            None => {
-                self.list.push(AlertView::of(ALERT_MONEY));
-                self.notify();
-                self.list.len() - 1
-            }
+        let at = if let Some(at) = self.list.iter().position(|a| a.kind == ALERT_MONEY) {
+            at
+        } else {
+            self.list.push(AlertView::of(ALERT_MONEY));
+            self.notify();
+            self.list.len() - 1
         };
         self.list[at].new = true;
         self.list[at].amount = amount;

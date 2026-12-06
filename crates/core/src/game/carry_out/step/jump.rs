@@ -135,17 +135,16 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push
             // 0` at 0x007A3F20). DAOLib PATHFINDING.md a91beef.
             let reachable = carry_out::jump_reachable(command);
-            match host.jump_spot(g, target, reach, reachable, &probe) {
-                Some(spot) => spot,
-                None => {
-                    // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is
-                    // cleared (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action
-                    // answers -1.
-                    if kind == JUMP_TO_LOCATION {
-                        host.parts().1.clear_path();
-                    }
-                    return Answer::Failed(crate::game::combat::attack::FAILED);
+            if let Some(spot) = host.jump_spot(g, target, reach, reachable, &probe) {
+                spot
+            } else {
+                // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is
+                // cleared (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action
+                // answers -1.
+                if kind == JUMP_TO_LOCATION {
+                    host.parts().1.clear_path();
                 }
+                return Answer::Failed(crate::game::combat::attack::FAILED);
             }
         }
         None => target,

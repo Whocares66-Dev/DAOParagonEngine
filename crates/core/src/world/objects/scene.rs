@@ -337,20 +337,20 @@ pub fn active_changed(game: &mut Game<'_>, o: u32, active: bool) {
         .world
         .get(o)
         .is_some_and(|c| matches!(c.kind, ObjectType::Creature | ObjectType::Placeable));
-    if !active {
+    if active {
+        if !controlled || game.world.object_in_dialog_or_cutscene(o) {
+            set_visible(game, o, true, 0.0, 0.0);
+        }
+        if controlled {
+            game.world.tell(crate::game::performing::BandPassAsked);
+        }
+    } else {
         set_visible(game, o, false, 0.0, 0.0);
         if controlled {
             // The scene-controlled object's slot 0x144 with 3 (CALL at 0x00698DE9, `SetModelLodLevel` 0x0069F180 for a creature,
             // 0x00695E00 for a placeable): the model drops to the last band, as the pass hands it one ([`set_band`]); a placeable
             // keeps no band here (its level is not stored).
             set_band(game.world, o, Some(DEACTIVATED_BAND));
-        }
-    } else {
-        if !controlled || game.world.object_in_dialog_or_cutscene(o) {
-            set_visible(game, o, true, 0.0, 0.0);
-        }
-        if controlled {
-            game.world.tell(crate::game::performing::BandPassAsked);
         }
     }
 }

@@ -183,20 +183,17 @@ impl<'a> Parser<'a> {
                 return None;
             }
             self.skip_white();
-            let value = match self.rest().chars().next()? {
-                quote @ ('"' | '\'') => {
-                    self.at += 1;
-                    entities(self.past(&quote.to_string())?)
-                }
+            let value = if let quote @ ('"' | '\'') = self.rest().chars().next()? {
+                self.at += 1;
+                entities(self.past(&quote.to_string())?)
+            } else {
                 // An unquoted value runs to white space, `/` or `>`.
-                _ => {
-                    let rest = self.rest();
-                    let len = rest
-                        .find(|c: char| is_white(c) || c == '/' || c == '>')
-                        .unwrap_or(rest.len());
-                    self.at += len;
-                    entities(&rest[..len])
-                }
+                let rest = self.rest();
+                let len = rest
+                    .find(|c: char| is_white(c) || c == '/' || c == '>')
+                    .unwrap_or(rest.len());
+                self.at += len;
+                entities(&rest[..len])
             };
             if e.attribute(&name).is_some() {
                 return None;
@@ -271,15 +268,12 @@ fn entities(raw: &str) -> String {
             let c = char::from_u32(u32::from_str_radix(digits, radix).ok()?)?;
             Some((c, 2 + end + 1))
         });
-        match numeric {
-            Some((c, len)) => {
-                out.push(c);
-                rest = &rest[len..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+        if let Some((c, len)) = numeric {
+            out.push(c);
+            rest = &rest[len..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
         }
     }
     out.push_str(rest);

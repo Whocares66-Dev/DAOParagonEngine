@@ -65,10 +65,10 @@ impl ScriptTarget {
     /// (+0x5C), the caller (+0x60), the receiver (+0x64) and the string (+0x68); the reset leaves the aim no ability
     /// (+0x40) and no caster (+0x50, -1), and nothing here writes either.
     pub fn begin_script_targeting(&self) -> (AimShape, f32, f32) {
-        let shape = if self.size != 0.0 {
-            AimShape::Circle
-        } else {
+        let shape = if self.size == 0.0 {
             AimShape::Creature
+        } else {
+            AimShape::Circle
         };
         (shape, self.size, 0.0)
     }

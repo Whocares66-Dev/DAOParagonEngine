@@ -9,12 +9,11 @@ fn main() {
     let (x, y): (f32, f32) = (args[2].parse().unwrap(), args[3].parse().unwrap());
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
-    let bytes = match index.read(&format!("{level}.opf")) {
-        Ok(opf) => opf,
-        Err(_) => {
-            let arl = index.read(&format!("{level}.arl")).expect("the level's .opf or .arl");
-            Grid::parse(&arl).expect("the .arl").collision
-        }
+    let bytes = if let Ok(opf) = index.read(&format!("{level}.opf")) {
+        opf
+    } else {
+        let arl = index.read(&format!("{level}.arl")).expect("the level's .opf or .arl");
+        Grid::parse(&arl).expect("the .arl").collision
     };
     let mut collision = Collision::new();
     let shapes = collision.add_level(&bytes).expect("added");

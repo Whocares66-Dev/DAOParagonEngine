@@ -288,18 +288,15 @@ fn fill_figures(
         bounds.orientation = stands.orientation;
         bounds.tracked = stands.tracked;
         let body = Body::of_object(bounds, room);
-        let registers = match lit {
-            Some(mut lit) => {
-                manager.choose_for_figure(&mut lit.0, &body, subset, dt);
-                lit.0.registers(|id| manager.light(id))
-            }
-            None => {
-                let mut state = LightState::default();
-                manager.choose_for_figure(&mut state, &body, subset, dt);
-                let registers = state.registers(|id| manager.light(id));
-                commands.entity(object).insert(FigureLit(state));
-                registers
-            }
+        let registers = if let Some(mut lit) = lit {
+            manager.choose_for_figure(&mut lit.0, &body, subset, dt);
+            lit.0.registers(|id| manager.light(id))
+        } else {
+            let mut state = LightState::default();
+            manager.choose_for_figure(&mut state, &body, subset, dt);
+            let registers = state.registers(|id| manager.light(id));
+            commands.entity(object).insert(FigureLit(state));
+            registers
         };
         for mesh in parts {
             let Ok((path, bound)) = meshes.get(mesh) else {
@@ -446,18 +443,15 @@ fn light_level_meshes(
             radius: Vec3::from(aabb.half_extents).length() * global.scale().max_element(),
             room: room.map(|r| r.0),
         };
-        let registers = match lit {
-            Some(mut lit) => {
-                manager.choose_for_level(&mut lit.0, &body, None, true, false, dt);
-                lit.0.registers(|id| manager.light(id))
-            }
-            None => {
-                let mut state = LevelLit::default();
-                manager.choose_for_level(&mut state.0, &body, None, true, false, dt);
-                let registers = state.0.registers(|id| manager.light(id));
-                commands.entity(entity).insert(state);
-                registers
-            }
+        let registers = if let Some(mut lit) = lit {
+            manager.choose_for_level(&mut lit.0, &body, None, true, false, dt);
+            lit.0.registers(|id| manager.light(id))
+        } else {
+            let mut state = LevelLit::default();
+            manager.choose_for_level(&mut state.0, &body, None, true, false, dt);
+            let registers = state.0.registers(|id| manager.light(id));
+            commands.entity(entity).insert(state);
+            registers
         };
         let light = registers.dynamic.first().map(|lit| registers_of(lit, root));
         bind_dynamic_light(&mut commands, &mut materials, entity, material, effect_lit, light);

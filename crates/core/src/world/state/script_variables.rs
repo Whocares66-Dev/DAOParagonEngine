@@ -184,17 +184,14 @@ impl<T> Vars<T> {
     /// The value stored under `name`, the variable made at the end where there is none (its changed byte clear), and
     /// its changed byte set where `changed`: the value it had, if any.
     fn store(&mut self, name: String, value: T, changed: bool) -> Option<T> {
-        match self.index.get(&name) {
-            Some(&at) => {
-                let entry = &mut self.entries[at];
-                entry.2 |= changed;
-                Some(std::mem::replace(&mut entry.1, value))
-            }
-            None => {
-                self.index.insert(name.clone(), self.entries.len());
-                self.entries.push((name, value, changed));
-                None
-            }
+        if let Some(&at) = self.index.get(&name) {
+            let entry = &mut self.entries[at];
+            entry.2 |= changed;
+            Some(std::mem::replace(&mut entry.1, value))
+        } else {
+            self.index.insert(name.clone(), self.entries.len());
+            self.entries.push((name, value, changed));
+            None
         }
     }
     /// A setter's store: the value is kept and the changed byte set.

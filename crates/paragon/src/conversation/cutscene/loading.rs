@@ -465,15 +465,14 @@ pub(super) fn prepare(
                 debug!("cutscene {}: actor {i}'s action {n} names no animation", playing.name);
                 continue;
             }
-            match install.0.tree_node_clip(&tree_name, &animation.animation) {
-                Some(file) => {
-                    let clip = node_of(file.clone(), &mut graph);
-                    if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
-                        acted.clips.insert(n, node);
-                        acted.stop_names.insert(node.node, animation.animation.clone());
-                    }
+            if let Some(file) = install.0.tree_node_clip(&tree_name, &animation.animation) {
+                let clip = node_of(file.clone(), &mut graph);
+                if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
+                    acted.clips.insert(n, node);
+                    acted.stop_names.insert(node.node, animation.animation.clone());
                 }
-                None => warn!("cutscene {}: {tree_name} has no {}", playing.name, animation.animation),
+            } else {
+                warn!("cutscene {}: {tree_name} has no {}", playing.name, animation.animation);
             }
         }
         if let Some(applied) = &applied {
@@ -490,15 +489,14 @@ pub(super) fn prepare(
             }
         } else if let Some(pose) = actor.pose {
             let name = format!("pose_{pose}");
-            match install.0.tree_node_clip(&tree_name, &name) {
-                Some(file) => {
-                    let clip = node_of(file.clone(), &mut graph);
-                    acted.pose = with_sounds(acted, &install.0, clip, &file);
-                    if let Some(pose) = acted.pose {
-                        acted.stop_names.insert(pose.node, name);
-                    }
+            if let Some(file) = install.0.tree_node_clip(&tree_name, &name) {
+                let clip = node_of(file.clone(), &mut graph);
+                acted.pose = with_sounds(acted, &install.0, clip, &file);
+                if let Some(pose) = acted.pose {
+                    acted.stop_names.insert(pose.node, name);
                 }
-                None => debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name),
+            } else {
+                debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name);
             }
         }
         // The entering and transition clips the bind named (`UpdatePoseTransition` 0x007CE490), from the cut's tree as

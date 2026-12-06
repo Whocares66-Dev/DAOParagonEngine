@@ -13,15 +13,14 @@ use serde_json::{Value, json};
 /// `cursor_pick`): `kind` object, ground or nothing, with the object's `id`, `tag` and `type` or the ground's
 /// `walkable`, and the `hits` the pick walked. The camera's transform takes a frame to settle after `paragon/camera`.
 pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let from = match (float3(param(&params, "origin")), float3(param(&params, "direction"))) {
-        (Some(origin), Some(direction)) => {
-            let direction = Dir3::new(bevy_space(direction)).map_err(|_| bad("pick's direction is not a direction"))?;
-            crate::input::controls::PickFrom::Ray(Ray3d::new(bevy_space(origin), direction))
-        }
-        _ => {
-            let c = float3(param(&params, "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
-            crate::input::controls::PickFrom::Cursor(Vec2::new(c[0], c[1]))
-        }
+    let from = if let (Some(origin), Some(direction)) =
+        (float3(param(&params, "origin")), float3(param(&params, "direction")))
+    {
+        let direction = Dir3::new(bevy_space(direction)).map_err(|_| bad("pick's direction is not a direction"))?;
+        crate::input::controls::PickFrom::Ray(Ray3d::new(bevy_space(origin), direction))
+    } else {
+        let c = float3(param(&params, "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
+        crate::input::controls::PickFrom::Cursor(Vec2::new(c[0], c[1]))
     };
     let (kind, id, walkable, hits) = crate::input::controls::pick_at(world, from).map_err(bad)?;
     let object = id.and_then(|id| rules::rules(world).get(id));

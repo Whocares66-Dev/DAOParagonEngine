@@ -495,42 +495,37 @@ impl UseHost for Host<'_, '_, ()> {
     fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
         let body = &mut *self.body;
         let end_clip = until.and_then(|(_, row)| body.clip(row)).map(|(node, _)| node);
-        match (end_clip, body.performer.as_deref_mut()) {
-            (Some(clip), Some(performer)) => {
+        if let (Some(clip), Some(performer)) = (end_clip, body.performer.as_deref_mut()) {
+            body.walker.path.clear();
+            body.walker.next = 0;
+            // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken
+            // over.
+            if let Some(clips) = body.transitions.as_deref_mut()
+                && clips.main() == Some(clip)
+            {
+                clips.then(Next::looping(performer.pause, PAUSE_ROW));
+            }
+        } else {
+            // A use that did not end in success has its pause played (the creature's slot 0xB0 with row 1, CALL at
+            // 0x00746D07), which `stand` is; its form package's release after it (0x00706EB0) is the resource
+            // manager's, replaced (ledger). A use that ended in success with no end clip (a talent with no end row)
+            // lets its cast clip play on to its own end, where Done hands to the pause (0x00696C50), rather than
+            // cutting it at four fifths.
+            let playing = finished
+                && body.performer.is_some()
+                && match (body.player.as_deref(), body.transitions.as_deref()) {
+                    (Some(player), Some(clips)) => clips.main().and_then(|m| player.animation(m)).is_some_and(|a| {
+                        a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()
+                    }),
+                    _ => false,
+                };
+            if playing {
                 body.walker.path.clear();
                 body.walker.next = 0;
-                // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken
-                // over.
-                if let Some(clips) = body.transitions.as_deref_mut()
-                    && clips.main() == Some(clip)
-                {
-                    clips.then(Next::looping(performer.pause, PAUSE_ROW));
-                }
-            }
-            _ => {
-                // A use that did not end in success has its pause played (the creature's slot 0xB0 with row 1, CALL at
-                // 0x00746D07), which `stand` is; its form package's release after it (0x00706EB0) is the resource
-                // manager's, replaced (ledger). A use that ended in success with no end clip (a talent with no end row)
-                // lets its cast clip play on to its own end, where Done hands to the pause (0x00696C50), rather than
-                // cutting it at four fifths.
-                let playing = finished
-                    && body.performer.is_some()
-                    && match (body.player.as_deref(), body.transitions.as_deref()) {
-                        (Some(player), Some(clips)) => {
-                            clips.main().and_then(|m| player.animation(m)).is_some_and(|a| {
-                                a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()
-                            })
-                        }
-                        _ => false,
-                    };
-                if playing {
-                    body.walker.path.clear();
-                    body.walker.next = 0;
-                    let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
-                    body.then(Next::looping(pause, PAUSE_ROW));
-                } else {
-                    body.stand();
-                }
+                let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
+                body.then(Next::looping(pause, PAUSE_ROW));
+            } else {
+                body.stand();
             }
         }
     }

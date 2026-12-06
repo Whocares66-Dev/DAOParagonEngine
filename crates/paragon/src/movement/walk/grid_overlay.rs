@@ -99,18 +99,17 @@ pub fn read_grid(
     if let [x1, y1, x2, y2] = ends[..] {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
         let ground = walk_scene();
-        match grid.find_path(
+        if let Some(path) = grid.find_path(
             from.core(),
             to.core(),
             Some(&SceneOf(ground.as_ref())),
             &mut paragon_core::random::Randoms::default(),
         ) {
-            Some(path) => {
-                let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
-                info!("route {from:?} to {to:?}: {} waypoints, {length:.1} m", path.len());
-                route.path = path.glam();
-            }
-            None => warn!("no route {from:?} to {to:?}"),
+            let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+            info!("route {from:?} to {to:?}: {} waypoints, {length:.1} m", path.len());
+            route.path = path.glam();
+        } else {
+            warn!("no route {from:?} to {to:?}");
         }
     }
     commands.insert_resource(LevelGrid(Some(grid)));
@@ -261,24 +260,23 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             return;
         }
         let ground = walk_scene();
-        match grid.find_path(
+        if let Some(path) = grid.find_path(
             place.truncate().core(),
             hit.core(),
             Some(&SceneOf(ground.as_ref())),
             rules::rules_mut(world).random_mut(),
         ) {
-            Some(path) => {
-                {
-                    let mut route = world.resource_mut::<Route>();
-                    route.path = path.clone().glam();
-                    route.start = None;
-                }
-                if let Some(mut walker) = world.get_mut::<Walker>(entity) {
-                    walker.path = path;
-                    walker.next = 1;
-                }
+            {
+                let mut route = world.resource_mut::<Route>();
+                route.path = path.clone().glam();
+                route.start = None;
             }
-            None => info!("no route to {hit:?}"),
+            if let Some(mut walker) = world.get_mut::<Walker>(entity) {
+                walker.path = path;
+                walker.next = 1;
+            }
+        } else {
+            info!("no route to {hit:?}");
         }
         return;
     }
@@ -290,19 +288,20 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             route.path.clear();
             info!("route from {hit:?}");
         }
-        Some(start) => match grid.find_path(
-            start.core(),
-            hit.core(),
-            Some(&SceneOf(walk_scene().as_ref())),
-            rules::rules_mut(world).random_mut(),
-        ) {
-            Some(path) => {
+        Some(start) => {
+            if let Some(path) = grid.find_path(
+                start.core(),
+                hit.core(),
+                Some(&SceneOf(walk_scene().as_ref())),
+                rules::rules_mut(world).random_mut(),
+            ) {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route to {hit:?}: {} waypoints, {length:.1} m", path.len());
                 world.resource_mut::<Route>().path = path.glam();
+            } else {
+                info!("no route to {hit:?}");
             }
-            None => info!("no route to {hit:?}"),
-        },
+        }
     }
 }
 
