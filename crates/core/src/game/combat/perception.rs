@@ -785,7 +785,8 @@ pub struct Survival {
     /// The Level a Trackable creature tracked has at most (+0x428: the best level plus survival.gda's `DetectLevel`);
     /// -1 with no Survival.
     pub detect: i32,
-    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100); 0 for none.
+    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100 in double, stored as a float); 0
+    /// for none.
     pub range: f32,
     /// Sense Darkspawn (flag 0x20, kept by the packing's `and 0xE0`), and Survival 4's flag 0x10 (APPEAR every update):
     /// survival.gda's `Stealth` column. 0x00631F30 packs the five u8 columns into +0x430 (0x006321F4-0x00632226):
@@ -864,7 +865,11 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
             Some(((_, detect, _), _)) if rank > 0 => detect.saturating_add(max_level),
             _ => -1,
         },
-        range: at.map_or(0.0, |((percent, ..), primary)| percent as f32 * primary / 100.0),
+        // In double, rounded to a float once at the store: `range = (double)skillRange * scale`, then
+        // `(float)(range / 100.0)` (0x0063222C).
+        range: at.map_or(0.0, |((percent, ..), primary)| {
+            (f64::from(percent) * f64::from(primary) / 100.0) as f32
+        }),
         darkspawn,
         appear_every_update: rank > 0 && at.is_some_and(|((.., stealth), _)| stealth),
     };

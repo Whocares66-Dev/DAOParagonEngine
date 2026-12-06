@@ -128,6 +128,29 @@ fn the_partys_tracking_is_worked_out_from_its_living_members() {
     }
 }
 
+/// When the party works out its tracking, perception shall immediately store the range as the rank's Range times
+/// PrimaryRange worked in double, divided by 100 and rounded to a float once. [UpdateSurvival 0x00631F30: `range =
+/// (double)skillRange * scale`, then `(float)(range / 100.0)` at 0x0063222C; decomp CCParty.cpp:1543-1558]
+#[test]
+fn the_tracking_range_is_rounded_to_a_float_once() {
+    /// A PrimaryRange whose product with a Range of 60, over 100, rounds one way in double and another in float steps.
+    const PRIMARY_UNEVEN: f32 = 71.3;
+    const RANGE: i32 = 60;
+    /// 60 * 71.3f32 / 100 worked in double and rounded once; float steps give the float below it, 0x422B_1EB8.
+    const ROUNDED_ONCE: u32 = 0x422B_1EB9;
+    let mut tables = crate::test_support::TableRows::default().float(134, "PrimaryRange", 16, PRIMARY_UNEVEN);
+    for row in 1..=4 {
+        tables = tables.int(112, "Range", row, RANGE).int(112, "DetectLevel", row, 0);
+    }
+    let (mut w, _) = world();
+    let hero = leader(&mut w, Vec3::ZERO);
+    w.abilities_mut(hero)
+        .unwrap()
+        .give(crate::game::abilities::held::AbilityType::Talent, S1);
+    crate::game::combat::perception::refresh_survival(&mut w, &tables);
+    assert_eq!(survival(&w).range.to_bits(), ROUNDED_ONCE);
+}
+
 /// AddAbility (253) run by a script with [`tables`].
 fn add_ability(w: &mut World, c: u32, ability: i32) {
     use crate::scripting::machine::{Machine, Op, Script};
