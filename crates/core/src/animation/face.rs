@@ -1110,11 +1110,14 @@ mod tests {
     #[test]
     fn fx_actor_instance_tick_0x00a0baf0_starts_the_voice_at_its_lead() {
         let mut face = Instance::play(-0.25, 2.0);
+        assert!(face.is_playing());
         assert_eq!(face.tick(10.0, -1.0), Tick::Running);
-        assert_eq!(face.local_time(), -0.25);
+        assert_eq!(face.local_time(), -0.25, "the lead is |start| (0x00A0BC97)");
         assert_eq!(face.tick(10.125, -1.0), Tick::Running);
+        assert_eq!(face.local_time(), -0.125);
         assert_eq!(face.tick(10.25, -1.0), Tick::NotStarted);
-        assert_eq!(face.tick(10.5, -1.0), Tick::Running);
+        assert_eq!(face.local_time(), 0.0);
+        assert_eq!(face.tick(10.5, -1.0), Tick::Running, "told once");
     }
 
     /// FxActorInstance::Tick 0x00A0BAF0: the animation's end is reached when the local time, lead included, does (0x00A0BD73).
@@ -1174,7 +1177,8 @@ mod tests {
         assert_eq!(fade_weight(9.0, 10.0), 0.0, "a fade not begun");
         assert_eq!(fade_weight(10.0, 10.0), 0.0);
         assert_eq!(fade_weight(11.0, 10.0), 0.5);
-        assert_eq!(fade_weight(12.0, 10.0), 0.0);
+        assert_eq!(fade_weight(12.0, 10.0), 0.0, "d = 2.0 and over: 0 (0x0085102A)");
+        assert_eq!(fade_weight(13.0, 10.0), 0.0);
         let mut pose = FacePose::new([Some(0)]);
         assert_eq!(pose.update(5.0, false), (Update::Nothing, 0.0));
         assert_eq!(pose.update(5.0, true), (Update::Face, 0.0));
@@ -1313,6 +1317,7 @@ mod tests {
     /// FxActorInstance::Tick 0x00A0BAF0: the curves are evaluated at the local time, before 0 during the lead, held at the end.
     #[test]
     fn fx_actor_instance_tick_0x00a0baf0_evaluates_curves_at_the_local_time() {
+        assert_eq!(face_time(1.5, 4.0), 1.5, "a time inside the animation passes through");
         assert_eq!(face_time(-0.25, 4.0), -0.25);
         assert_eq!(face_time(7.0, 4.0), 4.0);
     }

@@ -253,11 +253,15 @@ mod tests {
     #[test]
     fn a_vector_is_written_whole() {
         let t = |e: Option<usize>, v: f32, c: Option<usize>| parameter("Tint", v, c, e);
-        let cases: [(Vec<CutParameter>, Vec<f32>, [f32; 4]); 4] = [
-            // Each element its value, an element none lists 0, curve 0 on an unlisted slot.
-            (vec![t(Some(1), 4.0, None)], vec![6.0], [6.0, 4.0, 0.0, 0.0]),
-            // A slot's curve lands at the element its number names.
+        let cases: [(&str, Vec<CutParameter>, Vec<f32>, [f32; 4]); 4] = [
             (
+                "each element its value, an element none lists 0, curve 0 on an unlisted slot",
+                vec![t(Some(1), 4.0, None)],
+                vec![6.0],
+                [6.0, 4.0, 0.0, 0.0],
+            ),
+            (
+                "a slot's curve lands at the element its number names",
                 vec![
                     t(Some(0), 1.0, None),
                     t(Some(1), 2.0, None),
@@ -267,8 +271,8 @@ mod tests {
                 vec![10.0, 20.0],
                 [1.0, 20.0, 3.0, 4.0],
             ),
-            // Every element listed: no curve 0.
             (
+                "every element listed: no curve 0",
                 vec![
                     t(Some(0), 1.0, None),
                     t(Some(1), 2.0, None),
@@ -278,11 +282,15 @@ mod tests {
                 vec![6.0],
                 [1.0, 2.0, 3.0, 4.0],
             ),
-            // An element of 4 or more is not kept.
-            (vec![t(Some(4), 5.0, None)], vec![6.0], [9.0; 4]),
+            (
+                "an element of 4 or more is not kept",
+                vec![t(Some(4), 5.0, None)],
+                vec![6.0],
+                [9.0; 4],
+            ),
         ];
-        for (row, (parameters, curves, want)) in cases.into_iter().enumerate() {
-            assert_eq!(tint(&updated(parameters, curves)), want, "row {row}");
+        for (case, parameters, curves, want) in cases {
+            assert_eq!(tint(&updated(parameters, curves)), want, "{case}");
         }
     }
 

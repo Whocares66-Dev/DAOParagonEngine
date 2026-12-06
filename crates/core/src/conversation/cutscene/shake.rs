@@ -369,6 +369,11 @@ mod tests {
             let got = cutscene_shake_cosine_interpolate(3.0, -7.0, x);
             assert!((got - want).abs() <= slack, "{x}: {got}");
         }
+        // Between 2 and 4: the mean at a half within 1e-6, and again past 1, at 1.5, within 1e-5.
+        for (x, slack) in [(0.5, 1e-6), (1.5, 1e-5)] {
+            let got = cutscene_shake_cosine_interpolate(2.0, 4.0, x);
+            assert!((got - 3.0).abs() < slack, "{x}: {got}");
+        }
         let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
         assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
     }

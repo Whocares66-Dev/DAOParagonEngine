@@ -131,9 +131,8 @@ mod tests {
         );
         const FD: &str = DOF_FOCUS_DISTANCE;
         let cases: Vec<Case> = vec![
-            // 0x0068FBD8: 0 and NaN are not below 0.
             (
-                "the first row whose FocusDistance reads and is below 0, the search stopping there",
+                "the first row whose FocusDistance reads and is below 0 (0x0068FBD8: 0 and NaN are not), the search stopping there",
                 vec![
                     &[(FD, 0.0), ("X", 1.0)],
                     &[(FD, f32::NAN), ("X", 2.0)],
@@ -159,9 +158,8 @@ mod tests {
                 vec!["X"],
                 vec![],
             ),
-            // 0x0068FCC0 to 0x0068FD11.
             (
-                "each parameter in the parameters' table's order, its column in any case, its own spelling kept",
+                "each parameter in the parameters' table's order, its column in any case, its own spelling kept (0x0068FCC0 to 0x0068FD11)",
                 vec![&[(FD, -1.0), ("NearFade", 7.0), ("FarFade", 9.0)]],
                 1,
                 vec!["FarFade", "nearfade"],

@@ -313,6 +313,16 @@ mod tests {
         };
         assert_eq!(limits_of(&p, false), ((16.0, LYING + 10.0), 2));
         assert_eq!(limits_of(&p, true), ((LYING, LYING + 10.0), 1));
+        // A lying creature tilts by at least 60 degrees at precision 1, whatever its appearance: a roll below raised, a
+        // precision of 0 forced to 1.
+        let p = Params {
+            pitch: 16.0,
+            roll: 4.0,
+            precision: 0,
+            ..Params::default()
+        };
+        assert_eq!(limits_of(&p, false), ((16.0, 4.0), 0));
+        assert_eq!(limits_of(&p, true), ((60.0, 60.0), 1));
     }
 
     /// Precision 0 (0x006A7654-0x006A76BC): the one normal at the creature under its heading.

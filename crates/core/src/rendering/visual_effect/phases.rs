@@ -462,50 +462,87 @@ mod tests {
         (life.phase(), fade)
     }
 
-    /// `AdvancePhase` (0x007EAC30), asked from outside a clip's end, case by case: the phase it goes to from where it
-    /// is, and whether the duration's clip fades out. From unstarted it tries the cast (0x007EAC40), then 2, 3, 4
+    /// `AdvancePhase` (0x007EAC30), asked from outside a clip's end, case by case: the phase it goes to from where it is,
+    /// and whether the duration's clip fades out. From unstarted it tries the cast (0x007EAC40), then 2, 3, 4
     /// (0x007EAC54, 0x007EAC8C, 0x007EACD1); from a phase, only the later ones; from the cessation or done it is done
     /// (0x007EAD0F). Only the duration's clip left for the cessation fades (0x007EACFD).
     #[test]
     fn an_advance_enters_the_next_phase_the_tree_has() {
-        let cases: &[(&[Phase], bool, usize, Phase, bool)] = &[
-            // An unstarted effect starts at its cast.
-            (ALL, true, 1, Cast, false),
-            // A castless one at its impact.
-            (&[Impact, Duration], true, 1, Impact, false),
-            // One with a duration alone at its duration.
-            (&[Duration], true, 1, Duration, false),
-            // One with a cessation alone at its cessation.
-            (&[Cessation], true, 1, Cessation, false),
-            // From the cast to the impact.
-            (ALL, false, 1, Impact, false),
-            // From the cast past a missing impact.
-            (&[Cast, Duration, Cessation], false, 1, Duration, false),
-            // From the cast to the cessation.
-            (&[Cast, Cessation], false, 1, Cessation, false),
-            // From a lone cast to done.
-            (&[Cast], false, 1, Done, false),
-            // From the impact to the duration.
-            (ALL, false, 2, Duration, false),
-            // From the impact past a missing duration.
-            (&[Cast, Impact, Cessation], false, 2, Cessation, false),
-            // From the impact to done.
-            (&[Cast, Impact], false, 2, Done, false),
-            // From the duration to the cessation, fading.
-            (ALL, false, 3, Cessation, true),
-            // From the duration to done.
-            (&[Cast, Impact, Duration], false, 3, Done, false),
-            // From the cessation to done.
-            (ALL, false, 4, Done, false),
-            // Done stays done.
-            (ALL, false, 5, Done, false),
+        let cases: &[(&str, &[Phase], bool, usize, Phase, bool)] = &[
+            ("an unstarted effect starts at its cast", ALL, true, 1, Cast, false),
+            (
+                "a castless one at its impact",
+                &[Impact, Duration],
+                true,
+                1,
+                Impact,
+                false,
+            ),
+            (
+                "one with a duration alone at its duration",
+                &[Duration],
+                true,
+                1,
+                Duration,
+                false,
+            ),
+            (
+                "one with a cessation alone at its cessation",
+                &[Cessation],
+                true,
+                1,
+                Cessation,
+                false,
+            ),
+            ("from the cast to the impact", ALL, false, 1, Impact, false),
+            (
+                "from the cast past a missing impact",
+                &[Cast, Duration, Cessation],
+                false,
+                1,
+                Duration,
+                false,
+            ),
+            (
+                "from the cast to the cessation",
+                &[Cast, Cessation],
+                false,
+                1,
+                Cessation,
+                false,
+            ),
+            ("from a lone cast to done", &[Cast], false, 1, Done, false),
+            ("from the impact to the duration", ALL, false, 2, Duration, false),
+            (
+                "from the impact past a missing duration",
+                &[Cast, Impact, Cessation],
+                false,
+                2,
+                Cessation,
+                false,
+            ),
+            ("from the impact to done", &[Cast, Impact], false, 2, Done, false),
+            (
+                "from the duration to the cessation, fading",
+                ALL,
+                false,
+                3,
+                Cessation,
+                true,
+            ),
+            (
+                "from the duration to done",
+                &[Cast, Impact, Duration],
+                false,
+                3,
+                Done,
+                false,
+            ),
+            ("from the cessation to done", ALL, false, 4, Done, false),
+            ("done stays done", ALL, false, 5, Done, false),
         ];
-        for &(phases, held, advances, phase, fade) in cases {
-            assert_eq!(
-                advanced(phases, held, advances),
-                (phase, fade),
-                "{phases:?} {held} {advances}"
-            );
+        for &(case, phases, held, advances, phase, fade) in cases {
+            assert_eq!(advanced(phases, held, advances), (phase, fade), "{case}");
         }
     }
 
@@ -593,47 +630,121 @@ mod tests {
     #[test]
     fn a_visuals_clips_fit_the_effects_duration() {
         let temporary = |seconds: f32| Some((DURATION_TEMPORARY, seconds));
-        let cases: &[([f32; CLIP_PHASES], i32, f32, Option<(i32, f32)>)] = &[
+        let cases: &[(&str, [f32; CLIP_PHASES], i32, f32, Option<(i32, f32)>)] = &[
             // `JNZ 0x0079fc05` at 0x0079FACD.
-            // An impact-only instant effect is left.
-            ([0.0, 1.0, 0.0, 0.5], INSTANT, 4.0, None),
-            // A cast and impact instant one is left.
-            ([2.0, 1.5, 0.0, 0.0], INSTANT, 0.0, None),
+            (
+                "an impact-only instant effect is left",
+                [0.0, 1.0, 0.0, 0.5],
+                INSTANT,
+                4.0,
+                None,
+            ),
+            (
+                "a cast and impact instant one is left",
+                [2.0, 1.5, 0.0, 0.0],
+                INSTANT,
+                0.0,
+                None,
+            ),
             // +0x28 = 2 at 0x0079FBCB, +0x2C at 0x0079FBD2: the cast, cessation and old duration not counted.
-            // An instant one lasts its impact and duration.
-            ([4.0, 1.0, 2.0, 8.0], INSTANT, 16.0, temporary(3.0)),
-            // A duration clip without an impact.
-            ([0.0, 0.0, 2.5, 0.0], INSTANT, 0.0, temporary(2.5)),
+            (
+                "an instant one lasts its impact and duration",
+                [4.0, 1.0, 2.0, 8.0],
+                INSTANT,
+                16.0,
+                temporary(3.0),
+            ),
+            (
+                "a duration clip without an impact",
+                [0.0, 0.0, 2.5, 0.0],
+                INSTANT,
+                0.0,
+                temporary(2.5),
+            ),
             // `JZ 0x0079fc05` at 0x0079FADC.
-            // A lasting one with a duration is left.
-            ([0.0, 1.0, 2.0, 0.5], PERMANENT, 0.0, None),
-            // A lasting one with a duration alone is left.
-            ([0.0, 0.0, 2.0, 0.0], PERMANENT, 7.0, None),
+            (
+                "a lasting one with a duration is left",
+                [0.0, 1.0, 2.0, 0.5],
+                PERMANENT,
+                0.0,
+                None,
+            ),
+            (
+                "a lasting one with a duration alone is left",
+                [0.0, 0.0, 2.0, 0.0],
+                PERMANENT,
+                7.0,
+                None,
+            ),
             // 0x0079FBC0..0x0079FBD2.
-            // A lasting impact-only one is made temporary.
-            ([0.0, 1.5, 0.0, 0.5], PERMANENT, 0.0, temporary(1.5)),
+            (
+                "a lasting impact-only one is made temporary",
+                [0.0, 1.5, 0.0, 0.5],
+                PERMANENT,
+                0.0,
+                temporary(1.5),
+            ),
             // 0x0079FBA0, never below 0 (0x0079FBA7..0x0079FBB1), not capped at its clips.
-            // A temporary one ends its cessation early.
-            ([0.0, 1.0, 2.0, 0.5], DURATION_TEMPORARY, 10.0, temporary(9.5)),
-            // Not below 0.
-            ([0.0, 1.0, 2.0, 0.5], DURATION_TEMPORARY, 0.25, temporary(0.0)),
-            // Exactly 0.
-            ([0.0, 1.0, 2.0, 0.5], DURATION_TEMPORARY, 0.5, temporary(0.0)),
+            (
+                "a temporary one ends its cessation early",
+                [0.0, 1.0, 2.0, 0.5],
+                DURATION_TEMPORARY,
+                10.0,
+                temporary(9.5),
+            ),
+            (
+                "not below 0",
+                [0.0, 1.0, 2.0, 0.5],
+                DURATION_TEMPORARY,
+                0.25,
+                temporary(0.0),
+            ),
+            (
+                "exactly 0",
+                [0.0, 1.0, 2.0, 0.5],
+                DURATION_TEMPORARY,
+                0.5,
+                temporary(0.0),
+            ),
             // `CMP EBX,EDI; JL` at 0x0079FB68, `JNS` at 0x0079FB70.
-            // An impact-only temporary one is capped at its clips.
-            ([0.0, 1.0, 0.0, 0.25], DURATION_TEMPORARY, 10.0, temporary(0.75)),
-            // Shorter than its clips: its own.
-            ([0.0, 1.0, 0.0, 0.25], DURATION_TEMPORARY, 0.5, temporary(0.25)),
-            // A cessation past its clips.
-            ([0.0, 1.0, 0.0, 2.0], DURATION_TEMPORARY, 10.0, temporary(0.0)),
+            (
+                "an impact-only temporary one is capped at its clips",
+                [0.0, 1.0, 0.0, 0.25],
+                DURATION_TEMPORARY,
+                10.0,
+                temporary(0.75),
+            ),
+            (
+                "shorter than its clips: its own",
+                [0.0, 1.0, 0.0, 0.25],
+                DURATION_TEMPORARY,
+                0.5,
+                temporary(0.25),
+            ),
+            (
+                "a cessation past its clips",
+                [0.0, 1.0, 0.0, 2.0],
+                DURATION_TEMPORARY,
+                10.0,
+                temporary(0.0),
+            ),
             // `TEST EAX,EAX; JGE` at 0x0079FAFE, 0x0079FB20, 0x0079FB4B.
-            // A negative impact counts as none.
-            ([0.0, -1.0, 2.0, 0.0], INSTANT, 0.0, temporary(2.0)),
-            // A negative cessation counts as none.
-            ([0.0, 1.0, 2.0, -0.5], DURATION_TEMPORARY, 10.0, temporary(10.0)),
+            (
+                "a negative impact counts as none",
+                [0.0, -1.0, 2.0, 0.0],
+                INSTANT,
+                0.0,
+                temporary(2.0),
+            ),
+            (
+                "a negative cessation counts as none",
+                [0.0, 1.0, 2.0, -0.5],
+                DURATION_TEMPORARY,
+                10.0,
+                temporary(10.0),
+            ),
         ];
-        for &(seconds, duration_type, duration, fitted) in cases {
-            let case = format!("{seconds:?} {duration_type} {duration}");
+        for &(case, seconds, duration_type, duration, fitted) in cases {
             assert_eq!(fitted_duration(seconds, duration_type, duration), fitted, "{case}");
         }
     }

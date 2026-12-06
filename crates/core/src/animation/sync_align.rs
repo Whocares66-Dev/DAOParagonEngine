@@ -725,6 +725,21 @@ mod tests {
         s
     }
 
+    /// `StopPartnerRate` (0x007C1EA0) asks whether the partner is still bound to this creature (`record->creature == owner`,
+    /// 0x007C1EC5-0x007C1EC7: [`SyncAlign::partner_bound_to`]), in which case the host sets the partner's rate to 0; this
+    /// creature's own `SetRate(0)` leaves the partner bound, and a partner bound to someone else is not.
+    #[test]
+    fn stop_partner_rate_0x007c1ea0_asks_whether_the_partner_is_still_bound() {
+        let mut me = bound(1, 2);
+        let mut other = bound(2, 1);
+        me.set_rate(1.0);
+        other.set_rate(1.0);
+        me.set_rate(0.0);
+        assert!(other.partner_bound_to(me.owner));
+        let stranger = bound(2, 9);
+        assert!(!stranger.partner_bound_to(me.owner));
+    }
+
     /// A record running at `rate`, bound to a partner.
     fn stepping(rate: f32) -> SyncAlign {
         let mut s = bound(1, 2);
@@ -2099,10 +2114,18 @@ mod tests {
         assert_eq!((r.reached, r.attacker, r.dwarf_offset), (false, false, 1.0));
         assert_eq!(*r, Record::default());
         r.creature = Some(2);
+        r.a = Some(3);
+        r.b = Some(4);
         r.rate = 2.5;
+        r.reached = true;
+        r.attacker = true;
         r.dwarf_offset = 0.5;
         let before = s.record().cloned();
         assert_eq!(Some(s.record_mut().clone()), before);
+        let r = s.record_mut();
+        assert_eq!((r.creature, r.a, r.b, r.rate), (Some(2), Some(3), Some(4), 2.5));
+        assert_eq!((r.reached, r.attacker, r.dwarf_offset), (true, true, 0.5));
+        assert_eq!(SyncAlign::new(0).owner, 0);
     }
 
     /// `CCCreature::CCCreature` (0x006B9ED0) makes the creature's sync-align with the creature's own id: the world's first ask

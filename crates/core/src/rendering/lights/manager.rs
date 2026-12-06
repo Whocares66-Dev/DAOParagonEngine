@@ -524,26 +524,50 @@ mod tests {
         })
     }
 
-    /// `ChooseLightsOf` (0x004654E0): a mesh, a cloth and kind 8 take lights; the flag 0x4000 lights it as a figure,
-    /// else as the level's, a prop where its owner has the flag 0x10000; any other kind takes none.
+    /// `ChooseLightsOf` (0x004654E0): a mesh, a cloth and kind 8 take lights; the flag 0x4000 lights it as a figure, else
+    /// as the level's, a prop where its owner has the flag 0x10000; any other kind takes none.
     #[test]
     fn a_renderable_is_lit_by_its_kind_and_flags() {
         let cases = [
-            // A mesh.
-            (RENDERABLE_MESH, 0, 0, Some(LightsChoice::Level { prop: false })),
-            // A cloth.
-            (RENDERABLE_CLOTH, 0, 0, Some(LightsChoice::Level { prop: false })),
-            // Kind 8.
-            (RENDERABLE_KIND_8, 0, 0, Some(LightsChoice::Level { prop: false })),
-            // Another kind.
-            (2, LIT_AS_FIGURE, OWNER_PROP, None),
-            // A figure's mesh.
-            (RENDERABLE_MESH, LIT_AS_FIGURE, OWNER_PROP, Some(LightsChoice::Figure)),
-            // A prop's mesh.
-            (RENDERABLE_MESH, 0, OWNER_PROP, Some(LightsChoice::Level { prop: true })),
+            (
+                "a mesh",
+                RENDERABLE_MESH,
+                0,
+                0,
+                Some(LightsChoice::Level { prop: false }),
+            ),
+            (
+                "a cloth",
+                RENDERABLE_CLOTH,
+                0,
+                0,
+                Some(LightsChoice::Level { prop: false }),
+            ),
+            (
+                "kind 8",
+                RENDERABLE_KIND_8,
+                0,
+                0,
+                Some(LightsChoice::Level { prop: false }),
+            ),
+            ("another kind", 2, LIT_AS_FIGURE, OWNER_PROP, None),
+            (
+                "a figure's mesh",
+                RENDERABLE_MESH,
+                LIT_AS_FIGURE,
+                OWNER_PROP,
+                Some(LightsChoice::Figure),
+            ),
+            (
+                "a prop's mesh",
+                RENDERABLE_MESH,
+                0,
+                OWNER_PROP,
+                Some(LightsChoice::Level { prop: true }),
+            ),
         ];
-        for (row, (kind, flags, owner, choice)) in cases.into_iter().enumerate() {
-            assert_eq!(choice_for(kind, flags, owner), choice, "row {row}");
+        for (case, kind, flags, owner, choice) in cases {
+            assert_eq!(choice_for(kind, flags, owner), choice, "{case}");
         }
     }
 

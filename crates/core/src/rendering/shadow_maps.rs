@@ -658,6 +658,11 @@ mod reach_tests {
         reach.update(NEAR);
         assert_eq!(reach.update(NEAR), NEAR);
         assert_eq!(reach.update_frame(NEAR, true), Some(NEAR));
+        // `update_frame` straight after the cut, on a fresh reach: its second frame is held to the near.
+        let mut inside = ShadowReach::default();
+        inside.begin_cut(INSIDE_NEAR);
+        inside.update_frame(NEAR, true);
+        assert_eq!(inside.update_frame(NEAR, true), Some(NEAR));
     }
 
     #[test]

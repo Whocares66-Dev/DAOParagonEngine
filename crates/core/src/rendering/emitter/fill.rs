@@ -396,6 +396,23 @@ mod tests {
         quads(sim, emitter, Vec3::ZERO, 1.0, 1.0, tangents, linked, budget)
     }
 
+    /// `EvaluateAgeMap` 0x005607C0 on a three-key map: linear between the keys, and flat past the last.
+    #[test]
+    fn the_age_map_is_linear_and_flat_past_its_ends() {
+        let key = |t: f32, s: f32, a: f32| AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: s,
+            colour: [1.0, 1.0, 1.0, a],
+        };
+        // The wisp's glow: transparent at birth, opaque at a tenth, gone at its death.
+        let keys = [key(0.0, 0.6, 0.0), key(0.1, 0.56, 1.0), key(1.0, 0.2, 0.0)];
+        assert_eq!(evaluate_age_map(&keys, 0.0).0[3], 0.0);
+        assert!((evaluate_age_map(&keys, 0.05).0[3] - 0.5).abs() < 1e-5);
+        assert!((evaluate_age_map(&keys, 0.55).1 - 0.38).abs() < 1e-5);
+        assert_eq!(evaluate_age_map(&keys, 2.0).1, 0.2);
+    }
+
     /// `EvaluateAgeMap` 0x005607C0: the first key past `t` is the upper one (0x0056081A, `t < key.time`) and the factor
     /// is `(t - lower.time)` over the gap (0x0056088E), so keys at one time are passed over and the value at a key's
     /// own time is that key's.
@@ -528,6 +545,24 @@ mod tests {
     #[test]
     fn an_empty_age_map_is_the_zero_key() {
         assert_eq!(evaluate_age_map(&[], 0.5), ([0.0; 4], 0.0, 0.0));
+    }
+
+    /// The budget (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570): over the pool, the next frame's share
+    /// falls, at least a quad each; a refusal past its end.
+    #[test]
+    fn the_quad_budget_thins_a_frame_late() {
+        let mut budget = QuadBudget::default();
+        assert_eq!(budget.allocate(1, 257), None);
+        for _ in 0..19 {
+            assert_eq!(budget.allocate(1, 256), Some(256));
+        }
+        assert_eq!(budget.allocate(1, 256), None, "past the 5000 quads");
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 5000 * 100 / (256 * 20));
+        assert_eq!(budget.allocate(1, 256), Some(256 * 97 / 100));
+        assert_eq!(budget.allocate(1, 1), Some(1));
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100);
     }
 
     /// `Unlock` 0x00562500: asked past the pool (`JA` at 0x00562536), the share is size * 100 / asked, rounded down

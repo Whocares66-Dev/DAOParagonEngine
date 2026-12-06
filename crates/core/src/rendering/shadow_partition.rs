@@ -463,6 +463,14 @@ mod tests {
         assert_eq!(focus_place(creature, Some(eye)), eye);
     }
 
+    /// The level's own geometry is no object the sun's light camera marks: it never casts into the sun's maps, whatever
+    /// its mesh's casts-shadow slot (its shadows are its lightmaps, #452).
+    #[test]
+    fn the_levels_geometry_never_casts_into_the_sun_maps() {
+        assert!(!casts_into_sun_maps(CasterSource::Level, true));
+        assert!(!casts_into_sun_maps(CasterSource::Level, false));
+    }
+
     /// A model's mesh casts exactly when its own casts-shadow slot is set (`GetByte_0x48` 0x0055B450, the node's +0x48,
     /// MMHMeshCastRuntimeShadow): the flag decides, and nothing else changes it.
     #[test]
@@ -533,6 +541,21 @@ mod tests {
         assert!(toward.z > 0.0);
     }
 
+    /// 0x00452AF0 to 0x00452B1A: a way whose arc cosine of z is past [`STEEPEST`] has its z held to minus the limit's
+    /// cosine and is made unit again, so a low sun shines from steeper than it stands.
+    #[test]
+    fn a_low_sun_is_held_steeper() {
+        // A sun 10 degrees above the horizon, going east: held to z = -cos 0.6 before normalising.
+        let going = Vec3::new(10f32.to_radians().cos(), 0.0, -10f32.to_radians().sin());
+        let [_, _, toward] = set_light_direction(going);
+        let d = -toward;
+        let expected = Vec3::new(going.x, 0.0, -0.6f32.cos()).normalized();
+        assert!((d - expected).length() < 1e-5, "{d:?} against {expected:?}");
+        // About 50 degrees from straight down, not 80.
+        let from_down = 180.0 - d.z.acos().to_degrees();
+        assert!((from_down - 50.0).abs() < 1.0, "{from_down}");
+    }
+
     /// 0x00452ABD: the way is made unit by `Vector3::Normalized`, which gives (1, 0, 0) for no length, so no way at all
     /// is taken as +x and held steeper from there. A way straight down keeps its frame: (0, 1, 0) across, +z toward the
     /// sun.
@@ -571,6 +594,22 @@ mod tests {
 
     fn xy(b: Bounds) -> (f32, f32, f32, f32) {
         (b.min.x, b.max.x, b.min.y, b.max.y)
+    }
+
+    /// AddSphere 0x00452570: on one hull, x is held in the slice while z's sun side passes it by the margin and z's far
+    /// side is held in it.
+    #[test]
+    fn a_sphere_is_held_in_the_slice_but_for_the_light_side_of_z() {
+        let hull = bounds(Vec3::new(-5.0, -5.0, 0.0), Vec3::new(5.0, 5.0, 2.0));
+        let margin = 6.0;
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, margin, Vec3::new(4.0, 0.0, 30.0), 3.0);
+        // x never leaves the hull; z's sun side passes it by 3 depths.
+        assert_eq!((box_.min.x, box_.max.x, box_.max.z), (1.0, 5.0, 8.0));
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, margin, Vec3::new(1.0, 1.0, -9.0), 1.0);
+        assert_eq!(box_.min.z, 0.0, "the far side is held in the hull");
+        assert!((box_.max.x - box_.min.x - 2.0).abs() < 1e-6);
     }
 
     /// AddSphere 0x00452570 (0x00452574 to 0x00452734): x and y take the sphere's sides, centre less and plus the
@@ -997,6 +1036,19 @@ mod tests {
         assert_eq!(maps_at(&mut at, 0), None);
         at.set_enabled(true);
         assert_eq!(at.maps(), None, "the shadows option on makes none at level 0 either");
+        // Each level given to maps fresh from the start, then the shadows option switched on: level 0 makes none, by
+        // the same level's path; the near map is blurred from detail 2.
+        for (level, made) in [
+            (0, None),
+            (1, maps(512, false)),
+            (NEAR_BLUR_FROM, maps(512, true)),
+            (DETAIL_MOST, maps(1024, true)),
+        ] {
+            let mut fresh = ShadowMaps::at_start(&Default::default());
+            fresh.set_graphics_detail_level(level);
+            fresh.set_enabled(true);
+            assert_eq!(fresh.maps(), made, "fresh at level {level}");
+        }
         // BlurPartition 0x004518E0: with the flag clear (`TEST [0x00C1E7E4], 0x3` at 0x004518F0) nothing is blurred: at
         // detail 3 with the maps switched off there is no near map to blur.
         maps_at(&mut at, DETAIL_MOST);

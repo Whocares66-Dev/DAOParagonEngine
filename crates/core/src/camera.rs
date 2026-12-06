@@ -698,6 +698,13 @@ mod tests {
         assert!((super::from_spherical(4.0, yaw, pitch).length() - 4.0).abs() < 1e-5);
     }
 
+    /// `EclipseGame::CreateScene` (0x0040AE60) gives a new area scene's camera a near plane of 0.15 (the float at
+    /// 0x00ADEEA8, handed to `SetNearFar` at 0x0040AF82).
+    #[test]
+    fn the_area_cameras_near_plane_is_0_15() {
+        assert_eq!(AREA_NEAR, 0.15);
+    }
+
     /// `GetRoofCutoffHeight` 0x0076FD30 (0x0076FD54): in a level of rooms EnvAreaCutoffHeight 0, 1 and 2 take the
     /// table's 3, 4 and 5.5 m.
     #[test]

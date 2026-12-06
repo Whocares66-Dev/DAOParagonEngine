@@ -486,6 +486,21 @@ mod tests {
         assert_eq!((c.last_step, c.last_dt), (kept, 0.05));
     }
 
+    /// `ClothWindChannel::Advance` (0x00586270) run twice with Redcliffe's response 10 and limit 7: the first step has
+    /// no earlier dt to compare with, so it is kept whole and remembered (0x005862F9); the next, grown, is held to the
+    /// limit times dt (0x00586302-0x0058637C).
+    #[test]
+    fn a_limit_holds_a_growing_step_to_its_rate() {
+        let mut c = channel(100.0, 0.0, 0.0);
+        c.advance(0.05, 10.0, 7.0);
+        // The first step has no earlier dt to compare with; it is kept whole and recorded.
+        assert!((c.current - 50.0).abs() < 1e-4);
+        c.target = 1000.0;
+        c.advance(0.05, 10.0, 7.0);
+        // The step grew: held to limit * dt.
+        assert!((c.current - 50.35).abs() < 1e-3);
+    }
+
     /// 0x005862DA: a step exactly as large as the last is not held.
     #[test]
     fn an_equal_step_is_not_held() {

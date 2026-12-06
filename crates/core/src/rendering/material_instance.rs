@@ -609,10 +609,49 @@ mod tests {
     /// high word (EDX).
     #[test]
     fn each_material_category_gives_its_bit() {
-        for (i, &(name, bit)) in MATERIAL_CATEGORIES.iter().enumerate() {
-            assert_eq!((parse_material_category(name), bit), (1u64 << i, 1u64 << i), "{name}");
+        let expected: [&str; 38] = [
+            "transparent",
+            "additive",
+            "opaque",
+            "punchthrough",
+            "debug",
+            "primitive",
+            "emitter",
+            "vista",
+            "Occluder",
+            "terrain",
+            "character",
+            "shadowreceiver",
+            "cloth",
+            "speedtree",
+            "static1",
+            "static2",
+            "static3",
+            "static0",
+            "eye",
+            "hair",
+            "weapon",
+            "sky",
+            "tooloverlay",
+            "3dgui",
+            "face",
+            "closeup",
+            "2dgui",
+            "distortion",
+            "prop",
+            "emittergroup",
+            "MultipassHair",
+            "Black",
+            "distortion_diffuse",
+            "emittersplat",
+            "water",
+            "transparent_body",
+            "StaticBlendFlat",
+            "LowLOD",
+        ];
+        for (i, name) in expected.iter().enumerate() {
+            assert_eq!(parse_material_category(name), 1u64 << i, "{name}");
         }
-        assert_eq!(MATERIAL_CATEGORIES[0].0, "transparent");
         assert_eq!(parse_material_category("Black"), 0x8000_0000);
         assert_eq!(parse_material_category("distortion_diffuse"), 0x1_0000_0000);
         assert_eq!(parse_material_category("LowLOD"), 0x20_0000_0000);

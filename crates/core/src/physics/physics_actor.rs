@@ -319,6 +319,16 @@ mod tests {
         (p, n, taken, asked)
     }
 
+    /// The box's signed draw worked out here, apart from the sampler's own: r * 2/32767 - 1 rounded to a float.
+    fn signed(r: u32) -> f32 {
+        (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
+    }
+
+    /// The unit draw worked out here, apart from the sampler's own: r * 1/32767 rounded to a float.
+    fn unit(r: u32) -> f32 {
+        (f64::from(r) * crate::random::UNIT_SCALE) as f32
+    }
+
     fn near(a: Vec3, b: Vec3) -> bool {
         let d = a - b;
         d.x.abs() <= 1e-4 && d.y.abs() <= 1e-4 && d.z.abs() <= 1e-4
@@ -344,7 +354,7 @@ mod tests {
             Vec3::ZERO,
         );
         assert_eq!(taken, 3);
-        assert_eq!(p, Vec3::new(signed_draw(32767), signed_draw(8192), signed_draw(0)));
+        assert_eq!(p, Vec3::new(signed(32767), signed(8192), signed(0)));
         assert_eq!(p.z, -1.0);
         assert!(p.x > 0.99);
     }
@@ -357,11 +367,13 @@ mod tests {
             &[1, 16384, 32767],
             Vec3::ZERO,
         );
-        let signed = signed_draw;
         assert_eq!(p, Vec3::new(signed(32767) * 4.0, signed(16384) * 4.0, signed(1) * 4.0));
         assert_eq!(signed(0), -1.0);
         assert!((signed(32767) - 1.0).abs() <= 1e-6);
         assert!((signed(16384) - 1.0 / 32767.0).abs() <= 1e-6);
+        assert_eq!(signed_draw(0), -1.0);
+        assert!((signed_draw(32767) - 1.0).abs() <= 1e-6);
+        assert!((signed_draw(16384) - 1.0 / 32767.0).abs() <= 1e-6);
     }
 
     /// A box asks for no geodesic direction.
@@ -381,8 +393,8 @@ mod tests {
         let (at_p0, _, _) = sample(shape, &[32767, 0], Vec3::X);
         assert!(near(at_p0, Vec3::new(0.0, 0.0, 0.0)), "{at_p0:?}");
         let (p, _, _) = sample(shape, &[8192, 16384], Vec3::X);
-        let u = unit_draw(8192);
-        let h = unit_draw(16384) * 2.0;
+        let u = unit(8192);
+        let h = unit(16384) * 2.0;
         assert_eq!(p, Vec3::new(h, 10.0 * (1.0 - u), 0.0));
     }
 
@@ -391,7 +403,7 @@ mod tests {
     fn a_sphere_is_its_centre_plus_the_direction_times_a_draw_times_the_radius() {
         let (p, taken, asked) = sample(sphere(Vec3::new(1.0, 2.0, 3.0), 4.0), &[16384], Vec3::Z);
         assert_eq!((taken, asked), (1, 1));
-        assert_eq!(p, Vec3::new(1.0, 2.0, 3.0 + unit_draw(16384) * 4.0));
+        assert_eq!(p, Vec3::new(1.0, 2.0, 3.0 + unit(16384) * 4.0));
     }
 
     /// The unit draw is r times 1/32767: 0 at the centre, the whole radius at 32767.
@@ -441,7 +453,7 @@ mod tests {
             let p = get_random_point_in_shape(&sphere(centre, 3.0), || r, || table.random_vertex(&mut seed));
             assert_ne!(seed, before);
             let d = (p - centre).length();
-            assert!((d - unit_draw(r) * 3.0).abs() <= 1e-4, "{d}");
+            assert!((d - unit(r) * 3.0).abs() <= 1e-4, "{d}");
         }
         let before = seed;
         let boxed = aligned(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
@@ -451,7 +463,7 @@ mod tests {
 
     /// half * signed(r) + centre, worked wide and rounded once, as the x87 does.
     fn spread(half: f32, r: u32, centre: f32) -> f32 {
-        (f64::from(half) * f64::from(signed_draw(r)) + f64::from(centre)) as f32
+        (f64::from(half) * f64::from(signed(r)) + f64::from(centre)) as f32
     }
 
     /// The first draw modulo 6 is the face (-x, +x, -y, +y, -z, +z); the box takes exactly three draws, the second and
@@ -558,12 +570,12 @@ mod tests {
         let c = Vec3::new(1.0, 2.0, 3.0);
         let (p, _, taken, asked) = surface(capsule(c, c, 2.0), &[8192, 16384], Vec3::Z);
         assert_eq!((taken, asked), (2, 1));
-        let (u, h) = (unit_draw(8192), unit_draw(16384) * 2.0);
+        let (u, h) = (unit(8192), unit(16384) * 2.0);
         let x = (c * u + c * (1.0 - u)) + Vec3::Z * h;
         assert_eq!(p, x);
         let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 1.0);
         let (p, n, _, _) = surface(shape, &[8192, 16384], Vec3::X);
-        assert!(near(p, Vec3::new(1.0, 0.0, 10.0 * (1.0 - unit_draw(8192)))), "{p:?}");
+        assert!(near(p, Vec3::new(1.0, 0.0, 10.0 * (1.0 - unit(8192)))), "{p:?}");
         assert!(near(n, Vec3::X), "{n:?}");
     }
 
@@ -572,7 +584,7 @@ mod tests {
     fn a_capsule_of_no_length_gives_x_and_its_way_from_p0() {
         let c = Vec3::new(1.0, 2.0, 3.0);
         let (p, n, _, _) = surface(capsule(c, c, 2.0), &[0, 16384], Vec3::new(0.0, 0.6, 0.8));
-        let h = unit_draw(16384) * 2.0;
+        let h = unit(16384) * 2.0;
         assert!(near(p, Vec3::new(1.0, 2.0 + 0.6 * h, 3.0 + 0.8 * h)), "{p:?}");
         assert!(near(n, Vec3::new(0.0, 0.6, 0.8)), "{n:?}");
     }
@@ -603,12 +615,12 @@ mod tests {
         let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 2.0);
         for v in [8192, 16384, 32000] {
             let (p, n, _, _) = surface(shape, &[16384, v], Vec3::Y);
-            assert!(near(p, Vec3::new(0.0, 2.0, 10.0 * (1.0 - unit_draw(16384)))), "{p:?}");
+            assert!(near(p, Vec3::new(0.0, 2.0, 10.0 * (1.0 - unit(16384)))), "{p:?}");
             assert!(near(n, Vec3::Y), "{n:?}");
         }
         let thin = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 0.0);
         let (p, n, _, _) = surface(thin, &[16384, 32767], Vec3::Y);
-        assert_eq!(p, Vec3::new(0.0, 0.0, 10.0 * (1.0 - unit_draw(16384))));
+        assert_eq!(p, Vec3::new(0.0, 0.0, 10.0 * (1.0 - unit(16384))));
         assert_eq!(n, Vec3::X);
     }
 
@@ -657,10 +669,7 @@ mod tests {
         assert_eq!(p, Vec3::new(-51.0, -1.0, 51.0));
         let segment = capsule(Vec3::new(100.0, 0.0, 0.0), Vec3::new(100.0, 0.0, 10.0), 1.0);
         let (p, _, _, _) = surface(segment, &[16384, 100], -Vec3::Y);
-        assert!(
-            near(p, Vec3::new(100.0, -1.0, 10.0 * (1.0 - unit_draw(16384)))),
-            "{p:?}"
-        );
+        assert!(near(p, Vec3::new(100.0, -1.0, 10.0 * (1.0 - unit(16384)))), "{p:?}");
     }
 
     /// With the geodesic sphere's own vertices (0x00A3C9E0), a sphere's surface point is a radius from the centre with

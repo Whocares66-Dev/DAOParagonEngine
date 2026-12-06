@@ -246,6 +246,7 @@ mod tests {
             (29.2, Some(3), explore, 3),
             (29.2, Some(0), explore, 2),
             (28.9, Some(3), explore, 2),
+            // At the outer edge the window is over.
             (10.5, Some(0), explore, 2),
             (29.5, Some(2), explore, 3),
             // Band 2's edge outside a cutscene is 29 m (`GameMode::SetLodBandEdges` 0x006942E0, 0x00B0EB3C for band 2),

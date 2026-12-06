@@ -10,6 +10,8 @@ use super::fixture::{CLIENT, GROUND_SCALE, SENSITIVITY, TALL, close, ground, mem
 use super::look_latch::LookLatch;
 use super::*;
 
+/// Fixture: the scene camera's near plane.
+const NEAR: f32 = 0.15;
 /// Fixture: a frame at 60 a second, and one shorter than a substep (0.015 s), which is one substep.
 const FRAME: f32 = 1.0 / 60.0;
 const SHORT: f32 = 0.01;
@@ -148,7 +150,7 @@ impl Bench {
             },
             target: Some(self.target()),
             party: &party,
-            near: AREA_NEAR,
+            near: NEAR,
             client: CLIENT,
             around: Around {
                 scene: Some(&self.scene),
@@ -817,7 +819,7 @@ fn a_point_is_on_the_screen_past_the_near_plane_and_inside_the_margins_0x007c4d2
         b.with_frame(In::default(), |_, rig, frame| on_screen(rig, frame, p, margin))
     };
     assert!(seen(&mut b, Vec3::new(0.0, 1.0, 0.0), [0.0; 2]));
-    assert!(!seen(&mut b, Vec3::new(0.0, AREA_NEAR / 2.0, 0.0), [0.0; 2]));
+    assert!(!seen(&mut b, Vec3::new(0.0, NEAR / 2.0, 0.0), [0.0; 2]));
     assert!(!seen(&mut b, Vec3::new(0.0, -1.0, 0.0), [0.0; 2]));
     // A pixel's place at a metre's depth: x = ndc x tan(30 degrees) x aspect.
     let half = 30f32.to_radians().tan() * (CLIENT[0] / CLIENT[1]);

@@ -437,6 +437,24 @@ mod tests {
                 get_node_length_by_id(row, own, named)
             );
         }
+        // With an animation object: an own node is its whole milliseconds, its AnimName not asked (`AnimClip::GetLengthMs`
+        // 0x00A38ED0); a missing node is `MISSING_NODE_MS` where the row is named (`GetNodeLengthByName` 0x00A5EE50,
+        // past 0x00A5F7FB), else 0; row 0 is 0 (0x00A5F7AD), whatever its node or name.
+        for (row, own, named, ms) in [
+            (ROW, Some(CLIP_SECONDS), true, CLIP_MS),
+            (ROW, Some(CLIP_SECONDS), false, CLIP_MS),
+            (ROW, Some(0.0), true, 0),
+            (ROW, None, true, crate::game::cast::MISSING_NODE_MS),
+            (ROW, None, false, 0),
+            (NO_ROW, Some(CLIP_SECONDS), true, 0),
+            (NO_ROW, None, true, 0),
+        ] {
+            assert_eq!(
+                animation_length(true, row, own, named),
+                ms,
+                "row {row} own {own:?} named {named}"
+            );
+        }
     }
 
     /// The conjure of `Commands::UseAbilityStart` (0x00743F50) over `AnimationLength` (0x00694E50, called at 0x007445F8 and

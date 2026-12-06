@@ -183,32 +183,41 @@ mod tests {
     /// descriptor's object, whether the row is a crust, and the id its owner's model answers.
     #[test]
     fn an_effect_is_held_against_its_owner_and_crust_target() {
-        let cases: &[(u32, bool, Option<u32>, Option<u32>)] = &[
+        let cases: &[(&str, u32, bool, Option<u32>, Option<u32>)] = &[
             // 0x0079E94A: a row that is no crust never asks the model.
-            // No crust on a wielded item.
-            (ITEM, false, Some(WEARER), None),
-            // No crust on an object found.
-            (WEARER, false, Some(WEARER), None),
+            ("no crust on a wielded item", ITEM, false, Some(WEARER), None),
+            ("no crust on an object found", WEARER, false, Some(WEARER), None),
             // 0x0079E95F and 0x0069A100.
-            // A crust on an object is over the object itself.
-            (WEARER, true, Some(WEARER), Some(WEARER)),
+            (
+                "a crust on an object is over the object itself",
+                WEARER,
+                true,
+                Some(WEARER),
+                Some(WEARER),
+            ),
             // 0x00753E70 and 0x0079EC6C (issue #478).
-            // A crust on a wielded item is over its wearer.
-            (ITEM, true, Some(WEARER), Some(WEARER)),
+            (
+                "a crust on a wielded item is over its wearer",
+                ITEM,
+                true,
+                Some(WEARER),
+                Some(WEARER),
+            ),
             // 0x00753E79-0x00753E82, 0x0079E946.
-            // A crust on an item with no wearer has none.
-            (ITEM, true, None, None),
+            ("a crust on an item with no wearer has none", ITEM, true, None, None),
             // 0x0067C070: the area writes its own id (0x0067C09E); no model answers for it.
-            // A crust the area holds has none.
-            (AREA, true, None, None),
-            // Another row the area holds has none.
-            (AREA, false, None, None),
+            ("a crust the area holds has none", AREA, true, None, None),
+            ("another row the area holds has none", AREA, false, None, None),
             // 0x0079E990: the model's answer, not the owner.
-            // The crust target is the model's answer.
-            (ITEM, true, Some(OTHER), Some(OTHER)),
+            (
+                "the crust target is the model's answer",
+                ITEM,
+                true,
+                Some(OTHER),
+                Some(OTHER),
+            ),
         ];
-        for &(owner, crust, model, target) in cases {
-            let case = format!("{owner:#x} {crust} {model:?}");
+        for &(case, owner, crust, model, target) in cases {
             let e = EffectObjects::create(owner, crust, model);
             assert_eq!((e.owner, e.crust_target), (Some(owner), target), "{case}");
             assert!(e.is_of(owner), "{case}");
@@ -223,34 +232,50 @@ mod tests {
     fn an_objects_end_ends_the_effects_held_against_it() {
         let wielded_crust = EffectObjects::create(ITEM, true, Some(WEARER));
         let own = EffectObjects::create(WEARER, false, None);
-        let cases: &[(EffectObjects, &[(u32, bool)], Option<Ending>)] = &[
-            // The owner's, gracefully.
-            (own, &[(WEARER, true)], Some(Ending::Stop)),
-            // The owner's, at once.
-            (own, &[(WEARER, false)], Some(Ending::Destroy)),
-            // The crust target's, gracefully.
-            (wielded_crust, &[(WEARER, true)], Some(Ending::Stop)),
-            // The crust target's, at once.
-            (wielded_crust, &[(WEARER, false)], Some(Ending::Destroy)),
-            // Another object's.
+        let cases: &[(&str, EffectObjects, &[(u32, bool)], Option<Ending>)] = &[
+            ("the owner's, gracefully", own, &[(WEARER, true)], Some(Ending::Stop)),
+            ("the owner's, at once", own, &[(WEARER, false)], Some(Ending::Destroy)),
             (
+                "the crust target's, gracefully",
+                wielded_crust,
+                &[(WEARER, true)],
+                Some(Ending::Stop),
+            ),
+            (
+                "the crust target's, at once",
+                wielded_crust,
+                &[(WEARER, false)],
+                Some(Ending::Destroy),
+            ),
+            (
+                "another object's",
                 EffectObjects::create(ITEM, true, Some(OTHER)),
                 &[(WEARER, true), (WEARER, false)],
                 None,
             ),
-            // No object's.
-            (EffectObjects::default(), &[(WEARER, false)], None),
-            // Nothing asked.
-            (own, &[], None),
-            // A destroy after a stop.
-            (wielded_crust, &[(WEARER, true), (ITEM, false)], Some(Ending::Destroy)),
-            // A destroy before a stop.
-            (wielded_crust, &[(ITEM, false), (WEARER, true)], Some(Ending::Destroy)),
-            // Another's destroy beside a stop.
-            (wielded_crust, &[(OTHER, false), (WEARER, true)], Some(Ending::Stop)),
+            ("no object's", EffectObjects::default(), &[(WEARER, false)], None),
+            ("nothing asked", own, &[], None),
+            (
+                "a destroy after a stop",
+                wielded_crust,
+                &[(WEARER, true), (ITEM, false)],
+                Some(Ending::Destroy),
+            ),
+            (
+                "a destroy before a stop",
+                wielded_crust,
+                &[(ITEM, false), (WEARER, true)],
+                Some(Ending::Destroy),
+            ),
+            (
+                "another's destroy beside a stop",
+                wielded_crust,
+                &[(OTHER, false), (WEARER, true)],
+                Some(Ending::Stop),
+            ),
         ];
-        for &(objects, ends, ending) in cases {
-            assert_eq!(objects.ending_by(ends), ending, "{objects:?} {ends:?}");
+        for &(case, objects, ends, ending) in cases {
+            assert_eq!(objects.ending_by(ends), ending, "{case}");
         }
     }
 

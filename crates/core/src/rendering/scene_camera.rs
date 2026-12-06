@@ -205,6 +205,7 @@ mod tests {
             // mode: 1280x1024 (1.25) against 1200x1000 (1.2) is 1.0417, within the band; 0.96 below 1 too.
             ((1280, 1024), (1200, 1000), true, false, 1.0),
             ((960, 1000), (1000, 1000), true, false, 1.0),
+            // The native mode: no stretch.
             ((1920, 1080), (1920, 1080), true, false, 1.0),
             // 0x0086A6DB: the band is the double 0.05 (0x00AF70B0), the ratio kept only strictly over it: a ratio of
             // 0.95 as a float is 0.0500000119 from 1, a hair over, and is kept; 0.951 is under it.

@@ -1246,6 +1246,35 @@ mod cutscene_tests {
         a.to_array().iter().zip(b.to_array()).all(|(x, y)| (x - y).abs() < 1e-5)
     }
 
+    /// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d being its
+    /// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
+    #[test]
+    fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
+        // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the height
+        // lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
+        let places = PitchPlaces {
+            height_a: 1.75,
+            ground_delta_a: 0.5,
+            ground_delta_b: 0.0,
+            height_b: 2.75,
+            place_a: Vec3::new(0.0, 0.0, 0.0),
+            place_b: Vec3::new(0.0, 10.0, 0.0),
+        };
+        let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), Quat::IDENTITY, &places);
+        assert!((position.z - 2.5).abs() < 1e-5, "{position:?}");
+        let expected = (0.5f32 / 10.0).atan();
+        let forward = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!((forward.z.asin() - expected).abs() < 1e-4, "{forward:?}");
+        // The height of A scales the camera's height over it: a 3.5 m actor doubles d.
+        let tall = PitchPlaces {
+            height_a: 3.5,
+            ground_delta_a: 0.0,
+            ..places
+        };
+        let (position, _) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), Quat::IDENTITY, &tall);
+        assert!((position.z - 4.0).abs() < 1e-5, "{position:?}");
+    }
+
     /// ApplyLookAtPitch 0x007DE220 writes only the camera's z (+0x58, 0x007DE430): its x and y come back as they went in.
     #[test]
     fn apply_look_at_pitch_0x007de220_keeps_the_cameras_x_and_y() {
@@ -1462,6 +1491,14 @@ mod cutscene_tests {
         apply(&mut actors, HENCHMAN, &[]);
         assert_eq!(actors[HENCHMAN], [act(ActionKind::PlayAnimation, 'a'), other]);
         assert_eq!(actors[BYSTANDER], bystander, "no other actor's animations are touched");
+        // Two later animations side by side both go; the first stays whatever follows.
+        let mut three = vec![vec![
+            act(ActionKind::PlayAnimation, 'a'),
+            act(ActionKind::PlayAnimation, 'b'),
+            act(ActionKind::PlayAnimation, 'c'),
+        ]];
+        apply(&mut three, HENCHMAN, &[]);
+        assert_eq!(three[HENCHMAN], [act(ActionKind::PlayAnimation, 'a')]);
         let mut alone = vec![vec![act(ActionKind::PlayAnimation, 'a')]];
         apply(&mut alone, HENCHMAN, &[]);
         assert_eq!(

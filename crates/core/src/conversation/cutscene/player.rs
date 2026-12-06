@@ -629,6 +629,70 @@ mod tests {
     use super::*;
     use crate::world::state::object::ObjectType;
 
+    /// A conversation's cut puts the party's followers on its stage: the actors `HENCHMAN <n>` and `HENCH:<tag>` bind the
+    /// party's members (`Conversation::ResolveObjectTag` 0x007F2D80), none of them the conversation's owner, so the party
+    /// stands with the hero for the talk and not behind a door the hero was set past (#406).
+    #[test]
+    fn a_cut_binds_the_party_members_its_henchman_actors_name() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let hero = world.hero();
+        let mut follower = |tag: &str| {
+            let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
+            crate::game::party::membership::set_follower_state(&mut world, o, 1);
+            o
+        };
+        let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
+        let owner = [("OWNER".to_owned(), 999)];
+        // The cut's HENCHMAN actors take the party's members in turn, whatever their numbers say, and a tag that names one
+        // is no second's (Actor::Bind 0x007E3751).
+        let mut cut = Henchmen::default();
+        assert_eq!(bound_object(&world, "HENCHMAN 2", &owner, &mut cut), Some(first));
+        assert_eq!(bound_object(&world, "HENCHMAN 9", &owner, &mut cut), Some(second));
+        assert_eq!(
+            bound_object(&world, "HENCHMAN 3", &owner, &mut cut),
+            None,
+            "past the party's end"
+        );
+        let mut cut = Henchmen::default();
+        assert_eq!(
+            bound_object(&world, "HENCH:gen00fl_wynne", &owner, &mut cut),
+            Some(second)
+        );
+        assert_eq!(
+            bound_object(&world, "HENCH:gen00fl_wynne", &owner, &mut cut),
+            None,
+            "bound already"
+        );
+        assert_eq!(
+            bound_object(&world, "HENCHMAN 1", &owner, &mut cut),
+            Some(first),
+            "the next of the party for the one the tag named"
+        );
+        // The hero's own place in the list is not a henchman's.
+        let by_tag = bound_object(&world, "HENCH:gen00fl_alistair", &owner, &mut Henchmen::default());
+        assert_ne!(by_tag, Some(hero));
+        // A member who owns the conversation is not its own henchman.
+        let owned = [("OWNER".to_owned(), first)];
+        assert_eq!(
+            bound_object(&world, "HENCHMAN 1", &owned, &mut Henchmen::default()),
+            None
+        );
+        // PLAYER is the leader only in capitals (ResolveObjectTag's exact compare, 0x007F2DDF); "Player" is an ordinary tag,
+        // and no object here has it.
+        assert_eq!(
+            bound_object(&world, "PLAYER", &owner, &mut Henchmen::default()),
+            Some(crate::game::party::membership::leader(world.party_state()))
+        );
+        assert_eq!(bound_object(&world, "Player", &owner, &mut Henchmen::default()), None);
+        // A tag of another case is no party tag: an ordinary one, and no object here has it.
+        assert_eq!(
+            resolve_tag(&world, "henchman 1", &owner, 0),
+            None,
+            "the tests are exact (std::wstring::compare)"
+        );
+    }
+
     /// A world with two creatures in an area, for LoadCutscene's pairs: (world, area, a, b).
     fn pair_world() -> (World, u32, u32, u32) {
         let mut world = World::default();

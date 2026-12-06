@@ -2145,6 +2145,53 @@ mod tests {
         assert_eq!(state.position, Some(Vec3::new(4.0, 0.0, 0.0)));
     }
 
+    /// `UndoAppliedGad` (0x007D10B0) from `RemoveAnimationsNotCovering` (0x007D6080): a clip left behind gives back the
+    /// travel it last applied directly, and the record is reset after (`ResetAppliedGad` CALL 0x007D113E), so a second
+    /// pass gives nothing back.
+    #[test]
+    fn undo_applied_gad_gives_the_travel_back_once() {
+        let mut clip = action(ActionKind::PlayAnimation, 20, 0.0, 1.0);
+        clip.play_gad = true;
+        let actors = [actor(7, vec![clip])];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.25,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            transition_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        let mut state = ActorState {
+            position: Some(Vec3::new(3.0, 0.0, 0.0)),
+            orientation: Some(Quat::IDENTITY),
+            recorded: vec![0],
+            ..ActorState::default()
+        };
+        state.applied.insert(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY));
+        remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
+        assert_eq!(state.position, Some(Vec3::new(2.0, 0.0, 0.0)));
+        assert!(state.applied.is_empty() && state.recorded.is_empty());
+        state.recorded = vec![0];
+        remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
+        assert_eq!(
+            state.position,
+            Some(Vec3::new(2.0, 0.0, 0.0)),
+            "nothing given back twice"
+        );
+    }
+
     /// An extended GAD applied directly that turns the clips after it, of turn `orientation`.
     fn future_gad(orientation: Quat) -> Extended {
         Extended {
@@ -3692,6 +3739,18 @@ mod tests {
         assert!(run(posed(Some(POSE)), Some(2.5), still).pose_loop_begun);
     }
 
+    /// `SetStageLocalOrientation` (0x007CF6B0): the world turn is stage x local, the stage the first operand of
+    /// `Quaternion::Multiply` (0x004CB640, CALL 0x007CF6D2); an orientation track's local turn is origin x curves.
+    #[test]
+    fn set_stage_local_orientation_world_is_stage_times_local() {
+        let mut a = actor(1, Vec::new());
+        a.origin_orientation = Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0);
+        let stage = (Vec3::new(4.0, 2.0, 0.0), Quat::from_yaw_pitch_roll(45.0, 10.0, 0.0));
+        let turn = track_orientation(&a, Vec3::new(30.0, 15.0, 5.0), stage);
+        let local = a.origin_orientation * crate::conversation::cutscene::euler(30.0, 15.0, 5.0);
+        assert!(same_turn(turn, stage.1 * local), "{turn:?}");
+    }
+
     /// `ActionRotate::Update` (0x007D3460): the origin is the left operand of its `Quaternion::Multiply` (0x004CB640, CALL
     /// 0x007D34D9, +0xF0 pushed first): origin x curves' turn, not curves' turn x origin.
     #[test]
@@ -4930,29 +4989,39 @@ mod tests {
     #[test]
     fn add_extended_gad_at_end_0x007d9450_appends_once_and_leaves_the_pose() {
         let host = ending(Vec3::new(1.0, 0.0, 0.0), Quat::from_rotation_z(0.3));
-        let earlier = Extended {
-            position: Vec3::new(0.0, 0.0, 5.0),
-            orientation: Quat::IDENTITY,
-            weight: Some(0.5),
-            future: false,
+        let entry = |z: f32, weight: Option<f32>, future: bool| Extended {
+            position: Vec3::new(0.0, 0.0, z),
+            orientation: Quat::from_rotation_y(z),
+            weight,
+            future,
         };
+        let earlier = [entry(5.0, Some(0.5), false), entry(6.0, Some(0.25), true)];
         let place = Vec3::new(4.0, 0.0, 0.0);
         let turn = Quat::from_rotation_x(0.2);
         let mut state = ActorState {
             position: Some(place),
             orientation: Some(turn),
-            extended: vec![earlier],
+            extended: earlier.to_vec(),
             ..Default::default()
         };
         end_step(&host, false, false, 2.0, &mut state);
-        assert_eq!(state.extended.len(), 2);
-        assert_eq!(state.extended[0].position, earlier.position);
-        assert!(near(state.extended[1].position, Vec3::new(1.0, 0.0, 0.0)));
+        assert_eq!(state.extended.len(), 3);
+        // The entries already there stay as they were, in their order.
+        for (kept, was) in state.extended.iter().zip(&earlier) {
+            assert_eq!(kept.position, was.position);
+            assert_eq!(kept.orientation, was.orientation);
+            assert_eq!(kept.weight, was.weight);
+            assert_eq!(kept.future, was.future);
+        }
+        assert!(
+            near(state.extended[2].position, Vec3::new(1.0, 0.0, 0.0)),
+            "the new one last"
+        );
         assert_eq!(state.position, Some(place));
         assert_eq!(state.orientation, Some(turn));
         assert!(state.blend.is_empty() && state.applied.is_empty(), "no live step");
         end_step(&host, false, false, 2.0, &mut state);
-        assert_eq!(state.extended.len(), 2, "made once");
+        assert_eq!(state.extended.len(), 3, "made once");
     }
 
     /// 0x007D8187..0x007D818B: the record's weight (+0x0) is the one its caller passes, stored as it is; the caller's

@@ -1569,6 +1569,19 @@ mod tests {
         );
     }
 
+    /// `CutscenePlayer::Load` (0x007E1910) reads field 5012's byte with `SETNZ` (0x007E20DB): any byte but 0 shall fire the
+    /// clips' events, not 1 alone, and a byte of 0 shall clear the flag the constructor set (0x007E20D0).
+    #[test]
+    fn the_clip_events_byte_fires_for_any_byte_but_0() {
+        for (byte, fires) in [(0, false), (1, true), (2, true), (255, true)] {
+            let mut b = Builder::new(b"CUT ", b"V1.0");
+            let top = b.template(b"CUT ", &[(CLIP_EVENTS, U8, 0)]);
+            let root = b.add(top);
+            b.u8(root, CLIP_EVENTS, byte);
+            assert_eq!(read(&b.bytes()).clip_events, fires, "byte {byte}");
+        }
+    }
+
     /// A field the file lacks shall be what the exe's constructors take: 30 frames a second and a shadow radius of 30,
     /// an area required, clip events and the area's effects on (`CutscenePlayer::Load` 0x007E1910); an actor's pose,
     /// previous pose, camera and crust targets none, its ambient pattern -1, pose speed and scale 1, humanoid set, every

@@ -133,8 +133,8 @@ impl FacePlay {
     }
 
     // `SeekAnimation` (0x00850BB0) is reached only through `ActionAnimateFace`'s seek path (the call at 0x007CEAA9),
-    // which acts only in the cut player's state 5, never entered (conversation/cutscene.rs); core keeps the instance's
-    // half (`Instance::seek_animation_instance`; an empty or missing name leaves it stopped, `PlayAnimAt` 0x00A0C56E).
+    // which acts only in the cut player's state 5, never entered (conversation/cutscene.rs); so no face is ever sought,
+    // and neither core nor the app has a seek (`PlayAnimAt` 0x00A0C370 is not ported).
 }
 
 /// The face player of a creature: its figure's [`FaceRig`]'s pose, given to `f`; nothing for a creature with none.

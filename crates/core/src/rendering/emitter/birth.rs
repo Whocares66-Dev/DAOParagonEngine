@@ -1796,6 +1796,128 @@ mod tests {
         assert!((v - n).length() < 1e-6, "{v:?} against {n:?}");
     }
 
+    /// The spawn volume's samplers (slot 2, called from 0x00560010) over a hundred draws: a cylinder's point lies on its
+    /// side, at the radius and within half the length, with the normal (0, 0, 1) without NormalsAsDirection; a box's on
+    /// a face, its normal that face's.
+    #[test]
+    fn the_spawn_volumes_shapes() {
+        let mut random = Lcg::default();
+        let cylinder = SpawnVolume {
+            kind: 2,
+            radius: 2.0,
+            cylinder_length: 4.0,
+            cylinder_axis: [0.0, 0.0, 1.0],
+            ..Default::default()
+        };
+        let boxed = SpawnVolume {
+            kind: 3,
+            normals_as_direction: true,
+            box_min: [-1.0, -2.0, -3.0],
+            box_max: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        for _ in 0..100 {
+            // On the side: at the radius, within half the length.
+            let (p, n) = sample_volume(&cylinder, &mut random);
+            assert!((p.xy().length() - 2.0).abs() < 1e-4 && p.z.abs() <= 2.0 + 1e-4, "{p:?}");
+            assert_eq!(n, Vec3::Z);
+            // On a face, its normal that face's.
+            let (p, n) = sample_volume(&boxed, &mut random);
+            let face = n.x.abs().max(n.y.abs()).max(n.z.abs());
+            assert_eq!(face, 1.0);
+            let axis = if n.x != 0.0 {
+                0
+            } else if n.y != 0.0 {
+                1
+            } else {
+                2
+            };
+            let bound = if n.to_array()[axis] > 0.0 {
+                boxed.box_max[axis]
+            } else {
+                boxed.box_min[axis]
+            };
+            assert_eq!(p.to_array()[axis], bound);
+        }
+    }
+
+    /// A zero spread draws nothing (`TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F); the box draws its face within:
+    /// the whole `birth` with spreads (0.1, 0.1) takes two draws more than with none.
+    #[test]
+    fn a_zero_spread_keeps_the_stream() {
+        let emitter = Emitter {
+            life: 1.0,
+            ..Default::default()
+        };
+        let mut live = Live::of(&emitter);
+        let a = Default::default();
+        let mut random = Lcg::default();
+        birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &Eye::default(),
+            &mut random,
+        );
+        let plain = random.0;
+        live.spawn_spread = (Vec2::new(0.1, 0.1)).to_array();
+        let mut random = Lcg::default();
+        birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &Eye::default(),
+            &mut random,
+        );
+        let mut stepped = Lcg(plain);
+        stepped.raw();
+        stepped.raw();
+        assert_eq!(random.0, stepped.0);
+    }
+
+    /// With no volume the direction is the node's matrix times z, not normalised (0x0053F980): through the whole
+    /// `birth`, a scaled model's flies the faster.
+    #[test]
+    fn a_scaled_node_scales_the_speed() {
+        let emitter = Emitter {
+            life: 1.0,
+            initial_speed: 2.0,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        let a = from_scale(Vec3::new(3.0, 3.0, 3.0));
+        let mut random = Lcg::default();
+        let p = birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &Eye::default(),
+            &mut random,
+        );
+        assert!((p.velocity.z - 6.0).abs() < 1e-5);
+    }
+
     /// A sprite's birth (0x00552AF0) with no volume, no spread, no aim, on the identity.
     fn spawn(emitter: &Emitter, live: &Live, random: &mut Lcg) -> Particle {
         birth(

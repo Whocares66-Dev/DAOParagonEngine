@@ -411,6 +411,56 @@ mod tests {
         }
     }
 
+    /// `FadeOut` 0x0053DCB0 then `UpdateDistanceFade` 0x0053F070 over two frames: a fade turned out from full loses
+    /// each frame's step in turn.
+    #[test]
+    fn an_emitter_past_its_reach_fades_out_by_the_frame_step() {
+        let mut fade = fade_at(1.0, 0.0);
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.9375, FADING_OUT));
+        fade.update_distance_fade(0.03125);
+        assert_eq!(fade, fade_at(0.90625, FADING_OUT));
+    }
+
+    /// `FadeIn` 0x0053DCD0 then `UpdateDistanceFade` 0x0053F070 over two frames: a fade turned in from 0 gains each
+    /// frame's step in turn.
+    #[test]
+    fn an_emitter_within_its_reach_fades_in_by_the_frame_step() {
+        let mut fade = fade_at(0.0, 0.0);
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.0625, FADING_IN));
+        fade.update_distance_fade(0.03125);
+        assert_eq!(fade, fade_at(0.09375, FADING_IN));
+    }
+
+    /// `UpdateDistanceFade` 0x0053F070: a fade in past 1 ends at exactly 1, still, so a `FadeOut` (0x0053DCB0) after it
+    /// starts from 1.
+    #[test]
+    fn a_fade_in_past_1_ends_at_exactly_1() {
+        let mut fade = fade_at(0.984375, FADING_IN);
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(1.0, 0.0));
+        // Then it is let back out from 1, not from above it.
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade.amount, 0.9375);
+    }
+
+    /// `UpdateDistanceFade` 0x0053F070: a fade out past 0 ends at exactly 0, still, so a `FadeIn` (0x0053DCD0) after it
+    /// starts from 0.
+    #[test]
+    fn a_fade_out_past_0_ends_at_exactly_0() {
+        let mut fade = fade_at(0.015625, FADING_OUT);
+        fade.update_distance_fade(0.0625);
+        assert_eq!((fade.amount, fade.turn), (0.0, Turn::Still));
+        // Then it is let back in from 0, not from below it.
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade.amount, 0.0625);
+    }
+
     /// `UpdateDistanceFade` 0x0053F070: (the fade before, the step, the fade after), each case named beside it.
     #[test]
     fn update_distance_fade_moves_the_fade_the_way_it_is_turned() {

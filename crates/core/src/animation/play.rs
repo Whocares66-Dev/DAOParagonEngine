@@ -477,6 +477,14 @@ mod tests {
                 ]
             );
             assert!(queue(&r).iter().all(|q| q.started));
+            // A request started in a pass with a nonzero dt survives that pass, still queued and started.
+            let (row, speed) = if held { (9, 2.0) } else { (11, 1.5) };
+            let mut r = Requests::default();
+            r.queue_play_request(row, held, speed);
+            assert!(r.update(false, 0.1).is_empty());
+            assert_eq!(r.update(true, 0.1), [RequestStep::Start { row, speed }]);
+            assert_eq!(queue(&r).len(), 1, "held {held}");
+            assert!(queue(&r)[0].started, "held {held}");
         }
     }
 

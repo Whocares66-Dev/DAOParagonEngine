@@ -513,6 +513,14 @@ mod tests {
         }
     }
 
+    /// 0x007E0D8A: the kept actors are pushed back as `Load` adds them, so they keep the file's order, each dropped one gone.
+    #[test]
+    fn add_actor_0x007e0d20_keeps_the_files_order() {
+        let mut ids = vec![4, -1, 2, 0, -1, -3, 9];
+        ids.retain(|&id| actor_kept(id));
+        assert_eq!(ids, [4, 2, 0, -3, 9]);
+    }
+
     /// A pose timer with a transition from pose 2 to pose 4, starting at `start`, of `length`, `rate` and `offset`.
     fn transition_timer(start: f32, length: f32, rate: f32, offset: f32) -> PoseTimer {
         PoseTimer {

@@ -564,6 +564,66 @@ mod tests {
         }
     }
 
+    /// The births of a step (0x0053EC80), by the second with no range, run on over ten steps: once any is borne the
+    /// carry is cleared whole, so 7 a second at a 0.1 s step bears one every two steps.
+    #[test]
+    fn a_steady_emitter_drops_its_remainder() {
+        // 7 a second at a 0.1 s step: one every two steps (0.2 s carries 1.4, the 0.4 dropped).
+        let emitter = Emitter {
+            birth_rate: 7.0,
+            life: 1.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg::default();
+        let mut born = Vec::new();
+        for _ in 0..10 {
+            at_rest(0.1).run(&mut sim, &emitter, &mut random);
+            born.push(sim.particles.len());
+        }
+        assert_eq!(born, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
+    }
+
+    /// The births of a step (0x0053EC80): a burst armed bears its rate and is disarmed, so a second step bears nothing.
+    #[test]
+    fn a_burst_fires_once_when_armed() {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 3.0,
+            life: 1.5,
+            ..Emitter::default()
+        };
+        let mut sim = armed(&emitter, Vec::new());
+        let mut random = Lcg::default();
+        at_rest(0.05).run(&mut sim, &emitter, &mut random);
+        at_rest(0.05).run(&mut sim, &emitter, &mut random);
+        assert_eq!(sim.particles.len(), 3);
+        assert!(!sim.armed);
+    }
+
+    /// The fall of gravity (0x005AC7D1-0x005AC81E's rule, [`Particle::advance`]) over eleven steps of a burst: the place
+    /// falls by 0.5 x 9.8 x t^2, and the velocity never takes it.
+    #[test]
+    fn gravity_moves_the_place_not_the_velocity() {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 1.0,
+            life: 10.0,
+            gravity_multiplier: 1.0,
+            ..Emitter::default()
+        };
+        let mut sim = armed(&emitter, Vec::new());
+        let mut random = Lcg::default();
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
+        for _ in 0..10 {
+            at_rest(0.1).run(&mut sim, &emitter, &mut random);
+        }
+        let p = sim.particles[0];
+        // One second fallen: 0.5 * 9.8 * 1^2.
+        assert!((p.position.z + 4.9).abs() < 1e-3, "{}", p.position.z);
+        assert_eq!(p.velocity, Vec3::ZERO);
+    }
+
     /// Fixture: a sim of `emitter` holding `particles`, its burst armed.
     fn armed(emitter: &Emitter, particles: Vec<Particle>) -> EmitterSim {
         let mut sim = holding(emitter, particles);
@@ -603,8 +663,14 @@ mod tests {
             ..linked(false)
         };
         let mut sim = EmitterSim::bare(&emitter);
-        let to = from_translation(Vec3::new(1.0, 0.0, 0.0));
-        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
+        let to: NodeFrame = from_translation(Vec3::new(1.0, 0.0, 0.0));
+        // The carrier moves with the node, as the step's own frames do.
+        Inputs {
+            to,
+            carrier_to: to.pose(),
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.ribbon.unwrap().uv_count, 0);
     }
@@ -766,8 +832,14 @@ mod tests {
             ..Emitter::default()
         };
         let mut sim = EmitterSim::bare(&emitter);
-        let to = from_translation(Vec3::new(4.0, 0.0, 0.0));
-        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
+        let to: NodeFrame = from_translation(Vec3::new(4.0, 0.0, 0.0));
+        // The carrier moves the 4 m with the node, as the step's own frames do.
+        Inputs {
+            to,
+            carrier_to: to.pose(),
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
         assert_eq!(xs, [1.0, 2.0, 3.0, 4.0]);
     }
@@ -1389,7 +1461,10 @@ mod tests {
 
     /// Fixture: a physics particle tagged by its inverse life (which a step leaves alone), dead when `dead`.
     fn tagged(tag: f32, dead: bool) -> Particle {
-        particle(if dead { DEAD } else { 0.0 }, tag)
+        Particle {
+            axes: Axes::default(),
+            ..particle(if dead { DEAD } else { 0.0 }, tag)
+        }
     }
 
     /// `RemoveParticleSwapLast` 0x005521E0, over a physics emitter's step: each row the tags held, the slot that dies,
@@ -1624,7 +1699,10 @@ mod tests {
             life: 10.0,
             ..Emitter::default()
         };
-        let alive = particle(0.0, 0.1);
+        let alive = Particle {
+            axes: Axes::default(),
+            ..particle(0.0, 0.1)
+        };
         let run = |alive_count: usize| {
             let mut sim = armed(&emitter, vec![alive; alive_count]);
             let mut random = Lcg::default();
@@ -1650,7 +1728,10 @@ mod tests {
             uv_distribution_size: uv,
             ..Emitter::default()
         };
-        let joint = particle(0.0, 0.1);
+        let joint = Particle {
+            axes: Axes::default(),
+            ..particle(0.0, 0.1)
+        };
         let mut sim = armed(&emitter, vec![joint; alive]);
         let mut random = Lcg::default();
         at_rest(0.1).run(&mut sim, &emitter, &mut random);
@@ -2337,6 +2418,26 @@ mod tests {
         assert!(sim.particles[0].age.is_nan());
     }
 
+    /// A ribbon's step (`UpdateParticles` 0x00584C20): a death takes every older joint with it, living or not, and the
+    /// survivor ages by the step.
+    #[test]
+    fn a_ribbons_death_takes_every_older_joint() {
+        let emitter = Emitter {
+            link_particles_together: true,
+            life: 1.0,
+            ..Emitter::default()
+        };
+        let joint = |age: f32, inv_life: f32| Particle {
+            axes: Axes::default(),
+            ..particle(age, inv_life)
+        };
+        // The middle one dies (0.6 of a 0.5 s life); the oldest, alive, goes with it.
+        let mut sim = holding(&emitter, vec![joint(0.5, 1.0), joint(0.5, 2.0), joint(0.2, 1.0)]);
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 1);
+        assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
+    }
+
     /// `UpdateParticles` 0x00584C20 (0x00584C7D-0x00584CAF): each death pops the head through the dying one, so two
     /// deaths take everything up to the younger, the living between them too.
     #[test]
@@ -2577,6 +2678,7 @@ mod tests {
             position,
             velocity,
             body: velocity,
+            axes: Axes::default(),
             ..particle(age, 0.1)
         }
     }
@@ -2607,7 +2709,22 @@ mod tests {
     /// p = R_now R_prev^-1 (p - prev) + now and v turned the same, then moved by the carried velocity.
     #[test]
     fn a_mesh_particle_is_carried_with_its_frame_before_it_moves() {
-        let p = carried(true, 1, false, 0.5);
+        // As [`carried`]'s step, the emit bit set.
+        let emitter = Emitter {
+            life: 10.0,
+            mesh_particle_model: "mesh".to_string(),
+            particle_inheritance: 1,
+            ..Emitter::default()
+        };
+        let mut sim = holding(&emitter, vec![mesh_particle(Vec3::X, Vec3::X, 0.0)]);
+        let carrier_to = from_rotation_translation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::X * 5.0);
+        Inputs {
+            carrier_to,
+            eye: Eye::default(),
+            ..at_rest(0.5)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
+        let p = sim.particles[0];
         assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{:?}", p.velocity);
         assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{:?}", p.position);
     }

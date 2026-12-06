@@ -443,6 +443,38 @@ mod tests {
         assert_eq!((records[0].frame, random.0), (0.0, once.0));
     }
 
+    /// SpawnSplat 0x005405E0 and UpdateSplats 0x005411B0 run on: at most five live, a sixth dropped; each goes at its
+    /// life's end; a held flipbook stops on its last frame.
+    #[test]
+    fn a_splat_ages_and_a_sixth_is_dropped() {
+        let splat = Splat {
+            width: 1.0,
+            height: 1.0,
+            samples_width: 2,
+            samples_height: 2,
+            life: 1.0,
+            flipbook_type: 1,
+            flipbook_frames_per_second: 4.0,
+            flipbook_rows: 2,
+            flipbook_columns: 2,
+            hold_last_frame: true,
+            ..Default::default()
+        };
+        let mut records = Vec::new();
+        let mut random = Lcg::default();
+        for _ in 0..6 {
+            spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
+        }
+        assert_eq!(records.len(), MOST_SPLATS);
+        update_splats(&mut records, &splat, 0.5);
+        assert!((records[0].frame - 0.5).abs() < 1e-5);
+        update_splats(&mut records, &splat, 0.25);
+        assert!((records[0].frame - 0.75).abs() < 1e-5);
+        update_splats(&mut records, &splat, 0.2);
+        update_splats(&mut records, &splat, 0.1);
+        assert!(records.is_empty());
+    }
+
     /// A record with no samples, aged `age`, of inverse life `inv_life`, on flipbook frame `frame`.
     fn record(age: f32, inv_life: f32, frame: f32) -> SplatRecord {
         SplatRecord {

@@ -219,6 +219,34 @@ mod tests {
     /// Models of Sizes 1, 2 and 4.
     const THREE: &[(&str, f32)] = &[("a", 1.0), ("b", 2.0), ("c", 4.0)];
 
+    /// `LoadFromRow` 0x007EA550 on the party's selection rings (SR_PTY 0.35, SR_PTY_M 1.3, SR_PTY_L 2.1), on one model
+    /// and on a Size1 of 0: the worked cases.
+    #[test]
+    fn a_model_by_its_owners_size() {
+        let rings = [
+            ("SR_PTY".to_owned(), 0.35),
+            ("SR_PTY_M".to_owned(), 1.3),
+            ("SR_PTY_L".to_owned(), 2.1),
+        ];
+        // lib-agent-2's worked cases: at 0.70 the small ring at twice; at 1.0 the medium at 0.77.
+        let (m, r) = model_for_size(&rings, 0.7).unwrap();
+        assert_eq!((m.as_str(), (r * 100.0).round()), ("SR_PTY", 200.0));
+        let (m, r) = model_for_size(&rings, 1.0).unwrap();
+        assert_eq!((m.as_str(), (r * 100.0).round()), ("SR_PTY_M", 77.0));
+        assert_eq!(model_for_size(&rings, 9.0).unwrap().0, "SR_PTY_L");
+        assert_eq!(model_for_size(&rings, 0.0).unwrap(), ("SR_PTY".to_owned(), 1.0));
+        // One model, scaled all the same (the berserk crust on a giant spider).
+        assert_eq!(
+            model_for_size(&[("fxa_berserk_c".to_owned(), 0.35)], 0.7).unwrap().1,
+            2.0
+        );
+        // Size1 0: the first alone, unscaled.
+        assert_eq!(
+            model_for_size(&[(" fxe_x".to_owned(), 0.0), ("b".to_owned(), 1.0)], 3.0).unwrap(),
+            ("fxe_x".to_owned(), 1.0)
+        );
+    }
+
     /// `LoadFromRow` 0x007EA550's model and scale for an owner's size: (ModelName and Size rows, the owner's size, the
     /// model and scale taken), the rows of each rule under its sentence.
     #[test]

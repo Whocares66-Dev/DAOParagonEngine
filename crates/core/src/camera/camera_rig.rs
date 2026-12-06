@@ -1231,6 +1231,21 @@ mod tests {
         }
     }
 
+    /// The ease kinds of a blend (the record's +0x90): 1 is the sine table of the progress, 2 the mean of it and the
+    /// progress, 3 the second half of the sine stretched to 0..1, and anything else (0, 9) linear.
+    #[test]
+    fn ease_kinds() {
+        assert_eq!(eased(0, 0.3), 0.3);
+        assert_eq!(eased(9, 0.3), 0.3);
+        assert_eq!(eased(1, 0.5), 0.5);
+        assert!((eased(1, 0.25) - 0.146_446_6).abs() < 1e-5);
+        assert!((eased(2, 0.25) - (0.25 + 0.146_446_6) / 2.0).abs() < 1e-5);
+        // Kind 3 is the second half of the sine, stretched: 0 at 0, 1 at 1.
+        assert!(eased(3, 0.0).abs() < 1e-6);
+        assert!((eased(3, 1.0) - 1.0).abs() < 1e-6);
+        assert!((eased(3, 0.5) - 2.0 * (sine_ease_lookup(0.75) - 0.5)).abs() < 1e-6);
+    }
+
     /// `StartLookAt` (0x006C4A00) with no object (-1) and no focus removes the look-at (`RemoveBehaviour(3, 1)` at
     /// 0x006C4A1E); the other records stay.
     #[test]
@@ -2356,6 +2371,31 @@ mod tests {
             }) => (target, start, progress, duration, ease),
             other => panic!("no position blend: {other:?}"),
         }
+    }
+
+    /// `SetPosition` (0x006C45F0) run on through the blend: no seconds set the place at once, a move to where it already
+    /// is blends nothing, and a move with seconds blends linearly (ease 0) to land exactly on its target.
+    #[test]
+    fn a_position_with_no_seconds_is_set_at_once_and_one_with_seconds_blends() {
+        let mut rig = CameraRig::default();
+        rig.set_position([1.0, 2.0, 3.0, 0.0], 0.0, 0);
+        assert_eq!(rig.place, [1.0, 2.0, 3.0, 0.0]);
+        assert!(!rig.is_position_blending());
+        // A move to where it already is blends nothing.
+        rig.set_position([1.0, 2.0, 3.0, 0.0], 2.0, 0);
+        assert!(!rig.is_position_blending());
+        rig.set_position([3.0, 2.0, 3.0, 0.0], 2.0, 0);
+        assert!(rig.is_position_blending());
+        // Linear: after 1 s of 2, half way (frames of 0.1 s).
+        for _ in 0..10 {
+            rig.update_blends(0.1);
+        }
+        assert!((rig.place[0] - 2.0).abs() < 1e-3, "{:?}", rig.place);
+        for _ in 0..11 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.place, [3.0, 2.0, 3.0, 0.0]);
+        assert!(!rig.is_position_blending());
     }
 
     /// 0x006C45F9..0x006C4622 to 0x006C4782: with 0 seconds the final place is the given one at once, all four lanes,
