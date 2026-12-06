@@ -1181,6 +1181,19 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
     }
 }
 
+impl World {
+    /// An area of effect's own values (`CCAreaOfEffectObject`'s), the part of the object of id `id`: none for an id
+    /// naming no object and for an object of another kind.
+    pub fn aoe(&self, id: u32) -> Option<&AoeData> {
+        self.part(id)
+    }
+
+    /// [`World::aoe`], to change it: the part is marked changed, not the object.
+    pub fn aoe_mut(&mut self, id: u32) -> Option<&mut AoeData> {
+        self.part_mut(id)
+    }
+}
+
 /// A creature's triggers (its +0xBA8, the set `IsInTrigger` reads) as the deathblow's end refreshes them through its
 /// position set (`Commands::DeathblowEnd` 0x00747360): the commands' rule, kept here beside its fixture. The region diff
 /// itself is the ground's requirements' (`ground_contract_tests/aoe/regions.rs`).
@@ -1261,18 +1274,5 @@ mod trigger_membership_tests {
         assert_eq!(w.place(c).unwrap().position, SAFE);
         assert!(w.creature_data(c).regions.is_empty(), "no refresh");
         assert!(!events(&mut w).iter().any(|e| e.0 == trigger));
-    }
-}
-
-impl World {
-    /// An area of effect's own values (`CCAreaOfEffectObject`'s), the part of the object of id `id`: none for an id
-    /// naming no object and for an object of another kind.
-    pub fn aoe(&self, id: u32) -> Option<&AoeData> {
-        self.part(id)
-    }
-
-    /// [`World::aoe`], to change it: the part is marked changed, not the object.
-    pub fn aoe_mut(&mut self, id: u32) -> Option<&mut AoeData> {
-        self.part_mut(id)
     }
 }

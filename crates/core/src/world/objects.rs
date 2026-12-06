@@ -89,7 +89,7 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
     };
     match o.kind {
         crate::world::state::object::ObjectType::Creature => {
-            let gender = crate::world::creature::appearance::gender(o);
+            let gender = crate::world::creature::appearance::gender(world.creature(id));
             area::apr_base_height(data, model.appearance, gender)
         }
         crate::world::state::object::ObjectType::Placeable if has_model => {

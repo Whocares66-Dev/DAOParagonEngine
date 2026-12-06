@@ -761,6 +761,19 @@ pub fn drop_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMo
     }
 }
 
+impl World {
+    /// An item's own values (`CCItem`'s), the part of the object of id `id`: none for an id naming no object and for an
+    /// object of another kind.
+    pub fn item(&self, id: u32) -> Option<&crate::game::items::ItemData> {
+        self.part(id)
+    }
+
+    /// [`World::item`], to change it: the part is marked changed, not the object.
+    pub fn item_mut(&mut self, id: u32) -> Option<&mut crate::game::items::ItemData> {
+        self.part_mut(id)
+    }
+}
+
 #[cfg(test)]
 // An item's contracts as the scripts see them: its area (`CCItem::GetArea` 0x00753030); equipping and unequipping
 // (`CCCreature::Equip` 0x006BC7F0, `CCCreature::Unequip` 0x006B7690), the ammunition they make and destroy
@@ -1317,18 +1330,5 @@ mod items_tests {
         looks.set_slot_heraldry(7, 1);
         looks.set_slot_material_type(NO_SLOT, 1);
         assert_eq!(looks.heraldry.iter().flatten().count(), 1);
-    }
-}
-
-impl World {
-    /// An item's own values (`CCItem`'s), the part of the object of id `id`: none for an id naming no object and for an
-    /// object of another kind.
-    pub fn item(&self, id: u32) -> Option<&crate::game::items::ItemData> {
-        self.part(id)
-    }
-
-    /// [`World::item`], to change it: the part is marked changed, not the object.
-    pub fn item_mut(&mut self, id: u32) -> Option<&mut crate::game::items::ItemData> {
-        self.part_mut(id)
     }
 }

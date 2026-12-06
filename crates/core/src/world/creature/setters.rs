@@ -8,9 +8,7 @@ pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
     if crate::game::party::membership::leader(world) != o {
         return; // JNZ at 0x006A68F5
     }
-    let female = world
-        .get(o)
-        .is_some_and(|c| crate::world::creature::appearance::gender(c) == crate::gui::portrait::GENDER_FEMALE); // CMP [ECX + 0x50], 2 at 0x006A68FD
+    let female = crate::world::creature::appearance::gender(world.creature(o)) == crate::gui::portrait::GENDER_FEMALE; // CMP [ECX + 0x50], 2 at 0x006A68FD
     world.party_state.talk_female = Some(female);
 }
 

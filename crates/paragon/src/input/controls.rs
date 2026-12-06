@@ -513,8 +513,7 @@ impl HeldShapes {
             .0
             .iter()
             .filter_map(|(id, at, capsules)| {
-                let c = w
-                    .get(*id)
+                w.get(*id)
                     .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
                     .filter(|_| w.activity(*id).is_some_and(|a| a.active))?;
                 let (ps, height) = body_size(install, w.creature(*id), w.model_state(*id)?);

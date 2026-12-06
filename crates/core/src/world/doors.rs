@@ -88,7 +88,9 @@ pub const BODY_BAG_APPEARANCE: &str = "placeable.container.body_bag_appearance";
 /// gives 0, which is kept too (0x0074CB5E to 0x0074CB67). Asked again, it keeps what it has unless that is 0. One cache for the
 /// model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius (`GetBodyBagPersonalSpace` 0x0074CC30).
 pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32, creature: Option<u32>) {
-    let Some(b) = world.get(bag) else { return };
+    if world.get(bag).is_none() {
+        return;
+    }
     if world
         .placeable(bag)
         .map(|h| h.container.body_bag_appearance)

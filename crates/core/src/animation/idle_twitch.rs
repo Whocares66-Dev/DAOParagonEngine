@@ -230,7 +230,9 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
         let (base, _) = base(world);
         *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
     }
-    let Some(o) = world.get(object) else { return };
+    if world.get(object).is_none() {
+        return;
+    }
     // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
     // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no command.
     let idle = !world.creature(object).is_some_and(|c| c.combat.is_in_combat())

@@ -43,6 +43,11 @@ fn roam_radius(w: &World, o: u32) -> f32 {
     w.creature(o).unwrap().roam_radius
 }
 
+/// The roam radius an object holds: a creature's (+0xCE0), none for an object of another kind, which has no roam.
+fn held_roam_radius(w: &World, o: u32) -> Option<f32> {
+    w.creature(o).map(|c| c.roam_radius)
+}
+
 /// When a script asks a creature's roam location, the creature shall immediately answer its roam position, in its own
 /// area, facing the zero vector; a creature never given one shall answer the position 0. [GetRoamLocation 0x006668D0:
 /// +0xCD0-+0xCD8 at 0x00666972-0x00666986, the area +0x254 at 0x00666969, FLDZ at 0x00666995-0x006669AB]
@@ -119,7 +124,7 @@ fn a_roam_location_set_on_no_creature_is_stored_nowhere() {
     ] {
         let l = location_at(&mut w, area, Vec3::new(4.0, 5.0, 6.0));
         assert!(set_roam_location(&mut w, o, l).is_empty(), "{case}");
-        assert!(w.creature(o).unwrap().roam.is_none(), "{case}");
+        assert!(w.creature(o).is_none_or(|c| c.roam.is_none()), "{case}");
     }
     for (case, o) in [("a destroyed creature", gone), ("no object", OBJECT_INVALID)] {
         let l = location_at(&mut w, area, Vec3::new(4.0, 5.0, 6.0));
@@ -154,9 +159,9 @@ fn a_roam_radius_set_on_no_creature_changes_nothing() {
         ("an area", area),
         ("the module", module),
     ] {
-        let before = roam_radius(&w, o);
+        let before = held_roam_radius(&w, o);
         assert!(set_roam_radius(&mut w, o, 12.0).is_empty(), "{case}");
-        assert_eq!(roam_radius(&w, o), before, "{case}");
+        assert_eq!(held_roam_radius(&w, o), before, "{case}");
     }
     let gone = gone(&mut w, area);
     for (case, o) in [("a destroyed creature", gone), ("no object", OBJECT_INVALID)] {

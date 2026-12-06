@@ -768,7 +768,7 @@ mod tests {
             map_note: Some(note(false)),
             ..Default::default()
         });
-        let n = world.waypoint(id).unwrap().map_note;
+        let n = &world.waypoint(id).unwrap().map_note;
         assert_eq!((n.has, n.enabled), (true, false));
         assert_eq!(crate::ui::fog::map_note_of(world.waypoint(id)), Some(note(false)));
     }

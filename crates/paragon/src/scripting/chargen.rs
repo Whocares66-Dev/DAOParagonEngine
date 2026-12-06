@@ -347,7 +347,7 @@ mod chargen_tests {
         // its DefaultResource template's own, MakeAmmunition 0x006A0750).
         let resref = |i: u32| {
             w.get(i)
-                .filter(|o| !w.item(hero).is_some_and(|d| d.made))
+                .filter(|_| !w.item(i).is_some_and(|d| d.made))
                 .map(|o| o.resref.clone())
                 .unwrap_or_default()
         };
