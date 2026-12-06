@@ -151,12 +151,35 @@ impl World {
         self.0.get::<Place>(entity)
     }
 
-    /// [`World::place`], to change it.
+    /// [`World::place`], to change it. The place is marked changed whether or not it is written.
     pub fn place_mut(&mut self, id: u32) -> Option<&mut Place> {
         let entity = self.entity_of(id)?;
         self.0
             .get_mut::<Place>(entity)
             .map(bevy_ecs::change_detection::Mut::into_inner)
+    }
+
+    /// The object of id `id` moved by its movement: put at `position` and turned to `orientation`, each where given and
+    /// where it differs from the object's own, as a movement controller's update leaves a creature
+    /// (`CCCreature::UpdateMovement` 0x006BB890 reads +0x120 and +0x130 into the controller's frame, then
+    /// `UpdateController` 0x006B6880 sets +0x120 and `CCObject::SetOrientation` 0x00694CE0 sets +0x130 at 0x006BBA45) and a
+    /// clip's root motion places it (`ApplyRootMotion` 0x006A3150). The place is marked changed only where a value changed,
+    /// so a host that draws it from `Changed<Place>` leaves one that stood still alone. Nothing for an id naming no object.
+    pub fn move_place(&mut self, id: u32, position: Option<Vec3>, orientation: Option<Vec3>) {
+        let Some(entity) = self.entity_of(id) else { return };
+        let Some(mut place) = self.0.get_mut::<Place>(entity) else {
+            return;
+        };
+        if let Some(position) = position
+            && place.position != position
+        {
+            place.position = position;
+        }
+        if let Some(orientation) = orientation
+            && place.orientation != orientation
+        {
+            place.orientation = orientation;
+        }
     }
 
     /// An object's place or facing set by a script, or by a move that ends where `CCObject::SetLocation` (0x00696F90)
@@ -202,6 +225,33 @@ mod tests {
         );
         w.destroy(item);
         assert_eq!(w.place(item), None, "gone with the object");
+    }
+
+    /// When an object's movement leaves it where it stood, facing as it faced, its place shall not be marked changed (a
+    /// host drawing it from `Changed<Place>` leaves it alone); a step shall be marked, and be its place, its facing kept.
+    #[test]
+    fn a_move_to_where_it_stands_leaves_its_place_unchanged() {
+        let mut w = World::default();
+        let item = w.add(ObjectType::Item, "i", "", OBJECT_INVALID, Vec3::ZERO);
+        let entity = w.entity_of(item).unwrap();
+        let changed = |w: &World| {
+            w.ecs()
+                .entity(entity)
+                .get_change_ticks::<Place>()
+                .map(|t| t.changed)
+        };
+        let made = changed(&w);
+        let facing = w.place(item).unwrap().orientation;
+        w.ecs_mut().increment_change_tick();
+        w.move_place(item, Some(Vec3::ZERO), Some(facing));
+        assert_eq!(changed(&w), made, "where and as it was: not marked");
+        w.move_place(item, Some(PUT), None);
+        assert_ne!(changed(&w), made, "stepped: marked");
+        assert_eq!(
+            w.place(item).map(|p| (p.position, p.orientation)),
+            Some((PUT, facing)),
+            "its step, its facing kept"
+        );
     }
 
     /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
