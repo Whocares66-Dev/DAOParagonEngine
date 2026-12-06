@@ -110,7 +110,7 @@ impl Scripts for Book {
     }
 
     fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown> {
-        super::scene_objects::release_look_at(&mut crate::scripting::delivery::functions(world).game, creature, None)
+        let_go_of(world, creature)
     }
 
     fn deliver_now(&mut self, _: &mut World, receiver: u32, event: crate::scripting::events::EventData) {
@@ -122,6 +122,11 @@ impl Book {
     fn ran(&self, name: &str) -> Vec<&Ran> {
         self.ran.iter().filter(|r| r.name == name).collect()
     }
+}
+
+/// `ReleaseLookAt` (0x007F2800) of `o` by core's rule over the world alone, no tables and no scripts.
+fn let_go_of(world: &mut World, o: u32) -> Option<ReleaseShown> {
+    super::scene_objects::release_look_at(&mut crate::scripting::delivery::functions(world).game, o, None)
 }
 
 /// The install of these tests: the conversations by name; a string is empty where its strref is 0.
@@ -233,6 +238,12 @@ impl Stage {
         self.ask_of(owner, "talk");
     }
 
+    /// The owner's request filed and taken.
+    fn begin(&mut self) {
+        self.ask();
+        self.take();
+    }
+
     /// `rule` run on the mode and the barks with this world.
     fn with<R>(&mut self, rule: impl FnOnce(&mut DialogueMode, &mut AmbientDialogs, &mut Talk<'_>) -> R) -> R {
         let mut talk = Talk {
@@ -294,6 +305,23 @@ impl Stage {
         self.with(|mode, _, talk| mode.skip(talk, None));
     }
 
+    /// The line shown voiced with none and its second gone, then reply `index` taken (it must be offered) and the next
+    /// frame's head.
+    fn answer(&mut self, index: usize) {
+        self.voice(None);
+        self.update(1.0);
+        assert!(self.select(index));
+        self.update(0.0);
+    }
+
+    /// The line shown voiced with none and its second gone, then its continue skipped and the next frame's head.
+    fn skip_line(&mut self) {
+        self.voice(None);
+        self.update(1.0);
+        self.skip();
+        self.update(0.0);
+    }
+
     /// One frame of the bark manager, `dt` seconds on, each bark's voice answered by `voice_done`.
     fn barks(&mut self, dt: f32, voice_done: &dyn Fn(u32) -> Option<bool>) {
         let mut talk = Talk {
@@ -339,14 +367,30 @@ fn line_reply_line() -> ConversationFile {
     file(vec![npc(10, &[1]), reply(11, &[2]), npc(12, &[])], &[0])
 }
 
+/// `l` with its ambient byte set.
+fn ambient(mut l: Option<FileLine>) -> Option<FileLine> {
+    l.as_mut().unwrap().ambient = true;
+    l
+}
+
 /// An ambient line 0 (text 10) -> reply 1 -> ambient line 2 (text 12).
 fn bark_lines() -> ConversationFile {
-    let ambient = |text, children: &[u32]| {
-        let mut l = npc(text, children);
-        l.as_mut().unwrap().ambient = true;
-        l
-    };
-    file(vec![ambient(10, &[1]), reply(0, &[2]), ambient(12, &[])], &[0])
+    file(
+        vec![ambient(npc(10, &[1])), reply(0, &[2]), ambient(npc(12, &[]))],
+        &[0],
+    )
+}
+
+/// A world with an area, the conversation's owner and the creatures tagged `a` (inactive) and `b` (active), for a line's
+/// switches: (world, area, owner, a, b).
+fn switch_world() -> (World, u32, u32, u32, u32) {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+    let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
+    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
+    world.activity_mut(a).unwrap().active = false;
+    (world, area, owner, a, b)
 }
 
 mod asking;

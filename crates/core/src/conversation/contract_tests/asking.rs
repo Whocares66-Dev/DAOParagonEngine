@@ -23,12 +23,6 @@ fn skipped(mut l: Option<FileLine>, name: &str) -> Option<FileLine> {
     l
 }
 
-/// `l` with its ambient byte set.
-fn ambient(mut l: Option<FileLine>) -> Option<FileLine> {
-    l.as_mut().unwrap().ambient = true;
-    l
-}
-
 /// Whether the event 60 (GAMEMODE_CHANGE) was raised since the last look.
 fn mode_changed(s: &mut Stage) -> bool {
     s.world.take_raised_now().iter().any(|(_, e)| e.kind == GAMEMODE_CHANGE)
@@ -277,8 +271,7 @@ fn a_take_with_no_start_line_never_runs_the_end_action() {
     for (case, conversation) in refused_starts() {
         let mut s = Stage::new(conversation);
         s.book.fails.insert("missing");
-        s.ask();
-        s.take();
+        s.begin();
         for _ in 0..3 {
             s.update(1.0);
         }
@@ -291,15 +284,10 @@ fn a_take_with_no_start_line_never_runs_the_end_action() {
 #[test]
 fn a_second_request_waits_for_the_dialogue_before_it() {
     let mut s = Stage::new(line_reply_line());
-    s.ask();
-    s.take();
-    s.ask();
-    s.take();
+    s.begin();
+    s.begin();
     assert_eq!(s.mode.shown_line(), Some(0), "the second waits");
-    s.voice(None);
-    s.update(1.0);
-    assert!(s.select(0));
-    s.update(0.0);
+    s.answer(0);
     s.voice(None);
     s.update(1.0);
     assert_eq!(s.mode.replies(), [Reply::Continue]);
@@ -384,20 +372,10 @@ fn the_start_line_is_the_first_available_npc_line_of_the_starting_list() {
         let mut s = Stage::new(file(c.lines, c.starts));
         s.book.returns.insert("yes", 1);
         s.book.returns.insert("no", 0);
-        s.ask();
-        s.take();
+        s.begin();
         assert_eq!(s.mode.shown_line(), c.shown, "{}", c.case);
         assert_eq!(s.book.calls, c.ran, "{}", c.case);
     }
-}
-
-/// The owner, an inactive creature "a" and an active "b", for the probe's switches.
-fn probe_world() -> (World, u32, u32, u32) {
-    let (mut world, area, owner) = live_world();
-    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
-    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
-    world.activity_mut(a).unwrap().active = false;
-    (world, owner, a, b)
 }
 
 /// `Conversation::Start`'s probe over line 0 of `lines`, the count of lines passed over `passed` before it (text 0 is the
@@ -438,7 +416,7 @@ fn the_probe_keeps_a_start_line_that_shows_undone() {
         ("a worded ambient line", true, 5, 3, 3),
     ];
     for (case, ambient, text, before, after) in CASES {
-        let (mut world, owner, a, b) = probe_world();
+        let (mut world, _, owner, a, b) = switch_world();
         let mut start = npc(text, &[]);
         let l = start.as_mut().unwrap();
         l.ambient = ambient;
@@ -513,7 +491,7 @@ fn the_probe_passes_over_a_start_that_does_not_show() {
         ),
     ];
     for (case, lines, found, ran, passed, used) in cases {
-        let (mut world, owner, _, b) = probe_world();
+        let (mut world, _, owner, _, b) = switch_world();
         let (probed, book, said) = probe(&mut world, owner, &lines, 0);
         assert_eq!(probed, found, "{case}");
         assert_eq!(book.calls, ran, "{case}");
@@ -538,8 +516,7 @@ fn an_ambient_start_plays_as_a_bark() {
     ];
     for (case, conversation, text) in cases {
         let mut s = Stage::new(conversation);
-        s.ask();
-        s.take();
+        s.begin();
         assert_eq!(s.game_mode(), GameMode::Explore, "{case}");
         assert!(!s.mode.is_playing(), "{case}");
         assert!(s.barks.entry(s.owner).is_some(), "{case}");
@@ -579,7 +556,6 @@ fn a_start_at_a_text_takes_the_first_line_of_that_text() {
 #[test]
 fn saving_is_off_while_a_dialogue_runs() {
     let mut s = Stage::new(line_reply_line());
-    s.ask();
-    s.take();
+    s.begin();
     assert!(!s.world.interface().saving_flag);
 }

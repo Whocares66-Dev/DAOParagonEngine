@@ -88,16 +88,15 @@ fn apply(list: &mut Participants, op: Op) -> Answer {
     }
 }
 
-/// A list's case: the calls made before (`setup`), the call under test and what it answered, then the records left: listed
-/// in order, the bound ones, and the marked ones (read last, by a removal of the marked).
+/// A list's case: the calls made before (`setup`), the call under test and what it answered, then the records left, in
+/// list order, each its id with `b` where bound and `m` where marked (the marked read last, by a removal of the marked):
+/// "1b 2bm 3" lists 1, 2 and 3, binds 1 and 2 and marks 2.
 struct Case {
     name: &'static str,
     setup: &'static [Op],
     call: Op,
     answer: Answer,
-    listed: &'static [u32],
-    bound: &'static [u32],
-    marked: &'static [u32],
+    records: &'static str,
 }
 
 fn row(
@@ -106,9 +105,7 @@ fn row(
     call: Op,
     released: &[(u32, i32)],
     erased: &[u32],
-    listed: &'static [u32],
-    bound: &'static [u32],
-    marked: &'static [u32],
+    records: &'static str,
 ) -> Case {
     let binds = matches!(call, Bind(_)).then_some(false);
     Case {
@@ -120,23 +117,13 @@ fn row(
             erased: erased.to_vec(),
             binds,
         },
-        listed,
-        bound,
-        marked,
+        records,
     }
 }
 
 /// A bind's case: as [`row`], the bind's answer given.
-fn bind_row(
-    name: &'static str,
-    setup: &'static [Op],
-    id: u32,
-    binds: bool,
-    listed: &'static [u32],
-    bound: &'static [u32],
-    marked: &'static [u32],
-) -> Case {
-    let mut case = row(name, setup, Bind(id), &[], &[], listed, bound, marked);
+fn bind_row(name: &'static str, setup: &'static [Op], id: u32, binds: bool, records: &'static str) -> Case {
+    let mut case = row(name, setup, Bind(id), &[], &[], records);
     case.answer.binds = Some(binds);
     case
 }
@@ -154,9 +141,19 @@ fn check(cases: Vec<Case>) {
             "{}: the call's answer",
             case.name
         );
-        assert_eq!(list.ids(), case.listed, "{}: listed", case.name);
-        assert_eq!(list.bound_ids(), case.bound, "{}: bound", case.name);
-        assert_eq!(list.remove_marked().1, case.marked, "{}: marked", case.name);
+        let records: Vec<(u32, &str)> = case
+            .records
+            .split_whitespace()
+            .map(|r| {
+                let flags = r.trim_start_matches(|c: char| c.is_ascii_digit());
+                (r[..r.len() - flags.len()].parse::<u32>().expect("an id"), flags)
+            })
+            .collect();
+        let having = |flag: char| -> Vec<u32> { records.iter().filter(|r| r.1.contains(flag)).map(|r| r.0).collect() };
+        let listed: Vec<u32> = records.iter().map(|r| r.0).collect();
+        assert_eq!(list.ids(), listed, "{}: listed", case.name);
+        assert_eq!(list.bound_ids(), having('b'), "{}: bound", case.name);
+        assert_eq!(list.remove_marked().1, having('m'), "{}: marked", case.name);
     }
 }
 
@@ -165,28 +162,17 @@ fn check(cases: Vec<Case>) {
 #[test]
 fn an_added_creature_is_listed_last_or_has_its_mark_cleared() {
     check(vec![
-        row("an empty list", &[], Add(3), &[], &[], &[3], &[], &[]),
-        row("after the listed", &[Bind(1)], Add(2), &[], &[], &[1, 2], &[1], &[]),
+        row("an empty list", &[], Add(3), &[], &[], "3"),
+        row("after the listed", &[Bind(1)], Add(2), &[], &[], "1b 2"),
         row(
             "a marked bound one",
             &[Bind(1), Bind(2), Mark(1), Mark(2)],
             Add(1),
             &[],
             &[],
-            &[1, 2],
-            &[1, 2],
-            &[2],
+            "1b 2bm",
         ),
-        row(
-            "a marked unbound one",
-            &[Add(1), Mark(1)],
-            Add(1),
-            &[],
-            &[],
-            &[1],
-            &[],
-            &[],
-        ),
+        row("a marked unbound one", &[Add(1), Mark(1)], Add(1), &[], &[], "1"),
     ]);
 }
 
@@ -196,61 +182,19 @@ fn an_added_creature_is_listed_last_or_has_its_mark_cleared() {
 #[test]
 fn a_bind_lists_the_creature_bound_and_binds_it_once() {
     check(vec![
-        bind_row(
-            "unlisted: appended and bound",
-            &[Add(1), Add(2)],
-            3,
-            true,
-            &[1, 2, 3],
-            &[3],
-            &[],
-        ),
+        bind_row("unlisted: appended and bound", &[Add(1), Add(2)], 3, true, "1 2 3b"),
         bind_row(
             "listed unbound: in its place",
             &[Add(1), Add(2), Mark(2), Bind(3)],
             2,
             true,
-            &[1, 2, 3],
-            &[2, 3],
-            &[],
+            "1 2b 3b",
         ),
-        bind_row("bound already", &[Bind(7)], 7, false, &[7], &[7], &[]),
-        bind_row(
-            "bound and marked by the last cut",
-            &[Bind(7), Mark(7)],
-            7,
-            false,
-            &[7],
-            &[7],
-            &[],
-        ),
-        bind_row(
-            "released since: afresh",
-            &[Bind(2), Release(2)],
-            2,
-            true,
-            &[2],
-            &[2],
-            &[],
-        ),
-        bind_row(
-            "erased since: afresh",
-            &[Bind(1), Mark(1), RemoveMarked],
-            1,
-            true,
-            &[1],
-            &[1],
-            &[],
-        ),
-        bind_row(
-            "removed since: afresh",
-            &[Add(2), Bind(1), Remove(1)],
-            1,
-            true,
-            &[2, 1],
-            &[1],
-            &[],
-        ),
+        bind_row("bound already", &[Bind(7)], 7, false, "7b"),
+        bind_row("bound and marked by the last cut", &[Bind(7), Mark(7)], 7, false, "7b"),
+        bind_row("released since: afresh", &[Bind(2), Release(2)], 2, true, "2b"),
+        bind_row("erased since: afresh", &[Bind(1), Mark(1), RemoveMarked], 1, true, "1b"),
+        bind_row("removed since: afresh", &[Add(2), Bind(1), Remove(1)], 1, true, "2 1b"),
     ]);
 }
 
@@ -260,29 +204,11 @@ fn a_bind_lists_the_creature_bound_and_binds_it_once() {
 #[test]
 fn an_unbind_marks_the_record_alone() {
     check(vec![
-        row(
-            "a bound record",
-            &[Bind(1), Bind(2)],
-            Mark(1),
-            &[],
-            &[],
-            &[1, 2],
-            &[1, 2],
-            &[1],
-        ),
-        row("an unbound record", &[Add(1)], Mark(1), &[], &[], &[1], &[], &[1]),
-        row("marked twice", &[Bind(1), Mark(1)], Mark(1), &[], &[], &[1], &[1], &[1]),
-        row("no record", &[], Mark(7), &[], &[], &[], &[], &[]),
-        row(
-            "no record, another listed",
-            &[Add(8)],
-            Mark(7),
-            &[],
-            &[],
-            &[8],
-            &[],
-            &[],
-        ),
+        row("a bound record", &[Bind(1), Bind(2)], Mark(1), &[], &[], "1bm 2b"),
+        row("an unbound record", &[Add(1)], Mark(1), &[], &[], "1m"),
+        row("marked twice", &[Bind(1), Mark(1)], Mark(1), &[], &[], "1bm"),
+        row("no record", &[], Mark(7), &[], &[], ""),
+        row("no record, another listed", &[Add(8)], Mark(7), &[], &[], "8"),
     ]);
 }
 
@@ -292,29 +218,11 @@ fn an_unbind_marks_the_record_alone() {
 #[test]
 fn a_release_lets_a_bound_record_go_and_leaves_it_listed_and_marked() {
     check(vec![
-        row("bound", &[Bind(2)], Release(2), &[(2, -1)], &[], &[2], &[], &[2]),
-        row(
-            "released already",
-            &[Bind(2), Release(2)],
-            Release(2),
-            &[],
-            &[],
-            &[2],
-            &[],
-            &[2],
-        ),
-        row("added, never bound", &[Add(1)], Release(1), &[], &[], &[1], &[], &[]),
-        row(
-            "unbound and marked",
-            &[Add(3), Mark(3)],
-            Release(3),
-            &[],
-            &[],
-            &[3],
-            &[],
-            &[3],
-        ),
-        row("not listed", &[], Release(9), &[], &[], &[], &[], &[]),
+        row("bound", &[Bind(2)], Release(2), &[(2, -1)], &[], "2m"),
+        row("released already", &[Bind(2), Release(2)], Release(2), &[], &[], "2m"),
+        row("added, never bound", &[Add(1)], Release(1), &[], &[], "1"),
+        row("unbound and marked", &[Add(3), Mark(3)], Release(3), &[], &[], "3m"),
+        row("not listed", &[], Release(9), &[], &[], ""),
     ]);
 }
 
@@ -330,9 +238,7 @@ fn releasing_all_releases_each_bound_record_in_list_order() {
             ReleaseAll,
             &[(3, -1), (2, 4)],
             &[],
-            &[3, 1, 2],
-            &[],
-            &[3, 2],
+            "3m 1 2m",
         ),
         row(
             "only the marked",
@@ -340,9 +246,7 @@ fn releasing_all_releases_each_bound_record_in_list_order() {
             ReleaseMarked,
             &[(1, -1), (3, -1)],
             &[],
-            &[1, 2, 3],
-            &[2],
-            &[1, 3],
+            "1m 2b 3m",
         ),
         row(
             "a second time: nothing",
@@ -350,9 +254,7 @@ fn releasing_all_releases_each_bound_record_in_list_order() {
             ReleaseAll,
             &[],
             &[],
-            &[1, 2],
-            &[],
-            &[1, 2],
+            "1m 2m",
         ),
         row(
             "the marked, a second time",
@@ -360,9 +262,7 @@ fn releasing_all_releases_each_bound_record_in_list_order() {
             ReleaseMarked,
             &[],
             &[],
-            &[1, 2],
-            &[],
-            &[1, 2],
+            "1m 2m",
         ),
     ]);
 }
@@ -379,9 +279,7 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[(6, -1), (8, -1)],
             &[6, 8],
-            &[5, 7],
-            &[5, 7],
-            &[],
+            "5b 7b",
         ),
         row(
             "the unmarked kept in order",
@@ -389,9 +287,7 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[(2, -1)],
             &[2],
-            &[1, 3, 4],
-            &[4],
-            &[],
+            "1 3 4b",
         ),
         row(
             "marked side by side, first and last",
@@ -409,9 +305,7 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[],
             &[1, 2, 4, 5],
-            &[3],
-            &[],
-            &[],
+            "3",
         ),
         row(
             "released already: erased, not released again",
@@ -419,9 +313,7 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[],
             &[1],
-            &[2],
-            &[],
-            &[],
+            "2",
         ),
         row(
             "a mark with its pattern",
@@ -429,9 +321,7 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[(1, 3)],
             &[1],
-            &[2],
-            &[2],
-            &[],
+            "2b",
         ),
         row(
             "unmarked by a bind of the next cut",
@@ -449,9 +339,7 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[(1, -1), (3, -1)],
             &[1, 3],
-            &[4, 2],
-            &[4, 2],
-            &[],
+            "4b 2b",
         ),
         row(
             "a no-cut line's speaker and partner added",
@@ -459,9 +347,7 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[(2, -1), (3, -1)],
             &[2, 3],
-            &[1, 4],
-            &[1],
-            &[],
+            "1b 4",
         ),
         row(
             "after a StageAtCurrentLocation release",
@@ -469,11 +355,9 @@ fn removing_the_marked_releases_then_erases_them() {
             RemoveMarked,
             &[],
             &[1],
-            &[2, 3],
-            &[2, 3],
-            &[],
+            "2b 3b",
         ),
-        row("nothing marked", &[Add(3)], RemoveMarked, &[], &[], &[3], &[], &[]),
+        row("nothing marked", &[Add(3)], RemoveMarked, &[], &[], "3"),
     ]);
 }
 
@@ -489,40 +373,18 @@ fn removing_a_participant_releases_then_erases_its_record_alone() {
             Remove(1),
             &[(1, 4)],
             &[1],
-            &[],
-            &[],
-            &[],
+            "",
         ),
-        row("unbound", &[Add(1)], Remove(1), &[], &[1], &[], &[], &[]),
-        row(
-            "released already",
-            &[Bind(2), Release(2)],
-            Remove(2),
-            &[],
-            &[2],
-            &[],
-            &[],
-            &[],
-        ),
-        row(
-            "not listed",
-            &[Bind(1), Add(2), Mark(2)],
-            Remove(9),
-            &[],
-            &[],
-            &[1, 2],
-            &[1],
-            &[2],
-        ),
+        row("unbound", &[Add(1)], Remove(1), &[], &[1], ""),
+        row("released already", &[Bind(2), Release(2)], Remove(2), &[], &[2], ""),
+        row("not listed", &[Bind(1), Add(2), Mark(2)], Remove(9), &[], &[], "1b 2m"),
         row(
             "one among others",
             &[Bind(1), Bind(2), Add(3), Bind(4), Mark(4)],
             Remove(2),
             &[(2, -1)],
             &[2],
-            &[1, 3, 4],
-            &[1, 4],
-            &[4],
+            "1b 3 4bm",
         ),
     ]);
 }
@@ -540,9 +402,7 @@ fn a_cut_staged_where_it_stands_releases_all_but_the_speaker_and_the_player() {
             ReleaseOthers(11, 13),
             &[(10, -1), (12, -1)],
             &[],
-            &[10, 11, 12, 13],
-            &[11, 13],
-            &[10, 12],
+            "10m 11b 12m 13b",
         ),
         row(
             "the unbound passed over",
@@ -550,9 +410,7 @@ fn a_cut_staged_where_it_stands_releases_all_but_the_speaker_and_the_player() {
             ReleaseOthers(12, NONE),
             &[(11, -1)],
             &[],
-            &[10, 11, 12],
-            &[12],
-            &[11],
+            "10 11m 12b",
         ),
         row(
             "no player: the speaker alone",
@@ -560,9 +418,7 @@ fn a_cut_staged_where_it_stands_releases_all_but_the_speaker_and_the_player() {
             ReleaseOthers(11, NONE),
             &[(10, -1), (12, -1)],
             &[],
-            &[10, 11, 12],
-            &[11],
-            &[10, 12],
+            "10m 11b 12m",
         ),
         row(
             "the speaker is the player",
@@ -570,9 +426,7 @@ fn a_cut_staged_where_it_stands_releases_all_but_the_speaker_and_the_player() {
             ReleaseOthers(12, 12),
             &[(10, -1), (11, -1)],
             &[],
-            &[10, 11, 12],
-            &[12],
-            &[10, 11],
+            "10m 11m 12b",
         ),
     ]);
 }
@@ -583,25 +437,14 @@ fn a_cut_staged_where_it_stands_releases_all_but_the_speaker_and_the_player() {
 #[test]
 fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
     check(vec![
-        row(
-            "none given",
-            &[Add(1), Bind(1)],
-            Release(1),
-            &[(1, -1)],
-            &[],
-            &[1],
-            &[],
-            &[1],
-        ),
+        row("none given", &[Add(1), Bind(1)], Release(1), &[(1, -1)], &[], "1m"),
         row(
             "given after the bind",
             &[Bind(1), Pattern(1, 3)],
             Release(1),
             &[(1, 3)],
             &[],
-            &[1],
-            &[],
-            &[1],
+            "1m",
         ),
         row(
             "given before the first bind: wiped",
@@ -609,9 +452,7 @@ fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
             Release(1),
             &[(1, -1)],
             &[],
-            &[1],
-            &[],
-            &[1],
+            "1m",
         ),
         row(
             "a bind of the bound keeps it",
@@ -619,9 +460,7 @@ fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
             Release(1),
             &[(1, 6)],
             &[],
-            &[1],
-            &[],
-            &[1],
+            "1m",
         ),
         row(
             "an add of the listed keeps it",
@@ -629,9 +468,7 @@ fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
             Release(1),
             &[(1, 5)],
             &[],
-            &[1],
-            &[],
-            &[1],
+            "1m",
         ),
         row(
             "bound again after a release: none",
@@ -639,9 +476,7 @@ fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
             Release(1),
             &[(1, -1)],
             &[],
-            &[1],
-            &[],
-            &[1],
+            "1m",
         ),
         row(
             "no record: nothing written",
@@ -649,9 +484,7 @@ fn a_release_hands_on_the_pattern_the_cut_gave_since_the_record_began() {
             Release(2),
             &[(2, -1)],
             &[],
-            &[2],
-            &[],
-            &[2],
+            "2m",
         ),
     ]);
 }

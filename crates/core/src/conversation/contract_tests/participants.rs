@@ -62,11 +62,7 @@ impl Scripts for Watch {
             ints.get(AMBIENT_SYSTEM_STATE).copied(),
             ints.get(AMBIENT_ANIM_PATTERN).copied(),
         ));
-        crate::conversation::scene_objects::release_look_at(
-            &mut crate::scripting::delivery::functions(world).game,
-            creature,
-            None,
-        )
+        let_go_of(world, creature)
     }
 
     fn deliver_now(&mut self, world: &mut World, receiver: u32, event: EventData) {
@@ -79,6 +75,12 @@ impl Scripts for Watch {
             bark_clears,
         });
     }
+}
+
+/// `o`'s AMBIENT_SYSTEM_STATE set to `state`.
+fn set_ambient_state(world: &mut World, o: u32, state: i32) {
+    let ints = &mut world.script_state_mut(o).unwrap().locals.ints;
+    ints.insert(AMBIENT_SYSTEM_STATE.into(), state);
 }
 
 /// A world with an area holding the hero (the controlled creature) and an object of `kind` tagged `tag` at `at`.

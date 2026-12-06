@@ -15,16 +15,9 @@ const ENTERS_DIALOGUE: i32 = crate::game_modes::staging::EVENT_CREATURE_ENTERS_D
 /// The stage of [`line_reply_line`] played to its end: line 0, the worded reply, line 2, its continue skipped.
 fn played_through() -> Stage {
     let mut s = Stage::new(line_reply_line());
-    s.ask();
-    s.take();
-    s.voice(None);
-    s.update(1.0);
-    assert!(s.select(0));
-    s.update(0.0);
-    s.voice(None);
-    s.update(1.0);
-    s.skip();
-    s.update(0.0);
+    s.begin();
+    s.answer(0);
+    s.skip_line();
     s
 }
 
@@ -35,13 +28,13 @@ fn played_through() -> Stage {
 fn a_dialogue_holds_its_owner_the_leader_and_the_speaker_until_it_is_left() {
     let mut s = Stage::new(line_reply_line());
     let hero = s.world.hero();
-    s.ask();
-    s.take();
+    s.begin();
     assert!(
         s.world.is_frozen(s.owner) && s.world.is_frozen(hero),
         "held from the first line"
     );
-    let s = played_through();
+    s.answer(0);
+    s.skip_line();
     assert_eq!(s.game_mode(), GameMode::Explore);
     assert!(
         !s.world.is_frozen(s.owner) && !s.world.is_frozen(s.world.hero()),
@@ -58,8 +51,7 @@ fn a_begun_dialogue_holds_its_input_group_and_shows_the_roofs_until_it_is_left()
     use crate::game_modes::roof_fade::ShowRoofsForScene;
     use crate::input::{modes::Slot, tables::Group};
     let mut s = Stage::new(line_reply_line());
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(
         s.world.input().modes.slot(Slot::GameMode),
         Some(Group::GameModeDialog.into())
@@ -68,14 +60,8 @@ fn a_begun_dialogue_holds_its_input_group_and_shows_the_roofs_until_it_is_left()
         s.world.take_told::<ShowRoofsForScene>(),
         [ShowRoofsForScene { restore: false }]
     );
-    s.voice(None);
-    s.update(1.0);
-    assert!(s.select(0));
-    s.update(0.0);
-    s.voice(None);
-    s.update(1.0);
-    s.skip();
-    s.update(0.0);
+    s.answer(0);
+    s.skip_line();
     assert_eq!(s.game_mode(), GameMode::Explore);
     assert_eq!(
         s.world.take_told::<ShowRoofsForScene>(),
@@ -92,8 +78,7 @@ fn a_begun_dialogue_holds_its_input_group_and_shows_the_roofs_until_it_is_left()
 #[test]
 fn the_module_hears_of_a_no_cut_lines_creature_speaker() {
     let mut s = Stage::new(line_reply_line());
-    s.ask();
-    s.take();
+    s.begin();
     let module = s.world.module();
     assert!(s.book.told.contains(&(module, ENTERS_DIALOGUE, s.owner)));
 }
@@ -105,16 +90,12 @@ fn the_module_hears_of_a_no_cut_lines_creature_speaker() {
 fn a_line_without_a_cut_lets_go_the_last_cuts_actors() {
     let mut s = Stage::new(line_reply_line());
     let actor = s.creature("actor", Vec3::new(3.0, 0.0, 0.0));
-    s.ask();
-    s.take();
+    s.begin();
     let list = s.mode.conversation_mut().unwrap().participants_mut();
     bind_object(&mut s.world, &mut s.book, Some(list), actor);
     s.mode.conversation_mut().unwrap().participants_mut().mark(actor);
     assert!(s.world.is_frozen(actor), "fixture: a cut's actor");
-    s.voice(None);
-    s.update(1.0);
-    assert!(s.select(0));
-    s.update(0.0);
+    s.answer(0);
     assert_eq!(s.mode.shown_line(), Some(2));
     assert!(!s.world.is_frozen(actor));
     let listed = s.mode.conversation().unwrap().participants().ids();

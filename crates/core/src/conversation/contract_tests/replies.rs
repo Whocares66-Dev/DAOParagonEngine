@@ -73,8 +73,7 @@ fn the_replies_offered_are_the_worded_ones_fast_path_first() {
     let lines = vec![npc(10, &[1, 2, 3, 4]), reply(11, &[]), reply(0, &[]), fast, hidden];
     let mut s = Stage::new(file(lines, &[0]));
     s.book.returns.insert("no", 0);
-    s.ask();
-    s.take();
+    s.begin();
     s.voice(Some(1.0));
     s.update(1.0);
     assert_eq!(s.mode.replies(), [Reply::Line(3), Reply::Line(1)]);
@@ -148,8 +147,7 @@ fn the_replies_come_at_the_lines_length_less_the_lead() {
     assert!(timer.tick(0.5));
     // As played: a voice of 1.0 s, offered by 0.8 s and not at 0.5 s.
     let mut s = Stage::new(file(vec![npc(10, &[1]), reply(11, &[])], &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     s.voice(Some(1.0));
     s.update(0.5);
     assert!(!s.mode.offered(), "0.2 s left of 0.7");
@@ -200,8 +198,7 @@ fn a_finished_cut_offers_its_lines_replies_at_once() {
 fn a_voiced_lines_lone_continue_is_taken_when_its_voice_ends() {
     let lines = vec![npc(10, &[1]), reply(0, &[2]), npc(12, &[])];
     let mut s = Stage::new(file(lines, &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     s.voice(Some(2.0));
     s.update(1.8);
     assert_eq!(s.mode.replies(), [Reply::Line(1)]);
@@ -219,8 +216,7 @@ fn a_voiced_lines_lone_continue_is_taken_when_its_voice_ends() {
 fn a_reply_is_refused_for_a_second_after_a_continue_taken_by_itself() {
     let lines = vec![npc(10, &[1]), reply(0, &[2]), npc(12, &[3]), reply(13, &[])];
     let mut s = Stage::new(file(lines, &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     s.voice(Some(2.0));
     for dt in [1.8, 0.1, 0.2, 0.0] {
         s.update(dt);
@@ -251,8 +247,7 @@ fn a_no_voice_lines_continue_waits_for_its_click() {
     let mut quiet = npc(10, &[]);
     quiet.as_mut().unwrap().no_vo_in_game = true;
     let mut s = Stage::new(file(vec![quiet], &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     s.voice(None);
     s.update(0.6);
     assert!(!s.mode.offered());
@@ -270,8 +265,7 @@ fn a_no_voice_lines_continue_waits_for_its_click() {
 fn a_skip_offers_the_replies_at_once_and_takes_a_continue() {
     let lines = vec![npc(10, &[1]), reply(0, &[2]), npc(12, &[])];
     let mut s = Stage::new(file(lines, &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     s.voice(Some(5.0));
     s.skip();
     assert!(s.mode.offered(), "in the call");

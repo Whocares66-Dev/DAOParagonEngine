@@ -108,8 +108,7 @@ fn starting_lines_are_tried_in_order_each_script_then_plot() {
     let mut s = Stage::new(file(lines, &[0, 1, 2]));
     s.book.returns.insert("no", 0);
     s.book.returns.insert("yes", 1);
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(s.book.calls[..4], ["run no", "get p 1", "run yes", "get q 1"]);
     assert_eq!((s.book.ran[0].parameter, s.book.ran[1].parameter), (7, 8));
     assert!(!s.book.ran[0].ambient);
@@ -421,8 +420,7 @@ fn a_once_line_is_refused_once_used_or_seen() {
     once.as_mut().unwrap().visibility = 2;
     let mut s = Stage::new(file(vec![once, npc(11, &[])], &[0, 1]));
     s.world.conversation_state_mut().lines_spoken.push(10);
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(
         s.mode.shown_line(),
         Some(1),

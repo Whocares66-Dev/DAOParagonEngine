@@ -160,18 +160,6 @@ fn walk_on(
     (next, said)
 }
 
-/// A world with an area, the conversation's owner and the creatures tagged `a` (inactive) and `b` (active): (world, area,
-/// owner, a, b).
-fn switch_world() -> (World, u32, u32, u32, u32) {
-    let mut world = World::default();
-    let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
-    let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
-    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
-    world.activity_mut(a).unwrap().active = false;
-    (world, area, owner, a, b)
-}
-
 /// A line with these switches.
 fn switching(switches: &[(&str, i32)]) -> FileLine {
     FileLine {
@@ -233,8 +221,7 @@ fn a_line_is_recorded_before_its_action_runs() {
     l.visibility = 2;
     l.action = script("act");
     let mut s = Stage::new(file(vec![first], &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(
         s.book.ran("act")[0].seen,
         [10],
@@ -572,8 +559,7 @@ fn an_actions_plot_flag_is_set_to_its_test_after_its_script() {
         parameter: 5,
     };
     let mut s = Stage::new(file(vec![first], &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     let act = s.book.ran("act")[0].clone();
     assert_eq!((act.parameter, act.ambient), (5, false));
     let at = |c: &str| s.book.calls.iter().position(|x| x == c).unwrap();
@@ -679,12 +665,8 @@ fn a_reply_whose_action_cannot_run_ends_the_conversation() {
     };
     let mut s = Stage::new(conversation);
     s.book.fails.insert("missing");
-    s.ask();
-    s.take();
-    s.voice(None);
-    s.update(1.0);
-    assert!(s.select(0));
-    s.update(0.0);
+    s.begin();
+    s.answer(0);
     assert!(!s.mode.is_playing());
     assert!(s.book.calls.contains(&"set r 1 true".to_owned()));
     assert!(s.world.conversation_state().lines_spoken.contains(&11));
@@ -809,8 +791,7 @@ fn a_line_passed_over_before_the_first_shown_acts_before_the_mode_is_entered() {
     l.skip = true;
     l.action = script("passed");
     let mut s = Stage::new(file(vec![skipped, reply(0, &[2]), npc(12, &[])], &[0]));
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(s.book.ran("passed")[0].mode, GameMode::Explore);
     assert_eq!(s.mode.shown_line(), Some(2));
     assert_eq!(
@@ -981,8 +962,7 @@ fn a_lines_switches_act_before_its_speaker_is_found() {
     let mut s = Stage::new(file(vec![first], &[0]));
     let guard = s.creature("guard", Vec3::new(2.0, 0.0, 0.0));
     s.world.set_active(guard, false);
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(s.mode.speaker(), Some(guard));
     assert!(s.world.activity(guard).unwrap().is_active());
 }
@@ -1020,13 +1000,9 @@ fn a_lines_leaving_switches_act_before_the_replys_action() {
     let mut s = Stage::new(file(vec![first, reply(11, &[2]), npc(12, &[])], &[0]));
     let guard = s.creature("guard", Vec3::new(2.0, 0.0, 0.0));
     s.world.set_active(guard, false);
-    s.ask();
-    s.take();
+    s.begin();
     assert!(s.world.activity(guard).unwrap().is_active(), "on as line 0 played");
-    s.voice(None);
-    s.update(1.0);
-    assert!(s.select(0));
-    s.update(0.0);
+    s.answer(0);
     assert!(
         !s.world.activity(guard).unwrap().is_active(),
         "off as the walk left line 0"

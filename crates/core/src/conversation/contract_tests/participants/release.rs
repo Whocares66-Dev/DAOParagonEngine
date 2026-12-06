@@ -7,8 +7,8 @@ use super::*;
 use crate::ai::ai_slice::run_pass;
 use crate::conversation::participants::{let_go, release_effects};
 use crate::conversation::scene_objects::{AMBIENT_ENABLED, release_look_at, send_ambient_continue};
-use crate::scripting::event_types::ambient_continue::KIND as AMBIENT_CONTINUE;
 use crate::frame::{Owed, take_owed};
+use crate::scripting::event_types::ambient_continue::KIND as AMBIENT_CONTINUE;
 use crate::world::placement::{Placed, SafeProbe};
 
 /// Fixture: one frame of the world's clock, in milliseconds.
@@ -82,11 +82,7 @@ fn a_release_restores_the_ambient_pattern_the_cut_gave() {
         let (mut w, o) = world_with(kind.unwrap_or(ObjectType::Creature), "o", Vec3::ZERO);
         let o = if kind.is_some() { o } else { o + 1000 };
         if let Some(s) = state {
-            w.script_state_mut(o)
-                .unwrap()
-                .locals
-                .ints
-                .insert(AMBIENT_SYSTEM_STATE.into(), s);
+            set_ambient_state(&mut w, o, s);
         }
         let mut watch = Watch::default();
         release_bound(&mut w, &mut watch, &[(o, pattern)]);
@@ -167,12 +163,8 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
     for (case, pooled, state, paused) in cases {
         let (mut w, npc) = world_with(ObjectType::Creature, "npc", Vec3::ZERO);
         let o = if pooled { w.hero() } else { npc };
-        w.script_state_mut(o)
-            .unwrap()
-            .locals
-            .ints
-            .insert(AMBIENT_SYSTEM_STATE.into(), state);
-        let shown = release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, o, None).unwrap();
+        set_ambient_state(&mut w, o, state);
+        let shown = let_go_of(&mut w, o).unwrap();
         assert_eq!(
             shown,
             ReleaseShown {
@@ -201,11 +193,7 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
 fn a_released_participant_is_released_inside_the_call() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
     w.creature_data_mut(c).cut_worn = Some(1);
-    w.script_state_mut(c)
-        .unwrap()
-        .locals
-        .ints
-        .insert(AMBIENT_SYSTEM_STATE.into(), AMBIENT_ENABLED);
+    set_ambient_state(&mut w, c, AMBIENT_ENABLED);
     let shown = release_bound(&mut w, &mut Watch::default(), &[(c, -1)]);
     assert_eq!(shown.len(), 1);
     assert!(!shown[0].1.pause, "handed to its ambient behaviour");
@@ -388,13 +376,7 @@ fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
             let ints = &mut w.script_state_mut(npc).unwrap().locals.ints;
             ints.insert(crate::game::effects::death::SPAWN_DEAD.into(), -1);
         }
-        assert_eq!(
-            release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, npc, None)
-                .unwrap()
-                .replay,
-            replay,
-            "{case}"
-        );
+        assert_eq!(let_go_of(&mut w, npc).unwrap().replay, replay, "{case}");
         assert_eq!(w.sync_rate_runs(npc), !spawn_dead, "{case}: the pair");
     }
 }
@@ -404,6 +386,15 @@ fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
 struct Ground {
     safe: Option<Vec3>,
     radius: std::cell::Cell<Option<f32>>,
+}
+
+impl Ground {
+    fn answering(safe: Option<Vec3>) -> Self {
+        Ground {
+            safe,
+            radius: std::cell::Cell::new(None),
+        }
+    }
 }
 
 impl crate::world::game::Data for Ground {
@@ -537,10 +528,7 @@ fn a_released_creature_is_placed_again() {
         if !controlled_area {
             w.put_in_area(hero, OBJECT_INVALID);
         }
-        let ground = Ground {
-            safe,
-            radius: std::cell::Cell::new(None),
-        };
+        let ground = Ground::answering(safe);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&ground);
         release_look_at(&mut f.game, o, None).unwrap();
@@ -573,10 +561,7 @@ fn a_released_creature_has_its_physics_controller_made_again() {
             !crate::world::placement::has_controller(&w, &crate::game::NoTables, o),
             "{case}: held"
         );
-        let ground = Ground {
-            safe: None,
-            radius: std::cell::Cell::new(None),
-        };
+        let ground = Ground::answering(None);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&ground);
         release_look_at(&mut f.game, o, None).unwrap();
@@ -597,10 +582,7 @@ fn a_release_gives_back_the_kept_levels_first() {
     let m = w.model_state_mut(door).unwrap();
     m.unavailable_levels = 0b1110;
     m.saved_unavailable_levels = 0b0100;
-    assert_eq!(
-        release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, door, None),
-        None
-    );
+    assert_eq!(let_go_of(&mut w, door), None);
     assert_eq!(w.model_state(door).unwrap().unavailable_levels, 0b0100);
     assert!(w.told::<crate::conversation::scene_objects::ReleasePlay>().is_empty());
 }
@@ -631,7 +613,7 @@ fn a_release_restarts_the_objects_timer() {
         pass(&mut w);
     }
     w.clear_frozen();
-    release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, released, None);
+    let_go_of(&mut w, released);
     pass(&mut w);
     assert_eq!(
         w.update_ms(released, FRAME_MS),
@@ -667,10 +649,7 @@ fn a_release_restarts_the_objects_timer() {
     for _ in 0..3 {
         pass(&mut w);
     }
-    assert_eq!(
-        release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, released, None),
-        None
-    );
+    assert_eq!(let_go_of(&mut w, released), None);
     pass(&mut w);
     assert_eq!(
         w.slice_mut().object_timer_update(released),

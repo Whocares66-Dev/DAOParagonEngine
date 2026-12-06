@@ -3,7 +3,6 @@
 //! `CCObject::FindNearestByTag` 0x006973B0).
 
 use super::*;
-use crate::conversation::ambient::end_entry_look_ats;
 use crate::conversation::tags::{
     PLAYER_TAG, find_nearest_by_tag, listener_of, resolve_object_tag, resolve_object_tag_at, speaker_of,
 };
@@ -553,40 +552,5 @@ fn the_nearest_search_finds_the_nearest_in_3d() {
     ];
     for (case, reference, tag, found) in rows {
         assert_eq!(find_nearest_by_tag(&w, reference, tag, true), Some(found), "{case}");
-    }
-}
-
-// ---- A bark's look-at, by who an id names.
-
-/// When a bark ends, the bark manager shall immediately clear the conversation look-at of its owner and its other party,
-/// each only where its id names a creature. [EndEntry 0x006FF020: 0x006FF10D, 0x006FF12E; CClientExoApp::GetCreatureById
-/// 0x005D58C0: 0x005D58E3, 0x005D58EA, 0x005D58EC..0x005D58FC]
-#[test]
-fn a_barks_end_clears_the_look_at_of_its_creatures_only() {
-    let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
-    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
-    let placeable = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
-    let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-    let item = world.add(ObjectType::Item, "t", "t", area, Vec3::ZERO);
-    let never = b + 1000;
-    // (case, the owner, the other party, the look-ats cleared)
-    let rows = [
-        ("two creatures", a, b, vec![(a, None), (b, None)]),
-        ("a placeable and an area", placeable, area, vec![]),
-        ("a trigger and an area", trigger, area, vec![]),
-        ("an item and an area", item, area, vec![]),
-        ("no object and an id never given", OBJECT_INVALID, never, vec![]),
-        ("no object and a creature", OBJECT_INVALID, a, vec![(a, None)]),
-    ];
-    for (case, owner, other, cleared) in rows {
-        world.clear_look_at_writes();
-        end_entry_look_ats(&mut world, owner, other);
-        assert_eq!(
-            crate::test_support::conversation_written(&world),
-            crate::test_support::as_heard(&cleared),
-            "{case}"
-        );
     }
 }

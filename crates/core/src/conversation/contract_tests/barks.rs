@@ -10,6 +10,7 @@ use crate::conversation::tags::listener_of;
 use crate::conversation::walk::start_line_of_text;
 use crate::scripting::commands::names::CLEAR_AMBIENT_DIALOGS;
 use crate::scripting::value::Value::{Int, Object};
+use crate::test_support::{as_heard, call, conversation_written, creature};
 
 /// A world with two creatures and a placeable in one area: the world, the speaker, the listener and the placeable.
 fn bark_pair_world() -> (World, u32, u32, u32) {
@@ -63,12 +64,8 @@ fn a_dialogue_reaching_an_ambient_line_becomes_a_bark_without_its_end_action() {
     let mut lines = line_reply_line();
     lines.lines[2].as_mut().unwrap().ambient = true;
     let mut s = Stage::new(lines);
-    s.ask();
-    s.take();
-    s.voice(None);
-    s.update(1.0);
-    assert!(s.select(0));
-    s.update(0.0);
+    s.begin();
+    s.answer(0);
     assert_eq!(s.game_mode(), GameMode::Explore);
     assert!(s.book.ran("end").is_empty());
     assert!(s.barks.entry(s.owner).is_some());
@@ -98,11 +95,9 @@ fn a_new_bark_ends_its_owners_earlier_barks() {
     }
     // As played: the owner asks a second bark while its first stands; the first ends, its end action run.
     let mut s = Stage::new(bark_lines());
-    s.ask();
-    s.take();
+    s.begin();
     s.world.clock_mut().now += 1.0;
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(s.book.ran("end").len(), 1, "the first bark's end action");
     assert!(s.barks.entry(s.owner).is_some(), "the second stands");
 }
@@ -198,8 +193,7 @@ fn a_bark_line_ends_the_older_barks_of_its_speaker() {
     let mut s = Stage::new(lines);
     s.creature("crier", Vec3::new(2.0, 0.0, 0.0));
     let second = s.creature("second", Vec3::new(3.0, 0.0, 0.0));
-    s.ask();
-    s.take();
+    s.begin();
     s.world.clock_mut().now += 1.0;
     s.ask_of(second, "talk");
     s.take();
@@ -288,8 +282,7 @@ fn a_bark_line_shows_only_near_the_controlled_creature() {
 fn a_bark_line_lasts_seven_seconds_or_its_voice() {
     assert_eq!((BARK_SECONDS, VOICED_BARK_SECONDS), (7.0, 2.0));
     let mut s = Stage::new(bark_lines());
-    s.ask();
-    s.take();
+    s.begin();
     s.bark_events();
     s.barks(6.9, &|_| None);
     assert!(s.bark_events().0.is_empty(), "no voice: 7 seconds");
@@ -326,11 +319,7 @@ fn a_bark_line_turns_its_speaker_and_listener_to_each_other() {
     for (case, s, l, set) in cases {
         world.clear_look_at_writes();
         play_line_look_ats(&mut world, s, l);
-        assert_eq!(
-            crate::test_support::conversation_written(&world),
-            crate::test_support::as_heard(set),
-            "{case}"
-        );
+        assert_eq!(conversation_written(&world), as_heard(set), "{case}");
     }
 }
 
@@ -359,11 +348,7 @@ fn a_bark_lines_listener_is_its_tags_object_or_the_other_party() {
         play_line_look_ats(&mut world, speaker, heard);
         let expected: Vec<(u32, Option<u32>)> =
             turned_to.map_or_else(Vec::new, |l| vec![(speaker, Some(l)), (l, Some(speaker))]);
-        assert_eq!(
-            crate::test_support::conversation_written(&world),
-            crate::test_support::as_heard(&expected),
-            "{case}"
-        );
+        assert_eq!(conversation_written(&world), as_heard(&expected), "{case}");
     }
 }
 
@@ -374,8 +359,7 @@ fn a_bark_lines_listener_is_its_tags_object_or_the_other_party() {
 #[test]
 fn a_bark_walks_on_by_itself_when_its_line_is_over() {
     let mut s = Stage::new(bark_lines());
-    s.ask();
-    s.take();
+    s.begin();
     assert_eq!(s.bark_events().0, [10]);
     s.barks(BARK_SECONDS + 0.1, &|_| None);
     assert_eq!(s.bark_events(), (vec![12], vec![]), "reply 1 taken, line 2 played");
@@ -386,8 +370,7 @@ fn a_bark_walks_on_by_itself_when_its_line_is_over() {
 #[test]
 fn a_bark_with_nothing_below_its_line_ends() {
     let mut s = Stage::new(bark_lines());
-    s.ask();
-    s.take();
+    s.begin();
     s.barks(BARK_SECONDS + 0.1, &|_| None);
     s.bark_events();
     assert!(s.book.ran("end").is_empty(), "line 2 still shows");
@@ -401,11 +384,19 @@ fn a_bark_with_nothing_below_its_line_ends() {
 
 /// When a bark ends, the bark manager shall immediately clear the look-at of its owner, then of its conversation's other
 /// party, each only where it is a creature. [EndEntry 0x006FF020: 0x006FF105, 0x006FF10D, 0x006FF126, 0x006FF12E]
+///
+/// When a bark ends, the bark manager shall immediately clear the conversation look-at of its owner and its other party,
+/// each only where its id names a creature. [EndEntry 0x006FF020: 0x006FF10D, 0x006FF12E; CClientExoApp::GetCreatureById
+/// 0x005D58C0: 0x005D58E3, 0x005D58EA, 0x005D58EC..0x005D58FC]
 #[test]
 fn an_ended_bark_clears_the_look_at_of_its_owner_and_other_party() {
     let (mut world, speaker, listener, sign) = bark_pair_world();
+    let area = world.place(speaker).unwrap().area;
+    let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+    let item = world.add(ObjectType::Item, "t", "t", area, Vec3::ZERO);
+    let never = item + 1000;
     // (case, the owner, the other party, the look-ats cleared)
-    let cases: [(&str, u32, u32, &[(u32, Option<u32>)]); 4] = [
+    let cases: [(&str, u32, u32, &[(u32, Option<u32>)]); 9] = [
         (
             "two creatures, the owner first",
             speaker,
@@ -420,23 +411,24 @@ fn an_ended_bark_clears_the_look_at_of_its_owner_and_other_party() {
             listener,
             &[(listener, None)],
         ),
+        ("a placeable and an area", sign, area, &[]),
+        ("a trigger and an area", trigger, area, &[]),
+        ("an item and an area", item, area, &[]),
+        ("no object and an id never given", OBJECT_INVALID, never, &[]),
+        ("no object and a creature", OBJECT_INVALID, speaker, &[(speaker, None)]),
     ];
     for (case, owner, other, cleared) in cases {
         world.clear_look_at_writes();
         end_entry_look_ats(&mut world, owner, other);
-        assert_eq!(
-            crate::test_support::conversation_written(&world),
-            crate::test_support::as_heard(cleared),
-            "{case}"
-        );
+        assert_eq!(conversation_written(&world), as_heard(cleared), "{case}");
     }
     // The pair a line set is undone after it, on the owner and the other party.
     world.clear_look_at_writes();
     play_line_look_ats(&mut world, speaker, listener);
     end_entry_look_ats(&mut world, speaker, listener);
     assert_eq!(
-        crate::test_support::conversation_written(&world),
-        crate::test_support::as_heard(&[
+        conversation_written(&world),
+        as_heard(&[
             (speaker, Some(listener)),
             (listener, Some(speaker)),
             (speaker, None),
@@ -450,8 +442,7 @@ fn an_ended_bark_clears_the_look_at_of_its_owner_and_other_party() {
 #[test]
 fn barks_stand_still_outside_explore_and_combat() {
     let mut s = Stage::new(bark_lines());
-    s.ask();
-    s.take();
+    s.begin();
     s.bark_events();
     s.world.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
     s.barks(10.0, &|_| None);
@@ -475,8 +466,7 @@ fn barks_stand_still_outside_explore_and_combat() {
 fn a_clear_asked_before_a_bark_is_made_does_not_end_it() {
     let mut s = Stage::new(bark_lines());
     s.world.bark_clears.push(BarkClear::script(OBJECT_INVALID));
-    s.ask();
-    s.take();
+    s.begin();
     assert!(s.barks.entry(s.owner).is_some(), "made after the clear");
     assert!(s.world.bark_clears.is_empty(), "the clear done as the bark was made");
     s.with(|_, barks, talk| barks.clear_asked(talk));
@@ -490,9 +480,9 @@ fn a_clear_asked_before_a_bark_is_made_does_not_end_it() {
 #[test]
 fn clear_ambient_dialogs_ends_a_creatures_barks_or_all() {
     let (mut w, area) = crate::test_support::world();
-    let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-    crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]);
-    crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(OBJECT_INVALID)]);
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]);
+    call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(OBJECT_INVALID)]);
     let [one, all] = w.bark_clears[..] else {
         panic!("{:?}", w.bark_clears)
     };
@@ -536,12 +526,9 @@ fn clear_ambient_dialogs_ends_a_creatures_barks_or_all() {
 #[test]
 fn clear_ambient_dialogs_answers_1() {
     let (mut w, area) = crate::test_support::world();
-    let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
     for target in [c, OBJECT_INVALID] {
-        assert_eq!(
-            crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(target)]),
-            [Int(1)]
-        );
+        assert_eq!(call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(target)]), [Int(1)]);
     }
 }
 
@@ -550,7 +537,7 @@ fn clear_ambient_dialogs_answers_1() {
 #[test]
 fn a_destroyed_or_departed_creatures_barks_end() {
     let (mut w, area) = crate::test_support::world();
-    let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.destroy(c);
     assert_eq!(w.bark_clears, [BarkClear::of(c, true)], "destroyed");
     w.bark_clears.clear();
@@ -631,8 +618,7 @@ fn barks_are_cleared_in_the_maps_order() {
 #[test]
 fn a_save_holds_each_bark_at_its_lines_text() {
     let mut s = Stage::new(bark_lines());
-    s.ask();
-    s.take();
+    s.begin();
     s.barks(BARK_SECONDS + 0.1, &|_| None);
     assert_eq!(
         s.barks.write_to_save(),
@@ -651,8 +637,7 @@ fn a_save_holds_each_bark_at_its_lines_text() {
 #[test]
 fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
     let mut s = Stage::new(bark_lines());
-    s.ask();
-    s.take();
+    s.begin();
     s.barks(BARK_SECONDS + 0.1, &|_| None);
     let saved = s.barks.write_to_save();
     s.barks = AmbientDialogs::default();
@@ -660,22 +645,7 @@ fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
     s.bark_events();
     s.barks(0.0, &|_| None);
     assert_eq!(s.bark_events().0, [12]);
-    // (case, the lines' texts, the start found for text 9)
-    let cases: [(&str, &[Option<u32>], Option<u32>); 6] = [
-        ("the first of several", &[Some(5), Some(9), Some(9)], Some(1)),
-        (
-            "the earliest, whatever follows",
-            &[Some(1), Some(2), Some(9), Some(3), Some(9)],
-            Some(2),
-        ),
-        ("the first line itself", &[Some(9), Some(9)], Some(0)),
-        ("past a missing line", &[None, Some(9)], Some(1)),
-        ("no line of the text", &[Some(1), Some(2), None], None),
-        ("no lines", &[], None),
-    ];
-    for (case, texts, start) in cases {
-        assert_eq!(start_line_of_text(texts.iter().copied(), 9), start, "{case}");
-    }
+    // The start found in a list of texts: asking's `a_start_at_a_text_takes_the_first_line_of_that_text`, the same rule.
     // A player's line of the text is the start line as an NPC's would be: only the text is compared (0x007F22B7).
     let lines = [npc(4, &[1]), reply(9, &[2]), npc(9, &[])];
     assert_eq!(
