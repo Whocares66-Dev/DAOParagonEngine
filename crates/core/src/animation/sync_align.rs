@@ -202,14 +202,6 @@ impl SyncAlign {
         self.record.as_ref().is_some_and(|r| r.creature == Some(creature))
     }
 
-    /// `StopPartnerRate` (0x007C1EA0): whether the partner is still bound to this creature, in which case the host calls
-    /// `set_rate(0.0)` on the partner's sync-align.
-    pub fn partner_still_bound(&self, partner: Option<&SyncAlign>) -> bool {
-        partner
-            .and_then(|p| p.record())
-            .is_some_and(|r| r.creature == Some(self.owner))
-    }
-
     /// `AttachRecord` (0x007C1B20): the record made if need be (`GetRecord`), bound to the creature named at `bound` where one is
     /// (`GetCreatureById`, `bound_exists`; none otherwise), its node `a` cleared and its reached byte; where there is one, its attacker
     /// byte takes `attacker` and the bound creature's link (+0x748) is set to this owner's id (the answer: the host stores it), and the
@@ -788,7 +780,6 @@ mod tests {
         assert!(!me.are_both_rates_stopped(Some(&other)));
         me.set_rate(0.0);
         assert!(!me.are_both_rates_stopped(Some(&other)));
-        assert!(me.partner_still_bound(Some(&other)));
         let stranger = bound(2, 9);
         assert!(me.are_both_rates_stopped(Some(&stranger)));
     }

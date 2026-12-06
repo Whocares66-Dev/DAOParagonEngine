@@ -84,27 +84,6 @@ impl Instance {
         }
     }
 
-    /// Part of `FacialAnimation::FacialAnimationPlayer::SeekAnimation`: `SeekAnimation` (0x00850BB0), the instance's half, for the animation `anim` (its start and end, or none where the group or
-    /// the animation is not found) and the seek's `to`: the answer is the new instance and the time its curves are put at. The
-    /// seek stops the player and plays the animation again (`PlayAnimAt` 0x00A0C370 runs `PlayAnim` 0x00A0C0A0 first), which
-    /// leaves the instance in state 1 with its clock unset ([`Instance::play`]): its next tick takes the frame's time as the
-    /// start, so the face plays on from the animation's start, not from `to`. The curves are first put at `to` plus the
-    /// animation's start (0x00850F76 to 0x00850F85; `to` unchanged where it is not found) and `ApplyPose(0, 0, 0, 0)` puts that
-    /// pose on the bones, which the same frame's `Update` (0x00850FB0, after the cut's update) puts over. With no animation
-    /// `PlayAnimAt` leaves the instance in state 2 (0x00A0C56E to 0x00A0C5AC).
-    pub fn seek_animation_instance(anim: Option<(f32, f32)>, to: f32) -> (Self, f32) {
-        match anim {
-            Some((start, end)) => (Self::play(start, end), to + start),
-            None => (
-                Self {
-                    playing: false,
-                    ..Self::play(0.0, 0.0)
-                },
-                to,
-            ),
-        }
-    }
-
     /// Whether the instance is still in state 1.
     pub fn is_playing(&self) -> bool {
         self.playing
@@ -657,23 +636,6 @@ mod tests {
         let mut zero = Instance::play(0.0, 1.0);
         assert_eq!(zero.tick(3.0, 0.0), Tick::NotStarted);
         assert_eq!(zero.local_time(), 0.0);
-    }
-
-    /// A seek plays the animation again: the clock is the next tick's, so the face goes on from the animation's start, and the
-    /// pose is put at `to` plus that start.
-    #[test]
-    fn a_seek_plays_the_animation_again_from_its_start() {
-        let (mut face, at) = Instance::seek_animation_instance(Some((-0.25, 4.0)), 1.5);
-        assert!((at - 1.25).abs() < 1e-6);
-        assert_eq!(face.tick(3.0, -1.0), Tick::Running);
-        assert!((face.local_time() + 0.25).abs() < 1e-6, "the lead again, not `to`");
-        assert_eq!(
-            face.tick(3.25, -1.0),
-            Tick::NotStarted,
-            "the voice is told again at local time 0"
-        );
-        let (stopped, at) = Instance::seek_animation_instance(None, 1.5);
-        assert!(!stopped.is_playing() && at == 1.5);
     }
 
     /// The face drives its voice's start, and a finished looping face restarts while a non-looping one holds (0x00850FB0).
@@ -1421,27 +1383,6 @@ mod tests {
     fn fx_actor_instance_tick_0x00a0baf0_evaluates_curves_at_the_local_time() {
         assert_eq!(face_time(-0.25, 4.0), -0.25);
         assert_eq!(face_time(7.0, 4.0), 4.0);
-    }
-
-    /// FacialAnimationPlayer::SeekAnimation 0x00850BB0 (PlayAnimAt 0x00A0C370 over PlayAnim 0x00A0C0A0): the pose is put at `to` plus
-    /// the animation's start, and the instance is left playing with its clock unset, so it goes on from the animation's start, not
-    /// from `to`, and tells its voice's start again at local time 0.
-    #[test]
-    fn facial_animation_player_seek_animation_0x00850bb0_plays_on_from_the_animations_start() {
-        let (mut face, at) = Instance::seek_animation_instance(Some((-0.25, 4.0)), 1.5);
-        assert!((at - 1.25).abs() < 1e-6);
-        assert!(face.is_playing());
-        assert_eq!(face.tick(7.0, -1.0), Tick::Running);
-        assert_eq!(face.local_time(), -0.25);
-        assert_eq!(face.tick(7.25, -1.0), Tick::NotStarted);
-    }
-
-    /// PlayAnimAt 0x00A0C370 with no animation (0x00A0C56E to 0x00A0C5AC): the instance is stopped and the pose time is `to`.
-    #[test]
-    fn facial_animation_player_seek_animation_0x00850bb0_without_the_animation_stops() {
-        let (face, at) = Instance::seek_animation_instance(None, 1.5);
-        assert!(!face.is_playing());
-        assert_eq!(at, 1.5);
     }
 
     /// Two bones bound at levels 0 and 1, each with a snapshot (moved 1 along x, moved 1 along y) and the emotion

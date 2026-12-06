@@ -265,6 +265,7 @@ impl Conversation {
     }
 
     /// The start line [`Self::start`] found, if any.
+    #[cfg(test)]
     pub fn start_line(&self) -> Option<u32> {
         self.start
     }

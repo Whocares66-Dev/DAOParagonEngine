@@ -46,11 +46,12 @@ impl World {
     }
 
     /// Whether the next twitch pass of the object of id `id` rolls its countdown again ([`TwitchReset`]).
+    #[cfg(test)]
     pub fn twitch_reset_due(&self, id: u32) -> bool {
         self.part::<TwitchReset>(id).is_some()
     }
 
-    /// [`World::twitch_reset_due`], taken by the twitch pass.
+    /// Whether the next twitch pass rolls the countdown again ([`TwitchReset`]), taken by the pass.
     pub fn take_twitch_reset(&mut self, id: u32) -> bool {
         self.remove_part::<TwitchReset>(id).is_some()
     }

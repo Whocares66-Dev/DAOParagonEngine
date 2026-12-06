@@ -53,19 +53,12 @@ pub enum AnimationDone {
     /// A clip played over the body: its weight to 0 at once and the clip stopped (the object's slot 0xD0,
     /// `FadeOutFinishedAnimation`).
     FadeOut,
-    /// The body's pending deactivation carried out in place of the hand-on; the root motion's targets cleared.
+    /// The body's pending deactivation carried out in place of the hand-on; the root motion's targets cleared (its end
+    /// time and three flags, 0x00696CF3 to 0x00696D0B, as for [`Self::PlayNext`]).
     Deactivated,
     /// The next row played at speed 1 and the blend 3.0 (`CCObject::Play`, slot 0xB0, at 0x00696CEB); the root
     /// motion's targets cleared.
     PlayNext,
-}
-
-impl AnimationDone {
-    /// Whether the root motion's end time and its three flags are cleared after (0x00696CF3 to 0x00696D0B): for the
-    /// row playing, deactivated or handed on.
-    pub fn clears_root_motion(self) -> bool {
-        matches!(self, AnimationDone::Deactivated | AnimationDone::PlayNext)
-    }
 }
 
 /// The end of `object`'s clip `clip` while it plays `playing` (`CCObject::OnAnimEventAnimationDone` 0x00696C50), in the
@@ -228,7 +221,6 @@ mod tests {
                 playing,
             );
             assert_eq!(done, answer, "{case}");
-            assert_eq!(done.clears_root_motion(), !lunging, "{case}");
             assert_eq!(w.activity(c).unwrap().active, active, "{case}");
             assert_eq!(w.creature_data(c).root_motion.is_lunging(), lunging, "{case}");
         }

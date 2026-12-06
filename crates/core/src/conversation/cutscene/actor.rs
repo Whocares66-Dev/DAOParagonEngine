@@ -56,7 +56,8 @@ pub fn get_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat
 }
 
 /// `Actor::DispatchMappedCreatureAnimationSounds` (0x007CE560): a mapped creature's clip events are dispatched, sounds only,
-/// while the player's flag +0x11B is set ([`load_fires_clip_events`](crate::conversation::cutscene::actor_list::load_fires_clip_events)).
+/// while the player's flag +0x11B is set (the cut's field 5012, `CutscenePlayer::Load` 0x007E1910 at 0x007E20E1: 1 where
+/// the file has none, else the byte's `SETNZ`; read by paragon-formats' cutscene reader).
 pub fn dispatch_mapped_sounds(mapped: bool, player_flag: bool) -> bool {
     mapped && player_flag
 }

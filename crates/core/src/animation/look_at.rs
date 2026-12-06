@@ -924,6 +924,7 @@ impl Aim {
         self.dirty = true;
     }
 
+    #[cfg(test)]
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }

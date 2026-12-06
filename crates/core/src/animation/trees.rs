@@ -487,12 +487,9 @@ impl WieldTrees {
     }
 }
 
-/// The blend `ApplyWieldModelTrees` (0x006B78D0) asks the body overlay's slot 0 with (`s_wieldBodyOverlayWeight`, 0x00B0F26C).
-pub const WIELD_BODY_OVERLAY_BLEND: f32 = 0.05;
-
 /// What `CCCreature::ApplyWieldModelTrees` (0x006B78D0) does for an item: the trees it applies, each as
 /// `ApplyAnimationTree(kind, tree, 0)` (0x006B5B30) in order, and whether it asks the body overlay's slot 0 at
-/// [`WIELD_BODY_OVERLAY_BLEND`] (`SetBodyOverlayWeightSlot0` 0x006A6D90).
+/// [`crate::animation::body_overlay::BLEND`] (`s_wieldBodyOverlayWeight`; `SetBodyOverlayWeightSlot0` 0x006A6D90).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WieldApplied {
     pub trees: Vec<String>,
@@ -593,30 +590,6 @@ pub fn wield_trees_of(world: &World, data: &dyn Data, creature: u32) -> WieldTre
         .map(|o| o.combat.weapon_set())
         .unwrap_or_default();
     WieldTrees::of(record, main_hand_wield(world, data, creature).as_ref())
-}
-
-/// The trees `BuildModel` (0x006BDC70) gives a creature's animation set ([`built_trees`]) from what the world holds: its
-/// appearance, gender, combat state, modes, weapon set record and main hand item.
-pub fn built_trees_of(
-    world: &World,
-    data: &dyn Data,
-    creature: u32,
-    has_resource: &dyn Fn(&str) -> bool,
-) -> Option<TreeSet> {
-    world.get(creature)?;
-    // `BuildModel` is the creature's: an object of another class has no animation set from it.
-    let c = world.creature(creature)?;
-    let a = AppearanceTrees::of(data, world.model_state(creature)?.appearance);
-    let record = c.combat.weapon_set();
-    Some(built_trees(
-        &a,
-        crate::world::creature::appearance::gender(Some(c)) == crate::gui::portrait::GENDER_FEMALE,
-        has_resource,
-        c.combat.is_in_combat(),
-        &mode_trees(world, data, creature),
-        record,
-        main_hand_wield(world, data, creature).as_ref(),
-    ))
 }
 
 /// The BlendTree of each of the creature's active modal abilities (`CCCreatureStats` +0xF8, the list `SetCombatTrees` walks at
@@ -2137,13 +2110,14 @@ mod weapon_tree_tests {
     #[test]
     fn apply_wield_model_trees_asks_the_overlay_at_its_blend_0x006b79c2() {
         use crate::animation::body_overlay::{OverlayAsks, Step};
-        assert_eq!(WIELD_BODY_OVERLAY_BLEND, 0.05);
+        use crate::animation::body_overlay::BLEND;
+        assert_eq!(BLEND, 0.05);
         let mut asks = OverlayAsks::default();
         assert_eq!(
             asks.ask(0.2, 0.0, false, true),
             Step::Make {
                 weight: 0.2,
-                blend: WIELD_BODY_OVERLAY_BLEND
+                blend: BLEND
             }
         );
     }

@@ -51,7 +51,7 @@ pub(super) fn with_sounds(
 /// `cutscene::dispatch_mapped_sounds`). An update with no animation action live dispatches nothing, and the frame's events
 /// not taken are dropped (`ClientAIMaster::Update` 0x0064A2D0's `ClearEvents`). `mapped` is whether the actor drives an
 /// area's creature, `fires` the player's +0x11B (`SetAnimationTime` 0x007CE1B0 passes it to the seek; the cut's file sets it,
-/// core's `cutscene::load_fires_clip_events`), `sounds` its clips' sound events, `playing` each clip set now: its node, its
+/// field 5012 as paragon-formats reads it), `sounds` its clips' sound events, `playing` each clip set now: its node, its
 /// weight and its time within the clip; `heard` is updated to those times, a clip not set now dropped. A clip of no weight
 /// passes its events unheard (`ModelAnimationTree::Seek` 0x00813B00 fires only for an entry with `currentWeight > 0`).
 pub(super) fn hear_clips(

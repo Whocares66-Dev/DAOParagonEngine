@@ -234,24 +234,11 @@ pub fn near_hero(world: &World, speaker: u32) -> bool {
     }
 }
 
-/// The save list of live barks (16530) and its fields: the owner, the speaker, the conversation's name and the strref of the
-/// line it is at (`WriteToSave` 0x006FE900, `ReadFromSave` 0x006FED90).
-pub const SAVE_AMBIENT_LIST: u32 = 0x4092;
-pub const SAVE_AMBIENT_OWNER: u32 = 0x4093;
-pub const SAVE_AMBIENT_SPEAKER: u32 = 0x4094;
-pub const SAVE_AMBIENT_CONVERSATION: u32 = 0x4095;
-pub const SAVE_AMBIENT_LINE: u32 = 0x4096;
-
 /// A bark line's timer with no voice: `CAmbientDialogManager::PlayLine` (0x006FE4A0) stores 7.0 at 0x006FE501.
 pub const BARK_SECONDS: f32 = 7.0;
 /// A bark line's timer once its voice has started: 2.0, stored at 0x006FE72E. The line then stays as long as the voice
 /// sounds (`Update` 0x006FF570: HasVoice, IsVoiceFinished), not by the timer.
 pub const VOICED_BARK_SECONDS: f32 = 2.0;
-
-/// How long a bark's line stays before the manager asks its speaker's voice: 2 s where its voice started, 7 s where none did.
-pub fn bark_seconds(voiced: bool) -> f32 {
-    if voiced { VOICED_BARK_SECONDS } else { BARK_SECONDS }
-}
 
 /// A bark under way (`AmbientDialogEntry`, 0x38 bytes, constructor 0x006FE200).
 pub struct BarkEntry {

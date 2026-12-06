@@ -4,7 +4,7 @@
 use super::*;
 use crate::conversation::ambient::{
     ActiveBark, BARK_RANGE, BARK_SECONDS, BarkBuckets, BarkClear, Request, VOICED_BARK_SECONDS, arm_ambient_dialog,
-    bark_seconds, end_entry_look_ats, near_hero, play_line_look_ats, restore_order, speaker_in_dialogue,
+    end_entry_look_ats, near_hero, play_line_look_ats, restore_order, speaker_in_dialogue,
 };
 use crate::conversation::tags::listener_of;
 use crate::conversation::walk::start_line_of_text;
@@ -286,10 +286,6 @@ fn a_bark_line_shows_only_near_the_controlled_creature() {
 /// voice ends once a voice starts. [PlayLine 0x006FE4A0: 0x006FE501, 0x006FE6D0, 0x006FE72E; Update 0x006FF570]
 #[test]
 fn a_bark_line_lasts_seven_seconds_or_its_voice() {
-    assert_eq!(
-        (bark_seconds(false), bark_seconds(true)),
-        (BARK_SECONDS, VOICED_BARK_SECONDS)
-    );
     assert_eq!((BARK_SECONDS, VOICED_BARK_SECONDS), (7.0, 2.0));
     let mut s = Stage::new(bark_lines());
     s.ask();

@@ -290,13 +290,6 @@ pub fn actor_kept(id: i32) -> bool {
     id != -1
 }
 
-/// Part of `CutscenePlayer::Load` (0x007E1910): the player's flag +0x11B, set by the constructors, is the cut's field 5012
-/// (0x1394) read as a byte, 1 where the file has none (the default at 0x007E20B2, `ReadByte` at 0x007E20CB), and on for any
-/// byte but 0 (`SETNZ` at 0x007E20DB, stored at 0x007E20E1). `field` is the file's byte, none for a file without it.
-pub fn load_fires_clip_events(field: Option<u8>) -> bool {
-    field.is_none_or(|byte| byte != 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -995,40 +988,5 @@ mod cutscene_tests {
         assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
         reach.set_detail_far(CREATED_REACHES.1);
         assert_eq!(reach.update(near), CREATED_REACHES.1);
-    }
-}
-
-#[cfg(test)]
-mod euler_tests {
-    use super::*;
-    use crate::conversation::cutscene::actor::dispatch_mapped_sounds;
-
-    /// 0x007E20B2: the byte read for field 5012 defaults to 1, so a cut whose file has no such field fires its clips' events.
-    #[test]
-    fn load_0x007e1910_fires_clip_events_where_the_file_has_no_field() {
-        assert!(load_fires_clip_events(None));
-    }
-
-    /// 0x007E20D0, 0x007E20DB: a byte of 0 clears the flag the constructor set.
-    #[test]
-    fn load_0x007e1910_a_zero_byte_stops_the_clip_events() {
-        assert!(!load_fires_clip_events(Some(0)));
-    }
-
-    /// 0x007E20DB: `SETNZ`, so any byte but 0 sets the flag, not 1 alone.
-    #[test]
-    fn load_0x007e1910_any_other_byte_fires_the_clip_events() {
-        assert!(load_fires_clip_events(Some(1)));
-        assert!(load_fires_clip_events(Some(2)));
-        assert!(load_fires_clip_events(Some(255)));
-    }
-
-    /// The flag Load stores at 0x007E20E1 is the one `DispatchMappedCreatureAnimationSounds` (0x007CE560) tests: a cut whose
-    /// file writes 0 dispatches no clip sounds even for a mapped creature, and one without the field does.
-    #[test]
-    fn load_0x007e1910_a_cut_that_stops_its_events_silences_a_mapped_creature() {
-        assert!(!dispatch_mapped_sounds(true, load_fires_clip_events(Some(0))));
-        assert!(dispatch_mapped_sounds(true, load_fires_clip_events(None)));
-        assert!(!dispatch_mapped_sounds(false, load_fires_clip_events(None)));
     }
 }

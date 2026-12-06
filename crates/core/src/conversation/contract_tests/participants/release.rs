@@ -6,7 +6,8 @@
 use super::*;
 use crate::ai::ai_slice::run_pass;
 use crate::conversation::participants::{let_go, release_effects};
-use crate::conversation::scene_objects::{AMBIENT_CONTINUE, AMBIENT_ENABLED, release_look_at, send_ambient_continue};
+use crate::conversation::scene_objects::{AMBIENT_ENABLED, release_look_at, send_ambient_continue};
+use crate::scripting::event_types::ambient_continue::KIND as AMBIENT_CONTINUE;
 use crate::frame::{Owed, take_owed};
 use crate::world::placement::{Placed, SafeProbe};
 

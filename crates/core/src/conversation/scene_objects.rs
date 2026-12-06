@@ -26,9 +26,6 @@ use crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS;
 use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
-/// The number of the ambient-continue event (EVENT_TYPE_AMBIENT_CONTINUE).
-pub const AMBIENT_CONTINUE: i32 = ambient_continue::KIND;
-
 /// `Conversation::SendAmbientContinue` (0x007F26F0): the creature is told its ambient behaviour may go on, event 0x402 with
 /// itself as target, creator and object 0, at the end of a conversation or a staged scene (`ReleaseLookAt` 0x007F2800). The
 /// exe delivers it at once (`AIMaster::DeliverNow`, 0x007F27A4, which processes it before it returns, 0x0064ADD0): the

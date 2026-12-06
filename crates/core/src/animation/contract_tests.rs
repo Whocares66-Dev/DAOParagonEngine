@@ -111,7 +111,7 @@ fn a_one_shot_still_playing_hands_on_to_its_next_row_at_its_end() {
         rows.current(),
     );
     assert_eq!(done, AnimationDone::PlayNext);
-    assert!(done.clears_root_motion() && !w.creature_data(c).root_motion.is_lunging());
+    assert!(!w.creature_data(c).root_motion.is_lunging());
     let flinch = EndedClip {
         sampling: Sampling::Override,
         ..attack

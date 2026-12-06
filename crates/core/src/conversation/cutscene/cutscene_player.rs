@@ -237,10 +237,6 @@ impl CutscenePlayer {
         self.stage
     }
 
-    pub fn plays_until_voice(&self) -> bool {
-        self.play_until_voice
-    }
-
     pub fn skipped_to_end(&self) -> bool {
         self.skipped_to_end
     }
