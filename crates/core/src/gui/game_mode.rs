@@ -632,6 +632,37 @@ mod game_modes_tests {
         assert!(!w.effects(prop).unwrap()[0].visual.is_made());
     }
 
+    /// `GameModeCutscene::Enter` 0x00692980 (at 0x006929F4) and `Leave` 0x00692450 call `ShowRoofsForScene` with false, then
+    /// true; the dialogue mode's enter calls none and puts no input group (its `BeginConversation` 0x006913E0 does both, at
+    /// the first line shown), and its leave (0x006910D0) gives the roofs back and takes the group only under its `began` byte.
+    #[test]
+    fn the_scene_modes_show_the_roofs_where_the_exe_calls_it() {
+        use crate::game_modes::roof_fade::ShowRoofsForScene;
+        use crate::input::{modes::Slot, tables::Group};
+        let shown = |restore| ShowRoofsForScene { restore };
+        let mut w = World::default();
+        w.ask_and_take(GameMode::Cutscene, true);
+        assert_eq!(w.take_told::<ShowRoofsForScene>(), [shown(false)]);
+        w.leave_cutscene();
+        assert_eq!(w.take_told::<ShowRoofsForScene>(), [shown(true)]);
+        w.ask_and_take(GameMode::Dialog, true);
+        assert!(w.take_told::<ShowRoofsForScene>().is_empty(), "the enter shows none");
+        assert_eq!(w.input().modes.slot(Slot::GameMode), None, "nor puts the group");
+        w.leave_dialogue();
+        assert!(
+            w.take_told::<ShowRoofsForScene>().is_empty(),
+            "a conversation that never began"
+        );
+        w.ask_and_take(GameMode::Dialog, true);
+        // As `BeginConversation` leaves the mode.
+        w.modes.dialog.began = true;
+        w.input_mut().modes.activate(Slot::GameMode, Group::GameModeDialog);
+        w.leave_dialogue();
+        assert_eq!(w.take_told::<ShowRoofsForScene>(), [shown(true)]);
+        assert!(!w.modes.dialog.began);
+        assert_ne!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeDialog.into()));
+    }
+
     /// `MovementController::DirectionToTarget` 0x00A63770, at 0x00A637E2 (`Vector3::Normalized`): a creature on its aim point,
     /// closer than a squared length of 1e-6 in all three axes, faces +x; a delta over it faces its own direction, a nearly
     /// vertical one by its plane part.

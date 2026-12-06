@@ -49,6 +49,44 @@ fn a_dialogue_holds_its_owner_the_leader_and_the_speaker_until_it_is_left() {
     );
 }
 
+/// When a dialogue shows its first line, the dialogue mode shall immediately activate its input group and show the
+/// roofs; when it is left, it shall immediately take the group and give the roofs back. [BeginConversation 0x006913E0:
+/// `Activate` at 0x00691716, `ShowRoofsForScene(false)`; Leave 0x006910D0: under the `began` byte,
+/// `DeactivateDialogInputMode`, `ShowRoofsForScene(true)`]
+#[test]
+fn a_begun_dialogue_holds_its_input_group_and_shows_the_roofs_until_it_is_left() {
+    use crate::game_modes::roof_fade::ShowRoofsForScene;
+    use crate::input::{modes::Slot, tables::Group};
+    let mut s = Stage::new(line_reply_line());
+    s.ask();
+    s.take();
+    assert_eq!(
+        s.world.input().modes.slot(Slot::GameMode),
+        Some(Group::GameModeDialog.into())
+    );
+    assert_eq!(
+        s.world.take_told::<ShowRoofsForScene>(),
+        [ShowRoofsForScene { restore: false }]
+    );
+    s.voice(None);
+    s.update(1.0);
+    assert!(s.select(0));
+    s.update(0.0);
+    s.voice(None);
+    s.update(1.0);
+    s.skip();
+    s.update(0.0);
+    assert_eq!(s.game_mode(), GameMode::Explore);
+    assert_eq!(
+        s.world.take_told::<ShowRoofsForScene>(),
+        [ShowRoofsForScene { restore: true }]
+    );
+    assert_ne!(
+        s.world.input().modes.slot(Slot::GameMode),
+        Some(Group::GameModeDialog.into())
+    );
+}
+
 /// When a line with no cut is shown, the dialogue mode shall immediately deliver event 86 to the module from the line's
 /// speaker where the speaker is a creature. [ShowLine 0x0068E250; enters_dialogue over AIMaster::DeliverNow 0x0064AD80]
 #[test]

@@ -311,20 +311,6 @@ impl Plugin for CameraFadePlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CameraFadeSystems;
 
-/// What says whether a conversation or a cutscene is on.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct Scene<'w> {
-    dialogue: Res<'w, crate::conversation::dialogue::Dialogue>,
-    cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
-}
-
-impl Scene<'_> {
-    /// Whether the game is in a mode the roofs show in: a conversation or a cutscene.
-    pub(crate) fn on(&self) -> bool {
-        self.cutscenes.playing.is_some() || self.dialogue.speaker().is_some()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

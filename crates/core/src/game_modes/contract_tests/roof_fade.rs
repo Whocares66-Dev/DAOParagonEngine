@@ -65,11 +65,18 @@ fn reset_in_scene(camera: Camera, dt: f32) -> Frame {
     }
 }
 
-/// The value given the cut-away meshes after a new game's fade is given `frames`.
+/// The value given the cut-away meshes after a new game's fade is given `frames`: a scene's beginning and its end call
+/// `ShowRoofsForScene` as the scene modes call it (`BeginConversation` 0x006913E0, `GameModeCutscene::Enter` 0x00692980;
+/// the two leaves), and the explore camera's controller runs out of a scene alone.
 fn after(frames: &[Frame]) -> f32 {
     let mut fade = RoofFade::default();
+    let mut in_scene = false;
     for f in frames {
-        fade.update(f.scene, f.camera == Camera::Above, f.reset, f.dt);
+        if f.scene != in_scene {
+            fade.show_roofs_for_scene(!f.scene);
+            in_scene = f.scene;
+        }
+        fade.update(!f.scene, f.camera == Camera::Above, f.reset, f.dt);
     }
     fade.value
 }

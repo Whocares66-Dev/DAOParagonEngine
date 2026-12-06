@@ -7,6 +7,16 @@ use crate::math::ease::sine_ease;
 /// The roofs' fade over this long (seconds) when the cutoff's test changes.
 pub const ROOF_FADE: f32 = 0.2;
 
+/// `GameModeController::ShowRoofsForScene` (0x006403F0) called by a scene mode, told to the host that holds the fade
+/// ([`RoofFade::show_roofs_for_scene`]): `restore` false as a conversation begins (`GameModeDialog::BeginConversation`
+/// 0x006913E0, at the first line it shows) and as a cutscene is entered (`GameModeCutscene::Enter` 0x00692980 at
+/// 0x006929F4); true as a conversation that began is left (`GameModeDialog::Leave` 0x006910D0, under its `began` byte) and
+/// as a cutscene is left (`GameModeCutscene::Leave` 0x00692450, after its end script and its camera reset).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct ShowRoofsForScene {
+    pub restore: bool,
+}
+
 /// The game-mode controller's roof fade (+0xB0) and the controller's state of it (+0x9C), and the value last given the
 /// cut-away meshes.
 #[derive(Clone, Debug)]
@@ -20,9 +30,7 @@ pub struct RoofFade {
     /// The value kept while a conversation or a cutscene shows the roofs (+0xC0), given back as it ends
     /// ([`RoofFade::show_roofs_for_scene`]).
     saved: f32,
-    /// Whether the last frame was in a conversation or a cutscene, and a view's reset asked since the explore controller
-    /// last ran ([`RoofFade::update`]).
-    in_scene: bool,
+    /// A view's reset asked since the explore controller last ran ([`RoofFade::update`]).
     reset_due: bool,
     pub shown: f32,
 }
@@ -37,7 +45,6 @@ impl Default for RoofFade {
             length: 0.0,
             time: 0.0,
             saved: 1.0,
-            in_scene: false,
             reset_due: false,
             shown: 1.0,
         }
@@ -92,22 +99,20 @@ impl RoofFade {
         self.value = to;
     }
 
-    /// The frame's fade, by the game's mode. `ShowRoofsForScene` (0x006403F0) is called as a conversation or a cutscene
-    /// begins and as it ends, which the host sees as `scene_on` changing ([`Self::show_roofs_for_scene`]). While the scene
-    /// lasts the explore controller's test is not made: `UpdateRoofFade` (0x0076F5A0) is `CameraControllerExplore::Update`'s
-    /// (0x007714B0) and the reset's, and the dialog and cutscene modes' `UpdateCamera` is the base mode's (0x006942C0), the
-    /// rig's update with no controller's; so the value stays the one the scene set. Out of a scene the test is followed
-    /// ([`Self::follow`]: `above`, and `reset` for a view reset behind the leader). A reset asked while the scene lasts
-    /// reaches the fade at the controller's next update, as the one `GameModeCutscene::Leave` (0x00692450) asks for before
-    /// its `ShowRoofsForScene(true)` does.
-    pub fn update(&mut self, scene_on: bool, above: bool, reset: bool, dt: f32) {
-        if std::mem::replace(&mut self.in_scene, scene_on) != scene_on {
-            self.show_roofs_for_scene(!scene_on);
-        }
+    /// The frame's fade (`GameModeController::Update` 0x00641F90: the mode's update, then the fade advanced, 0x00641FFA).
+    /// Where the explore camera's controller ran (`explore`: explore and combat, whose `UpdateCamera` 0x0070B6C0 alone
+    /// calls `CameraControllerExplore::Update` 0x007714B0, and with it `UpdateRoofFade` 0x0076F5A0) its test is followed
+    /// ([`Self::follow`]: `above`, and `reset` for a view reset behind the leader); in any other mode the fade only advances,
+    /// so a conversation's or a cut's value, set at once by [`Self::show_roofs_for_scene`], stays. A reset asked meanwhile
+    /// reaches the fade at the controller's next run, as the one `GameModeCutscene::Leave` (0x00692450) asks for before its
+    /// `ShowRoofsForScene(true)` does.
+    pub fn update(&mut self, explore: bool, above: bool, reset: bool, dt: f32) {
         self.reset_due |= reset;
-        if !scene_on {
+        if explore {
             let reset = std::mem::take(&mut self.reset_due);
             self.follow(above, reset, dt);
+        } else {
+            self.step(dt);
         }
     }
 

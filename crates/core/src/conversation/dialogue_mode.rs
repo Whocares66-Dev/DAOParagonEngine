@@ -133,14 +133,24 @@ impl Screen {
 /// from a line that is shown: the journal's record opened (0x0069156F); the controlled creature's movement controller to
 /// state 0; the hostiles made inactive (`DeactivateHostiles` 0x0068F6B0, its one caller here, after the screen is shown
 /// and before the owner is touched), so the scripts of the lines passed over before this one have run by then and a
-/// conversation that shows no line deactivates none; the lockout 0; and, with a camera partner and the owner creature
-/// both there, the owner's commands cleared and the owner stopped and turned to face the partner. The movements are the
-/// host's ([`DialogueMode::take_entry_acts`]).
+/// conversation that shows no line deactivates none; the mode's input group activated (`Activate` at 0x00691716) and its
+/// `began` byte set, which the leave reads; the lockout 0; with a camera partner and the owner creature both there, the
+/// owner's commands cleared and the owner stopped and turned to face the partner; and last the roofs shown
+/// (`ShowRoofsForScene(false)`, [`crate::game_modes::roof_fade::ShowRoofsForScene`]). The movements are the host's
+/// ([`DialogueMode::take_entry_acts`]).
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
     talk.world.plots_mut().journal.begin_conversation();
     talk.scripts.with_game(talk.world, &mut |game| {
         crate::world::objects::script_commands::deactivate_hostiles(game)
     });
+    {
+        use crate::input::{modes::Slot, tables::Group};
+        talk.world
+            .input_mut()
+            .modes
+            .activate(Slot::GameMode, Group::GameModeDialog);
+    }
+    talk.world.modes.dialog.began = true;
     screen.lockout = Lockout::default();
     let world = &mut *talk.world;
     let owner = conversation.owner();
@@ -159,6 +169,7 @@ pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conve
             _ => screen.entry_acts.push((owner, step)),
         }
     }
+    world.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: false });
 }
 
 /// `GameModeDialog::ShowLine` (0x0068E250) as far as the rules hold it, in its order: the journal's line (the speaker's name

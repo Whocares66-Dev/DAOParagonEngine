@@ -83,17 +83,17 @@ impl World {
         let input = self.input_mut();
         // The old mode's Leave takes its group if it is still there. CharGen's takes only `GameModeCharGen` (the name at
         // 0x00B12FF0 pushed at 0x007196B7 for the `Deactivate` at 0x007196E6), so a level-up's stays until the next enter
-        // replaces it.
-        if let Some(group) = mode_group(left, false) {
+        // replaces it. The conversation's is its leave's own, under its `began` byte (`World::dialogue_mode_leave`).
+        if let Some(group) = mode_group(left, false).filter(|_| left != GameMode::Dialog) {
             input.modes.deactivate(Slot::GameMode, group);
         }
         if left.is_explore_or_combat() {
             input.explore_leave(entered);
         }
         // The new mode's Enter puts its group (character creation's the level-up's where its byte +0x84 is set, the test
-        // at 0x00719575). The conversation's goes on as its first line is shown (`BeginConversation` 0x006913E0, the
-        // `Activate` at 0x00691716), which the enter does in the same switch (0x0068FE40 -> `PlayStartLine`).
-        if let Some(group) = mode_group(entered, level_up) {
+        // at 0x00719575). The conversation's enter puts none: its group goes on as its first line is shown
+        // (`BeginConversation` 0x006913E0, the `Activate` at 0x00691716), which may be frames later or never.
+        if let Some(group) = mode_group(entered, level_up).filter(|_| entered != GameMode::Dialog) {
             input.modes.activate(Slot::GameMode, group);
         }
         if entered.is_explore_or_combat() {
@@ -345,7 +345,11 @@ mod tests {
         w.switch_input_mode(GameMode::Explore, GameMode::Combat);
         assert_eq!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeCombat.into()));
         w.switch_input_mode(GameMode::Combat, GameMode::Dialog);
-        assert_eq!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeDialog.into()));
+        assert_eq!(
+            w.input().modes.slot(Slot::GameMode),
+            None,
+            "the conversation's group waits for its begin"
+        );
         w.switch_input_mode(GameMode::Dialog, GameMode::Loading);
         assert_eq!(w.input().modes.slot(Slot::GameMode), None, "loading has no group");
     }

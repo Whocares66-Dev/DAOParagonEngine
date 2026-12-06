@@ -38,6 +38,10 @@ pub(crate) struct DialogModeState {
     /// The leave is under way (+0x308, set at 0x006910FE, cleared at 0x006913BA): a participant asked about then is no
     /// longer one ([`World::is_participant`]).
     pub(crate) leaving: bool,
+    /// The conversation began (`began`): set by `BeginConversation` (0x006913E0) at the first line shown, which activates
+    /// the mode's input group and shows the roofs; the leave (0x006910D0) undoes those two only where it is set, and
+    /// clears it.
+    pub(crate) began: bool,
     /// The game was paused when the mode was entered (`wasPaused`, read at the enter's end, after the start line): the
     /// leave pauses it again.
     pub(crate) was_paused: bool,
@@ -130,6 +134,13 @@ impl World {
             f.game.tables = host.data();
             crate::world::objects::script_commands::reactivate_hostiles(&mut f.game);
         }
+        // Under the `began` byte (cleared there): the mode's input group taken (`DeactivateDialogInputMode`) and the roofs
+        // given back (`ShowRoofsForScene(true)`); the camera rig's place put back is the host's.
+        if std::mem::take(&mut self.modes.dialog.began) {
+            use crate::input::{modes::Slot, tables::Group};
+            self.input_mut().modes.deactivate(Slot::GameMode, Group::GameModeDialog);
+            self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: true });
+        }
         host.delete_conversation(self);
         self.released_walkers = self.conversation_state_mut().keep_out.leave();
         self.modes.dialog.leaving = false;
@@ -143,6 +154,7 @@ impl World {
     /// let go (0x00692BFA: the host's, on the switch published, [`GameMode::releases_party_area_slots`]) and the area's
     /// type 2 effects' visuals stopped (0x00692BFF).
     fn cutscene_mode_enter(&mut self, host: &mut dyn FrameHost) {
+        self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: false }); // 0x006929F4
         self.conversation_state_mut().cutscene_mode.enter();
         self.set_held(true);
         self.clear_current_area_type2_visuals(host);
@@ -155,6 +167,7 @@ impl World {
         self.conversation_state_mut().cutscene_mode.subtitle_mut().clear(None);
         host.end_cutscene(self);
         self.set_held(false);
+        self.tell(crate::game_modes::roof_fade::ShowRoofsForScene { restore: true });
     }
 
     /// The dialogue's and the cut's enters alike, after the party's area slots are let go: `ClearType2EffectVisualsInArea`

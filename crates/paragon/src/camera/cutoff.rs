@@ -33,7 +33,6 @@
 //! also sets every mesh of it cut away; 1 clears them all): the candles, fires, torches and sun beams placed in rooms
 //! (`emitter_cutoff_opacity`, render/vfx/emitter.rs, reading [`RoofFade`]'s `shown`).
 
-use super::Scene;
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::prelude::*;
@@ -124,8 +123,9 @@ pub(super) fn fade_roofs(
     time: Res<Time<crate::frame::Frame>>,
     game: Res<crate::camera::GameCamera>,
     mut resets: MessageReader<crate::camera::CameraReset>,
+    mut scenes: MessageReader<paragon_core::game_modes::roof_fade::ShowRoofsForScene>,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     cutoff: Res<Cutoff>,
-    scene: Scene,
     mut fade: ResMut<RoofFade>,
     mut scene_cutoff: ResMut<SceneCutoff>,
     mut meshes: Query<(Entity, &mut PathMaterials, Option<&CameraFaded>, &mut Visibility), With<CutAway>>,
@@ -133,12 +133,17 @@ pub(super) fn fade_roofs(
     mut assets: FadeAssets,
 ) {
     let reset = resets.read().count() > 0;
+    // `ShowRoofsForScene` (0x006403F0), as the scene modes called it (core's `ShowRoofsForScene`).
+    for shown in scenes.read() {
+        fade.show_roofs_for_scene(shown.restore);
+    }
     match game.eye_and_focus() {
         Some((eye, focus)) => {
-            // `ShowRoofsForScene` (0x006403F0) as a conversation or a cutscene begins and ends; out of one, 0x0076F5A0: the
-            // fade started as the test's answer changes, at once on a reset.
+            // In explore and combat, whose camera controller makes the test (0x0076F5A0): the fade started as the test's
+            // answer changes, at once on a reset; in any other mode it only advances.
             let above = eye.z - focus.z > cutoff.height;
-            fade.update(scene.on(), above, reset, time.delta_secs());
+            let explore = controller.mode().is_explore_or_combat();
+            fade.update(explore, above, reset, time.delta_secs());
         }
         // Another camera: the fade let go, the meshes shown again below.
         None => *fade = RoofFade(paragon_core::game_modes::roof_fade::RoofFade::released(fade.shown)),
@@ -191,8 +196,6 @@ mod tests {
         world.init_resource::<Time<crate::frame::Frame>>();
         world.init_resource::<Messages<crate::camera::CameraReset>>();
         crate::scripting::rules::rules_into(&mut world, paragon_core::world::World::default());
-        world.init_resource::<crate::conversation::dialogue::Dialogue>();
-        world.init_resource::<crate::conversation::cutscene::Cutscenes>();
         world.init_resource::<RoofFade>();
         world.init_resource::<SceneCutoff>();
         world.insert_resource(Cutoff {
