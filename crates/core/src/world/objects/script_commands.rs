@@ -1128,6 +1128,10 @@ mod orientation_tests {
             (facing(Vec3::ZERO) - 90.0).abs() < 1e-3,
             "zero: acos(0), the sign's cross 0 so positive"
         );
+        assert!(
+            (facing(Vec3::new(-1.0, 0.0, 0.0)) + 90.0).abs() < 1e-3,
+            "to -x: -90 as the exe passes it to MarkDisabledArc (0x006AC5BF), not 270"
+        );
     }
 
     /// `CCCreature::OnOrientationChanged` 0x006A0190 runs `CCObject::OnOrientationChanged` 0x006955C0 first (0x006A0193): a

@@ -352,7 +352,12 @@ pub struct Flight {
 impl Flight {
     /// A prj_base row's flight; none for row 0 or one not read. The columns are those `ProjectileCache::ProjectileEntry::Load`
     /// (0x007E68C0) reads into the cache entry (ModelName, Acceleration, MinSpeed, TopSpeed, ImpactTimeout, the two collisions,
-    /// Simulation, AlphaFade); the cache itself (`CreateEntry` 0x007E8B30) is the M2DA reads' own.
+    /// Simulation, AlphaFade), each cell the entry's constructor's 0 where the row lacks it (0x007E8AB0) and taken as read, a
+    /// negative MinSpeed or a TopSpeed of 0 included; the cache itself (`CreateEntry` 0x007E8B30) is the M2DA reads' own.
+    /// `InitialSpeed` and `Mass` are the launch's reads (0x007E80E0) into the projectile's constructor's 0.0.
+    ///
+    /// Left: a row without `InitialSpeed` is taken as a row not read (none), where the exe makes a projectile of speed 0;
+    /// every vanilla prj_base row has the cell, and the uses take a flight's presence as their projectile's.
     pub fn read(data: &dyn Data, projectile: i32) -> Option<Self> {
         if projectile <= 0 {
             return None;
@@ -360,8 +365,8 @@ impl Flight {
         let float = |c: &str| data.m2da_float(TABLE_PROJECTILES, c, projectile, "");
         let initial = float("InitialSpeed")?;
         let acceleration = float("Acceleration").unwrap_or(0.0);
-        let top = float("TopSpeed").filter(|t| *t > 0.0).unwrap_or(initial.max(1.0));
-        let min = float("MinSpeed").unwrap_or(0.0).max(0.0);
+        let top = float("TopSpeed").unwrap_or(0.0);
+        let min = float("MinSpeed").unwrap_or(0.0);
         let simulation = data
             .m2da_int(TABLE_PROJECTILES, "Simulation", projectile, "")
             .is_some_and(|s| s != 0);
@@ -894,13 +899,12 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
 /// - with no hit list (`hits` none, as `Arrive` 0x007E90B0 raises it) object 2 the record's target (+4, 0x007E72BC); with
 ///   one (a sweep's, 0x007E8C10) objects 2 and up its ids in order, and none at all for an empty list (0x007E72CB-0x007E7311).
 ///
-/// The exe's creator (+0x24, 0x007E722D) is the projectile's own id; Paragon's ability projectile (the app's) is no world
-/// object, so the caster stands in for it. The event's target is left unset (the constructor's -1, 0x0069BAC0), which the
-/// dispatcher makes the receiver.
+/// The creator (+0x24, 0x007E722D) is the projectile's own id, `projectile`. The event's target is left unset (the
+/// constructor's -1, 0x0069BAC0), which the dispatcher makes the receiver.
 pub fn queue_ability_cast_impact(
     world: &mut World,
     data: &dyn Data,
-    caster: u32,
+    projectile: u32,
     receiver: u32,
     record: &CastRecord,
     flying: &crate::game::combat::projectile::Flying,
@@ -917,7 +921,7 @@ pub fn queue_ability_cast_impact(
     };
     let struck = hits.map_or_else(|| vec![record.target], <[u32]>::to_vec);
     let e = crate::scripting::event_types::ability_cast_impact::projectile(
-        caster,
+        projectile,
         receiver,
         item,
         &struck,

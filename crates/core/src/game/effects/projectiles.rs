@@ -331,6 +331,15 @@ pub fn caster_hold_node(world: &World, owner: u32, caster_hook: i32) -> Option<(
     Some((posed.crust_nodes[index].1, turn))
 }
 
+/// Whether a projectile's weapon trails are on, as `CProjectile::SetWeaponTrailsActive` (0x007E7FC0) is called on it: off
+/// from its start (`Start` 0x007E8700 pushes 0, 0x007E879B), on from its launch (`Launch` 0x007E80E0 pushes 1) and off at
+/// its arrival (`Arrive` 0x007E90B0); and the call does nothing at all for a projectile whose crust effect was placed (its
+/// handle +0x484 not -1, the test at 0x007E7FE2; `AttachToHoldNode` 0x007E6F70 places it at the start where +0x4AC is not
+/// 0), so such a one never trails.
+pub fn weapon_trails_on(launched: bool, arrived: bool, crust: i32) -> bool {
+    launched && !arrived && crust == 0
+}
+
 /// `CProjectile::AttachToHoldNode` (0x007E6F70), where a held projectile's model is put. With its owner (+0x4BC), the
 /// owner's model and its hold node (`GetCasterHoldNode` 0x007E6DA0: the owner's crust hook +0x4B4 where that is not 0,
 /// else its `Prop01`) it is made that node's child at this place in the node's frame: the unit z (`Math::Vector4f::UnitZW`
@@ -469,14 +478,15 @@ pub struct ProjectileArrival {
 /// What the projectile of prj_base row `row` does with the object it ends on, `ended_on`, its +0x4C0 as `Arrive` (0x007E90B0)
 /// reads it: its target, which a miss has cleared (`ScatterMissAim` 0x007E79C1), or the object whose shape stopped it
 /// (0x007E949B; a wall leaves no object's id there). None where no such object is (`GetObjectById` at 0x007E90D9, the `JZ`
-/// 0x007E90E2): a miss's flight, a wall, a target gone. With the object, it sticks in it only where the row's
+/// 0x007E90E2, [`World::object`]: a miss's flight, a wall, a target gone; an object with no model is found all the same,
+/// the stick then finding no hook node to hang from). With the object, it sticks in it only where the row's
 /// `ImpactTimeout` (the cache entry's +0x34) is above 0 (`FLDZ / FCOMP / TEST AH,0x5 / JP` at 0x007E90F5..0x007E90FF: 0, a
 /// negative and a NaN do not stick), so a bolt that does not stay is not attached; then the row's `SoundMatType` (column
 /// 0x35DB27AA of table 4, prj_base, read as an int at 0x007E912A) is handed to the object's slot +0xD8 with the projectile's
 /// new place (0x007E9147), which plays its impact ([`crate::audio::materials::play_impact_sound`]) whatever the blow's
 /// result was; a row without the cell plays nothing (`JZ` 0x007E9131).
 pub fn arrival_on(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Option<ProjectileArrival> {
-    world.get(ended_on).and(world.model_state(ended_on))?;
+    world.object(ended_on)?;
     let stick = data
         .m2da_float(PROJECTILES_TABLE, "ImpactTimeout", row, "")
         .is_some_and(|timeout| timeout > 0.0);

@@ -875,6 +875,7 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
             shooter: p.owner,
             key: id,
             row: p.kind,
+            crust: p.crust,
             phase: crate::render::arrows::ArrowPhase::Arrived {
                 at: at.glam(),
                 heading,

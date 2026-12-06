@@ -76,7 +76,7 @@ pub fn animation(cast: Cast, hit: i32, not_left: Option<i32>) -> EventData {
 }
 
 /// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's, creator `creator` (the projectile's own
-/// id in the exe, 0x007E722D; the caster here), the target field left -1; object 0 the receiver and 1 the item
+/// id, 0x007E722D), the target field left -1; object 0 the receiver and 1 the item
 /// (0x007E7230, 0x007E7240), ints 0 and 1 (0x007E726A..0x007E727E), vectors 0 and 1, then the ids struck from object 2.
 pub fn projectile(
     creator: u32,

@@ -771,15 +771,15 @@ pub fn wrap_angle(angle: f32) -> f32 {
     crate::math::angle::wrap_degrees(angle, 0.0, FULL_TURN)
 }
 
-/// The bearing of a creature's facing (clockwise from +Y, like the places), here from 0 to 360: `SignedAngleBetween`
-/// (0x004D4D10) of its orientation vector (+0x130) and `Vector3::UnitY`, as `RefreshMeleeRing` (0x006AC5BF), the place
-/// finder (0x007CAF60) and `GetCreaturesInMeleeRing` (0x006712F0) take it. Its size is `AngleBetweenUnit` (0x004D4B80),
-/// acos of the 3-D dot not normalized, so acos(y): the yaw only for a horizontal unit vector; a tilted or short one is
-/// another angle, and (0, 0, 0) is +90 (DAOLib dev/TURN_BASED.md, "The angle's sign"). The places wrap it to 0..360 as
-/// they use it (`WrapAngle` 0x007CAD20), so the range is not seen.
+/// The bearing of a creature's facing (clockwise from +Y, like the places), from -180 to 180: `SignedAngleBetween`
+/// (0x004D4D10) of its orientation vector (+0x130) and `Vector3::UnitY`, as `RefreshMeleeRing` (0x006AC510, the call at
+/// 0x006AC5BF) hands it to `MarkDisabledArc` (0x007CB240) and `GetCreaturesInMeleeRing` (0x006712F0) adds it, unwrapped.
+/// Its size is `AngleBetweenUnit` (0x004D4B80), acos of the 3-D dot not normalized, so acos(y): the yaw only for a
+/// horizontal unit vector; a tilted or short one is another angle, and (0, 0, 0) is +90 (DAOLib dev/TURN_BASED.md, "The
+/// angle's sign"). The places wrap the sum of it and an arc's end once (`WrapAngle` 0x007CAD20); a facing wrapped to 0..360
+/// first would round twice.
 pub fn ring_facing(o: &ObjectPlace) -> f32 {
-    // Wrapped as the places wrap it (`WrapAngle` 0x007CAD20).
-    o.orientation.signed_angle_between(Vec3::Y).rem_euclid(360.0)
+    o.orientation.signed_angle_between(Vec3::Y)
 }
 
 /// The stand radius `MeleeRing::Claim` (0x007CC2B0) works from: the ring's stored radius less 0.1 (`FSUB double [0x00AE7D70]`
@@ -1407,11 +1407,10 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     let Some(ring) = rings_of(world, owner).and_then(|r| r.rings.get(ring)) else {
         return Vec::new();
     };
-    // The signed angle as `SignedAngleBetween` answers it (0x006713F0), from -180 to 180, added to each end as a float
-    // (0x00671406, 0x0067141C) before the ring wraps the sums: not [`ring_facing`]'s 0 to 360, which would put a sum the
-    // exe has at 0 on the closed range's 360 (an arc from a negative facing's own negation to a turn past it is 0 to
-    // 360, the whole ring, not 360 to 360, nobody).
-    let face = o.orientation.signed_angle_between(Vec3::Y);
+    // The signed angle (0x006713F0), from -180 to 180, added to each end as a float (0x00671406, 0x0067141C) before the
+    // ring wraps the sums: a facing wrapped first would put a sum the exe has at 0 on the closed range's 360 (an arc from a
+    // negative facing's own negation to a turn past it is 0 to 360, the whole ring, not 360 to 360, nobody).
+    let face = ring_facing(o);
     let (start, end) = (wrap_angle(start + face), wrap_angle(end + face));
     let span = arc_length(start, end);
     let first = floor_to_place(start) as usize;

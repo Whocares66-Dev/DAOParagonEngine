@@ -931,6 +931,20 @@ fn a_placeables_projectile_leaves_from_its_crust_hook_2() {
     assert_eq!(p.phase, Phase::Flying);
 }
 
+/// While a projectile is held its weapon trails shall be off, in flight on, from its arrival off; and a projectile with a
+/// crust effect shall never trail. [CProjectile::SetWeaponTrailsActive 0x007E7FC0: nothing where the effect handle +0x484
+/// is set (0x007E7FE2); Start 0x007E8700 pushes 0 (0x007E879B), Launch 0x007E80E0 1, Arrive 0x007E90B0 0]
+#[test]
+fn a_projectile_trails_in_flight_unless_it_carries_a_crust() {
+    use crate::game::effects::projectiles::weapon_trails_on;
+    /// Fixture: a crust effect row.
+    const CRUST: i32 = 1043;
+    assert!(!weapon_trails_on(false, false, 0), "held");
+    assert!(weapon_trails_on(true, false, 0), "in flight");
+    assert!(!weapon_trails_on(true, true, 0), "arrived");
+    assert!(!weapon_trails_on(true, false, CRUST), "a crust: never");
+}
+
 /// When the projectiles are cleared (a cut's start, the light loading's reset, an area's destruction), the projectile
 /// manager shall remove every projectile, held or flying, with no impact then or at any later update, and tell the host to
 /// drop every drawing of one. [`ClearProjectiles` 0x00442940 = `RemoveAllProjectiles` 0x006799A0: `RemoveProjectile`

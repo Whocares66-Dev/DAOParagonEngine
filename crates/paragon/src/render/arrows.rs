@@ -33,14 +33,16 @@ pub struct ArrowSeen {
     pub key: u32,
     /// The prj_base row.
     pub row: i32,
+    /// Its crust effect (+0x4AC), 0 for none.
+    pub crust: i32,
     pub phase: ArrowPhase,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum ArrowPhase {
     /// Made and held at the shooter's Prop01 (state 1), each frame until it leaves: at `at` in the node's frame, its crust
-    /// effect `crust` (+0x4AC, 0 for none) placed on it (`paragon_core::game::effects::projectiles::attach_to_hold_node`, 0x007E6F70).
-    Held { at: Vec3, crust: i32 },
+    /// effect placed on it (`paragon_core::game::effects::projectiles::attach_to_hold_node`, 0x007E6F70).
+    Held { at: Vec3 },
     /// In flight at `at` (the game's space), its velocity's way `heading`.
     Flying { at: Vec3, heading: Vec3 },
     /// Arrived at `at`. `target` is the object it sticks in (the creature it hit, or an object that stopped it), none for a
@@ -66,6 +68,8 @@ struct Drawn {
     landed: bool,
     /// The creature or object it is stuck in: made a child of its model at its arrival (the exe's +0x441, +0x4C0 the target).
     stuck_in: Option<u32>,
+    /// Its crust effect (+0x4AC), 0 for none.
+    crust: i32,
     /// Its crust effect has been asked for, the frame after its model is made (as a script projectile's, `Fired`).
     crust_placed: bool,
 }
@@ -171,7 +175,8 @@ fn draw_arrows(
                 .and_then(|e| globals.get(e).ok())
                 .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()));
             match ev.phase {
-                ArrowPhase::Held { at, crust } => {
+                ArrowPhase::Held { at } => {
+                    let crust = ev.crust;
                     if let Some(entity) = found {
                         if let Ok((_, mut d)) = drawn.get_mut(entity) {
                             // Its crust effect placed on it at scale 1 (0x007E7062), once its model's nodes are drawn.
@@ -212,6 +217,7 @@ fn draw_arrows(
                                 flying: false,
                                 landed: false,
                                 stuck_in: None,
+                                crust: ev.crust,
                                 crust_placed: false,
                             },
                             Transform::from_translation(at),
@@ -260,6 +266,7 @@ fn draw_arrows(
                                         flying: true,
                                         landed: false,
                                         stuck_in: None,
+                                        crust: ev.crust,
                                         crust_placed: false,
                                     },
                                     place,
@@ -356,7 +363,6 @@ fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
         let phase = match p.phase {
             Phase::Held => ArrowPhase::Held {
                 at: attach_to_hold_node(p.offset).glam(),
-                crust: p.crust,
             },
             Phase::Flying => ArrowPhase::Flying {
                 at: place.position.glam(),
@@ -370,6 +376,7 @@ fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
             shooter: p.owner,
             key: id,
             row: p.kind,
+            crust: p.crust,
             phase,
         });
     }
@@ -634,16 +641,17 @@ fn clear_drawings(
     }
 }
 
-/// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs): on from its load in the hand (0x007E6F70 calls
-/// 0x007E7FC0(1); the launch's call finds them on), off at its arrival (0x007E90B0 at 0x007E90C0) to fade out. Each frame,
-/// as the model's nodes are made after the arrow.
+/// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs), as core's `weapon_trails_on` says: off in the hand, on
+/// in flight, off at the arrival to fade out, and never with a crust effect. Each frame, as the model's nodes are made after
+/// the arrow.
 fn arrow_trails(
     arrows: Query<(Entity, &Drawn)>,
     children: Query<&Children>,
     mut trails: Query<&mut crate::render::trails::WeaponTrail>,
 ) {
     for (entity, d) in &arrows {
-        crate::render::trails::switch_model(entity, !d.landed, false, &children, &mut trails);
+        let on = paragon_core::game::effects::projectiles::weapon_trails_on(d.flying, d.landed, d.crust);
+        crate::render::trails::switch_model(entity, on, false, &children, &mut trails);
     }
 }
 
@@ -698,6 +706,7 @@ mod tests {
             flying: true,
             landed: true,
             stuck_in,
+            crust: 0,
             crust_placed: false,
         }
     }
@@ -714,6 +723,7 @@ mod tests {
             flying: false,
             landed: false,
             stuck_in: None,
+            crust: 0,
             crust_placed: false,
         };
         let mut world = paragon_core::world::World::default();

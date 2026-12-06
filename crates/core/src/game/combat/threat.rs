@@ -97,8 +97,10 @@ impl ThreatTable {
     /// A script's change to an enemy's threat (`ScriptBackend::ForScript_UpdateThreatTable` 0x00741D80).
     ///
     /// The cap is the exe's, one past what it means: a table of five takes a newcomer only when its change is at least
-    /// the fifth's hatred (refused, the table is left unsorted), so the table reaches six; at six the entry at the old
-    /// last index is erased after the sort, which is the last-ranked, newcomer or not.
+    /// the fifth's hatred (refused, the table is left unsorted), so the table reaches six; from six the entry at index
+    /// count - 1, of the count before the change, is erased after the sort (`ThreatTable::RemoveAt` 0x00741840): the
+    /// last-ranked where a listed enemy's threat changed, but the second-to-last where a newcomer made the table seven (no
+    /// test of the fifth's hatred stops it at six), so the last-ranked of seven stays and the table keeps six.
     pub fn change(&mut self, enemy: u32, change: f32) {
         let before = self.entries.len();
         match self.find(enemy) {
