@@ -34,7 +34,7 @@ impl crate::world::World {
         self.part(id)
     }
 
-    /// [`World::sound`], to change it: the part is marked changed, not the object.
+    /// [`Self::sound`], to change it: the part is marked changed, not the object.
     pub fn sound_mut(&mut self, id: u32) -> Option<&mut Sound> {
         self.part_mut(id)
     }

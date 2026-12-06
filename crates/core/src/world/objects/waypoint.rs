@@ -63,7 +63,7 @@ impl crate::world::World {
         self.part(id)
     }
 
-    /// [`World::waypoint`], to change it: the part is marked changed, not the object.
+    /// [`Self::waypoint`], to change it: the part is marked changed, not the object.
     pub fn waypoint_mut(&mut self, id: u32) -> Option<&mut Waypoint> {
         self.part_mut(id)
     }

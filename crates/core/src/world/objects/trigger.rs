@@ -188,7 +188,7 @@ impl crate::world::World {
         self.part(id)
     }
 
-    /// [`World::trigger`], to change it: the part is marked changed, not the object.
+    /// [`Self::trigger`], to change it: the part is marked changed, not the object.
     pub fn trigger_mut(&mut self, id: u32) -> Option<&mut Trigger> {
         self.part_mut(id)
     }
