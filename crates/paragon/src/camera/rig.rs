@@ -116,7 +116,7 @@ pub(super) fn resolve_driver(
 ) {
     #[cfg(feature = "gui")]
     let (creation, picker) = tree.map_or((false, false), |tree| {
-        let tree = tree.0.lock().unwrap();
+        let tree = tree.lock();
         (tree.front_end == 1, tree.picker.is_some())
     });
     #[cfg(not(feature = "gui"))]

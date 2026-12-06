@@ -282,14 +282,14 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     Ok(json!({ "object": object }))
 }
 
-/// The player's orders as a click gives them (`input::controls::order_functions`): their events at once on the scripts,
+/// The player's orders as a click gives them (`scripting::with_world_functions`): their events at once on the scripts,
 /// commands.gda's add behaviours read.
 fn with_orders<T>(
     world: &mut World,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> Result<T, BrpError> {
     scripts(world, |rules, install, cache, talks| {
-        crate::input::controls::order_functions(rules, install, cache, talks, call)
+        crate::scripting::with_world_functions(rules, install, cache, talks, call)
     })
 }
 

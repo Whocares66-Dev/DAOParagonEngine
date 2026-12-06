@@ -298,7 +298,7 @@ pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) 
         let talkers = paragon_core::conversation::asking::with_conversation(rules::rules(world));
         rules::with_scripts(world, |rules, install, cache, talks| {
             let host = crate::input::controls::ClickHost::new(install, talkers);
-            crate::input::controls::order_functions(rules, install, cache, talks, |f| {
+            crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
                 if secondary {
                     paragon_core::gui::explore_actions::perform_secondary_action(f, &host, target);
                 } else {

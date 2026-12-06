@@ -288,7 +288,7 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                 // The handler forwards the message unchecked (0x0070BC83 `CALL Orders::UseObject`, its result ignored): an object
                 // that is not in the world is `UseObject`'s own to refuse (-1) or to order on, the user's creature test being its.
                 rules::with_scripts(world, |world, install, cache, talks| {
-                    crate::input::controls::order_functions(world, install, cache, talks, |f| {
+                    crate::scripting::with_world_functions(world, install, cache, talks, |f| {
                         paragon_core::gui::explore_actions::perform_use_object(f, user, object, action as i32)
                     })
                 });

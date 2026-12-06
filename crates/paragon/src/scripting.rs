@@ -584,7 +584,9 @@ pub(crate) fn queue_player_order(
 
 /// The script functions over the world with the install's scripts and data, for one call; what the scripts print,
 /// logged. The seam's `with_game` and `with_scripts` (scripting/rules.rs) call it, and a save's load, which runs the
-/// scripts before the app holds the world.
+/// scripts before the app holds the world. It is the one way the player's orders reach the core (`Orders::Attack`,
+/// `Talk`, `UseObject`, `OrderReceived`, the move click): their events run at once on the scripts, as
+/// `CCObject::RunEventScript` (0x00698960) runs them, and commands.gda's add behaviours are read.
 pub(crate) fn with_world_functions<T>(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,

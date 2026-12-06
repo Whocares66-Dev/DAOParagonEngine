@@ -870,7 +870,7 @@ impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
 
 /// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830), the core's
 /// rules (core `gui/explore_actions.rs`): the kind the object offers, carried out by the selected members, the orders'
-/// events run at once on the scripts ([`order_functions`]).
+/// events run at once on the scripts ([`crate::scripting::with_world_functions`]).
 pub(crate) fn act_on(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -885,22 +885,9 @@ pub(crate) fn act_on(
         "primary action {kind} on {}",
         world.get(target).map_or("?", |o| o.tag.as_str())
     );
-    order_functions(world, install, cache, talks, |f| {
+    crate::scripting::with_world_functions(world, install, cache, talks, |f| {
         paragon_core::gui::explore_actions::perform_action_on_target(f, target, kind, false)
     });
-}
-
-/// The one way the player's orders reach the core (`Orders::Attack`, `Talk`, `UseObject`, `OrderReceived`, the move click):
-/// through the script functions with the install's scripts and data, so their events run at once on the scripts, as
-/// `CCObject::RunEventScript` (0x00698960) runs them, and commands.gda's add behaviours are read.
-pub fn order_functions<T>(
-    world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
-) -> T {
-    crate::scripting::with_world_functions(world, install, cache, talks, call)
 }
 
 /// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with `has_dialog`
