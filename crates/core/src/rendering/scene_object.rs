@@ -374,57 +374,47 @@ pub fn set_texture_variant(variant: &mut String, name: &str, mesh_nodes: &[bool]
 mod tests {
     use super::*;
 
-    /// Without flag 0x2000 the inverted bit is 1 (0x005502E3..0x005502E8), so `AnimationManager::GetFrameDelta` gives the
-    /// game clock's delta (+0x88, 0x00810347), the real one unread, and none while the game is paused.
     #[test]
-    fn frame_delta_without_pause_animate_is_the_game_clocks() {
-        assert_eq!(frame_delta(0, 0.25, 0.5, ANIMATION_SPEED), 0.25);
-        assert_eq!(frame_delta(0, 0.0, 0.5, ANIMATION_SPEED), 0.0);
-    }
-
-    /// With flag 0x2000 the bit is 0, so the real clock's delta (+0x80, 0x00810350) is given, the game one unread: it goes
-    /// on while the game is paused.
-    #[test]
-    fn frame_delta_with_pause_animate_is_the_real_clocks() {
-        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.25, 0.5, ANIMATION_SPEED), 0.5);
-        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.0, 0.5, ANIMATION_SPEED), 0.5);
-    }
-
-    /// The delta is multiplied by the object's speed (`FMUL` of the double +0x2E8 at 0x005502F3): the constructor's 1 gives
-    /// the delta itself, a half gives half, 0 stops it, 2 doubles it, whichever clock was picked.
-    #[test]
-    fn frame_delta_is_times_the_objects_speed() {
-        assert_eq!(frame_delta(0, 0.25, 0.5, ANIMATION_SPEED), 0.25);
-        assert_eq!(frame_delta(0, 0.25, 0.5, 0.5), 0.125);
-        assert_eq!(frame_delta(0, 0.25, 0.5, 0.0), 0.0);
-        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.25, 0.5, 2.0), 1.0);
-    }
-
-    /// `AnimationManager::GetFrameDelta` (0x00810340) asked with `game` true, as an object without flag 0x2000 asks it,
-    /// loads the game clock (+0x88, 0x00810347), however the real clock stands.
-    #[test]
-    fn manager_frame_delta_0x00810340_with_game_gives_the_game_clock() {
-        assert_eq!(frame_delta(0, 0.125, 0.0, ANIMATION_SPEED), 0.125);
-        assert_eq!(frame_delta(0, 0.125, 3.0, ANIMATION_SPEED), 0.125);
-    }
-
-    /// Asked with `game` false, as an object with flag 0x2000 asks it, it loads the real clock (+0x80, 0x00810350),
-    /// however the game clock stands.
-    #[test]
-    fn manager_frame_delta_0x00810340_without_game_gives_the_real_clock() {
-        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.0, 0.125, ANIMATION_SPEED), 0.125);
-        assert_eq!(frame_delta(PAUSE_ANIMATE, 3.0, 0.125, ANIMATION_SPEED), 0.125);
-    }
-
-    /// The clock picked comes back as held: no clamp of a long frame, a paused zero stays zero, and the clock not
-    /// picked is never read, so not even a NaN in it shows.
-    #[test]
-    fn manager_frame_delta_0x00810340_gives_the_clock_as_held() {
-        assert_eq!(frame_delta(0, 5.0, 0.1, ANIMATION_SPEED), 5.0);
-        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.1, 5.0, ANIMATION_SPEED), 5.0);
-        assert_eq!(frame_delta(0, 0.0, 5.0, ANIMATION_SPEED), 0.0);
-        assert_eq!(frame_delta(0, 0.25, f32::NAN, ANIMATION_SPEED), 0.25);
-        assert_eq!(frame_delta(PAUSE_ANIMATE, f32::NAN, 0.25, ANIMATION_SPEED), 0.25);
+    fn frame_delta_0x005502d0() {
+        const SPEED: f64 = ANIMATION_SPEED;
+        let nan = f32::NAN;
+        for (flags, game, real, speed, delta) in [
+            // Without flag 0x2000 the inverted bit is 1 (0x005502E3..0x005502E8), so `AnimationManager::GetFrameDelta`
+            // gives the game clock's delta (+0x88, 0x00810347), the real one unread, and none while the game is paused.
+            (0, 0.25, 0.5, SPEED, 0.25),
+            (0, 0.0, 0.5, SPEED, 0.0),
+            // With flag 0x2000 the bit is 0, so the real clock's delta (+0x80, 0x00810350) is given, the game one
+            // unread: it goes on while the game is paused.
+            (PAUSE_ANIMATE, 0.25, 0.5, SPEED, 0.5),
+            (PAUSE_ANIMATE, 0.0, 0.5, SPEED, 0.5),
+            // The delta is multiplied by the object's speed (`FMUL` of the double +0x2E8 at 0x005502F3): the
+            // constructor's 1 gives the delta itself, a half gives half, 0 stops it, 2 doubles it, whichever clock was
+            // picked.
+            (0, 0.25, 0.5, 0.5, 0.125),
+            (0, 0.25, 0.5, 0.0, 0.0),
+            (PAUSE_ANIMATE, 0.25, 0.5, 2.0, 1.0),
+            // `AnimationManager::GetFrameDelta` (0x00810340) asked with `game` true, as an object without flag 0x2000
+            // asks it, loads the game clock (+0x88, 0x00810347), however the real clock stands.
+            (0, 0.125, 0.0, SPEED, 0.125),
+            (0, 0.125, 3.0, SPEED, 0.125),
+            // Asked with `game` false, as an object with flag 0x2000 asks it, it loads the real clock (+0x80,
+            // 0x00810350), however the game clock stands.
+            (PAUSE_ANIMATE, 0.0, 0.125, SPEED, 0.125),
+            (PAUSE_ANIMATE, 3.0, 0.125, SPEED, 0.125),
+            // The clock picked comes back as held: no clamp of a long frame, a paused zero stays zero, and the clock
+            // not picked is never read, so not even a NaN in it shows.
+            (0, 5.0, 0.1, SPEED, 5.0),
+            (PAUSE_ANIMATE, 0.1, 5.0, SPEED, 5.0),
+            (0, 0.0, 5.0, SPEED, 0.0),
+            (0, 0.25, nan, SPEED, 0.25),
+            (PAUSE_ANIMATE, nan, 0.25, SPEED, 0.25),
+        ] {
+            assert_eq!(
+                frame_delta(flags, game, real, speed),
+                delta,
+                "{flags:#x} {game} {real} {speed}"
+            );
+        }
     }
 
     /// `GetFlags` (0x0054F850) gives the whole word, unmasked, bits Paragon does not name included, and reading it
@@ -448,141 +438,82 @@ mod tests {
         assert_eq!(f.get_flags(), 0x8000_0111);
     }
 
-    /// `SetFlagBits` jumps to `OnFlagsChanged` (0x00549659) with no test of a change, and gives it the word from before
-    /// the OR: a mask whose bits are all on already asks it, and the answer is empty.
-    #[test]
-    fn set_flag_bits_asks_even_when_nothing_changes() {
-        let empty = FlagsChanged {
-            nodes_hidden: None,
-            sync_proxy: false,
-        };
-        let mut f = ObjectFlags(SHOWN | SUPPRESSED | PROXY_ONLY);
-        assert_eq!(f.set_flag_bits(SHOWN | SUPPRESSED | PROXY_ONLY), empty);
-        assert_eq!(f.get_flags(), SHOWN | SUPPRESSED | PROXY_ONLY);
+    fn changed(nodes_hidden: Option<bool>, sync_proxy: bool) -> FlagsChanged {
+        FlagsChanged {
+            nodes_hidden,
+            sync_proxy,
+        }
     }
 
-    /// Setting flag 1 or 2 where it was off gives the nodes a verdict, read from the whole new word (hidden unless it
-    /// has 1 and lacks 2), and syncs the proxy.
     #[test]
-    fn set_flag_bits_of_shown_or_suppressed_gives_the_nodes_verdict() {
-        let mut f = ObjectFlags(0);
-        assert_eq!(
-            f.set_flag_bits(SHOWN),
-            FlagsChanged {
-                nodes_hidden: Some(false),
-                sync_proxy: true
-            }
-        );
-        let mut g = ObjectFlags(SUPPRESSED);
-        assert_eq!(
-            g.set_flag_bits(SHOWN),
-            FlagsChanged {
-                nodes_hidden: Some(true),
-                sync_proxy: true
-            }
-        );
-        let mut h = ObjectFlags(SHOWN);
-        assert_eq!(
-            h.set_flag_bits(SUPPRESSED),
-            FlagsChanged {
-                nodes_hidden: Some(true),
-                sync_proxy: true
-            }
-        );
+    fn set_flag_bits_0x00549640() {
+        let all = SHOWN | SUPPRESSED | PROXY_ONLY;
+        for (word, mask, asked, after) in [
+            // `SetFlagBits` jumps to `OnFlagsChanged` (0x00549659) with no test of a change, and gives it the word from
+            // before the OR: a mask whose bits are all on already asks it, and the answer is empty.
+            (all, all, changed(None, false), all),
+            // Setting flag 1 or 2 where it was off gives the nodes a verdict, read from the whole new word (hidden
+            // unless it has 1 and lacks 2), and syncs the proxy.
+            (0, SHOWN, changed(Some(false), true), SHOWN),
+            (SUPPRESSED, SHOWN, changed(Some(true), true), SHOWN | SUPPRESSED),
+            (SHOWN, SUPPRESSED, changed(Some(true), true), SHOWN | SUPPRESSED),
+            // Setting only flag 0x4000, flags 1 and 2 as they were, syncs the proxy and gives the nodes no verdict.
+            (SHOWN, PROXY_ONLY, changed(None, true), SHOWN | PROXY_ONLY),
+        ] {
+            let mut f = ObjectFlags(word);
+            assert_eq!(f.set_flag_bits(mask), asked, "{word:#x} | {mask:#x}");
+            assert_eq!(f.get_flags(), after);
+        }
     }
 
-    /// Setting only flag 0x4000, flags 1 and 2 as they were, syncs the proxy and gives the nodes no verdict.
     #[test]
-    fn set_flag_bits_of_proxy_only_syncs_only_the_proxy() {
-        let mut f = ObjectFlags(SHOWN);
-        assert_eq!(
-            f.set_flag_bits(PROXY_ONLY),
-            FlagsChanged {
-                nodes_hidden: None,
-                sync_proxy: true
-            }
-        );
-        assert_eq!(f.get_flags(), SHOWN | PROXY_ONLY);
+    fn on_flags_changed_0x005489a0() {
+        for (old, new, asked) in [
+            // 0x005489D0..0x005489E9: with 1 and 2 as they were, a change of 0x4000 syncs only the proxy.
+            (0, PROXY_ONLY, changed(None, true)),
+            (SHOWN | PROXY_ONLY, SHOWN, changed(None, true)),
+            // The 0x4000 test is never reached once 1 or 2 changed: the proxy is synced once, with the nodes' verdict,
+            // whether or not 0x4000 moved too.
+            (0, SHOWN | PROXY_ONLY, changed(Some(false), true)),
+            (PROXY_ONLY, SHOWN, changed(Some(false), true)),
+            (SHOWN | PROXY_ONLY, SHOWN | SUPPRESSED, changed(Some(true), true)),
+        ] {
+            assert_eq!(on_flags_changed(old, new), asked, "{old:#x} to {new:#x}");
+        }
     }
 
-    /// 0x005489D0..0x005489E9: with 1 and 2 as they were, a change of 0x4000 syncs only the proxy.
-    #[test]
-    fn on_flags_changed_0x005489a0_a_change_of_proxy_only_syncs_only_the_proxy() {
-        let proxy = FlagsChanged {
-            nodes_hidden: None,
-            sync_proxy: true,
-        };
-        assert_eq!(on_flags_changed(0, PROXY_ONLY), proxy);
-        assert_eq!(on_flags_changed(SHOWN | PROXY_ONLY, SHOWN), proxy);
-    }
-
-    /// The 0x4000 test is never reached once 1 or 2 changed: the proxy is synced once, with the nodes' verdict, whether
-    /// or not 0x4000 moved too.
-    #[test]
-    fn on_flags_changed_0x005489a0_shown_or_suppressed_wins_over_proxy_only() {
-        let shown = FlagsChanged {
-            nodes_hidden: Some(false),
-            sync_proxy: true,
-        };
-        assert_eq!(on_flags_changed(0, SHOWN | PROXY_ONLY), shown);
-        assert_eq!(on_flags_changed(PROXY_ONLY, SHOWN), shown);
-        assert_eq!(
-            on_flags_changed(SHOWN | PROXY_ONLY, SHOWN | SUPPRESSED),
-            FlagsChanged {
-                nodes_hidden: Some(true),
-                sync_proxy: true
-            }
-        );
+    fn tint(rgb: [f32; 3], alpha: f32) -> ObjectTint {
+        ObjectTint { rgb, alpha }
     }
 
     /// The two tint setters each keep the object's other half (0x00546920, 0x00546970).
-    #[test]
-    fn tint_color_and_alpha_are_set_apart() {
-        let mut t = ObjectTint {
-            rgb: [0.1, 0.2, 0.3],
-            alpha: 0.5,
-        };
-        assert_eq!(t.set_tint_color([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.5]);
-        assert_eq!(t.set_tint_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
-    }
-
     /// `SetTintColor` (0x00546920): the caller's x, y, z (`CopyXYZ` 0x004D4580) with the held alpha as w (0x00546939),
     /// which the object then keeps; its alpha is unchanged.
+    /// `SetTintAlpha` (0x00546970): the held rgb (+0x2BC..+0x2C4 of the interface) with the caller's alpha as w, which
+    /// the object then keeps; its colour is unchanged.
     #[test]
-    fn set_tint_color_0x00546920_applies_the_colour_with_the_alpha_held() {
+    fn tint_color_and_alpha_are_set_apart() {
         let mut t = tint([0.1, 0.2, 0.3], 0.4);
         assert_eq!(t.set_tint_color([0.5, 0.6, 0.7]), [0.5, 0.6, 0.7, 0.4]);
         assert_eq!(t, tint([0.5, 0.6, 0.7], 0.4));
+        assert_eq!(t.set_tint_alpha(0.9), [0.5, 0.6, 0.7, 0.9]);
+        assert_eq!(t, tint([0.5, 0.6, 0.7], 0.9));
     }
 
     /// `SetTintColor` (0x00546920) has no sameness test (that is 0x00A5D730's): the colour held is applied again.
+    /// `SetTintAlpha` (0x00546970) has no sameness test: the alpha held is applied again.
     #[test]
-    fn set_tint_color_0x00546920_applies_an_unchanged_colour_too() {
+    fn the_tint_setters_apply_an_unchanged_half_too() {
         let mut t = tint([0.5, 0.6, 0.7], 0.4);
         assert_eq!(t.set_tint_color([0.5, 0.6, 0.7]), [0.5, 0.6, 0.7, 0.4]);
+        assert_eq!(t.set_tint_alpha(0.4), [0.5, 0.6, 0.7, 0.4]);
         assert_eq!(t, tint([0.5, 0.6, 0.7], 0.4));
         assert_eq!(t.anim_base_set_tint_color([0.5, 0.6, 0.7]), None);
     }
 
-    /// `SetTintAlpha` (0x00546970): the held rgb (+0x2BC..+0x2C4 of the interface) with the caller's alpha as w, which
-    /// the object then keeps; its colour is unchanged.
-    #[test]
-    fn set_tint_alpha_0x00546970_applies_the_alpha_with_the_colour_held() {
-        let mut t = tint([0.1, 0.2, 0.3], 0.4);
-        assert_eq!(t.set_tint_alpha(0.9), [0.1, 0.2, 0.3, 0.9]);
-        assert_eq!(t, tint([0.1, 0.2, 0.3], 0.9));
-    }
-
-    /// `SetTintAlpha` (0x00546970) has no sameness test: the alpha held is applied again.
-    #[test]
-    fn set_tint_alpha_0x00546970_applies_an_unchanged_alpha_too() {
-        let mut t = tint([0.1, 0.2, 0.3], 0.4);
-        assert_eq!(t.set_tint_alpha(0.4), [0.1, 0.2, 0.3, 0.4]);
-        assert_eq!(t, tint([0.1, 0.2, 0.3], 0.4));
-    }
-
     /// `ApplyTintColor` (0x005452C0): the four floats each mesh node is handed through slot +0x24 (0x0054530A) are
     /// the ones the object keeps (+0x2C4, 0x0054531A). Every node gets the one value returned.
+    /// With no mesh node to hand it to (0x005452E1 jumps straight to 0x00545313), the object still keeps the tint.
     #[test]
     fn apply_tint_color_0x005452c0_every_node_is_handed_the_tint_held() {
         let mut t = tint([0.1, 0.2, 0.3], 0.5);
@@ -591,6 +522,7 @@ mod tests {
         let handed = t.set_tint_alpha(0.25);
         assert_eq!(handed, [t.rgb[0], t.rgb[1], t.rgb[2], t.alpha]);
         assert_eq!(handed, [0.6, 0.7, 0.8, 0.25]);
+        assert_eq!(t, tint([0.6, 0.7, 0.8], 0.25));
     }
 
     /// `Object::SetTintColor` 0x00546920 and `SetTintAlpha` 0x00546970 build the four floats as given, with no clamp of
@@ -605,41 +537,20 @@ mod tests {
         assert_eq!(t, tint([1.0, 1.5, 0.0], 2.0));
     }
 
-    /// With no mesh node to hand it to (0x005452E1 jumps straight to 0x00545313), the object still keeps the tint.
-    #[test]
-    fn apply_tint_color_0x005452c0_an_object_without_nodes_still_keeps_it() {
-        let mut t = tint([0.1, 0.2, 0.3], 0.5);
-        let _ = t.set_tint_color([0.4, 0.4, 0.4]);
-        let _ = t.set_tint_alpha(0.75);
-        assert_eq!(t, tint([0.4, 0.4, 0.4], 0.75));
-    }
-
     /// `AnimBase::SetTintColor` (0x00A5D730): the colour held again is not handed on (the `JZ` at 0x00A5D74E to the
     /// return); nothing of the tint changes.
     #[test]
     fn anim_base_set_tint_color_0x00a5d730_an_unchanged_colour_is_not_handed_on() {
-        let mut t = ObjectTint {
-            rgb: [0.2, 0.3, 0.4],
-            alpha: 0.5,
-        };
+        let mut t = tint([0.2, 0.3, 0.4], 0.5);
         assert_eq!(t.anim_base_set_tint_color([0.2, 0.3, 0.4]), None);
-        assert_eq!(
-            t,
-            ObjectTint {
-                rgb: [0.2, 0.3, 0.4],
-                alpha: 0.5
-            }
-        );
+        assert_eq!(t, tint([0.2, 0.3, 0.4], 0.5));
     }
 
     /// A colour differing in any one channel is kept (0x00A5D750-0x00A5D75E) and handed on through slot 0x10c.
     #[test]
     fn anim_base_set_tint_color_0x00a5d730_a_new_colour_is_kept_and_handed_on() {
         for rgb in [[0.9, 0.3, 0.4], [0.2, 0.9, 0.4], [0.2, 0.3, 0.9]] {
-            let mut t = ObjectTint {
-                rgb: [0.2, 0.3, 0.4],
-                alpha: 0.5,
-            };
+            let mut t = tint([0.2, 0.3, 0.4], 0.5);
             assert_eq!(t.anim_base_set_tint_color(rgb), Some([rgb[0], rgb[1], rgb[2], 0.5]));
             assert_eq!(t.rgb, rgb);
         }
@@ -648,10 +559,7 @@ mod tests {
     /// The colour handed on replaces only the rgb: `Object::SetTintColor` (0x00546920) keeps the object's own alpha.
     #[test]
     fn anim_base_set_tint_color_0x00a5d730_keeps_the_objects_alpha() {
-        let mut t = ObjectTint {
-            rgb: [0.0; 3],
-            alpha: 0.75,
-        };
+        let mut t = tint([0.0; 3], 0.75);
         assert_eq!(t.anim_base_set_tint_color([0.5, 0.5, 0.5]), Some([0.5, 0.5, 0.5, 0.75]));
         assert_eq!(t.alpha, 0.75);
     }
@@ -660,10 +568,7 @@ mod tests {
     /// is not handed on.
     #[test]
     fn anim_base_set_tint_color_0x00a5d730_black_puts_a_glow_out_once() {
-        let mut t = ObjectTint {
-            rgb: [0.0; 3],
-            alpha: 1.0,
-        };
+        let mut t = tint([0.0; 3], 1.0);
         let lit = crate::world::interact::PLACEABLE_GLOW_LIT;
         assert_eq!(t.anim_base_set_tint_color(lit), Some([lit[0], lit[1], lit[2], 1.0]));
         assert_eq!(t.anim_base_set_tint_color([0.0; 3]), Some([0.0, 0.0, 0.0, 1.0]));
@@ -679,10 +584,6 @@ mod tests {
     ) -> (Option<[f32; 4]>, [Option<[f32; 4]>; 2]) {
         let handed = [0, 1].map(|i| weapons[i].as_mut().and_then(|w| w.anim_base_set_tint_color(rgb)));
         (body.anim_base_set_tint_color(rgb), handed)
-    }
-
-    fn tint(rgb: [f32; 3], alpha: f32) -> ObjectTint {
-        ObjectTint { rgb, alpha }
     }
 
     /// `AnimBaseWield::SetTintColor` (0x00A67010): the colour held again (`NotEquals` 0x004D4EF0, `JZ` at 0x00A6702E)
@@ -729,10 +630,10 @@ mod tests {
     fn anim_base_wield_set_tint_color_0x00a67010_an_empty_slot_is_skipped() {
         let mut body = tint([0.0; 3], 1.0);
         let mut weapons = [None, Some(tint([0.0; 3], 1.0))];
-        let rgb = [0.5, 0.5, 0.5];
+        let grey = Some([0.5, 0.5, 0.5, 1.0]);
         assert_eq!(
-            wield_set_tint_color(&mut body, &mut weapons, rgb),
-            (Some([0.5, 0.5, 0.5, 1.0]), [None, Some([0.5, 0.5, 0.5, 1.0])])
+            wield_set_tint_color(&mut body, &mut weapons, [0.5; 3]),
+            (grey, [None, grey])
         );
         assert_eq!(weapons[0], None);
     }
@@ -755,6 +656,10 @@ mod tests {
         );
     }
 
+    fn v(x: f32, y: f32, z: f32) -> Vec3 {
+        Vec3::new(x, y, z)
+    }
+
     fn node(lo: Vec3, hi: Vec3, at: Vec3) -> NodeBox {
         NodeBox {
             bounds: Some((lo, hi)),
@@ -762,119 +667,91 @@ mod tests {
         }
     }
 
-    /// With no node that has a box, both corners are the out-parameters' initial zeros (0x0054922F).
-    #[test]
-    fn bounds_without_a_box_are_zero() {
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::new(5.0, 6.0, 7.0), &[]),
-            (Vec3::ZERO, Vec3::ZERO)
-        );
-        let boxless = [NodeBox {
+    fn boxless(at: Vec3) -> NodeBox {
+        NodeBox {
             bounds: None,
-            world_translation: Vec3::new(1.0, 2.0, 3.0),
-        }];
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::new(5.0, 6.0, 7.0), &boxless),
-            (Vec3::ZERO, Vec3::ZERO)
-        );
+            world_translation: at,
+        }
     }
 
-    /// Each box is moved by its node's translation and by minus the object's place: (box + translation) - place.
     #[test]
-    fn bounds_move_each_box_by_its_translation_less_the_place() {
-        let nodes = [node(
-            Vec3::new(-1.0, -2.0, -3.0),
-            Vec3::new(1.0, 2.0, 3.0),
-            Vec3::new(10.0, 20.0, 30.0),
-        )];
-        let (min, max) = bounds_from_mesh_nodes(Vec3::new(4.0, 5.0, 6.0), &nodes);
-        assert_eq!(min, Vec3::new(5.0, 13.0, 21.0));
-        assert_eq!(max, Vec3::new(7.0, 17.0, 27.0));
-    }
-
-    /// The bounds are the per-axis union of the moved boxes: least min, greatest max, each axis on its own.
-    #[test]
-    fn bounds_are_the_union_of_the_moved_boxes() {
-        let nodes = [
-            node(
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(1.0, 1.0, 2.0),
-                Vec3::new(10.0, 0.0, 0.0),
+    fn bounds_from_mesh_nodes_0x00549140() {
+        let zero = Vec3::ZERO;
+        let rows: &[(Vec3, &[NodeBox], (Vec3, Vec3))] = &[
+            // With no node that has a box, both corners are the out-parameters' initial zeros (0x0054922F).
+            (v(5.0, 6.0, 7.0), &[], (zero, zero)),
+            (v(5.0, 6.0, 7.0), &[boxless(v(1.0, 2.0, 3.0))], (zero, zero)),
+            // Each box is moved by its node's translation and by minus the object's place: (box + translation) - place.
+            (
+                v(4.0, 5.0, 6.0),
+                &[node(v(-1.0, -2.0, -3.0), v(1.0, 2.0, 3.0), v(10.0, 20.0, 30.0))],
+                (v(5.0, 13.0, 21.0), v(7.0, 17.0, 27.0)),
             ),
-            node(
-                Vec3::new(0.0, 0.0, 0.0),
-                Vec3::new(1.0, 3.0, 1.0),
-                Vec3::new(10.0, 0.0, 1.0),
+            // The bounds are the per-axis union of the moved boxes: least min, greatest max, each axis on its own.
+            (
+                v(10.0, 0.0, 0.0),
+                &[
+                    node(v(-1.0, -1.0, 0.0), v(1.0, 1.0, 2.0), v(10.0, 0.0, 0.0)),
+                    node(v(0.0, 0.0, 0.0), v(1.0, 3.0, 1.0), v(10.0, 0.0, 1.0)),
+                    node(v(-4.0, 0.0, 0.0), v(0.0, 0.0, 5.0), v(10.0, 0.0, 0.0)),
+                ],
+                (v(-4.0, -1.0, 0.0), v(1.0, 3.0, 5.0)),
             ),
-            node(
-                Vec3::new(-4.0, 0.0, 0.0),
-                Vec3::new(0.0, 0.0, 5.0),
-                Vec3::new(10.0, 0.0, 0.0),
+            // A chunk's box is its stored corners as held (`MeshChunk::GetBounds` 0x0057E640 copies them,
+            // 0x0057E66A..0x0057E67F, with no compare and no arithmetic): a lone node at the object's place gives back
+            // exactly the two corners it stores, each in its own slot, even where the stored least corner lies beyond
+            // the stored most.
+            (
+                zero,
+                &[node(v(-0.125, 0.3, -7.75), v(2.5, 0.7, 11.0), zero)],
+                (v(-0.125, 0.3, -7.75), v(2.5, 0.7, 11.0)),
+            ),
+            // Not sorted, not normalised: the corners come through in the slots the chunk keeps them in.
+            (
+                zero,
+                &[node(v(3.0, -1.0, 4.0), v(1.0, 2.0, -4.0), zero)],
+                (v(3.0, -1.0, 4.0), v(1.0, 2.0, -4.0)),
+            ),
+            // A node with no box (its slot 0x84 answers no, 0x005492A2) adds nothing, wherever it stands.
+            (
+                zero,
+                &[
+                    boxless(v(-99.0, -99.0, -99.0)),
+                    node(v(1.0, 1.0, 1.0), v(2.0, 2.0, 2.0), zero),
+                    boxless(v(99.0, 99.0, 99.0)),
+                ],
+                (v(1.0, 1.0, 1.0), v(2.0, 2.0, 2.0)),
+            ),
+            // The first node with a box sets both corners (0x0054931B): a box wholly away from the place is not
+            // stretched to the initial zeros, on either side.
+            (
+                zero,
+                &[node(v(1.0, 2.0, 3.0), v(4.0, 5.0, 6.0), zero)],
+                (v(1.0, 2.0, 3.0), v(4.0, 5.0, 6.0)),
+            ),
+            (
+                zero,
+                &[node(v(-6.0, -5.0, -4.0), v(-3.0, -2.0, -1.0), zero)],
+                (v(-6.0, -5.0, -4.0), v(-3.0, -2.0, -1.0)),
+            ),
+            // Min and max fold apart, each from its own corner of each box: an inverted box is taken as given, no swap.
+            (
+                zero,
+                &[node(v(3.0, 3.0, 3.0), v(1.0, 1.0, 1.0), zero)],
+                (v(3.0, 3.0, 3.0), v(1.0, 1.0, 1.0)),
+            ),
+            (
+                zero,
+                &[
+                    node(v(3.0, 3.0, 3.0), v(1.0, 1.0, 1.0), zero),
+                    node(v(2.0, 2.0, 2.0), zero, zero),
+                ],
+                (v(2.0, 2.0, 2.0), v(1.0, 1.0, 1.0)),
             ),
         ];
-        let (min, max) = bounds_from_mesh_nodes(Vec3::new(10.0, 0.0, 0.0), &nodes);
-        assert_eq!(min, Vec3::new(-4.0, -1.0, 0.0));
-        assert_eq!(max, Vec3::new(1.0, 3.0, 5.0));
-    }
-
-    /// A chunk's box is its stored corners as held (`MeshChunk::GetBounds` 0x0057E640 copies them, 0x0057E66A..0x0057E67F,
-    /// with no compare and no arithmetic): a lone node at the object's place gives back exactly the two corners it
-    /// stores, each in its own slot, even where the stored least corner lies beyond the stored most.
-    #[test]
-    fn bounds_of_a_lone_chunk_are_its_stored_corners_unchanged() {
-        let stored_low = Vec3::new(-0.125, 0.3, -7.75);
-        let stored_high = Vec3::new(2.5, 0.7, 11.0);
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &[node(stored_low, stored_high, Vec3::ZERO)]),
-            (stored_low, stored_high)
-        );
-        // Not sorted, not normalised: the corners come through in the slots the chunk keeps them in.
-        let crossed_low = Vec3::new(3.0, -1.0, 4.0);
-        let crossed_high = Vec3::new(1.0, 2.0, -4.0);
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &[node(crossed_low, crossed_high, Vec3::ZERO)]),
-            (crossed_low, crossed_high)
-        );
-    }
-
-    /// A node with no box (its slot 0x84 answers no, 0x005492A2) adds nothing, wherever it stands.
-    #[test]
-    fn bounds_pass_over_a_node_without_a_box() {
-        let nodes = [
-            NodeBox {
-                bounds: None,
-                world_translation: Vec3::new(-99.0, -99.0, -99.0),
-            },
-            node(Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0), Vec3::ZERO),
-            NodeBox {
-                bounds: None,
-                world_translation: Vec3::new(99.0, 99.0, 99.0),
-            },
-        ];
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &nodes),
-            (Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0))
-        );
-    }
-
-    /// The first node with a box sets both corners (0x0054931B): a box wholly away from the place is not stretched to the
-    /// initial zeros, on either side.
-    #[test]
-    fn bounds_start_from_the_first_box_not_from_zero() {
-        let above = [node(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0), Vec3::ZERO)];
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &above),
-            (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0))
-        );
-        let below = [node(
-            Vec3::new(-6.0, -5.0, -4.0),
-            Vec3::new(-3.0, -2.0, -1.0),
-            Vec3::ZERO,
-        )];
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &below),
-            (Vec3::new(-6.0, -5.0, -4.0), Vec3::new(-3.0, -2.0, -1.0))
-        );
+        for (i, &(place, nodes, corners)) in rows.iter().enumerate() {
+            assert_eq!(bounds_from_mesh_nodes(place, nodes), corners, "row {i}");
+        }
     }
 
     /// A held corner is replaced only by one strictly beyond it (0x005493DE, 0x0054946E): a tie keeps the held value
@@ -882,110 +759,63 @@ mod tests {
     #[test]
     fn bounds_keep_the_held_corner_on_a_tie_or_nan() {
         // A -0 translation keeps each corner's sign through the place's sum (-0 + +0 would be +0, as on the x87).
-        let zero_then_negative_zero = [
-            node(Vec3::ZERO, Vec3::new(-0.0, -0.0, -0.0), Vec3::new(-0.0, -0.0, -0.0)),
-            node(Vec3::new(-0.0, -0.0, -0.0), Vec3::ZERO, Vec3::new(-0.0, -0.0, -0.0)),
-        ];
+        let minus = v(-0.0, -0.0, -0.0);
+        let zero_then_negative_zero = [node(Vec3::ZERO, minus, minus), node(minus, Vec3::ZERO, minus)];
         let (min, max) = bounds_from_mesh_nodes(Vec3::ZERO, &zero_then_negative_zero);
         assert!(min.to_array().iter().all(|v| v.to_bits() == 0.0f32.to_bits()));
         assert!(max.to_array().iter().all(|v| v.to_bits() == (-0.0f32).to_bits()));
 
-        let nan = f32::NAN;
-        let number_then_nan = [
-            node(Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0), Vec3::ZERO),
-            node(Vec3::new(nan, nan, nan), Vec3::new(nan, nan, nan), Vec3::ZERO),
-        ];
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &number_then_nan),
-            (Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0))
-        );
+        let nan = v(f32::NAN, f32::NAN, f32::NAN);
+        let (one, two) = (v(1.0, 1.0, 1.0), v(2.0, 2.0, 2.0));
+        let number_then_nan = [node(one, two, Vec3::ZERO), node(nan, nan, Vec3::ZERO)];
+        assert_eq!(bounds_from_mesh_nodes(Vec3::ZERO, &number_then_nan), (one, two));
 
         let nan_then_number = [
-            node(Vec3::new(nan, nan, nan), Vec3::new(nan, nan, nan), Vec3::ZERO),
-            node(Vec3::new(-5.0, -5.0, -5.0), Vec3::new(5.0, 5.0, 5.0), Vec3::ZERO),
+            node(nan, nan, Vec3::ZERO),
+            node(v(-5.0, -5.0, -5.0), v(5.0, 5.0, 5.0), Vec3::ZERO),
         ];
         let (min, max) = bounds_from_mesh_nodes(Vec3::ZERO, &nan_then_number);
         assert!(min.to_array().iter().chain(max.to_array().iter()).all(|v| v.is_nan()));
     }
 
-    /// Min and max fold apart, each from its own corner of each box: an inverted box is taken as given, no swap.
     #[test]
-    fn bounds_fold_min_and_max_apart() {
-        let inverted = [node(Vec3::new(3.0, 3.0, 3.0), Vec3::new(1.0, 1.0, 1.0), Vec3::ZERO)];
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &inverted),
-            (Vec3::new(3.0, 3.0, 3.0), Vec3::new(1.0, 1.0, 1.0))
-        );
-        let nodes = [
-            node(Vec3::new(3.0, 3.0, 3.0), Vec3::new(1.0, 1.0, 1.0), Vec3::ZERO),
-            node(Vec3::new(2.0, 2.0, 2.0), Vec3::new(0.0, 0.0, 0.0), Vec3::ZERO),
-        ];
-        assert_eq!(
-            bounds_from_mesh_nodes(Vec3::ZERO, &nodes),
-            (Vec3::new(2.0, 2.0, 2.0), Vec3::new(1.0, 1.0, 1.0))
-        );
-    }
-
-    /// 0x005459F9: a name equal to the one held leaves it as it was and tells no node, mesh or not.
-    #[test]
-    fn set_texture_variant_0x005459e0_an_equal_name_changes_nothing() {
+    fn set_texture_variant_0x005459e0() {
+        // 0x005459F9: a name equal to the one held leaves it as it was and tells no node, mesh or not.
         let mut variant = "Inst_0".to_owned();
         assert!(set_texture_variant(&mut variant, "Inst_0", &[true, false, true]).is_empty());
         assert_eq!(variant, "Inst_0");
-    }
+        // FUN_004c0e50 at 0x005459F2 compares exactly: a name of another case is a change.
+        assert_eq!(set_texture_variant(&mut variant, "inst_0", &[true]), [0]);
+        assert_eq!(variant, "inst_0");
 
-    /// 0x0054FB9B: a new object's variant is empty, so an empty name tells no node and any other is a change.
-    #[test]
-    fn set_texture_variant_0x005459e0_on_a_new_object() {
+        // 0x0054FB9B: a new object's variant is empty, so an empty name tells no node and any other is a change.
         let mut variant = String::new();
         assert!(set_texture_variant(&mut variant, "", &[true, true]).is_empty());
         assert_eq!(variant, "");
         assert_eq!(set_texture_variant(&mut variant, "Inst_0", &[true, true]), [0, 1]);
         assert_eq!(variant, "Inst_0");
-    }
 
-    /// FUN_004c0e50 at 0x005459F2 compares exactly: a name of another case is a change.
-    #[test]
-    fn set_texture_variant_0x005459e0_compares_with_case() {
-        let mut variant = "Inst_0".to_owned();
-        assert_eq!(set_texture_variant(&mut variant, "inst_0", &[true]), [0]);
-        assert_eq!(variant, "inst_0");
-    }
+        // 0x00545A02: a changed name is held, so the same name again is no change; an empty name after one is a change.
+        let mut variant = String::new();
+        let steps: &[(&str, &[usize])] = &[("a", &[0]), ("a", &[]), ("b", &[0]), ("", &[0])];
+        for &(name, told) in steps {
+            assert_eq!(set_texture_variant(&mut variant, name, &[true]), told, "{name:?}");
+            assert_eq!(variant, name);
+        }
 
-    /// 0x00545A02: a changed name is held, so the same name again is no change; an empty name after one is a change.
-    #[test]
-    fn set_texture_variant_0x005459e0_holds_a_changed_name() {
-        let mut variant = String::new();
-        assert_eq!(set_texture_variant(&mut variant, "a", &[true]), [0]);
-        assert_eq!(variant, "a");
-        assert!(set_texture_variant(&mut variant, "a", &[true]).is_empty());
-        assert_eq!(set_texture_variant(&mut variant, "b", &[true]), [0]);
-        assert_eq!(variant, "b");
-        assert_eq!(set_texture_variant(&mut variant, "", &[true]), [0]);
-        assert_eq!(variant, "");
-    }
-
-    /// 0x00545A4B: only mesh nodes are told; the name is held even with no mesh node (or no node, 0x00545A1E).
-    #[test]
-    fn set_texture_variant_0x005459e0_tells_mesh_nodes_only() {
-        let mut variant = String::new();
-        assert_eq!(
-            set_texture_variant(&mut variant, "a", &[false, true, false, true]),
-            [1, 3]
-        );
-        let mut variant = String::new();
-        assert!(set_texture_variant(&mut variant, "b", &[false, false]).is_empty());
-        assert_eq!(variant, "b");
-        let mut variant = String::new();
-        assert!(set_texture_variant(&mut variant, "c", &[]).is_empty());
-        assert_eq!(variant, "c");
-    }
-
-    /// 0x00545A20 to 0x00545A84: the mesh nodes are told first to last, each once.
-    #[test]
-    fn set_texture_variant_0x005459e0_tells_in_list_order_once_each() {
-        let mut variant = String::new();
-        assert_eq!(set_texture_variant(&mut variant, "a", &[true; 4]), [0, 1, 2, 3]);
+        // 0x00545A4B: only mesh nodes are told; the name is held even with no mesh node (or no node, 0x00545A1E).
+        // 0x00545A20 to 0x00545A84: the mesh nodes are told first to last, each once.
+        let rows: &[(&[bool], &[usize])] = &[
+            (&[false, true, false, true], &[1, 3]),
+            (&[false, false], &[]),
+            (&[], &[]),
+            (&[true; 4], &[0, 1, 2, 3]),
+        ];
+        for &(meshes, told) in rows {
+            let mut variant = String::new();
+            assert_eq!(set_texture_variant(&mut variant, "a", meshes), told, "{meshes:?}");
+            assert_eq!(variant, "a");
+        }
     }
 }
 
