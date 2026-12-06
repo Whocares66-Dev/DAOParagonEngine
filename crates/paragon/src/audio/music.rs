@@ -225,7 +225,7 @@ fn regions(
             .single()
             .ok()
             .and_then(|p| crate::transforms::world_transform(&transforms, p))
-            .map_or(listener.at, |p| crate::audio::mixer::to_game(p.translation()))
+            .map_or(listener.at, |p| crate::coords::to_game(p.translation()))
             .core()
     });
     let at = paragon_core::math::Vec2::new(at.x, at.y);
@@ -340,16 +340,22 @@ impl<'a> ThemePlayer<'a> {
     fn event_mut(&mut self, id: MusicEvent) -> Option<&mut ThemeEvent> {
         self.events.events.get_mut(&id)
     }
+
+    /// Whether `project` holds an event under `prefix`, compared ignoring ASCII case.
+    fn has_events_under(&self, project: &str, prefix: &str) -> bool {
+        self.mixer.bank.project(project).is_some_and(|fev| {
+            fev.events.iter().any(|e| {
+                e.path
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            })
+        })
+    }
 }
 
 impl MusicHost for ThemePlayer<'_> {
     fn load_group(&mut self, project: &str, group: &str) -> bool {
-        let prefix = format!("{project}/{group}/");
-        let found = self
-            .mixer
-            .bank
-            .project(project)
-            .is_some_and(|fev| fev.events.iter().any(|e| starts_with_ignoring_case(&e.path, &prefix)));
+        let found = self.has_events_under(project, &format!("{project}/{group}/"));
         if found {
             project.clone_into(&mut self.events.project);
             group.clone_into(&mut self.events.group);
@@ -361,10 +367,7 @@ impl MusicHost for ThemePlayer<'_> {
 
     fn stingers(&mut self) -> bool {
         let prefix = format!("{}/{}/stingers/", self.events.project, self.events.group);
-        self.mixer
-            .bank
-            .project(&self.events.project)
-            .is_some_and(|fev| fev.events.iter().any(|e| starts_with_ignoring_case(&e.path, &prefix)))
+        self.has_events_under(&self.events.project, &prefix)
     }
 
     fn event(&mut self, name: &str) -> Option<MusicEvent> {
@@ -503,11 +506,6 @@ impl MusicHost for ThemePlayer<'_> {
     fn release_events(&mut self) {
         self.events.events.clear();
     }
-}
-
-fn starts_with_ignoring_case(path: &str, prefix: &str) -> bool {
-    path.get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 #[cfg(test)]

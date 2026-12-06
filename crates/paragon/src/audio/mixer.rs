@@ -89,32 +89,32 @@ impl Controls {
     }
 
     fn set_wet(&self, left: f32, right: f32, send: u32) {
-        self.wet[0].store(left.to_bits(), Ordering::Relaxed);
-        self.wet[1].store(right.to_bits(), Ordering::Relaxed);
+        store_pair(&self.wet, left, right);
         self.send.store(send, Ordering::Relaxed);
     }
 
-    fn get_wet(&self) -> ([f32; 2], u32) {
-        (
-            [
-                f32::from_bits(self.wet[0].load(Ordering::Relaxed)),
-                f32::from_bits(self.wet[1].load(Ordering::Relaxed)),
-            ],
-            self.send.load(Ordering::Relaxed),
-        )
+    fn wet(&self) -> ([f32; 2], u32) {
+        (load_pair(&self.wet), self.send.load(Ordering::Relaxed))
     }
 
     fn set(&self, left: f32, right: f32) {
-        self.gain[0].store(left.to_bits(), Ordering::Relaxed);
-        self.gain[1].store(right.to_bits(), Ordering::Relaxed);
+        store_pair(&self.gain, left, right);
     }
 
     fn get(&self) -> [f32; 2] {
-        [
-            f32::from_bits(self.gain[0].load(Ordering::Relaxed)),
-            f32::from_bits(self.gain[1].load(Ordering::Relaxed)),
-        ]
+        load_pair(&self.gain)
     }
+}
+
+/// Writes a left and right gain as the bits of two atomics.
+fn store_pair(pair: &[AtomicU32; 2], left: f32, right: f32) {
+    pair[0].store(left.to_bits(), Ordering::Relaxed);
+    pair[1].store(right.to_bits(), Ordering::Relaxed);
+}
+
+/// The left and right gain [`store_pair`] wrote.
+fn load_pair(pair: &[AtomicU32; 2]) -> [f32; 2] {
+    pair.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed)))
 }
 
 /// A wave to play: the asset a voice's entity carries.
@@ -213,7 +213,7 @@ impl Iterator for ClipDecoder {
         if self.phase == 0 {
             if self.since == 0 {
                 self.target = self.clip.controls.get();
-                (self.wet_target, self.send) = self.clip.controls.get_wet();
+                (self.wet_target, self.send) = self.clip.controls.wet();
                 self.paused = self.clip.controls.is_paused();
                 if let Some(frame) = self.clip.controls.take_seek() {
                     (self.frame, self.lead) = (frame, 0);
@@ -974,7 +974,7 @@ impl Default for Listener {
     }
 }
 
-/// A point of Bevy's space in the game's (the level's root is turned -90 degrees about X).
+/// A point of Bevy's space in the game's: [`crate::coords::to_game`], kept for scripting's level_of_detail.rs.
 pub fn to_game(p: Vec3) -> Vec3 {
     crate::coords::to_game(p)
 }
@@ -1240,16 +1240,16 @@ fn drive(
                     controls.set(0.0, 0.0);
                     let rate = pcm.rate.max(1) as f32;
                     let (start, lead) = (spec.start, spec.lead);
+                    let speed = 2f32.powf(spec.pitch);
                     let clip = Clip {
                         pcm: pcm.clone(),
                         controls: controls.clone(),
                         start: (start * rate) as usize,
                         lead: (lead * rate) as usize,
                         looping: spec.looping,
-                        tap: Some((buses.clone(), 2f32.powf(spec.pitch))),
+                        tap: Some((buses.clone(), speed)),
                         bus: None,
                     };
-                    let speed = 2f32.powf(spec.pitch);
                     let entity = commands
                         .spawn((
                             Name::new(format!("sound {}", spec.label)),
@@ -1358,7 +1358,7 @@ fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::
 /// The reverb buses: starts their outputs once, reads the presets of `master_reverb.fev` once, and each frame gives every
 /// instance the design of the preset its group holds, faded as the exe fades it (reverb.rs, [`GroupProps`]).
 fn reverb_buses(
-    mixer: ResMut<Mixer>,
+    mixer: Res<Mixer>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
     mut presets: ResMut<ReverbPresets>,
     mut clips: ResMut<Assets<Clip>>,

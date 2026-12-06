@@ -97,6 +97,11 @@ impl Object {
         !self.runs.is_empty()
     }
 
+    /// Ends its runs, giving the voices they had sounding.
+    fn take_voices(&mut self) -> impl Iterator<Item = VoiceId> + '_ {
+        self.runs.drain(..).filter_map(|r| r.voice)
+    }
+
     /// The flags core's rules read (an instance is there while the object is in the world: the host makes the event with
     /// the object).
     fn state(&self) -> SoundObjectState {
@@ -214,6 +219,17 @@ pub fn reverb_preset_at<'a>(
     )
 }
 
+/// [`reverb_preset_at`] over an area shown: its own preset and its triggers.
+pub fn area_reverb_preset_at(area: &crate::world::area::Area, point: Vec2) -> &str {
+    reverb_preset_at(
+        &area.reverb_preset,
+        area.triggers
+            .iter()
+            .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
+        point,
+    )
+}
+
 /// An area's sound objects and what they play.
 #[derive(Resource, Default)]
 pub struct Ambience {
@@ -324,7 +340,7 @@ impl Ambience {
             s.stop_sound_object();
         });
         for o in self.objects.iter_mut().filter(|o| o.object == Some(object)) {
-            voices.extend(o.runs.drain(..).filter_map(|r| r.voice));
+            voices.extend(o.take_voices());
         }
         voices
     }
@@ -409,14 +425,7 @@ fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
             if event.is_none() && !sound.event.is_empty() {
                 warn!("ambience: no event {}", sound.event);
             }
-            let reverb = reverb_preset_at(
-                &area.reverb_preset,
-                area.triggers
-                    .iter()
-                    .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
-                Vec2::new(sound.at[0], sound.at[1]),
-            )
-            .to_owned();
+            let reverb = area_reverb_preset_at(area, Vec2::new(sound.at[0], sound.at[1])).to_owned();
             objects.push(Object {
                 sound: sound.clone(),
                 event,
@@ -554,10 +563,8 @@ fn play(
         // (INFERRED, #169), and nothing of it sounds until it is put back.
         if !o.in_world {
             if o.playing() {
-                for r in o.runs.drain(..) {
-                    if let Some(v) = r.voice {
-                        mixer.stop(v);
-                    }
+                for v in o.take_voices() {
+                    mixer.stop(v);
                 }
                 playing -= 1;
             }
@@ -571,13 +578,11 @@ fn play(
         let d = at.distance(listener.at);
         // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
         // alone), within the event's range.
-        let near = (o.sound.active || o.started) && d < o.range();
+        let near = (o.sound.active || o.started) && d < range;
         if !near {
             if o.playing() {
-                for r in o.runs.drain(..) {
-                    if let Some(v) = r.voice {
-                        mixer.stop_event(v);
-                    }
+                for v in o.take_voices() {
+                    mixer.stop_event(v);
                 }
                 playing -= 1;
             }
@@ -622,7 +627,6 @@ fn play(
                 })
                 .collect();
         }
-        let max = o.range();
         for r in &mut o.runs {
             if let Some(v) = r.voice {
                 if mixer.alive(v) {
@@ -674,7 +678,7 @@ fn play(
                 at,
                 // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
                 min: props.min_distance_property(event.event().min_distance),
-                max,
+                max: range,
                 envelope: r.part.distance_envelope().cloned(),
                 occludable: o.sound.occludable,
                 scale: 1.0,

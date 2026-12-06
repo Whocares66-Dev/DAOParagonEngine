@@ -37,7 +37,7 @@ pub(crate) fn effect_sounds(
         // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is both.
         let at = globals
             .get(effect.root)
-            .map_or(Vec3::ZERO, |g| crate::audio::mixer::to_game(g.translation()));
+            .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
         for &v in voice.iter() {
             mixer.set_at(v, at);
         }
@@ -108,15 +108,13 @@ pub(crate) fn effect_sounds(
         }
     }
     // An effect gone stops its duration.
-    let gone: Vec<Entity> = sounds
-        .seen
-        .keys()
-        .copied()
-        .filter(|e| effects.get(*e).is_err())
-        .collect();
-    for e in gone {
-        for v in sounds.seen.remove(&e).map(|(_, v)| v).unwrap_or_default() {
-            mixer.stop_event(v);
+    sounds.seen.retain(|e, (_, voice)| {
+        let gone = effects.get(*e).is_err();
+        if gone {
+            for v in voice.drain(..) {
+                mixer.stop_event(v);
+            }
         }
-    }
+        !gone
+    });
 }

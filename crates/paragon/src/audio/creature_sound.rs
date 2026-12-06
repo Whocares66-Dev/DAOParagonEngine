@@ -18,8 +18,9 @@
 //! `UpdateSoundEmitters` (0x006AA4D0, [`update_sound_emitters`]) places every update and gives the reverb preset of their
 //! place; the hit of an ability cast (`|PlayHit`) takes the creature's attack target.
 
-use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec, to_game};
+use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::parts;
+use crate::coords::to_game;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::Drawing;
@@ -180,12 +181,15 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let events = clip_events(install, file);
     crate::creature::clip_events::add_events(file, &events, clip);
     for e in events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)) {
-        let (id, text) = (e.id, e.text);
-        let clip_name = clip_name.clone();
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
-            if !paragon_core::animation::clip_set::marks_raised(weight) {
-                return;
-            }
+        add_sound_event(clip, &clip_name, e);
+    }
+}
+
+/// Raises `event` as a [`ClipSound`] of the clip named `clip_name` each time `clip` plays past it with weight.
+fn add_sound_event(clip: &mut AnimationClip, clip_name: &Arc<str>, event: daolib_sys::ClipEvent) {
+    let (id, text, clip_name) = (event.id, event.text, clip_name.clone());
+    clip.add_event_fn(event.time as f32, move |commands, entity, _time, weight| {
+        if paragon_core::animation::clip_set::marks_raised(weight) {
             commands.write_message(ClipSound {
                 entity,
                 clip: clip_name.clone(),
@@ -193,8 +197,8 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
                 text: text.clone(),
                 weight,
             });
-        });
-    }
+        }
+    });
 }
 
 /// The ground's sound byte under the creatures (set by the level; the game's coordinates).
@@ -296,33 +300,59 @@ pub fn start_event(
     if block.is_some_and(|b| b.cutscene_parameter) {
         values.push(("cutscene", 1.0));
     }
+    // Its preset is the one its emitter gives it later (`update_sound_emitters`), none at its start.
+    let label = format!("{what} {path}");
+    let started = play_parts(
+        mixer,
+        &event,
+        &values,
+        &label,
+        attenuated.then_some((at, scale)),
+        keep,
+        "",
+    );
+    mixer.on_start(&started, &event);
+    started
+}
+
+/// One voice of each of `event`'s parts as `values` pick them, with the event's category, fade-out and rolloff; heard from
+/// a place at a max-distance scale, or as it is; looped where `keep` and the part loops; `reverb` its preset.
+fn play_parts(
+    mixer: &mut Mixer,
+    event: &crate::audio::soundbank::EventRef,
+    values: &[(&str, f32)],
+    label: &str,
+    heard: Option<(Vec3, f32)>,
+    keep: bool,
+    reverb: &str,
+) -> Vec<VoiceId> {
+    let e = event.event();
     let mut started = Vec::new();
-    for part in parts(&event, &values) {
+    for part in parts(event, values) {
         let Some(i) = part.pick(None) else { continue };
         let (wave, _, file) = &part.entries[i];
-        let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
+        let mut spec = VoiceSpec::new(format!("{label} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
-        spec.category = event.event().category.to_ascii_lowercase();
+        spec.category = e.category.to_ascii_lowercase();
         // The event's path as its content loaded it, which its reverb send is judged by (`ApplyReverbInstance` 0x005C1B40:
-        // `audio_cat` and the parent group); its preset is the one its emitter gives it later (`update_sound_emitters`), none
-        // at its start.
+        // `audio_cat` and the parent group).
         spec.reverb_path = event.loaded().to_owned();
+        spec.reverb_preset = reverb.to_owned();
         // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
-        spec.fade_out = sound_event::fade_out_seconds(event.event().fade_out_ms);
+        spec.fade_out = sound_event::fade_out_seconds(e.fade_out_ms);
         spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
-        spec.spatial = attenuated.then(|| Spatial {
+        spec.spatial = heard.map(|(at, scale)| Spatial {
             at,
-            min: event.event().min_distance.max(1.0),
-            max,
+            min: e.min_distance.max(1.0),
+            max: sound_event::max_distance(e.mode, e.max_distance),
             envelope: part.distance_envelope().cloned(),
             occludable: paragon_core::audio::occlusion::occludable_category(&spec.category),
             scale,
-            custom_rolloff,
-            relative: mode & MODE_HEAD_RELATIVE != 0,
+            custom_rolloff: e.mode & MODE_CUSTOM_ROLLOFF != 0,
+            relative: e.mode & MODE_HEAD_RELATIVE != 0,
         });
         started.push(mixer.play(spec));
     }
-    mixer.on_start(&started, &event);
     started
 }
 
@@ -344,33 +374,11 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
         );
         return None;
     }
-    let mode = event.event().mode;
-    let custom_rolloff = mode & MODE_CUSTOM_ROLLOFF != 0;
-    let spatial = mode & MODE_3D != 0;
+    let spatial = event.event().mode & MODE_3D != 0;
     let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
-    let mut started = Vec::new();
-    for part in parts(&event, &[("(distance)", distance)]) {
-        let Some(i) = part.pick(None) else { continue };
-        let (wave, _, file) = &part.entries[i];
-        let mut spec = VoiceSpec::new(format!("voice {path} [{file}]"), wave.clone(), part.gain);
-        spec.pitch = part.pitch;
-        spec.category = event.event().category.to_ascii_lowercase();
-        spec.reverb_path = event.loaded().to_owned();
-        spec.reverb_preset = reverb.to_owned();
-        // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
-        spec.fade_out = sound_event::fade_out_seconds(event.event().fade_out_ms);
-        spec.spatial = spatial.then(|| Spatial {
-            at,
-            min: event.event().min_distance.max(1.0),
-            max: sound_event::max_distance(mode, event.event().max_distance),
-            envelope: part.distance_envelope().cloned(),
-            occludable: paragon_core::audio::occlusion::occludable_category(&spec.category),
-            scale: 1.0,
-            custom_rolloff,
-            relative: mode & MODE_HEAD_RELATIVE != 0,
-        });
-        started.push(mixer.play(spec));
-    }
+    let label = format!("voice {path}");
+    let heard = spatial.then_some((at, 1.0));
+    let started = play_parts(mixer, &event, &[("(distance)", distance)], &label, heard, false, reverb);
     // The line's own `#duck:` orders (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`) duck while it sounds.
     mixer.on_start(&started, &event);
     (!started.is_empty()).then_some(started)
@@ -744,13 +752,7 @@ fn update_sound_emitters(
         let (Some(area), Some(entity)) = (shown.0.as_ref(), drawings.entity(ask.creature)) else {
             continue;
         };
-        let preset = crate::audio::ambience::reverb_preset_at(
-            &area.reverb_preset,
-            area.triggers
-                .iter()
-                .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
-            ask.at.glam().truncate(),
-        );
+        let preset = crate::audio::ambience::area_reverb_preset_at(area, ask.at.glam().truncate());
         // The body's emitter keeps the name, which a sound-set line's voice takes from it (0x0069FF3F).
         voices
             .0
@@ -791,20 +793,7 @@ pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationCli
     let clip_name = clip_name(file);
     let events = clip_events(install, file);
     for e in events.into_iter().filter(|e| e.id == PLACEABLE_SOUND) {
-        let text = e.text;
-        let clip_name = clip_name.clone();
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
-            if !paragon_core::animation::clip_set::marks_raised(weight) {
-                return;
-            }
-            commands.write_message(ClipSound {
-                entity,
-                clip: clip_name.clone(),
-                id: PLACEABLE_SOUND,
-                text: text.clone(),
-                weight,
-            });
-        });
+        add_sound_event(clip, &clip_name, e);
     }
 }
 

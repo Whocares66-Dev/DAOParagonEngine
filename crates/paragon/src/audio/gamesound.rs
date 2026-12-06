@@ -605,7 +605,7 @@ fn script_requests(
                         let path = order.start.then_some(voice.event);
                         if let Some(path) = path {
                             info!("sound set: {creature} entry {entry}: event {path}");
-                            let at = crate::audio::mixer::to_game(at.translation());
+                            let at = crate::coords::to_game(at.translation());
                             let ids = crate::audio::creature_sound::start_event(
                                 &mut mixer,
                                 &r.listener,

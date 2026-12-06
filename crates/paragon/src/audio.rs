@@ -34,6 +34,7 @@ pub(crate) mod soundbank;
 use crate::audio::audio_device::AddDeviceAudio;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
+use paragon_core::audio::voice_play::voice_event_path;
 use paragon_data::sound_files::Bank;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -343,8 +344,6 @@ pub struct MixerVoice {
     pub at_listener: bool,
 }
 
-use paragon_core::audio::voice_play::voice_event_path;
-
 pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
@@ -498,7 +497,7 @@ pub(crate) fn speak(
             let position = s
                 .speaker
                 .and_then(|o| speakers.get(objects.entity(o)?).ok())
-                .map_or(Vec3::ZERO, |g| crate::audio::mixer::to_game(g.translation()));
+                .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
             let at =
                 paragon_core::audio::voice_play::play_voice_emitter(position.core(), at_listener, listener.at.core())
                     .glam();
@@ -551,7 +550,7 @@ fn follow_speakers(
         let Some(g) = objects.entity(object).and_then(|e| speakers.get(e).ok()) else {
             continue;
         };
-        let at = emitter_at(crate::audio::mixer::to_game(g.translation()));
+        let at = emitter_at(crate::coords::to_game(g.translation()));
         for &v in &voice.voices {
             mixer.set_at(v, at);
         }
@@ -577,10 +576,9 @@ fn hush_orphans(
     mut commands: Commands,
     playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
     alive: Query<()>,
-    mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
+    mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::hush_orphans");
-    let mut mixer = mixer;
     for (e, s, m) in &playing {
         if let VoiceSlot::Bark(owner) = s.0
             && alive.get(owner).is_err()
