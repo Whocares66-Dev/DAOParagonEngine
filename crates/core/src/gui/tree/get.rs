@@ -879,15 +879,20 @@ mod tests {
         assert_eq!(t.get("Party.Members.0.CanChangeEquipment").as_deref(), Some("0"));
     }
 
+    /// `Party.Members` is the bar's four slots whatever the party's size (`resize(4)` at CCParty.cpp:3391, `RebuildBar`
+    /// 0x00635B60 sets four ids, -1 past the members): a party of one counts four, its member reads by path, and a -1
+    /// slot reads nothing (`FindMember` 0x00631AB0), so the interface hides it.
     #[test]
     fn the_party_is_read_by_path() {
         let t = tree();
         assert_eq!(t.get("Party.Members.0.Attributes.7.Current").as_deref(), Some("25"));
         assert_eq!(t.get("Party.Members.0.Attributes.7.Total").as_deref(), Some("90"));
         assert_eq!(t.get("Party.Members.0").as_deref(), Some("4"));
-        // A member that is not there answers nothing, so the interface hides it.
-        assert_eq!(t.get("Party.Members.1"), None);
-        assert_eq!(t.count("Party.Members"), 1);
+        assert_eq!(t.count("Party.Members"), 4);
+        for slot in 1..4 {
+            assert_eq!(t.get(&format!("Party.Members.{slot}")), None, "slot {slot}");
+            assert_eq!(t.get(&format!("Party.Members.{slot}.ID")), None, "slot {slot}");
+        }
     }
 
     #[test]
