@@ -71,12 +71,7 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
         e.target = target;
         e.creator = user;
         // `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)`: delivered by the AI master's update only.
-        let at = world.world_ms();
-        world.queue_delayed(Queued {
-            at,
-            event: e,
-            script: None,
-        });
+        queue_now(world, e);
     }
     true
 }
@@ -253,12 +248,7 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
     e.target = placeable;
     e.creator = placeable;
     e.data.set_objects(vec![creature]);
-    let at = world.world_ms();
-    world.queue_delayed(Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    queue_now(world, e);
 }
 
 /// `CCPlaceable::RaiseTrapTriggeredEvent` (0x0074F900): the trap's count taken off the walk grid first
@@ -276,10 +266,16 @@ pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32
     e.data.set_objects(vec![object]);
     // An event's vector is a location's position alone (`SetEventLocation` 0x006585F0 keeps no area or facing).
     e.data.set_vectors(vec![position]);
+    queue_now(world, e);
+}
+
+/// An event queued to its target to wait for the AI master's next drain (`AIMaster::AddEventDeltaTime` 0x0064ACE0 with
+/// no delay).
+fn queue_now(world: &mut World, event: EventData) {
     let at = world.world_ms();
     world.queue_delayed(Queued {
         at,
-        event: e,
+        event,
         script: None,
     });
 }

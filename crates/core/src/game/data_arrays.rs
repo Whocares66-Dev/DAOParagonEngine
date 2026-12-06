@@ -21,19 +21,10 @@
 
 use crate::math::{Quat, Vec3};
 
-/// The exe's `CDataArrays`: seven lists read and written by index, each empty until written.
+/// The exe's `CDataArrays`: seven lists read and written by index, each empty until written; its [`Lists`] private, so
+/// every write goes through the setters' rule.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct DataArrays {
-    ints: Vec<i32>,
-    floats: Vec<f32>,
-    /// Each a 32-bit word (`SetFlag` resizes a `vector<unsigned int>`), saved as a byte (0x4103).
-    flags: Vec<i32>,
-    objects: Vec<u32>,
-    strings: Vec<String>,
-    vectors: Vec<Vec3>,
-    /// No `CDataArrays` setter writes this list: it is carried for the save alone.
-    quaternions: Vec<Quat>,
-}
+pub struct DataArrays(Lists);
 
 /// The block as a save holds it, list by list: to build one whole (a load, a maker that fills a list in one go) and to
 /// take one apart (the save).
@@ -41,38 +32,24 @@ pub struct DataArrays {
 pub struct Lists {
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,
+    /// Each a 32-bit word (`SetFlag` resizes a `vector<unsigned int>`), saved as a byte (0x4103).
     pub flags: Vec<i32>,
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
     pub vectors: Vec<Vec3>,
+    /// No `CDataArrays` setter writes this list: it is carried for the save alone.
     pub quaternions: Vec<Quat>,
 }
 
 impl From<Lists> for DataArrays {
     fn from(l: Lists) -> Self {
-        Self {
-            ints: l.ints,
-            floats: l.floats,
-            flags: l.flags,
-            objects: l.objects,
-            strings: l.strings,
-            vectors: l.vectors,
-            quaternions: l.quaternions,
-        }
+        Self(l)
     }
 }
 
 impl From<DataArrays> for Lists {
     fn from(d: DataArrays) -> Self {
-        Self {
-            ints: d.ints,
-            floats: d.floats,
-            flags: d.flags,
-            objects: d.objects,
-            strings: d.strings,
-            vectors: d.vectors,
-            quaternions: d.quaternions,
-        }
+        d.0
     }
 }
 
@@ -106,136 +83,132 @@ impl DataArrays {
     /// Whether two blocks are equal as `CDataArrays::Equals` (0x00A5A3A0) finds them: list by list, the flags, floats,
     /// integers, objects, strings, vectors, then quaternions, each by [`script_lists_equal`].
     pub fn script_equals(&self, other: &Self) -> bool {
-        script_lists_equal(&self.flags, &other.flags)
-            && script_lists_equal(&self.floats, &other.floats)
-            && script_lists_equal(&self.ints, &other.ints)
-            && script_lists_equal(&self.objects, &other.objects)
-            && script_lists_equal(&self.strings, &other.strings)
-            && script_lists_equal(&self.vectors, &other.vectors)
-            && script_lists_equal(&self.quaternions, &other.quaternions)
+        script_lists_equal(&self.0.flags, &other.0.flags)
+            && script_lists_equal(&self.0.floats, &other.0.floats)
+            && script_lists_equal(&self.0.ints, &other.0.ints)
+            && script_lists_equal(&self.0.objects, &other.0.objects)
+            && script_lists_equal(&self.0.strings, &other.0.strings)
+            && script_lists_equal(&self.0.vectors, &other.0.vectors)
+            && script_lists_equal(&self.0.quaternions, &other.0.quaternions)
     }
 
     /// The block as a save holds it, list by list.
     pub fn to_lists(&self) -> Lists {
-        self.clone().into()
+        self.0.clone()
     }
 
     /// The integers.
     pub fn ints(&self) -> &[i32] {
-        &self.ints
+        &self.0.ints
     }
     /// The floats.
     pub fn floats(&self) -> &[f32] {
-        &self.floats
+        &self.0.floats
     }
     /// The flags, each a word.
     pub fn flags(&self) -> &[i32] {
-        &self.flags
+        &self.0.flags
     }
     /// The objects.
     pub fn objects(&self) -> &[u32] {
-        &self.objects
+        &self.0.objects
     }
     /// The strings.
     pub fn strings(&self) -> &[String] {
-        &self.strings
+        &self.0.strings
     }
     /// The vectors.
     pub fn vectors(&self) -> &[Vec3] {
-        &self.vectors
+        &self.0.vectors
     }
     /// Whether flag `index` is set: its word not 0, a flag past the end clear (`GetFlag` 0x00A5A280 answers 0 there).
     pub fn is_flag_set(&self, index: usize) -> bool {
-        self.flags.get(index).is_some_and(|f| *f != 0)
+        self.0.flags.get(index).is_some_and(|f| *f != 0)
     }
 
     /// `SetInteger` (0x00A5B710).
     pub fn set_int(&mut self, index: usize, value: i32) {
-        put(&mut self.ints, index, 0, value);
+        put(&mut self.0.ints, index, 0, value);
     }
     /// `SetFloat` (0x00A5B7D0).
     pub fn set_float(&mut self, index: usize, value: f32) {
-        put(&mut self.floats, index, 0.0, value);
+        put(&mut self.0.floats, index, 0.0, value);
     }
     /// `SetFlag` (0x00A5B890).
     pub fn set_flag(&mut self, index: usize, value: i32) {
-        put(&mut self.flags, index, 0, value);
+        put(&mut self.0.flags, index, 0, value);
     }
     /// `SetObject` (0x00A5B950): the gap the id 0, the resize's zero.
     pub fn set_object(&mut self, index: usize, value: u32) {
-        put(&mut self.objects, index, 0, value);
+        put(&mut self.0.objects, index, 0, value);
     }
     /// `SetVector` (0x00A5A9B0).
     pub fn set_vector(&mut self, index: usize, value: Vec3) {
-        put(&mut self.vectors, index, Vec3::ZERO, value);
+        put(&mut self.0.vectors, index, Vec3::ZERO, value);
     }
 
     /// `SetInteger` at an index a script gave.
     pub fn set_int_at(&mut self, index: i32, value: i32) {
-        put_at(&mut self.ints, index, 0, value);
+        put_at(&mut self.0.ints, index, 0, value);
     }
     /// `SetFloat` at an index a script gave.
     pub fn set_float_at(&mut self, index: i32, value: f32) {
-        put_at(&mut self.floats, index, 0.0, value);
+        put_at(&mut self.0.floats, index, 0.0, value);
     }
     /// `SetObject` at an index a script gave.
     pub fn set_object_at(&mut self, index: i32, value: u32) {
-        put_at(&mut self.objects, index, 0, value);
+        put_at(&mut self.0.objects, index, 0, value);
     }
     /// `SetString` at an index a script gave.
     pub fn set_string_at(&mut self, index: i32, value: String) {
-        put_at(&mut self.strings, index, String::new(), value);
+        put_at(&mut self.0.strings, index, String::new(), value);
     }
     /// `SetVector` at an index a script gave.
     pub fn set_vector_at(&mut self, index: i32, value: Vec3) {
-        put_at(&mut self.vectors, index, Vec3::ZERO, value);
+        put_at(&mut self.0.vectors, index, Vec3::ZERO, value);
     }
 
     /// The integers set from 0 up, in order, the list holding these alone: a maker's run of setters.
     pub fn set_ints(&mut self, values: Vec<i32>) {
-        self.ints = values;
+        self.0.ints = values;
     }
     /// The floats set from 0 up.
     pub fn set_floats(&mut self, values: Vec<f32>) {
-        self.floats = values;
+        self.0.floats = values;
     }
     /// The flags set from 0 up.
     pub fn set_flags(&mut self, values: Vec<i32>) {
-        self.flags = values;
+        self.0.flags = values;
     }
     /// The objects set from 0 up.
     pub fn set_objects(&mut self, values: Vec<u32>) {
-        self.objects = values;
+        self.0.objects = values;
     }
     /// The strings set from 0 up.
     pub fn set_strings(&mut self, values: Vec<String>) {
-        self.strings = values;
+        self.0.strings = values;
     }
     /// The vectors set from 0 up.
     pub fn set_vectors(&mut self, values: Vec<Vec3>) {
-        self.vectors = values;
+        self.0.vectors = values;
     }
 
     /// The integer set at the list's end.
     pub fn push_int(&mut self, value: i32) {
-        self.ints.push(value);
+        self.0.ints.push(value);
     }
     /// The float set at the list's end.
     pub fn push_float(&mut self, value: f32) {
-        self.floats.push(value);
+        self.0.floats.push(value);
     }
     /// The object set at the list's end.
     pub fn push_object(&mut self, value: u32) {
-        self.objects.push(value);
+        self.0.objects.push(value);
     }
 
-    /// The objects set at the list's end, in order.
-    pub fn extend_objects(&mut self, values: impl IntoIterator<Item = u32>) {
-        self.objects.extend(values);
-    }
     /// The vectors set at the list's end, in order.
     pub fn extend_vectors(&mut self, values: impl IntoIterator<Item = Vec3>) {
-        self.vectors.extend(values);
+        self.0.vectors.extend(values);
     }
 }
 
@@ -314,30 +287,30 @@ impl ObjectsFrom {
 impl Slot for Int {
     type Value = i32;
     fn get(self, block: &DataArrays) -> i32 {
-        block.ints.get(self.0).copied().unwrap_or(0)
+        block.0.ints.get(self.0).copied().unwrap_or(0)
     }
     fn set(self, block: &mut DataArrays, value: i32) {
-        put(&mut block.ints, self.0, 0, value);
+        put(&mut block.0.ints, self.0, 0, value);
     }
 }
 
 impl Slot for Float {
     type Value = f32;
     fn get(self, block: &DataArrays) -> f32 {
-        block.floats.get(self.0).copied().unwrap_or(0.0)
+        block.0.floats.get(self.0).copied().unwrap_or(0.0)
     }
     fn set(self, block: &mut DataArrays, value: f32) {
-        put(&mut block.floats, self.0, 0.0, value);
+        put(&mut block.0.floats, self.0, 0.0, value);
     }
 }
 
 impl Slot for Flag {
     type Value = i32;
     fn get(self, block: &DataArrays) -> i32 {
-        block.flags.get(self.0).copied().unwrap_or(0)
+        block.0.flags.get(self.0).copied().unwrap_or(0)
     }
     fn set(self, block: &mut DataArrays, value: i32) {
-        put(&mut block.flags, self.0, 0, value);
+        put(&mut block.0.flags, self.0, 0, value);
     }
 }
 
@@ -347,31 +320,31 @@ const NO_OBJECT: u32 = u32::MAX;
 impl Slot for Object {
     type Value = u32;
     fn get(self, block: &DataArrays) -> u32 {
-        block.objects.get(self.0).copied().unwrap_or(NO_OBJECT)
+        block.0.objects.get(self.0).copied().unwrap_or(NO_OBJECT)
     }
     fn set(self, block: &mut DataArrays, value: u32) {
-        put(&mut block.objects, self.0, 0, value);
+        put(&mut block.0.objects, self.0, 0, value);
     }
 }
 
 impl Slot for Vector {
     type Value = Vec3;
     fn get(self, block: &DataArrays) -> Vec3 {
-        block.vectors.get(self.0).copied().unwrap_or(Vec3::ZERO)
+        block.0.vectors.get(self.0).copied().unwrap_or(Vec3::ZERO)
     }
     fn set(self, block: &mut DataArrays, value: Vec3) {
-        put(&mut block.vectors, self.0, Vec3::ZERO, value);
+        put(&mut block.0.vectors, self.0, Vec3::ZERO, value);
     }
 }
 
 impl Slot for ObjectsFrom {
     type Value = Vec<u32>;
     fn get(self, block: &DataArrays) -> Vec<u32> {
-        block.objects.get(self.0..).map(<[u32]>::to_vec).unwrap_or_default()
+        block.0.objects.get(self.0..).map(<[u32]>::to_vec).unwrap_or_default()
     }
     fn set(self, block: &mut DataArrays, value: Vec<u32>) {
         for (k, id) in value.into_iter().enumerate() {
-            put(&mut block.objects, self.0 + k, 0, id);
+            put(&mut block.0.objects, self.0 + k, 0, id);
         }
     }
 }
