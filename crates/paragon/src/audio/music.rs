@@ -205,6 +205,7 @@ fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
     world: Rules,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     player: Query<Entity, With<crate::movement::follow::Controlled>>,
     transforms: bevy::transform::helper::TransformHelper,
     mut seen: Local<u64>,
@@ -227,7 +228,7 @@ fn regions(
             .core()
     });
     let at = paragon_core::math::Vec2::new(at.x, at.y);
-    let mode = w.game_mode_controller.mode();
+    let mode = controller.mode();
     let music = &mut *music;
     if switched {
         music.regions.change_controlled(at, mode, &mut music.controller);

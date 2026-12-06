@@ -208,7 +208,7 @@ const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 /// at once (`AIMaster::DeliverNow` 0x0064AD80) is not part of the drain and never on the queue ([`World::deliver_now`]);
 /// what the deliveries at once since the last call ran and printed is handed back with this call's own.
 pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
-    let mode = world.game_mode_controller.mode();
+    let mode = world.game_mode_controller().mode();
     let stopped = world.world_clocks_stopped();
     let area_steps = world.loading_routine() == Some(crate::game_modes::game_mode_loading::LoadRoutine::AreaLoadSteps);
     if !frame_drains(mode, stopped, world.world_held(), area_steps) {
@@ -217,12 +217,12 @@ pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Opt
     // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call and character creation's are unbudgeted); 0x0064AE4A
     // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
     let n = world.queue_len();
-    let budgeted = world.slice.has_pass()
+    let budgeted = world.slice().has_pass()
         && !matches!(mode, crate::gui::GameMode::Loading | crate::gui::GameMode::CharGen)
         && n <= UNBOUNDED_QUEUE_LENGTH;
     let budget = budgeted.then(|| {
         (
-            world.slice.now_us(),
+            world.slice().now_us(),
             BUDGET_BASE_US + BUDGET_US_PER_STEP * (n / EVENTS_PER_BUDGET_STEP) as i64,
         )
     });
@@ -269,7 +269,7 @@ fn dispatch_within(
         // 0x0064AEBE `CMP EAX, EDI; JA 0x0064AEF0` (strictly past the budget: return).
         if taken > 0
             && let Some((start, us)) = budget
-            && world.slice.now_us() - start > us
+            && world.slice().now_us() - start > us
         {
             break;
         }
@@ -294,7 +294,7 @@ fn dispatch_within(
         // with that held (the world map's wait in step 7, which follows step 5), at the end of this dispatch. The
         // POSTLOADEXIT goes back behind what they queued: step 5's world update delivers that (0x006C9170) before
         // step 8 queues the event.
-        if matches!(kind, 39 | 43) && world.list_scripts.due() {
+        if matches!(kind, 39 | 43) && world.module_lists().list_scripts.due() {
             list_scripts::run_due(world, scripts, data, &mut done);
             let mut queued = queued;
             queued.at = queued.at.max(world.world_ms());
@@ -318,7 +318,7 @@ fn dispatch_within(
                 .get(target)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
         {
-            world.list_scripts.preload_ran();
+            world.module_lists_mut().list_scripts.preload_ran();
             world.pools_due = true;
         }
         deliver(world, scripts, data, &mut done, target, queued);
@@ -1065,7 +1065,7 @@ mod tests {
         world.put_in_area(hero, area);
         crate::game::party::selection::set_selection(&mut world, hero, false);
         world
-            .game_mode_controller
+            .game_mode_controller_mut()
             .set_mode_for_test(crate::gui::GameMode::Loading);
         assert!(world.create_pool(area, "arl101cr_undead.utc", 4));
         for kind in [38, 39] {

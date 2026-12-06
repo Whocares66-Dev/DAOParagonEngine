@@ -31,18 +31,7 @@ impl World {
     /// each answer here is made from the data) and the animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot
     /// 0x54 at 0x005D6B1B). The time-in-modes telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
     pub fn unload_module(&mut self, mut made: World) {
-        let controller = self.game_mode_controller.clone();
         let loading_mode = std::mem::take(&mut self.loading_mode);
-        let marks = std::mem::take(&mut self.save_marks);
-        let ui = &self.interface;
-        let loading = (
-            ui.loading_kind,
-            ui.loading,
-            ui.loading_lod,
-            ui.loading_error,
-            ui.loading_world_map_asked,
-            ui.saving_flag,
-        );
         self.replace_objects(&mut made);
         crate::world::told::replace(self.ecs_mut(), made.ecs_mut());
         let gone = std::mem::replace(&mut **self, std::mem::take(&mut *made));
@@ -51,19 +40,24 @@ impl World {
         self.clock_mut().keep_frame_clock(&gone_clock);
         self.random = gone.random;
         // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
-        self.frame_effects = gone.frame_effects;
-        self.frame_effects.drop_area_lists();
-        let records = gone.interface;
-        self.interface.achievements = records.achievements;
-        self.interface.achievement_names = records.achievement_names;
-        self.interface.achievement_counts = records.achievement_counts;
+        self.frame_effects_mut().drop_area_lists();
+        let records = self.take_resource::<crate::gui::Interface>(&mut made);
+        self.take_resource::<crate::world::worldmap::WorldMap>(&mut made);
+        self.take_resource::<crate::input::InputState>(&mut made);
+        self.take_resource::<crate::world::area_list::ModuleLists>(&mut made);
+        self.take_resource::<crate::ai::ai_slice::SliceState>(&mut made);
+        self.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut made);
+        self.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut made);
+        let ui = self.interface_mut();
+        ui.achievements = records.achievements;
+        ui.achievement_names = records.achievement_names;
+        ui.achievement_counts = records.achievement_counts;
         // The controller and its loading mode are `CClientExoApp`'s, made once (0x005DC030), not the module's: the game
-        // stays in the mode it was in (the pregame mode whose enter unloads, or the loading mode of a saved game's load,
-        // with the load's kind, state and marks), and so does the save proxy's saving flag.
-        self.game_mode_controller = controller;
+        // stays in the mode it was in (the pregame mode whose enter unloads, or the loading mode of a saved game's
+        // load, with the load's kind, state and marks), and so does the save proxy's saving flag. The controller and
+        // the marks stay as they stood; the made world's are dropped with it.
         self.loading_mode = loading_mode;
-        self.save_marks = marks;
-        let ui = &mut self.interface;
+        let ui = self.interface_mut();
         (
             ui.loading_kind,
             ui.loading,
@@ -71,7 +65,14 @@ impl World {
             ui.loading_error,
             ui.loading_world_map_asked,
             ui.saving_flag,
-        ) = loading;
+        ) = (
+            records.loading_kind,
+            records.loading,
+            records.loading_lod,
+            records.loading_error,
+            records.loading_world_map_asked,
+            records.saving_flag,
+        );
     }
 
     /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then GM_PREGAME
@@ -93,9 +94,9 @@ impl World {
     pub fn return_to_start_menu(&mut self, credits: bool) {
         self.set_paused(false);
         // `GetModule` (0x005D4FC0 at 0x005DD442, `JZ` at 0x005DD449), then its name (`ForScript_GetName`, CALL at 0x005DD452).
-        let module = self.get(self.module()).map(|_| self.module_name.clone());
-        self.interface.pregame_credits_module = module.filter(|_| credits); // `TEST EDI` at 0x005DD3FB
-        self.interface.pregame_scene = if credits { 62 } else { -1 };
+        let module = self.get(self.module()).map(|_| self.module_lists().module_name.clone());
+        self.interface_mut().pregame_credits_module = module.filter(|_| credits); // `TEST EDI` at 0x005DD3FB
+        self.interface_mut().pregame_scene = if credits { 62 } else { -1 };
         // Filed, not switched (`SetGameMode(8, 0, data)`, the CALL at 0x005DD51F): the controller's update takes it.
         self.set_game_mode(GameMode::Pregame, false);
     }
@@ -178,10 +179,10 @@ mod tests {
     #[test]
     fn unload_module_0x005d6a50_turns_the_gui_highlights_off() {
         let mut w = World::default();
-        w.interface.gui_highlights[0] = Some(1);
-        w.interface.gui_highlights[crate::gui::GUI_HIGHLIGHTS - 1] = Some(7);
+        w.interface_mut().gui_highlights[0] = Some(1);
+        w.interface_mut().gui_highlights[crate::gui::GUI_HIGHLIGHTS - 1] = Some(7);
         w.unload_module(World::default());
-        assert_eq!(w.interface.gui_highlights, [None; crate::gui::GUI_HIGHLIGHTS]);
+        assert_eq!(w.interface().gui_highlights, [None; crate::gui::GUI_HIGHLIGHTS]);
     }
 
     /// No instruction of the unload touches the scripts' random streams: the next module draws what the old one would
@@ -207,13 +208,13 @@ mod tests {
     #[test]
     fn unload_module_0x005d6a50_keeps_the_achievements() {
         let mut w = World::default();
-        w.interface.unlock_achievement(3, "first".to_owned());
-        w.interface.achievement_counts.insert(9, 4);
+        w.interface_mut().unlock_achievement(3, "first".to_owned());
+        w.interface_mut().achievement_counts.insert(9, 4);
         let mut made = World::default();
-        made.interface.unlock_achievement(8, "made".to_owned());
-        made.interface.achievement_counts.insert(2, 1);
+        made.interface_mut().unlock_achievement(8, "made".to_owned());
+        made.interface_mut().achievement_counts.insert(2, 1);
         w.unload_module(made);
-        let (names, ids, counts) = w.interface.achievements_sorted();
+        let (names, ids, counts) = w.interface().achievements_sorted();
         assert_eq!(names, ["first"]);
         assert_eq!(ids, [3]);
         assert_eq!(counts, [(9, 4)]);
@@ -229,14 +230,14 @@ mod tests {
         let mut made = World::default();
         made.tick(12.0);
         made.set_hostile(7, 8, true);
-        made.interface.gui_highlights[2] = Some(3);
+        made.interface_mut().gui_highlights[2] = Some(3);
         let to = made.module();
         made.queue_to(to, waiting(1003));
         w.unload_module(made);
         assert_eq!(w.clock().now, 12.0);
         assert!(w.hostile(7, 8));
         assert!(!w.hostile(5, 6));
-        assert_eq!(w.interface.gui_highlights[2], Some(3));
+        assert_eq!(w.interface().gui_highlights[2], Some(3));
         assert!(w.has_queued(1003));
         assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(1003));
     }
@@ -249,10 +250,25 @@ mod tests {
         let mut w = World::default();
         w.switch_mode_at_once(GameMode::Pregame, true);
         w.set_game_mode(GameMode::Movie, false);
-        let before = w.game_mode_controller.requests().len();
+        let before = w.game_mode_controller().requests().len();
         w.unload_module(World::default());
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
-        assert_eq!(w.game_mode_controller.requests().len(), before);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Pregame);
+        assert_eq!(w.game_mode_controller().requests().len(), before);
+    }
+
+    /// The module's lists and name, its world map and the Chanter's board are the module's: after the unload they are
+    /// the next module's as made, and the old module's are gone; the save marks, like the controller, are the
+    /// application's and stay as they stood.
+    #[test]
+    fn unload_module_0x005d6a50_takes_the_next_modules_lists_and_keeps_the_save_marks() {
+        let mut w = World::default();
+        w.module_lists_mut().module_name = "old".to_owned();
+        w.save_marks_mut().saved_game_accepted();
+        let mut made = World::default();
+        made.module_lists_mut().module_name = "next".to_owned();
+        w.unload_module(made);
+        assert_eq!(w.module_lists().module_name, "next");
+        assert!(w.save_marks().loaded_from_save(), "the marks stand");
     }
 
     /// `ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)` at 0x005DD34A).
@@ -273,12 +289,12 @@ mod tests {
         let mut w = World::default();
         w.switch_mode_at_once(GameMode::Explore, true);
         w.return_to_start_menu(true);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
-        let request = w.game_mode_controller.requests().back().expect("a request filed");
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
+        let request = w.game_mode_controller().requests().back().expect("a request filed");
         assert_eq!(request.mode, GameMode::Pregame);
         assert!(!request.force);
         w.tick(w.clock().now);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Pregame);
     }
 
     /// `ReturnToStartMenu` (0x005DD310): the pregame data's scene is the credits' with bShowCredits and none without
@@ -288,8 +304,8 @@ mod tests {
         use crate::gui::{full_screen::Screen, screens::NO_PREGAME_SCENE};
         let mut w = World::default();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface.pregame_scene, Screen::Credits.id());
+        assert_eq!(w.interface().pregame_scene, Screen::Credits.id());
         w.return_to_start_menu(false);
-        assert_eq!(w.interface.pregame_scene, NO_PREGAME_SCENE);
+        assert_eq!(w.interface().pregame_scene, NO_PREGAME_SCENE);
     }
 }

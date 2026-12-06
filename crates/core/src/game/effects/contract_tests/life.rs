@@ -1196,36 +1196,36 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
     };
     let (mut w, c) = holder("");
     apply_kind(&mut w, Some(&FOLLOWED), c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-    assert!(w.interface.camera_followed.is_empty(), "a type without the column");
+    assert!(w.interface().camera_followed.is_empty(), "a type without the column");
     assert!(
         list_of(&w, c).iter().all(|e| e.engine.flags().get(3) != Some(&1)),
         "its flag 3 clear"
     );
     apply_kind(&mut w, Some(&FOLLOWED), c, SCRIPTED, DURATION_PERMANENT, 0.0);
-    assert_eq!(w.interface.camera_followed, [c], "a scripted type");
+    assert_eq!(w.interface().camera_followed, [c], "a scripted type");
     let (mut w, c) = holder("");
     apply_kind(&mut w, Some(&FOLLOWED), c, TYPE_ALPHA, DURATION_PERMANENT, 0.0);
-    assert_eq!(w.interface.camera_followed, [c], "a type with an engine handler");
+    assert_eq!(w.interface().camera_followed, [c], "a type with an engine handler");
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     let other = drawn(&mut w, "keeper");
-    w.interface.camera_followed.push(other);
+    w.interface_mut().camera_followed.push(other);
     rule(&mut w, Some(&FOLLOW_ROWS), |f| {
         crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 1))
     });
-    assert_eq!(w.interface.camera_followed, [other, c], "after those listed");
+    assert_eq!(w.interface().camera_followed, [other, c], "after those listed");
     rule(&mut w, Some(&FOLLOW_ROWS), |f| {
         crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 2))
     });
     assert_eq!(
-        w.interface.camera_followed,
+        w.interface().camera_followed,
         [other, c, c],
         "an id followed twice is listed twice"
     );
     rule(&mut w, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 3))
     });
-    assert_eq!(w.interface.camera_followed.len(), 3, "no table: no follow");
+    assert_eq!(w.interface().camera_followed.len(), 3, "no table: no follow");
 }
 
 /// How a case of [`an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal`] removes the effect.
@@ -1289,9 +1289,9 @@ fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
         );
         apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
         w.effects_mut(c).unwrap()[0].engine.set_flags(vec![0, 0, 0, 1]);
-        w.interface.camera_followed = before(c, a, b);
+        w.interface_mut().camera_followed = before(c, a, b);
         remove(&mut w, c);
-        assert_eq!(w.interface.camera_followed, after(c, a, b), "{case}");
+        assert_eq!(w.interface().camera_followed, after(c, a, b), "{case}");
     }
 }
 

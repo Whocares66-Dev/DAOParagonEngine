@@ -125,7 +125,7 @@ pub(super) fn fade_near(
             }
         }
     }
-    let mode = rules::rules(world).game_mode_controller.mode();
+    let mode = rules::rules(world).game_mode_controller().mode();
     // Each held object's new fade, written to the world after the pass: an object is stepped once a pass.
     let written = world.resource_scope(|world, mut near: Mut<NearFade>| {
         let world: &World = world;

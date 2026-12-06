@@ -525,16 +525,16 @@ fn a_creature_leaving_the_pool_loses_its_party_data() {
     let pot = item(&mut w, "pot", POULTICE);
     on_item_added(&mut w, pot);
     for who in [active, idle] {
-        w.interface.quickbars.entry(who).or_default();
-        w.interface.auto_level_up.insert(who, 1);
+        w.interface_mut().quickbars.entry(who).or_default();
+        w.interface_mut().auto_level_up.insert(who, 1);
         w.store_property(who, HEROIC, BASE, 7.0);
     }
     w.store_property(active, 1, BASE, 12.0);
     w.store_property(active, PARTY_FIRST + 3, BASE, 5.0);
     set_state(&mut w, active, 0);
     assert_eq!(source(&w, active, POULTICE, "pot"), None);
-    assert!(!w.interface.quickbars.contains_key(&active));
-    assert!(!w.interface.auto_level_up.contains_key(&active));
+    assert!(!w.interface().quickbars.contains_key(&active));
+    assert!(!w.interface().auto_level_up.contains_key(&active));
     assert!(!crate::gui::quickbar::has_party_data(&w, active));
     let written = w.properties(active).unwrap().written_ids();
     assert!(
@@ -546,7 +546,7 @@ fn a_creature_leaving_the_pool_loses_its_party_data() {
     assert_eq!(w.property(active, 1, BASE), 12.0);
     assert_eq!(w.property(active, PARTY_FIRST + 3, BASE), 5.0);
     assert_eq!(source(&w, idle, POULTICE, "pot"), Some(pot));
-    assert!(w.interface.quickbars.contains_key(&idle) && w.interface.auto_level_up.contains_key(&idle));
+    assert!(w.interface().quickbars.contains_key(&idle) && w.interface().auto_level_up.contains_key(&idle));
     assert_eq!(w.property(idle, HEROIC, BASE), 7.0);
 }
 
@@ -983,8 +983,8 @@ fn a_load_enters_the_partys_hero() {
     let module = w.module();
     assert!(crate::game::party::selection::set_selection_list(&mut w, &[a], true));
     w.set_dead_for_test(hero, true);
-    w.map_zoom = 0.5;
-    w.legend_visible = true;
+    w.interface_mut().map_zoom = 0.5;
+    w.interface_mut().legend_visible = true;
     w.tick(30.0);
     let played = w.play_time();
     w.truncate_queue(0);
@@ -996,7 +996,10 @@ fn a_load_enters_the_partys_hero() {
             (a, DEATH, OBJECT_INVALID, OBJECT_INVALID)
         ]
     );
-    assert_eq!((w.map_zoom, w.legend_visible, w.play_time()), (0.5, true, played));
+    assert_eq!(
+        (w.interface().map_zoom, w.interface().legend_visible, w.play_time()),
+        (0.5, true, played)
+    );
 
     let (mut w, hero, _, _) = party_of_three();
     w.destroy(hero);

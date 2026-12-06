@@ -488,7 +488,7 @@ pub fn arrive(world: &mut World, area: u32) -> bool {
     // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject` 0x0067F5C0):
     // the area's frame effects become current, eased from the area left where its list still is.
     if let Some(tag) = world.get(area).map(|a| a.tag.clone()) {
-        world.frame_effects.select_for_focus(&tag);
+        world.frame_effects_mut().select_for_focus(&tag);
     }
     world.add_object(controlled, area, crate::world::area_objects::Entry::Arrival)
 }
@@ -597,7 +597,7 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
     // `SetSceneActive(true)` 0x0067C3B0): its frame effects current and its colour curve in force.
     let current = crate::game::party::selection::current_area(world);
     if let Some(tag) = current.and_then(|a| world.get(a)).map(|a| a.tag.clone()) {
-        world.frame_effects.set_scene_active(&tag);
+        world.frame_effects_mut().set_scene_active(&tag);
     }
 }
 
@@ -656,7 +656,7 @@ pub const DEFAULT_PARTY_PICKER_NAME: &str = "partypicker";
 /// overwritten too; an area given keeps its table as it is. The stage (`SharedCharacterStage` 0x007072E0, module +0x388) is
 /// then built on the area's name: that building is the host's, which stands its stage on `char_stage`.
 pub fn default_char_stage_names(world: &mut World) {
-    let ui = &mut world.interface;
+    let ui = world.interface_mut();
     if ui.party_picker_area.is_empty() {
         ui.party_picker_area = DEFAULT_CHAR_STAGE_NAME.into();
         ui.party_picker_table = DEFAULT_PARTY_PICKER_NAME.into();

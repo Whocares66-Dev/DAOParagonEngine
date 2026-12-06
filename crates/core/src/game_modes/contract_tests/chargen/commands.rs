@@ -19,9 +19,9 @@ fn start_char_gen_asks_for_creation_only_for_a_creature() {
     let mut w = world();
     let hero = w.hero();
     call(&mut w, hero, START_CHAR_GEN, &[O(OBJECT_INVALID), I(0), I(1)]);
-    assert_eq!(w.interface.start_chargen, None, "no creature");
+    assert_eq!(w.interface().start_chargen, None, "no creature");
     call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(0), I(1)]);
-    assert_eq!(w.interface.start_chargen, Some((hero, 0)));
+    assert_eq!(w.interface().start_chargen, Some((hero, 0)));
 }
 
 /// When a script asks a creature's background defaults row, the script commands shall immediately answer race * 1000 +

@@ -219,7 +219,7 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2 active) that pin's
 /// status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
 pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let wm = &mut rules::rules_mut(world).world_map;
+    let wm = rules::rules_mut(world).world_map_mut();
     if let Some(tag) = param(&params, "pin").and_then(Value::as_str) {
         let status = param(&params, "status").and_then(Value::as_i64).unwrap_or(2) as i32;
         let id = wm
@@ -285,9 +285,9 @@ pub(super) fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> Brp
     let talks = world.resource::<Talks>();
     let text = |id: u32| talks.string(id).unwrap_or_default();
     let state = rules::rules(world);
-    let training = state.interface.training_mode;
+    let training = state.interface().training_mode;
     let world_paused = state.paused();
-    let t = &state.interface.tutorials;
+    let t = &state.interface().tutorials;
     let entries: Vec<Value> = t
         .entries
         .iter()

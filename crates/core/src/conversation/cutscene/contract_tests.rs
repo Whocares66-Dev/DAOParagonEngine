@@ -82,12 +82,12 @@ fn a_cut_that_does_not_load_changes_nothing_and_one_that_loads_enters_mode_5() {
     let (mut w, _) = exploring();
     w.load_cutscene("cut".into(), vec![("ACTOR".into(), 7)]);
     assert_eq!(
-        w.game_mode_controller.mode(),
+        w.game_mode_controller().mode(),
         GameMode::Explore,
         "filed, taken at the update"
     );
     w.update_game_mode(&mut NoHost);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Cutscene);
     let request = w.cutscene_mode.take_request().expect("the cut handed to the mode");
     assert_eq!(
         (request.name.as_str(), request.pairs.as_slice()),
@@ -351,10 +351,10 @@ fn a_pair_binds_its_actor_and_an_object_is_bound_once() {
 fn mode_5_holds_the_world_turns_saving_off_and_takes_no_request() {
     let mut w = in_cutscene();
     assert!(w.world_held());
-    assert!(!w.interface.saving_flag);
+    assert!(!w.interface().saving_flag);
     w.set_game_mode(GameMode::Gui, false);
     w.update_game_mode(&mut NoHost);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene, "the screen waits");
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Cutscene, "the screen waits");
     assert!(w.mode_request_waits(GameMode::Dialog));
 }
 
@@ -420,7 +420,8 @@ struct Ending {
 
 impl FrameHost for Ending {
     fn end_cutscene(&mut self, world: &mut World) {
-        self.seen.push((world.game_mode_controller.mode(), world.world_held()));
+        self.seen
+            .push((world.game_mode_controller().mode(), world.world_held()));
     }
 }
 
@@ -433,10 +434,10 @@ fn the_end_script_runs_in_the_leave_with_the_mode_still_5_and_the_world_held() {
     let mut host = Ending::default();
     assert!(w.mark_cutscene_finished());
     assert!(host.seen.is_empty(), "marked, not left: the leave is the next update's");
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Cutscene);
     w.update_game_mode(&mut host);
     assert_eq!(host.seen, [(GameMode::Cutscene, true)], "inside the leave, once");
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
     assert!(!w.world_held());
     assert_eq!(cut(Holder::Script, 1.0, Vec::new()).end_script(), Some("cut_end"));
     assert_eq!(

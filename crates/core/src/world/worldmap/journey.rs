@@ -105,26 +105,26 @@ impl World {
     /// stored; an encounter only when both are given; the primary map's route built to the pin at `LastClickedPinIndex`
     /// from `start`, else the player pin ([`super::route`]); the state set; the map asked up.
     pub fn world_map_start_travelling(&mut self, area: &str, waypoint: &str, start: Option<u32>) {
-        let journey = &mut self.world_map.journey;
+        let journey = &mut self.world_map_mut().journey;
         journey.encounter_area = area.to_owned();
         journey.encounter_waypoint = waypoint.to_owned();
         let encounter = !area.is_empty() && !waypoint.is_empty();
-        let destination = self.world_map.last_clicked_pin;
+        let destination = self.world_map().last_clicked_pin;
         self.build_travel_path(destination, encounter, start);
-        self.world_map.journey.state = if encounter {
+        self.world_map_mut().journey.state = if encounter {
             TravelState::ToEncounter
         } else {
             TravelState::ToDestination
         };
-        self.world_map.open_screen();
+        self.world_map_mut().open_screen();
     }
 
     /// `ScriptBackend::ForScript_WorldMapCompleteRandomEncounter` (0x00700A60): the journey goes on to the destination,
     /// and the map is asked up again (`OpenPrimaryWorldMap`). No test that an encounter was under way; the stored area and
     /// waypoint stay.
     pub fn world_map_complete_random_encounter(&mut self) {
-        self.world_map.journey.state = TravelState::ToDestination;
-        self.world_map.open_screen();
+        self.world_map_mut().journey.state = TravelState::ToDestination;
+        self.world_map_mut().open_screen();
     }
 
     /// The movie's pre-transition: [`Functions::world_map_pre_transition`] with the world's own script machine.
@@ -138,7 +138,7 @@ impl World {
     /// it to `CCModule::EventHandler` itself, 0x00700973). It has no arguments, the module as its target and no creator.
     /// So it is raised on an encounter's load and on the destination's.
     pub fn world_map_post_transition(&mut self) {
-        if !self.loading_screen_is_world_map() || !self.world_map.journey.transition_begun {
+        if !self.loading_screen_is_world_map() || !self.world_map().journey.transition_begun {
             return;
         }
         let module = self.module();
@@ -157,7 +157,7 @@ impl World {
     /// and a journey was under way then (0x006C6092). The scene's being up, its other test, holds wherever this is acted
     /// on: the journey's transition has begun only under the scene, and every close of the scene ends the journey.
     pub fn loading_screen_is_world_map(&self) -> bool {
-        self.interface.loading_world_map_asked && self.world_map.journey.state != TravelState::Idle
+        self.interface().loading_world_map_asked && self.world_map().journey.state != TravelState::Idle
     }
 
     /// The click's own part (`BeginTravelFromAreaTransition` 0x00700CA0): the destination is the primary map's pin at
@@ -166,10 +166,10 @@ impl World {
     /// values. Only the GUI mode takes the message (its one handler, 0x007180E0, is registered for that mode alone,
     /// 0x00718A60): in any other mode it is dropped.
     fn begin_travel_event(&mut self, from_area: &str, index: usize) -> Option<EventData> {
-        if self.game_mode_controller.mode() != GameMode::Gui {
+        if self.game_mode_controller().mode() != GameMode::Gui {
             return None;
         }
-        let wm = &self.world_map;
+        let wm = self.world_map();
         let (_, map) = wm.primary()?;
         let destination = wm.pin(*map.pins.get(index)?)?;
         let from = wm.primary().and_then(|(id, _)| wm.first_pin_of_area(id, from_area));
@@ -189,7 +189,7 @@ impl World {
             wm.map(destination.map()).map_or(0, |m| m.kind),
         ]);
         event.data.set_objects(vec![from.unwrap_or(OBJECT_INVALID)]);
-        self.world_map.last_clicked_pin = index as u32;
+        self.world_map_mut().last_clicked_pin = index as u32;
         Some(event)
     }
 
@@ -199,7 +199,7 @@ impl World {
     /// the encounter is completed at once (0x00700C48). True where PRETRANSITION is to be raised: on the way to the
     /// destination, as the state stood when the message came.
     fn begin_transition(&mut self) -> bool {
-        let journey = &mut self.world_map.journey;
+        let journey = &mut self.world_map_mut().journey;
         journey.transition_begun = true;
         match journey.state {
             TravelState::Idle => false,
@@ -221,10 +221,10 @@ impl World {
     /// to deliver: WORLD_MAP_CLOSED with the message's integer (1 where a pin's travel closed the map, 0 for a cancel), the
     /// module its creator (0x00700696). With the scene gone the screen is down and there is no movie to wait on.
     fn end_journey(&mut self, kind: i32) -> EventData {
-        self.world_map.journey.transition_begun = false;
-        self.world_map.journey.state = TravelState::Idle;
-        self.world_map.close_screen();
-        self.world_map.load_hold.forget_movie();
+        self.world_map_mut().journey.transition_begun = false;
+        self.world_map_mut().journey.state = TravelState::Idle;
+        self.world_map_mut().close_screen();
+        self.world_map_mut().load_hold.forget_movie();
         let module = self.module();
         let mut event = EventData::new(WORLD_MAP_CLOSED);
         event.creator = module;

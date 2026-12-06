@@ -55,7 +55,7 @@ impl Functions<'_> {
             .get(creature)
             .is_some_and(|o| o.kind == ObjectType::Creature)
         {
-            self.game.world.interface.floaties.push(FloatyRequest::Icon {
+            self.game.world.interface_mut().floaties.push(FloatyRequest::Icon {
                 creature,
                 icon: icon.to_string(),
             });
@@ -85,7 +85,7 @@ impl Functions<'_> {
         // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at 0x006621C8).
         let duration = if args > 4 { m.pop_float()? } else { 0.0 };
         self.game.print(format!("floaty: {text}"));
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         ui.floaties.push(FloatyRequest::Message {
             object,
             text: text.to_string(),
@@ -119,7 +119,7 @@ impl Functions<'_> {
         let text = m.pop_string()?;
         let colour = m.pop_int()? as u32;
         self.game.print(format!("status: {text}"));
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         ui.display_status_message(&text, colour); // slot 0x5C of the GUI system, called at 0x00662482
         Ok(())
     }
@@ -144,7 +144,7 @@ impl Functions<'_> {
             .string(message)
             .unwrap_or_else(|| message.to_string());
         self.game.print(format!("popup: {text}"));
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         if kind != 0 {
             ui.popups.push(Popup {
                 message,
@@ -264,7 +264,7 @@ mod tests {
         };
         use std::sync::Arc;
         let mut w = World::default();
-        w.game_mode_controller.set_mode_for_test(mode);
+        w.game_mode_controller_mut().set_mode_for_test(mode);
         let ops = vec![
             Op::Const(Value::String(image.into())),
             Op::Const(Value::String(name.into())),

@@ -104,9 +104,8 @@ pub fn apply(world: &mut World, frame: &mut SystemState<ApplyFrame>) {
         return;
     };
     let told = apply_options(frame);
-    let state: &paragon_core::world::WorldState = rules::rules(world);
-    if state.interface.game_difficulty != told.difficulty {
-        rules::rules_mut(world).interface.game_difficulty = told.difficulty;
+    if rules::rules(world).interface().game_difficulty != told.difficulty {
+        rules::rules_mut(world).interface_mut().game_difficulty = told.difficulty;
     }
     // An OK (or Alt+Enter) tells the module: `HandleMessage_CommitOptionsMessage` (0x005E6B60) queues it
     // OPTIONS_CHANGED after the save and the apply, where there is a module (the campaign's module script sets the
@@ -116,22 +115,22 @@ pub fn apply(world: &mut World, frame: &mut SystemState<ApplyFrame>) {
         paragon_core::gui::panels::options::raise_options_changed(rules::rules_mut(world));
     }
     // ShowGore (ClientOptions +0x88): off draws no blood and answers GetCreatureGoreLevel 0.0 (creature/gore.rs).
-    if rules::rules(world).interface.show_gore != told.show_gore {
-        rules::rules_mut(world).interface.show_gore = told.show_gore;
+    if rules::rules(world).interface().show_gore != told.show_gore {
+        rules::rules_mut(world).interface_mut().show_gore = told.show_gore;
     }
     // LootShimmer (ClientOptions +0x1D8+0xC): off, a type 2 effect starts no visual (0x007A01CD).
-    if rules::rules(world).interface.loot_shimmer != told.loot_shimmer {
-        rules::rules_mut(world).interface.loot_shimmer = told.loot_shimmer;
+    if rules::rules(world).interface().loot_shimmer != told.loot_shimmer {
+        rules::rules_mut(world).interface_mut().loot_shimmer = told.loot_shimmer;
     }
     // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
     // load, takes it again).
-    if rules::rules(world).interface.creature_show_distance != told.creature_show_distance {
-        rules::rules_mut(world).interface.creature_show_distance = told.creature_show_distance;
+    if rules::rules(world).interface().creature_show_distance != told.creature_show_distance {
+        rules::rules_mut(world).interface_mut().creature_show_distance = told.creature_show_distance;
     }
     // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
     // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
     // render/frame.rs).
-    crate::render::frame::apply_changed_options(&mut rules::rules_mut(world).frame_effects, &told.saved);
+    crate::render::frame::apply_changed_options(rules::rules_mut(world).frame_effects_mut(), &told.saved);
 }
 
 /// [`apply`]'s side of the app: the options read, the volumes, the gamma, the display, the shadows, the lights and the

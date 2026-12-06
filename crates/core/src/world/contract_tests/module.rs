@@ -49,8 +49,8 @@ fn the_module_is_made_empty() {
     let module = w.module();
     assert!(events_switched_off(&w, module).is_empty());
     assert!((0..64).all(|kind| listeners(&w, module, kind).is_empty()));
-    assert_eq!(w.stage_area, None);
-    let tutorials = &w.interface.tutorials;
+    assert_eq!(w.module_lists().stage_area, None);
+    let tutorials = &w.interface().tutorials;
     assert!(tutorials.entries.is_empty() && !tutorials.enabled);
     assert_eq!((tutorials.waiting, tutorials.training_step()), (None, 0));
 }

@@ -272,7 +272,7 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
         return;
     }
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
-    let shape = update_cursor_shape(crate::scripting::rules::rules(world).game_mode_controller.mode());
+    let shape = update_cursor_shape(crate::scripting::rules::rules(world).game_mode_controller().mode());
     let (inputs, idle_request, install) = {
         let Ok(mut f) = frame.get_mut(world) else {
             return;
@@ -319,8 +319,8 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
     let (ended, request) = {
         let w = crate::scripting::rules::rules_mut(world);
         // An aim ended since the last frame (`EndTargeting` 0x007113F0) set "standard" then, before this frame's ask.
-        let ended = w.input.aim.take_ended_cursor();
-        let aim = w.input.aim.aim().cloned();
+        let ended = w.input_mut().aim.take_ended_cursor();
+        let aim = w.input().aim.aim().cloned();
         let request: Option<Request> = if shape == ModeCursor::Pick {
             // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
             let object = matches!(inputs.under, UnderCursor::Object(_));
@@ -338,7 +338,7 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
                             _ => None,
                         };
                         let walkable = matches!(inputs.under, UnderCursor::Ground { walkable: true, .. });
-                        match explore_pick(inputs.selecting, object, walkable, w.input.explore.move_armed()) {
+                        match explore_pick(inputs.selecting, object, walkable, w.input().explore.move_armed()) {
                             Picked::Name(name) => Some(Request::Name(name.to_owned())),
                             Picked::Object(id) => {
                                 let dialog = paragon_core::conversation::asking::conversation_resref(w, id).is_some();

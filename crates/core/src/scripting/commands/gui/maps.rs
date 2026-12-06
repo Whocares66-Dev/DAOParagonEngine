@@ -13,9 +13,9 @@ impl Functions<'_> {
         // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
         // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
         if let Some(area) = selection::get_controlled_creature_area(self.game.world)
-            && !self.game.world.interface.revealed_maps.contains(&area)
+            && !self.game.world.interface().revealed_maps.contains(&area)
         {
-            self.game.world.interface.revealed_maps.push(area);
+            self.game.world.interface_mut().revealed_maps.push(area);
         }
         Ok(())
     }
@@ -44,7 +44,7 @@ impl Functions<'_> {
         if let Some(x) = self.game.world.get_mut(o) {
             x.name.text = None;
             x.name.strref = Some(id);
-            self.game.world.interface.names.insert(o, id);
+            self.game.world.interface_mut().names.insert(o, id);
         }
         Ok(())
     }
@@ -84,7 +84,7 @@ impl Functions<'_> {
         let b = m.pop_string()?;
         self.game
             .world
-            .interface
+            .interface_mut()
             .minimap_links
             .push((a.to_string(), b.to_string()));
         m.push(Value::Int(1));
@@ -117,7 +117,7 @@ mod tests {
         link(&mut w, "Lot100AR", "lot101ar");
         link(&mut w, "B", "A");
         assert_eq!(
-            w.interface.minimap_links,
+            w.interface().minimap_links,
             [pair("Lot100AR", "lot101ar"), pair("B", "A")]
         );
     }
@@ -129,7 +129,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         link(&mut w, "x", "y");
         link(&mut w, "x", "y");
-        assert_eq!(w.interface.minimap_links, [pair("x", "y"), pair("x", "y")]);
+        assert_eq!(w.interface().minimap_links, [pair("x", "y"), pair("x", "y")]);
     }
 
     /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0 answers TRUE (`MOV AL, 1` at 0x00602B4E), which the command pushes
@@ -361,7 +361,7 @@ mod tests {
         ] {
             let mut w = crate::world::World::default();
             assert!(run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.is_err());
-            assert!(w.interface.minimap_links.is_empty());
+            assert!(w.interface().minimap_links.is_empty());
         }
     }
 
@@ -375,7 +375,7 @@ mod tests {
         run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.unwrap();
         run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.unwrap();
         let pair = ("Lot100ar".to_owned(), "lot101AR".to_owned());
-        assert_eq!(w.interface.minimap_links, [pair.clone(), pair]);
+        assert_eq!(w.interface().minimap_links, [pair.clone(), pair]);
     }
 
     /// `MOV AL,1` at 0x00602B4E, pushed at 0x0065F884: TRUE on every success, a repeat included.
@@ -496,7 +496,7 @@ mod tests {
         assert!(ok, "the command does not fail");
         assert!(stack.is_empty());
         assert_eq!(name_strref(&mut w, c), [I(-1)], "no other object named");
-        assert!(w.interface.names.is_empty());
+        assert!(w.interface().names.is_empty());
     }
 
     /// 0x00664440: a first cell that is no object (`StackPopObject`, `JNZ` at 0x00664489 not taken) or a second that is no int

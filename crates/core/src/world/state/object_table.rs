@@ -181,7 +181,7 @@ impl World {
             kind,
             ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
         ) {
-            self.slice
+            self.slice_mut()
                 .move_level(id, -1, crate::world::objects::placeables::INITIAL_AI_LEVEL);
             if let Some(o) = self.activity_mut(id) {
                 o.ai_level.level = crate::world::objects::placeables::INITIAL_AI_LEVEL;
@@ -247,7 +247,7 @@ impl World {
         // The id's hooks take the entity off its old id and list it under the new one.
         self.0.entity_mut(entity).insert(ObjectId(new));
         self.0.resource_mut::<Objects>().ids.reserve(new);
-        self.slice.rekey(old, new);
+        self.slice_mut().rekey(old, new);
         self.tag_index.rekey(old, new);
         self.rekey_in_area(old, new);
         let state = &mut **self;
@@ -593,9 +593,9 @@ mod tests {
         for &id in &ids {
             crate::ai::ai_level::set_ai_level(&mut w, id, 2);
         }
-        assert_eq!(w.slice.list(2), ids.as_slice(), "fixture: listed");
+        assert_eq!(w.slice().list(2), ids.as_slice(), "fixture: listed");
         w.destroy(ids[1]);
-        assert_eq!(w.slice.list(2), &[ids[0], ids[2]]);
+        assert_eq!(w.slice().list(2), &[ids[0], ids[2]]);
     }
 
     /// `~CCItem` 0x00755F60: an item holding no level (-1) changes no list (`ClearAILevel` 0x0064B240 does nothing for a
@@ -605,10 +605,10 @@ mod tests {
         let mut w = World::default();
         let listed = cc_item(&mut w, "listed", OBJECT_INVALID);
         crate::ai::ai_level::set_ai_level(&mut w, listed, 0);
-        let lists: Vec<Vec<u32>> = (0..5).map(|l| w.slice.list(l).to_vec()).collect();
+        let lists: Vec<Vec<u32>> = (0..5).map(|l| w.slice().list(l).to_vec()).collect();
         let plain = cc_item(&mut w, "plain", OBJECT_INVALID);
         w.destroy(plain);
-        let after: Vec<Vec<u32>> = (0..5).map(|l| w.slice.list(l).to_vec()).collect();
+        let after: Vec<Vec<u32>> = (0..5).map(|l| w.slice().list(l).to_vec()).collect();
         assert_eq!(after, lists);
     }
 

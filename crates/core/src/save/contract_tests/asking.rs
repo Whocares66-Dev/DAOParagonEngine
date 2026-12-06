@@ -124,12 +124,12 @@ fn saving_is_enabled_by_the_mode_under_a_menu_and_off_in_training() {
         w.enter_mode(under);
         w.ask_gui_mode();
         update(&mut w, 1.0);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Gui, "{case}");
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Gui, "{case}");
         assert_eq!(saving_enabled(&w), enabled, "{case}");
     }
     for session in [1, 3, 32] {
         let mut w = world();
-        w.interface.training_mode = session;
+        w.interface_mut().training_mode = session;
         assert!(!saving_enabled(&w), "training session {session}");
         assert!(!save_allowed(&w, SaveKind::Manual) && save_allowed(&w, SaveKind::Auto));
     }
@@ -209,12 +209,12 @@ fn a_save_runs_presave_at_once_from_the_controlled_creature_before_the_save_mode
     assert_eq!((presave.creator, presave.target), (a, w.module()));
     w.ask_save(asked);
     assert_eq!(
-        w.game_mode_controller.mode(),
+        w.game_mode_controller().mode(),
         GameMode::Explore,
         "asked, not taken in the call"
     );
     update(&mut w, 1.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Loading);
     assert!(w.save_worker_mut().is_some());
 }
 
@@ -246,9 +246,9 @@ fn a_save_over_a_base_mode_that_disables_saving_is_dropped_after_presave() {
     w.set_game_mode(GameMode::Combat, false);
     w.ask_save(asked);
     update(&mut w, 1.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Combat, "dropped over combat");
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Combat, "dropped over combat");
     assert!(!w.save_asked() && w.save_worker_mut().is_none());
-    assert!(!w.save_marks.writing());
+    assert!(!w.save_marks().writing());
 }
 
 /// A case of a save judged: what is asked, whether the save is accepted.
@@ -279,7 +279,7 @@ fn a_save_is_judged_by_the_mode_of_the_base_request_not_the_current_mode() {
     {
         let mut w = world();
         setting(&mut w);
-        assert_eq!(accepts_load_request(save, &w.game_mode_controller), accepted, "{case}");
+        assert_eq!(accepts_load_request(save, w.game_mode_controller()), accepted, "{case}");
     }
 }
 

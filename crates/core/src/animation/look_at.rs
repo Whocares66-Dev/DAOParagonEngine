@@ -4944,9 +4944,9 @@ mod look_at_tests {
         let area = world.place(hero).unwrap().area;
         assert_eq!(current_area(&world), Some(area));
         let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
-        world.stage_area = Some(stage);
+        world.module_lists_mut().stage_area = Some(stage);
         assert_eq!(current_area(&world), Some(stage));
-        world.stage_area = None;
+        world.module_lists_mut().stage_area = None;
         assert_eq!(current_area(&world), Some(area));
     }
 

@@ -423,7 +423,7 @@ fn without_the_rate_property_the_threats_stand_and_the_table_is_still_sorted() {
 #[test]
 fn the_creatures_own_milliseconds_cool_its_table() {
     let mut w = World::default();
-    w.slice.set_clock(|| 0);
+    w.slice_mut().set_clock(|| 0);
     let (c, e) = in_combat(&mut w, -1.0);
     let o = w.activity_mut(c).unwrap();
     o.active = true;

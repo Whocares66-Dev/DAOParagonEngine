@@ -257,7 +257,8 @@ fn a_long_move_is_snapped_to_the_ground() {
         }
         w.place_mut(c).unwrap().placement.manual = m.manual;
         if m.loading {
-            w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
+            w.game_mode_controller_mut()
+                .set_mode_for_test(crate::gui::GameMode::Loading);
         }
         on_game(&mut w, Some(&GROUND), |g| {
             crate::world::placement::set_position(g.game.world, g.game.tables(), c, m.to, m.force)

@@ -168,6 +168,7 @@ pub fn areas_to_build(world: &World, arrived: &str) -> Vec<String> {
         return vec![arrived.to_owned()];
     };
     let mut order: Vec<String> = world
+        .module_lists()
         .list_order
         .areas(&list)
         .into_iter()
@@ -190,7 +191,7 @@ pub fn areas_to_build(world: &World, arrived: &str) -> Vec<String> {
 pub fn area_id_asked(world: &World, tag: &str, saved: Option<u32>) -> Option<u32> {
     saved.or_else(|| {
         let list = world.list_named(tag)?;
-        world.list_order.id(&list, tag)
+        world.module_lists().list_order.id(&list, tag)
     })
 }
 
@@ -229,6 +230,7 @@ pub fn areas_in_list_order(world: &World) -> Vec<u32> {
         return Vec::new();
     };
     let mut ordered: Vec<u32> = world
+        .module_lists()
         .list_order
         .areas(list)
         .into_iter()
@@ -281,7 +283,7 @@ pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
     gone.sort_unstable();
     for area in areas {
         if let Some(tag) = world.get(*area).map(|a| a.tag.clone()) {
-            world.frame_effects.destroy_area(&tag); // `~CCArea` 0x0068A7E0
+            world.frame_effects_mut().destroy_area(&tag); // `~CCArea` 0x0068A7E0
         }
     }
     let mut unloaded = gone.clone();

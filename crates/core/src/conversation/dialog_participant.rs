@@ -86,7 +86,7 @@ impl World {
     /// in a cutscene `GameModeCutscene::HasActor` (`CutscenePlayer::IsObjectBound`, the objects [`SceneBound`]), in any
     /// other mode false.
     pub fn object_in_dialog_or_cutscene(&self, o: u32) -> bool {
-        match self.game_mode_controller.mode() {
+        match self.game_mode_controller().mode() {
             GameMode::Dialog => self.is_participant(o),
             GameMode::Cutscene => self.is_scene_bound(o),
             _ => false,

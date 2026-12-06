@@ -671,7 +671,7 @@ pub(in crate::scripting) fn idle_twitch(
     let w = rules::rules_mut(world);
     let party = paragon_core::animation::idle_twitch::Party {
         controlled: paragon_core::game::party::selection::controlled(w),
-        mode: w.game_mode_controller.mode(),
+        mode: w.game_mode_controller().mode(),
     };
     // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
     let ended = w.twitch_resets.contains(&pass_id);

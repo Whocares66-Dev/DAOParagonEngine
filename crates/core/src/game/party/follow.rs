@@ -843,7 +843,7 @@ pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
     }
     // `ResetCatchUp` (0x00760C60), after the leader's tests and before the mode's (0x00760E2E).
     reset_catch_up(game.world);
-    if !game.world.game_mode_controller.mode().is_explore_or_combat() || game.world.party_state.hold {
+    if !game.world.game_mode_controller().mode().is_explore_or_combat() || game.world.party_state.hold {
         return;
     }
     let mut followers = members(game.world);
@@ -1050,7 +1050,7 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
     let (area, from, orientation) = (l_place.area, l_place.position, l_place.orientation);
     // The real clock, not the world's (`GetTickCount`, 0x00764040): a second passes while the game is paused. The count
     // is 32 bits and the difference is taken unsigned (`SUB / CMP EAX,0x3e8 / JNC`), so it wraps as the exe's does.
-    let now = game.world.slice.now_us().div_euclid(MICROSECONDS_PER_MS) as u32;
+    let now = game.world.slice().now_us().div_euclid(MICROSECONDS_PER_MS) as u32;
     // The repeat, against the steered creature's own last order (the steering is each creature's, so another creature's
     // click is no repeat of this one's): strictly under 0.01 squared on the ground (z taken as 0, `00764061 FLDZ / FMUL
     // ST0`), within the second (`0076404a CMP EAX,0x3e8 / JNC 0x00764080`); `0076406f FCOMP [0x00af7498] / TEST AH,0x5 /

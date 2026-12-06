@@ -33,11 +33,11 @@ impl ContextCommands {
 }
 
 /// The movies' commands applied to the world's gate, in the order they came ([`apply`]).
-pub fn interface(commands: Res<ContextCommands>, mut state: rules::StateMut) {
+pub fn interface(commands: Res<ContextCommands>, mut input: ResMut<paragon_core::input::InputState>) {
     let commands = std::mem::take(&mut *commands.0.lock().unwrap());
     for command in commands {
         debug!("input context: {command:?}");
-        apply(&mut state.input.modes, command);
+        apply(&mut input.modes, command);
     }
 }
 
@@ -66,7 +66,7 @@ pub struct ModeContext {
 /// re-targets the camera (0x006C59BB). Run in `StateTransition`, after the mode's enter hooks.
 pub fn mode_changed(
     mut switches: MessageReader<StateTransitionEvent<GameMode>>,
-    state: rules::State,
+    interface: Res<paragon_core::gui::Interface>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut clip: ResMut<crate::camera::projection::SceneClip>,
 ) {
@@ -85,7 +85,7 @@ pub fn mode_changed(
             camera.write(crate::camera::CameraTarget::ClearPullIn);
         }
         if mode == GameMode::Loading {
-            let (left, kind) = (previous.unwrap_or(GameMode::Explore), state.interface.loading_kind);
+            let (left, kind) = (previous.unwrap_or(GameMode::Explore), interface.loading_kind);
             if loading_enter_retargets_camera(left, kind) {
                 camera.write(crate::camera::CameraTarget::Entered);
             }
@@ -95,15 +95,19 @@ pub fn mode_changed(
 
 /// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its end
 /// pops it (0x006930A2), as the world's training session changes ([`training_group`]).
-pub fn training(mut state: rules::StateMut, mut context: ResMut<ModeContext>) {
-    let session = state.interface.training_mode;
+pub fn training(
+    interface: Res<paragon_core::gui::Interface>,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mut input: ResMut<paragon_core::input::InputState>,
+    mut context: ResMut<ModeContext>,
+) {
+    let session = interface.training_mode;
     if session == context.training {
         return;
     }
-    let w = &mut *state;
-    match training_group(false, w.game_mode_controller.mode(), session, context.training) {
-        Some(true) => w.input.modes.push(Group::TrainingTutorialMode),
-        Some(false) => w.input.modes.pop(Group::TrainingTutorialMode),
+    match training_group(false, controller.mode(), session, context.training) {
+        Some(true) => input.modes.push(Group::TrainingTutorialMode),
+        Some(false) => input.modes.pop(Group::TrainingTutorialMode),
         None => {}
     }
     context.training = session;
@@ -145,7 +149,7 @@ pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
     };
     let w = rules::rules(world);
     let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-    let aim = w.input.aim.aim().map(|aim| {
+    let aim = w.input().aim.aim().map(|aim| {
         let record = paragon_core::gui::explore_targeting::aim_record_valid(
             w,
             aim.target_type,
@@ -240,16 +244,16 @@ mod tests {
         app.init_resource::<ModeContext>().add_systems(Update, training);
         let pushed = |app: &App| {
             rules::rules(app.world())
-                .input
+                .input()
                 .modes
                 .is_pushed(Group::TrainingTutorialMode)
         };
         app.update();
         assert!(!pushed(&app));
-        rules::rules_mut(app.world_mut()).interface.training_mode = SESSION;
+        rules::rules_mut(app.world_mut()).interface_mut().training_mode = SESSION;
         app.update();
         assert!(pushed(&app));
-        rules::rules_mut(app.world_mut()).interface.training_mode = 0;
+        rules::rules_mut(app.world_mut()).interface_mut().training_mode = 0;
         app.update();
         assert!(!pushed(&app));
     }

@@ -104,7 +104,7 @@ fn budgeted(count: usize, readings: &'static [i64]) -> (World, u32, Book) {
         queue(&mut w, hero, 0, event(1000 + n as i32, OBJECT_INVALID, OBJECT_INVALID));
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
-    w.slice.set_clock(move || {
+    w.slice_mut().set_clock(move || {
         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         readings[i.min(readings.len() - 1)]
     });
@@ -120,7 +120,7 @@ const COOLING: i32 = 10;
 #[test]
 fn the_frames_drain_comes_after_the_client_pass() {
     let mut w = world();
-    w.game_mode_controller.set_mode_for_test(GameMode::Explore);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
     let c = creature(&mut w, "rec");
     w.abilities_mut(c)
         .unwrap()
@@ -142,7 +142,7 @@ fn the_frames_drain_comes_after_the_client_pass() {
     ];
     let mut book = Book::default().with("rec", reads_the_cooldown);
     queue(&mut w, c, 0, event(SCRIPTS_OWN, c, OBJECT_INVALID));
-    w.slice.set_client_pass([(c, Some(1.0))]);
+    w.slice_mut().set_client_pass([(c, Some(1.0))]);
     let now = w.clock().now;
     let done = {
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -214,7 +214,7 @@ fn the_frames_drain_stops_strictly_past_its_budget_and_goes_on_next_frame_in_ord
         let first = frame_drain(&mut w, &mut book);
         assert_eq!(kinds(&first), (1000..1000 + runs as i32).collect::<Vec<_>>(), "{case}");
         assert_eq!(queued(&w).len(), count - runs, "{case}: the rest wait");
-        w.slice.set_clock(|| 0);
+        w.slice_mut().set_clock(|| 0);
         let next = frame_drain(&mut w, &mut book);
         assert_eq!(
             kinds(&next),

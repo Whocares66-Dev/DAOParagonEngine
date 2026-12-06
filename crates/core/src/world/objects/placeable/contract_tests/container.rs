@@ -267,7 +267,10 @@ fn an_opened_container_plays_its_types_open_sound() {
         &[Value::Object(chest), Value::Object(hero), Value::Int(1)],
     );
     assert_eq!(
-        (w.interface.open_container, w.interface.open_container_sound.as_deref()),
+        (
+            w.interface().open_container,
+            w.interface().open_container_sound.as_deref()
+        ),
         (Some(chest), Some("chest_open"))
     );
 }

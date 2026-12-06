@@ -484,7 +484,7 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
     if !rules::has_rules(world) {
         return;
     }
-    let mode = rules::rules(world).game_mode_controller.mode();
+    let mode = rules::rules(world).game_mode_controller().mode();
     let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
     let (seconds, listener) = {
         let Ok(f) = frame.get(world) else { return };

@@ -132,14 +132,14 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         .strip_prefix("Container.AcquireItem ")
         .and_then(|n| n.trim().parse::<u32>().ok())
     {
-        if let Some(container) = world.interface.open_container {
+        if let Some(container) = world.interface().open_container {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::game::items::loot::container_acquire_item(&mut f.game, container, id)
             });
         }
     } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
         // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
-        if let Some(container) = world.interface.open_container.take() {
+        if let Some(container) = world.interface_mut().open_container.take() {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::game::items::loot::close_container(&mut f.game, container)
             });
@@ -262,7 +262,7 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                     .map(|i| i as u32)
                     .filter(|i| world.item(*i).is_some())
                     .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-                let selected = world.input.explore.selected_target;
+                let selected = world.input().explore.selected_target;
                 crate::input::aim::perform_ability(
                     world, install, cache, talks, ability, caster, item, force_self, selected,
                 );
@@ -270,9 +270,9 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                 // `handle_message_perform_ability_message_gui` (0x00718110) asks that mode's `IsInTargetingMode` (slot 0x64 of
                 // the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0) and, where it aims, selects the screens'
                 // character and has the screens hidden.
-                if world.game_mode_controller.mode() == paragon_core::gui::GameMode::Gui {
+                if world.game_mode_controller().mode() == paragon_core::gui::GameMode::Gui {
                     let selected_char = tree.0.lock().unwrap().selected_char;
-                    let aiming = world.input.aim.is_in_targeting_mode();
+                    let aiming = world.input().aim.is_in_targeting_mode();
                     let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
                         &mut paragon_core::scripting::delivery::functions(world),
                         aiming,

@@ -755,7 +755,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         let area = area_of(&mut world, "area");
         let elsewhere = area_of(&mut world, "other");
-        world.stage_area = Some(area);
+        world.module_lists_mut().stage_area = Some(area);
         let (playing, bound) = bound_cut(
             &mut ecs,
             &mut world,
@@ -776,7 +776,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         let area = area_of(&mut world, "area");
         let elsewhere = area_of(&mut world, "other");
-        world.stage_area = Some(area);
+        world.module_lists_mut().stage_area = Some(area);
         let here = world.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "here",
@@ -936,7 +936,7 @@ mod tests {
             module,
             Vec3::ZERO.core(),
         );
-        world.stage_area = Some(area);
+        world.module_lists_mut().stage_area = Some(area);
         let here = world.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "here",
@@ -985,7 +985,7 @@ mod tests {
             module,
             Vec3::ZERO.core(),
         );
-        world.stage_area = Some(area);
+        world.module_lists_mut().stage_area = Some(area);
         let hidden = world.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "hidden",

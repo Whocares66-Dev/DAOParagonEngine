@@ -114,7 +114,7 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     if crate::game::party::selection::controlled(world) == id {
         world.party_state.selection.ask_input_group_refresh(id);
     }
-    if let Some(bar) = world.interface.quickbars.get_mut(&id) {
+    if let Some(bar) = world.interface_mut().quickbars.get_mut(&id) {
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
     let Some(effects) = world.effects(id) else { return };
@@ -253,8 +253,8 @@ pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
 /// test of those two parts alone runs in place of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
-    let order = if world.slice.has_pass() {
-        world.slice.order().to_vec()
+    let order = if world.slice().has_pass() {
+        world.slice().order().to_vec()
     } else {
         world.ids()
     };
@@ -671,7 +671,7 @@ mod tests {
         let hero = w.hero();
         w.party_state.selection.put(&[hero]);
         crate::game::party::selection::take_input_group_refreshes(&mut w);
-        w.interface.quickbars.insert(hero, Default::default());
+        w.interface_mut().quickbars.insert(hero, Default::default());
         mark_effects_dirty(&mut w, hero);
         (w, hero, other)
     }
@@ -705,11 +705,11 @@ mod tests {
         refresh_pool_member_state(&mut w, None, hero);
         crate::game::party::selection::take_input_group_refreshes(&mut w);
         w.creature_data_mut(hero).gear.can_change_equipment = false;
-        w.interface.quickbars.get_mut(&hero).unwrap().locked = true;
+        w.interface_mut().quickbars.get_mut(&hero).unwrap().locked = true;
         w.effects_mut(hero).unwrap().push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(0));
-        assert!(w.interface.quickbars[&hero].locked);
+        assert!(w.interface().quickbars[&hero].locked);
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
     }
@@ -749,11 +749,11 @@ mod tests {
             .unwrap()
             .push(effect_of(1, crate::game::effects::TYPE_VISUAL_EFFECT, lock, vec![]));
         refresh_pool_member_state(&mut w, None, hero);
-        assert!(w.interface.quickbars[&hero].locked);
+        assert!(w.interface().quickbars[&hero].locked);
         w.effects_mut(hero).unwrap().clear();
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
-        assert!(!w.interface.quickbars[&hero].locked);
+        assert!(!w.interface().quickbars[&hero].locked);
     }
 
     /// 0x006BBD84-0x006BBDA3: `CanChangeEquipment` is NOT flag bit 9: 1 with the bit clear, 0 with it set; bit 8 alone

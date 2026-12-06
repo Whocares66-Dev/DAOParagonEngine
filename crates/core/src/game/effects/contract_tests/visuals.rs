@@ -58,7 +58,7 @@ enum Stands {
 /// A holder standing as given, its event script `script`, the LootShimmer option on.
 fn standing(how: Stands, script: &str) -> (World, u32) {
     let (mut w, c) = holder(script);
-    w.interface.loot_shimmer = true;
+    w.interface_mut().loot_shimmer = true;
     let level = match how {
         Stands::AtTheLastLevel => Some(INSTANT_VISUAL_LAST_LEVEL),
         Stands::Far => Some(INSTANT_VISUAL_LAST_LEVEL + 1),
@@ -339,7 +339,7 @@ fn an_added_marker_shows_the_shimmer_while_the_option_is_on() {
     } in cases
     {
         let (mut w, c) = standing(how, "");
-        w.interface.loot_shimmer = option;
+        w.interface_mut().loot_shimmer = option;
         add(&mut w, c, naming(MARKER, duration_type, ROW));
         let e = added(&w, c);
         assert_eq!(e.script.ints().first(), Some(&SHIMMER_ROW), "{name}: the shimmer's row");
@@ -1044,25 +1044,25 @@ fn a_markers_visual_follows_the_option_and_the_game_mode_at_each_update() {
     use crate::gui::GameMode;
     let marker = |w: &World, c: u32| held_pictures(w, c).len();
     let (mut w, c) = holder("");
-    w.interface.loot_shimmer = true;
+    w.interface_mut().loot_shimmer = true;
     w.enter_mode(GameMode::Explore);
     apply_kind(&mut w, None, c, MARKER, DURATION_PERMANENT, 0.0);
     assert_eq!(marker(&w, c), 1, "made at the apply with the option on");
-    w.interface.loot_shimmer = false;
+    w.interface_mut().loot_shimmer = false;
     update(&mut w, None, c);
     assert_eq!(marker(&w, c), 0, "the option off");
     assert_eq!(listed(&w, c), [(MARKER, false)]);
-    w.interface.loot_shimmer = true;
+    w.interface_mut().loot_shimmer = true;
     update(&mut w, None, c);
     assert_eq!(marker(&w, c), 1, "the option on again");
-    w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
     update(&mut w, None, c);
     assert_eq!(marker(&w, c), 0, "a conversation");
     assert_eq!(listed(&w, c), [(MARKER, false)]);
 
     // The step is the marker's alone: an innate visual a death stopped stays stopped through it.
     let (mut w, c) = holder("");
-    w.interface.loot_shimmer = true;
+    w.interface_mut().loot_shimmer = true;
     w.enter_mode(GameMode::Explore);
     write_health(&mut w, c, 20.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);

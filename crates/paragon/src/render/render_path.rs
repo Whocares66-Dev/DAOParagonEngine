@@ -154,7 +154,7 @@ fn atmosphere_sets(world: &World) -> Option<Vec<(i32, [f32; 3])>> {
     }
     let w = crate::scripting::rules::rules(world);
     let area = paragon_core::game::party::selection::get_controlled_area(w);
-    Some(w.interface.atmosphere_of(area).to_vec())
+    Some(w.interface().atmosphere_of(area).to_vec())
 }
 
 /// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere every

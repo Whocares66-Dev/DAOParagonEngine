@@ -16,7 +16,7 @@ impl Functions<'_> {
         // unordered compare and for -0.0) becomes the FLDZ's +0.0 (0x0073BF80), so no -0.0 is kept; 100 or more is
         // the float 100.0 (0x00AE752C, `JP` at 0x0073BFAC).
         let p = m.pop_float()?;
-        self.game.world.interface.completion = if p > 0.0 { p.min(100.0) } else { 0.0 };
+        self.game.world.interface_mut().completion = if p > 0.0 { p.min(100.0) } else { 0.0 };
         Ok(())
     }
 
@@ -25,12 +25,12 @@ impl Functions<'_> {
     pub(crate) fn unlock_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let tables = self.game.tables();
         let id = m.pop_int()?;
-        unlock_achievement_by_index(&mut self.game.world.interface, Some(tables), id); // CALL 0x0047DAC0 at 0x00651CB0
+        unlock_achievement_by_index(self.game.world.interface_mut(), Some(tables), id); // CALL 0x0047DAC0 at 0x00651CB0
         Ok(())
     }
 
     pub(crate) fn get_has_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         let id = m.pop_int()?;
         m.push(Value::Int(ui.achievements.contains(&id).into()));
         Ok(())
@@ -39,7 +39,7 @@ impl Functions<'_> {
     // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those the offline achievements' initialiser makes of achievements.gda (below).
     pub(crate) fn increment_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let tables = self.game.tables();
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
         // the record (column 0xE43D219B; 1 where the cell is empty, -1 where it is below 0: `achievement_target`): on reaching it the count is held there and, if the
         // record was not unlocked, it is (`UnlockAchievementByIndex` 0x0047DAC0) and the command answers TRUE; else FALSE.
@@ -83,7 +83,7 @@ impl Functions<'_> {
     pub(crate) fn unlock_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
         let name = m.pop_string()?;
         if let Some(id) = achievement_id(self.game.tables(), &name) {
-            self.game.world.interface.unlock_achievement(id, name.to_string());
+            self.game.world.interface_mut().unlock_achievement(id, name.to_string());
         }
         Ok(())
     }
@@ -94,7 +94,7 @@ impl Functions<'_> {
         let has = self
             .game
             .world
-            .interface
+            .interface()
             .has_achievement_by_name(Some(self.game.tables()), &name);
         m.push(Value::Int(has.into()));
         Ok(())
@@ -102,7 +102,7 @@ impl Functions<'_> {
 
     // GetAchievementCountByID 0x00666810: handler (DAOLib dev/script_commands)
     pub(crate) fn get_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         let id = m.pop_int()?;
         m.push(Value::Int(ui.achievement_counts.get(&id).copied().unwrap_or(0)));
         Ok(())
@@ -165,7 +165,7 @@ mod tests {
     fn get_has_achievement_0x00651cf0_answers_0_for_a_name_not_unlocked() {
         use crate::scripting::commands::names::GET_HAS_ACHIEVEMENT;
         let mut w = crate::world::World::default();
-        w.interface.unlock_achievement(7, "ACH_A".to_owned());
+        w.interface_mut().unlock_achievement(7, "ACH_A".to_owned());
         // Achievement 7's record, named ACH_A.
         let rows = crate::test_support::TableRows::default()
             .text(crate::tables::achievements::ID, "AchievementID", 7, "ACH_A")
@@ -188,7 +188,7 @@ mod tests {
             run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(7)]).1,
             [I(0)]
         );
-        w.interface.unlock_achievement(7, "ACH_A".to_owned());
+        w.interface_mut().unlock_achievement(7, "ACH_A".to_owned());
         assert_eq!(
             run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(7)]).1,
             [I(1)]
@@ -204,7 +204,7 @@ mod tests {
     fn get_has_achievement_0x00651cf0_by_id_answers_0_for_an_id_without_a_record() {
         use crate::scripting::commands::names::GET_HAS_ACHIEVEMENT_BY_ID;
         let mut w = crate::world::World::default();
-        w.interface.unlock_achievement(7, "ACH_A".to_owned());
+        w.interface_mut().unlock_achievement(7, "ACH_A".to_owned());
         for id in [-1, i32::MIN, 400, i32::MAX] {
             let (result, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(id)]);
             assert!(result.is_ok());
@@ -253,8 +253,8 @@ mod tests {
     fn get_achievement_count_0x00666810_pushes_the_records_count() {
         use crate::scripting::commands::names::GET_ACHIEVEMENT_COUNT_BY_ID;
         let mut w = crate::world::World::default();
-        w.interface.achievement_counts.insert(7, 3);
-        w.interface.achievement_counts.insert(8, 11);
+        w.interface_mut().achievement_counts.insert(7, 3);
+        w.interface_mut().achievement_counts.insert(8, 11);
         let (result, stack) = run_one_argument_in(&mut w, GET_ACHIEVEMENT_COUNT_BY_ID, &[I(5), I(7)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5), I(3)]);
@@ -325,7 +325,7 @@ mod tests {
     fn get_achievement_count_0x00666810_answers_0_for_an_id_without_a_count() {
         use crate::scripting::commands::names::GET_ACHIEVEMENT_COUNT_BY_ID;
         let mut w = crate::world::World::default();
-        w.interface.achievement_counts.insert(7, 3);
+        w.interface_mut().achievement_counts.insert(7, 3);
         for id in [0, 8, -1, 100_000] {
             let (result, stack) = run_one_argument_in(&mut w, GET_ACHIEVEMENT_COUNT_BY_ID, &[I(id)]);
             assert!(result.is_ok());

@@ -178,7 +178,9 @@ pub(crate) fn has_rules(world: &World) -> bool {
 /// (`frame::unordered_world_writers`): the state, the clock, the object table, the objects and the components that have
 /// left them (the effects, the place, the activity, the orders, the script state, the model state, the holdings, the
 /// standing, the abilities, the properties, the sub-action progress, the loaded shots, the movement records, a walked
-/// trigger's outline); none before the rules' world is registered.
+/// trigger's outline, and the animation and scene records), and the concerns that have left the state for resources of
+/// their own (the interface, the world map, the game mode controller, the input, the frame effects, the save marks, the
+/// module's lists, the AI slice, the swing rows, the Chanter's board); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
@@ -220,6 +222,16 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::world::creature::minimap::MapIcon>(),
         world.component_id::<paragon_core::conversation::dialog_participant::Frozen>(),
         world.component_id::<paragon_core::conversation::dialog_participant::SceneBound>(),
+        world.component_id::<paragon_core::gui::Interface>(),
+        world.component_id::<paragon_core::world::worldmap::WorldMap>(),
+        world.component_id::<paragon_core::game_modes::game_mode_controller::GameModeController>(),
+        world.component_id::<paragon_core::input::InputState>(),
+        world.component_id::<paragon_core::rendering::frame_effects::FrameEffects>(),
+        world.component_id::<paragon_core::save::marks::SaveMarks>(),
+        world.component_id::<paragon_core::world::area_list::ModuleLists>(),
+        world.component_id::<paragon_core::ai::ai_slice::SliceState>(),
+        world.component_id::<paragon_core::game::combat::attack::swing_row::CombatAnimPicker>(),
+        world.component_id::<paragon_core::game::chanters::ChanterBoardKept>(),
     ]
     .into_iter()
     .flatten()

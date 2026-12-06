@@ -59,7 +59,7 @@ impl Functions<'_> {
             // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
             Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
             // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).
-            Some(x) if x.kind == ObjectType::Module => self.game.world.module_name.clone(),
+            Some(x) if x.kind == ObjectType::Module => self.game.world.module_lists().module_name.clone(),
             _ => String::new(),
         };
         m.push(Value::String(Arc::from(name))); // CALL StackPushString at 0x0066BCB7

@@ -170,9 +170,9 @@ fn switch_stage(tree: Res<SharedTree>, world: &World) -> Option<u32> {
 }
 
 /// The module's stage area as [`switch_stage`] found it, written where it changed.
-fn set_stage_area(In(area): In<Option<u32>>, mut state: rules::StateMut) {
-    if state.stage_area != area {
-        state.stage_area = area;
+fn set_stage_area(In(area): In<Option<u32>>, mut lists: ResMut<paragon_core::world::area_list::ModuleLists>) {
+    if lists.stage_area != area {
+        lists.stage_area = area;
     }
 }
 

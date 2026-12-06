@@ -67,7 +67,7 @@ pub struct SavedPin {
 impl World {
     /// The world map as a save keeps it.
     pub fn world_map_for_save(&self) -> SavedWorldMap {
-        let wm = &self.world_map;
+        let wm = self.world_map();
         let tag_of = |map: Option<(u32, &super::Map)>| map.map_or_else(String::new, |(_, m)| m.tag.clone());
         SavedWorldMap {
             primary: tag_of(wm.primary()),
@@ -102,7 +102,7 @@ impl World {
         for map in &saved.maps {
             self.read_map_from_save(map);
         }
-        let wm = &mut self.world_map;
+        let wm = self.world_map_mut();
         wm.primary = wm.map_tagged(&saved.primary);
         wm.secondary = wm.map_tagged(&saved.secondary);
         wm.gui_status = saved.gui_status;
@@ -110,14 +110,14 @@ impl World {
         if let Some(primary) = wm.primary {
             self.set_world_map_primary(primary);
         }
-        if let Some(secondary) = self.world_map.secondary {
+        if let Some(secondary) = self.world_map().secondary {
             self.set_world_map_secondary(secondary);
         }
     }
 
     /// One map's load (`MapObject::LoadFromSave` 0x007C7DD0): its pins, its route, its player pin by area.
     fn read_map_from_save(&mut self, saved: &SavedMap) {
-        let wm = &mut self.world_map;
+        let wm = self.world_map_mut();
         let Some(id) = wm.map_tagged(&saved.tag) else { return };
         for pin in &saved.pins {
             if let Some(p) = wm.pin_tagged(id, &pin.tag).and_then(|p| wm.pins.get_mut(&p)) {

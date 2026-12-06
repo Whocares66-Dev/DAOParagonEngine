@@ -172,7 +172,7 @@ pub(crate) fn remove_instance(world: &mut World, creature: u32, ability: i32, ta
     });
     let Some(at) = found else { return };
     let slotted = world
-        .interface
+        .interface()
         .quickbars
         .get(&creature)
         .is_some_and(|b| b.has_quickslot_for(ability, tag));
@@ -272,8 +272,8 @@ pub(crate) fn on_join_pool(world: &mut World, who: u32) {
 /// tree reading each from the state this removes.
 pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
     world.party_state.item_abilities.remove(&who);
-    world.interface.quickbars.remove(&who);
-    world.interface.auto_level_up.remove(&who);
+    world.interface_mut().quickbars.remove(&who);
+    world.interface_mut().auto_level_up.remove(&who);
     if let Some(o) = world.properties_mut(who) {
         o.delete_heroic(); // CALL 0x00796FF0 at 0x00719E83
     }

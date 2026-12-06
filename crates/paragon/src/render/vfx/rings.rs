@@ -197,7 +197,7 @@ pub(crate) fn ring_creatures(
 ) -> RingsSeen {
     let w = rules::rules(world);
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
-    let mode = w.game_mode_controller.mode();
+    let mode = w.game_mode_controller().mode();
     let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
         && paragon_core::world::creature::selection_ring::explore_mode_shows_rings(
             mode == GameMode::Combat,

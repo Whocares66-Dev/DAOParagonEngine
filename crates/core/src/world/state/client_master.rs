@@ -59,6 +59,6 @@ impl World {
             return None;
         }
         let listed = self.model_state(id).is_some_and(|o| o.scene.listed());
-        self.slice.client_secs(id, listed, frame_secs)
+        self.slice().client_secs(id, listed, frame_secs)
     }
 }

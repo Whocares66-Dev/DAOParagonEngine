@@ -133,7 +133,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // 0x0051B97D). That the request carries LoadModule's argument unchanged is inferred [I]: character creation's
             // backgrounds box, which vanilla shows, needs this name with its case (CharGen.as: `== "single player"`). The
             // list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
-            world.module_name = SINGLE_PLAYER_MODULE.into();
+            world.module_lists_mut().module_name = SINGLE_PLAYER_MODULE.into();
             let module = world.module();
             let mut declared = paragon_core::world::state::script_variables::Locals::default();
             if let Some(m) = world.script_state_mut(module) {
@@ -195,7 +195,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                     })),
                 }
             }
-            world.list_order = paragon_core::world::transition::ListOrder(entries);
+            world.module_lists_mut().list_order = paragon_core::world::transition::ListOrder(entries);
             world.set_area_lists(campaign.areas.into_iter().flat_map(|a| {
                 [(a.resref, a.list.clone()), (a.tag, a.list)]
                     .into_iter()
@@ -286,19 +286,19 @@ const TABLE_ACHIEVEMENTS: i32 = 268;
 fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
     let own = crate::save::profile::profile_file();
     if let Some(profile) = crate::save::profile::OwnProfile::read(&own) {
-        profile.apply(&mut world.interface);
+        profile.apply(world.interface_mut());
         info!(
             "profile: {}: {} achievements unlocked ({} by id)",
             own.display(),
-            world.interface.achievement_names.len(),
-            world.interface.achievements.len()
+            world.interface().achievement_names.len(),
+            world.interface().achievements.len()
         );
         return;
     }
     let Some(profile) = daolib_sys::Profile::read_player() else {
         return;
     };
-    let ui = &mut world.interface;
+    let ui = world.interface_mut();
     ui.achievement_names.extend(profile.unlocked.iter().cloned());
     for id in install.worksheet_rows(TABLE_ACHIEVEMENTS).unwrap_or_default() {
         let name = install.worksheet_cell(TABLE_ACHIEVEMENTS, id, "AchievementID").ok();
@@ -835,21 +835,21 @@ impl Plugin for ScriptPlugin {
 /// hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54; the animation manager takes
 /// the value as its scale, [`step_animation`]). Only a deathblow's slow motion moves it from 1.0 (core's `time_scale`).
 fn game_time_scale(
-    mut state: rules::StateMut,
+    mut interface: ResMut<paragon_core::gui::Interface>,
     clock: Res<paragon_core::world::state::timer::WorldClock>,
     mut time: ResMut<Time<Virtual>>,
     frame: Res<Time<crate::frame::Frame>>,
 ) {
     // Every frame, the scale's fade nearly always at rest.
     let stopped = clock.world_clocks_stopped();
-    crate::frame::advance_time_scale(&mut state.interface.time_scale, stopped, &mut time, frame.delta_secs());
+    crate::frame::advance_time_scale(&mut interface.time_scale, stopped, &mut time, frame.delta_secs());
 }
 
 /// `FrameStep`'s update of the animation manager (0x004025C0 calls `AnimationManager::Update` 0x0080E280 once the frame
 /// clock is updated): the frame clock's new step, scaled by the fade's value of the frame, none while the manager's byte is
 /// set (core's `WorldClock::animation_pause`).
 fn step_animation(
-    state: rules::State,
+    interface: Res<paragon_core::gui::Interface>,
     world_clock: Res<paragon_core::world::state::timer::WorldClock>,
     frame: Res<Time<crate::frame::Frame>>,
     mut clock: ResMut<Time<crate::frame::Animation>>,
@@ -857,7 +857,7 @@ fn step_animation(
     crate::frame::step_animation_clock(
         &mut clock,
         frame.delta_secs(),
-        state.interface.time_scale.current(),
+        interface.time_scale.current(),
         world_clock.animation_pause.paused(),
     );
 }
@@ -868,7 +868,7 @@ fn step_animation(
 #[cfg(feature = "gui")]
 fn tutorial_option(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
-    state: rules::State,
+    interface: Res<paragon_core::gui::Interface>,
     mut orders: ResMut<HostOrders>,
     mut loaded: Local<bool>,
 ) {
@@ -889,7 +889,7 @@ fn tutorial_option(
             orders.add_completed_training(stored.unwrap_or(0));
         }
         // The world's word as the next head leaves it: what it holds joined with what is ordered and not yet taken.
-        let completed = state.interface.completed_training | orders.completed_training_waiting();
+        let completed = interface.completed_training | orders.completed_training_waiting();
         if stored != Some(completed) && (stored.is_some() || completed != 0) {
             t.options.set(SEEN, &completed.to_string());
             crate::ui::options::commit(&mut t.options);

@@ -1038,15 +1038,15 @@ impl Plugin for MixerPlugin {
 /// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::ducking::Ducking::set_paused`).
 /// The other is the switch's ([`picker_categories`]).
 fn track_mode(
-    state: Option<crate::scripting::rules::State>,
+    controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
     mut mixer: ResMut<Mixer>,
     ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
 ) {
-    let (Some(state), Some(clock)) = (state, clock) else {
+    let (Some(controller), Some(clock)) = (controller, clock) else {
         return;
     };
-    let mode = state.game_mode_controller.mode();
+    let mode = controller.mode();
     mixer.mode = mode;
     if let Some((categories, paused)) = ducking.and_then(|mut d| d.0.set_paused(clock.paused(), mode)) {
         for category in categories {
@@ -2159,7 +2159,7 @@ mod tests {
         app.insert_resource(test_mixer()).add_systems(Update, track_mode);
         for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Explore] {
             crate::scripting::rules::rules_mut(app.world_mut())
-                .game_mode_controller
+                .game_mode_controller_mut()
                 .set_mode_for_test(mode);
             app.update();
             assert_eq!(app.world().resource::<Mixer>().mode, mode);

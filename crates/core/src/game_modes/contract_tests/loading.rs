@@ -67,12 +67,12 @@ fn a_failures_code_is_the_loads_error_until_the_next_load() {
     for code in [FAIL_NO_IFO, FAIL_BAD_SAVE, FAIL_CHARACTER, NO_CASE] {
         let mut w = loading(2);
         w.fail_load(code);
-        assert_eq!(w.interface.loading_error, code, "{code:#x}");
+        assert_eq!(w.interface().loading_error, code, "{code:#x}");
         update(&mut w, 1.0);
         w.ask_game_load();
         update(&mut w, 2.0);
         assert_eq!(mode(&w), GameMode::Loading);
-        assert_eq!(w.interface.loading_error, 0, "{code:#x}: the next load's begin");
+        assert_eq!(w.interface().loading_error, 0, "{code:#x}: the next load's begin");
     }
 }
 
@@ -82,15 +82,15 @@ fn a_failures_code_is_the_loads_error_until_the_next_load() {
 #[test]
 fn a_failure_ends_the_load_and_files_the_front_end() {
     let mut w = loading(2);
-    w.interface.pregame_scene = 62;
+    w.interface_mut().pregame_scene = 62;
     w.fail_load(FAIL_BAD_SAVE);
-    assert!(w.interface.loading.is_finished());
-    assert_eq!(w.interface.loading_kind, 0);
+    assert!(w.interface().loading.is_finished());
+    assert_eq!(w.interface().loading_kind, 0);
     assert_eq!(mode(&w), GameMode::Loading, "filed, not switched");
     assert_eq!(waiting(&w), [GameMode::Pregame]);
-    assert!(!w.game_mode_controller.requests()[0].force);
-    assert_eq!(w.interface.pregame_scene, -1);
-    assert!(w.interface.popups.is_empty(), "the box is the front end's to show");
+    assert!(!w.game_mode_controller().requests()[0].force);
+    assert_eq!(w.interface().pregame_scene, -1);
+    assert!(w.interface().popups.is_empty(), "the box is the front end's to show");
 }
 
 /// When a load fails, the game mode controller shall at the next update enter the requests filed during the load, oldest
@@ -129,8 +129,8 @@ fn the_front_end_shows_the_failures_box_once() {
         update(&mut w, 1.0);
         assert_eq!(mode(&w), GameMode::Pregame);
         update(&mut w, 2.0);
-        assert_eq!(w.interface.popups.len(), usize::from(boxed), "kind {kind}: once");
-        assert_eq!(w.interface.pregame_popup, None, "handed to the GUI system");
+        assert_eq!(w.interface().popups.len(), usize::from(boxed), "kind {kind}: once");
+        assert_eq!(w.interface().pregame_popup, None, "handed to the GUI system");
     }
 }
 
@@ -140,7 +140,7 @@ fn the_front_end_shows_the_failures_box_once() {
 fn a_failures_box_has_its_text_and_one_button() {
     let mut w = loading(2);
     w.fail_load(FAIL_CHARACTER);
-    let popup = w.interface.pregame_popup.as_ref().expect("a string: a box");
+    let popup = w.interface().pregame_popup.as_ref().expect("a string: a box");
     assert_eq!(popup.message as u32, VERSION_FAILED);
     assert!(!popup.input);
     assert_eq!(popup.argument, None);
@@ -190,7 +190,7 @@ fn the_transitions_routine_reads_the_arrival_or_ends_the_load() {
     } in cases
     {
         let mut w = loading(transition);
-        w.interface.loading_error = error;
+        w.interface_mut().loading_error = error;
         let mut read = false;
         let failure = w.update_area_transition(area, |w| {
             read = true;
@@ -198,10 +198,10 @@ fn the_transitions_routine_reads_the_arrival_or_ends_the_load() {
         });
         assert_eq!(read, arrival.is_some(), "{case}: the arrival read");
         assert_eq!(failure.and_then(|f| f.reason), failed, "{case}");
-        assert_eq!(w.interface.loading_kind, kind, "{case}");
-        assert_eq!(w.interface.loading.is_finished(), finished, "{case}");
+        assert_eq!(w.interface().loading_kind, kind, "{case}");
+        assert_eq!(w.interface().loading.is_finished(), finished, "{case}");
         assert_eq!(
-            w.interface.loading_error,
+            w.interface().loading_error,
             if failed.is_some() { FAIL_LOAD_AREA } else { error },
             "{case}"
         );
@@ -235,7 +235,7 @@ fn the_list_swap_pauses_the_game_and_unpauses_it_at_its_end() {
         let mut w = loading(LoadKind::AreaListSwap as i32);
         assert!(w.set_paused(paused_before));
         if training {
-            w.interface.training_mode = 1;
+            w.interface_mut().training_mode = 1;
         }
         w.update_area_list_swap_begin();
         assert!(w.paused(), "paused at the start");
@@ -260,9 +260,9 @@ fn the_list_swap_ends_with_no_lod_gate_and_the_area_steps_next() {
     w.update_area_list_swap_begin();
     w.update_area_list_swap_end();
     assert!(!w.should_update_lod(false), "no LOD gate");
-    assert_eq!(w.interface.loading_kind, LoadKind::AreaListSwap as i32);
+    assert_eq!(w.interface().loading_kind, LoadKind::AreaListSwap as i32);
     assert!(w.begin_area_load_steps(), "kind 6: the fade begins");
-    assert_eq!(w.interface.loading_kind, LoadKind::AreaLoadSteps as i32);
+    assert_eq!(w.interface().loading_kind, LoadKind::AreaLoadSteps as i32);
     assert_eq!(w.loading_routine(), Some(LoadRoutine::AreaLoadSteps));
 }
 
@@ -301,9 +301,9 @@ fn setting_a_kind_keeps_it_and_begins_or_ends_the_load() {
     for KindCase { kind, begins, ends, .. } in KINDS {
         for under_way in [false, true] {
             let mut w = if under_way { loading(2) } else { world() };
-            w.interface.loading_error = FAIL_CHARACTER;
+            w.interface_mut().loading_error = FAIL_CHARACTER;
             w.set_load_kind(kind);
-            assert_eq!(w.interface.loading_kind, kind);
+            assert_eq!(w.interface().loading_kind, kind);
             let finished = if ends {
                 true
             } else if begins {
@@ -312,13 +312,13 @@ fn setting_a_kind_keeps_it_and_begins_or_ends_the_load() {
                 !under_way
             };
             assert_eq!(
-                w.interface.loading.is_finished(),
+                w.interface().loading.is_finished(),
                 finished,
                 "kind {kind}, under way {under_way}"
             );
             let cleared = begins && !under_way;
             assert_eq!(
-                w.interface.loading_error == 0,
+                w.interface().loading_error == 0,
                 cleared,
                 "kind {kind}, under way {under_way}: a begin under way keeps it"
             );
@@ -343,10 +343,10 @@ fn a_transitions_kinds_ask_the_world_map_as_the_loading_screen() {
     for KindCase { kind, world_map, .. } in KINDS {
         for before in [false, true] {
             let mut w = world();
-            w.interface.loading_world_map_asked = before;
+            w.interface_mut().loading_world_map_asked = before;
             w.set_load_kind(kind);
             assert_eq!(
-                w.interface.loading_world_map_asked,
+                w.interface().loading_world_map_asked,
                 world_map.unwrap_or(before),
                 "kind {kind} from {before}"
             );
@@ -408,7 +408,7 @@ fn the_loading_mode_runs_the_routine_of_the_load_it_took() {
         assert_eq!(w.loading_routine(), None, "{case}: asked, not taken");
         update(&mut w, 1.0);
         assert_eq!(w.loading_routine(), Some(routine), "{case}");
-        assert_eq!(w.save_marks.loaded_from_save(), from_save, "{case}");
+        assert_eq!(w.save_marks().loaded_from_save(), from_save, "{case}");
     }
 }
 
@@ -460,9 +460,9 @@ fn a_new_game_is_a_load_of_the_module_with_no_save_mark() {
     assert_eq!(mode(&w), GameMode::Pregame, "asked, not switched");
     update(&mut w, 1.0);
     assert_eq!(mode(&w), GameMode::Loading);
-    assert_eq!(w.interface.loading_kind, LoadKind::NewGame as i32);
+    assert_eq!(w.interface().loading_kind, LoadKind::NewGame as i32);
     assert_eq!(w.loading_routine(), Some(LoadRoutine::GameLoad));
-    assert!(!w.save_marks.loaded_from_save());
+    assert!(!w.save_marks().loaded_from_save());
 }
 
 /// The script of an arrival's area: at each event it prints the event's type, the game mode, and whether `watched` is

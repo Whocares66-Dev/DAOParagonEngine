@@ -51,6 +51,7 @@ pub struct GoreTag;
 pub fn drive_gore(
     mut commands: Commands,
     rules: Rules,
+    interface: Res<paragon_core::gui::Interface>,
     creatures: Query<(Entity, &Draws)>,
     fresh: Query<Entity, Added<crate::render::render_path::PathMaterials>>,
     parents: Query<&ChildOf>,
@@ -58,7 +59,7 @@ pub fn drive_gore(
     paths: Query<&crate::render::render_path::PathMaterials>,
     mut last: Local<HashMap<Entity, f32>>,
 ) {
-    let show = rules.interface.show_gore;
+    let show = interface.show_gore;
     let mut dirty: HashSet<Entity> = HashSet::default();
     for entity in &fresh {
         if let Some(owner) = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))

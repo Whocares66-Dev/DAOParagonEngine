@@ -646,7 +646,7 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
     }
     // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
     let snaps = on_position_changed(world, tables, object, was, p, false);
-    let p = if snaps && world.game_mode_controller.mode() != crate::gui::GameMode::Loading {
+    let p = if snaps && world.game_mode_controller().mode() != crate::gui::GameMode::Loading {
         snap_placement(world, tables, object, p)
     } else {
         p

@@ -98,11 +98,11 @@ pub(crate) fn open_step(world: &mut World) {
     // `BuildEntries` (0x0076C170, core's `build_entries`), which `Update` (0x0076C720) runs after PARTYPICKER_INIT: the
     // entries, the slots and the locks; none where the module's picker table is missing.
     let built =
-        crate::ui::picker_stage::build_entries(&install, w, &w.interface.party_picker_table).unwrap_or_default();
-    let order = picker_order(&install, &w.interface.party_picker_table);
+        crate::ui::picker_stage::build_entries(&install, w, &w.interface().party_picker_table).unwrap_or_default();
+    let order = picker_order(&install, &w.interface().party_picker_table);
     info!(
         "party picker: open (status {}), chosen {:?}, locked {:?}, entries {:?}, offered {:?}",
-        w.interface.party_picker,
+        w.interface().party_picker,
         built.chosen,
         built.locked,
         built.entries.iter().map(|e| e.creature).collect::<Vec<_>>(),
@@ -261,7 +261,7 @@ fn pointer_over(
         globals,
     } = read;
     let mut t = tree.0.lock().unwrap();
-    t.picker_status = w.interface.party_picker;
+    t.picker_status = w.interface().party_picker;
     // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
     let runs = t.picker_phase.runs();
     let picker = t.picker.as_mut()?;
@@ -368,12 +368,12 @@ pub(crate) mod scene {
     /// application's pause is kept and lifted (`SetPaused(0)`).
     pub(crate) fn on_show(cx: &mut Cx) {
         let kept = paragon_core::gui::panels::party::kept_pause_lifted(cx.world);
-        cx.world.interface.picker_was_paused = kept;
+        cx.world.interface_mut().picker_was_paused = kept;
     }
 
     /// `GUIPartyPicker::Close` (0x0072B550), as the scene goes: the pause it kept is put back (`SetPaused`).
     pub(crate) fn close(cx: &mut Cx) {
-        let kept = cx.world.interface.picker_was_paused;
+        let kept = cx.world.interface().picker_was_paused;
         cx.world.set_paused(kept); // 0x0072B568
     }
 }
@@ -494,7 +494,7 @@ mod scene_tests {
         app.update();
         let world = rules::rules(app.world());
         assert_eq!(
-            world.game_mode_controller.mode(),
+            world.game_mode_controller().mode(),
             GameMode::Explore,
             "filed, not switched"
         );
@@ -503,7 +503,7 @@ mod scene_tests {
         crate::modes::update_for_test(app.world_mut());
         app.update();
         let world = rules::rules(app.world());
-        assert_eq!(world.game_mode_controller.mode(), GameMode::PartyPicker);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
         assert!(opened(&app), "the enter ran after the take");
     }
 
@@ -514,7 +514,7 @@ mod scene_tests {
     fn the_pickers_enter_from_the_gui_mode_pops_the_screens() {
         for (from, popped) in [(GameMode::Gui, true), (GameMode::Explore, false)] {
             let mut world = paragon_core::world::World::default();
-            world.game_mode_controller.set_mode_for_test(from);
+            world.game_mode_controller_mut().set_mode_for_test(from);
             let mut app = App::new();
             app.init_resource::<SharedTree>();
             rules::rules_into(app.world_mut(), world);

@@ -34,7 +34,8 @@ fn a_doors_fade_is_written_at_its_state_change_and_the_scenes_edges() {
     set_state(&mut w, p, CLOSED);
     assert_eq!(fade(&w, p), 1.0);
     set_state(&mut w, p, OPENED);
-    w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
+    w.game_mode_controller_mut()
+        .set_mode_for_test(crate::gui::GameMode::Dialog);
     doors(&mut w).show_doors_for_scene(false);
     assert_eq!(fade(&w, p), 1.0, "in the scene");
     doors(&mut w).show_doors_for_scene(true);

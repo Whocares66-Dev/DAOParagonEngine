@@ -71,7 +71,7 @@ pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
 /// One of a creature's schedules run, its time kept for the slice's profile (`PARAGON_SLICE_PROFILE`) under the schedule's name.
 fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl ScheduleLabel) {
     let timed = rules::has_rules(world)
-        .then(|| rules::rules(world).slice.time_part(id, part))
+        .then(|| rules::rules(world).slice().time_part(id, part))
         .flatten();
     world.run_schedule(label);
     drop(timed);
@@ -237,7 +237,7 @@ pub(crate) fn world_frame(world: &mut World, core: &mut SystemState<Core>) {
     // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as measured against the budgets.
     static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some()) {
-        rules::rules_mut(world).slice.set_profiling(true);
+        rules::rules_mut(world).slice_mut().set_profiling(true);
     }
     spawn_dead(world);
     world.init_resource::<PassCreature>();
@@ -252,7 +252,7 @@ pub(crate) fn world_frame(world: &mut World, core: &mut SystemState<Core>) {
         .expect("the world pass's resources")
         .time
         .elapsed_secs();
-    if let Some(report) = rules::rules(world).slice.report() {
+    if let Some(report) = rules::rules(world).slice().report() {
         log_slice(report, elapsed);
     }
 }

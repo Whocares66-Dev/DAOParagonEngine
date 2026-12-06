@@ -14,7 +14,7 @@
 //! The exe keeps the table and every attacker's last pick in one object of the sub-action handler
 //! (`CombatAnimPicker::CombatAnimPicker` 0x007AAA50: a `CombatAnimTable` and a map by attacker id), loaded by
 //! `CSSubActionHandler::Initialize` (0x007AB8D0) and asked by `CSSubActionHandler::Swing` (0x007A87C0) through
-//! `CombatAnimTable::PickNonRepeating` (0x00A3AFE0). Here it is the world's [`crate::world::WorldState::swing_rows`]: the
+//! `CombatAnimTable::PickNonRepeating` (0x00A3AFE0). Here it is the world's [`crate::world::World::swing_rows`]: the
 //! last picks are the game's, by attacker id, and outlive a creature's figure being built again.
 
 use crate::game::performing::SwingPick;
@@ -24,12 +24,25 @@ use crate::world::game::Data;
 use std::collections::BTreeMap;
 
 /// The swings' animation table and each attacker's last pick from it (`CombatAnimPicker`, 0x007AAA50).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct CombatAnimPicker {
     /// Table 104 as `CombatAnimTable::Load` (0x00A3B240) read it; none until the first swing.
     table: Option<CombatAnimTable>,
     /// Each attacker's last pick, by its id (the map `PickNonRepeating` reads and writes, 0x00A3B01C and 0x00A3B093).
     last: BTreeMap<u32, SwingPick>,
+}
+
+impl crate::world::World {
+    /// The swings' animation table and each attacker's last pick from it ([`CombatAnimPicker`]), a resource of the
+    /// rules' world.
+    pub fn swing_rows(&self) -> &CombatAnimPicker {
+        self.ecs().resource::<CombatAnimPicker>()
+    }
+
+    /// [`Self::swing_rows`], to change it.
+    pub fn swing_rows_mut(&mut self) -> &mut CombatAnimPicker {
+        self.ecs_mut().resource_mut::<CombatAnimPicker>().into_inner()
+    }
 }
 
 impl CombatAnimPicker {

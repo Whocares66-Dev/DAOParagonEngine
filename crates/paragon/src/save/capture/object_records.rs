@@ -729,12 +729,12 @@ mod tests {
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_gore_level() {
         let shown = saved_appearance(|w, c| {
-            w.interface.show_gore = true;
+            w.interface_mut().show_gore = true;
             w.set_gore(c, 0.5);
         });
         assert_eq!(shown.gore, 0.5);
         let off = saved_appearance(|w, c| {
-            w.interface.show_gore = false;
+            w.interface_mut().show_gore = false;
             w.set_gore(c, 0.5);
         });
         assert_eq!(off.gore, 0.0);

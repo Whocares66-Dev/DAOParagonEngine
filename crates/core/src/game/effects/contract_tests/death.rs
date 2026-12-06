@@ -1540,7 +1540,7 @@ fn a_deaths_removal_makes_the_innate_visuals_again() {
     for (removal, remove) in REMOVALS {
         for Case { case, beside, made } in CASES {
             let mut w = World::default();
-            w.interface.loot_shimmer = true;
+            w.interface_mut().loot_shimmer = true;
             let c = drawn(&mut w, "");
             let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, DEATH_ID);
             // The death first: a quiet removal walks the list in order, so the effect beside it is still valid.

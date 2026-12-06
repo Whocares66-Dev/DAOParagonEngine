@@ -251,7 +251,7 @@ fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
 /// +0x5C is 4) for a creature `GameModeDialog::IsParticipant` (0x0068CC30, [`World::is_participant`]) names, the running
 /// conversation's ones (DAOLib dev/PARTY.md: the creature update skips the same ones). It is listed all the same.
 fn enter_withheld(world: &World, creature: u32) -> bool {
-    world.game_mode_controller.mode() == GameMode::Dialog && world.is_participant(creature)
+    world.game_mode_controller().mode() == GameMode::Dialog && world.is_participant(creature)
 }
 
 /// ENTER or EXIT to an area of effect's or a trigger's own script (`CCObject` slot 96, 0x00698850; their +0x17C, the
@@ -264,7 +264,7 @@ fn enter_withheld(world: &World, creature: u32) -> bool {
 fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Option<EventData> {
     world.get(region)?;
     let place = world.place(region)?;
-    if world.save_marks.built_from_tree(place.area) {
+    if world.save_marks().built_from_tree(place.area) {
         return None;
     }
     let kind = if enter { ENTER } else { EXIT };
@@ -392,7 +392,7 @@ pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
 /// (+0xBA8, `FindOrAppend` 0x0076B540 at 0x007E65F3) where absent: it counts as inside with no ENTER sent, the join's scan
 /// finding it listed already.
 pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
-    let loading = world.game_mode_controller.mode() == GameMode::Loading;
+    let loading = world.game_mode_controller().mode() == GameMode::Loading;
     if loading
         && let Some(c) = world.creature_mut(owner)
         && !c.regions.contains(&aoe)

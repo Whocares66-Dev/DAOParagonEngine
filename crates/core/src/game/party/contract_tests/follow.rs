@@ -444,8 +444,8 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
     }
     let hero = w.hero();
     w.script_state_mut(hero).unwrap().locals.ints.remove("moved");
-    w.interface.training_mode = 2;
-    w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+    w.interface_mut().training_mode = 2;
+    w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
         step: 1,
         kind: TRAINING_MOVE,
         event: None,
@@ -1621,7 +1621,7 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
     // (case, what is done)
     let cases: [(&str, fn(&mut World, &[u32])); 2] = [
         ("a plan, in a conversation", |w, _| {
-            w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+            w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
             follow_update(&mut crate::scripting::delivery::functions(w).game, None);
         }),
         ("SetSelection", |w, f| {
@@ -2202,7 +2202,7 @@ fn nobody_is_sent_for_a_dead_leader_another_mode_or_the_hold() {
         (
             "a conversation",
             |w| {
-                w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+                w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
             },
             false,
         ),
@@ -3269,7 +3269,7 @@ fn a_click_repeated_within_a_second_orders_nothing() {
         let hero = w.hero();
         let ms = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
         let clock = ms.clone();
-        w.slice
+        w.slice_mut()
             .set_clock(move || clock.load(std::sync::atomic::Ordering::Relaxed) * 1000);
         assert!(clicked(&mut w, p).is_some(), "{case}: the first click");
         // The world's clock does not move: a pause.
@@ -3299,7 +3299,7 @@ fn a_click_repeated_within_a_second_orders_nothing() {
 fn a_click_repeats_only_the_same_creatures_last_order() {
     let p = Vec3::new(0.0, 10.0, 0.0);
     let (mut w, f) = group(1, BEHIND);
-    w.slice.set_clock(|| 0);
+    w.slice_mut().set_clock(|| 0);
     assert!(clicked(&mut w, p).is_some(), "the hero's click");
     set_selection(&mut w, f[0], false);
     w.orders_mut(f[0]).unwrap().commands.clear();

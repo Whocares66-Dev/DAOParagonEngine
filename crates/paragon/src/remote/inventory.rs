@@ -193,7 +193,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             });
         }
         // CanUseAbility for each slot of the bar shown (it may run an item's restriction scripts).
-        let shown: Vec<i32> = script.interface.quickbars.get(&o).map_or(Vec::new(), |bar| {
+        let shown: Vec<i32> = script.interface().quickbars.get(&o).map_or(Vec::new(), |bar| {
             bar.slots
                 .keys()
                 .filter(|(b, _)| *b == bar.current)
@@ -208,7 +208,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     .collect()
             });
         let w = &*script;
-        let Some(bar) = w.interface.quickbars.get(&o) else {
+        let Some(bar) = w.interface().quickbars.get(&o) else {
             return Ok(json!({ "object": o, "bars": null }));
         };
         let mut keys: Vec<_> = bar.slots.keys().copied().collect();

@@ -41,7 +41,6 @@
 //! keeps the first asked and drops the rest as 0x00606BD0 would have.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -58,26 +57,32 @@ use paragon_core::gui::panels::popup::{PendingShown, gate, show_pending_dialog_b
 
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
-pub(crate) fn show(tree: Res<SharedTree>, mut state: rules::StateMut, install: Res<Install>, talks: Res<Talks>) {
+pub(crate) fn show(
+    tree: Res<SharedTree>,
+    mut interface: ResMut<paragon_core::gui::Interface>,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    install: Res<Install>,
+    talks: Res<Talks>,
+) {
     let mut t = tree.0.lock().unwrap();
     // ShowPopup (0x00606BD0) over the boxes asked for: a box with no text, or asked for over one waiting or up, is refused.
-    // The gate works on the boxes asked for alone: with none, the state is not borrowed to write.
-    let dropped = if state.interface.popups.is_empty() {
+    // The gate works on the boxes asked for alone: with none, the interface is not borrowed to write.
+    let dropped = if interface.popups.is_empty() {
         0
     } else {
-        show_popup(&mut state.interface.popups, t.popup, |id| talks.string(id))
+        show_popup(&mut interface.popups, t.popup, |id| talks.string(id))
     };
     if dropped > 0 {
         debug!("gui: {dropped} popups refused: no text, or one is up or waiting");
     }
-    let mode = state.game_mode_controller.mode();
-    if state.interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
+    let mode = controller.mode();
+    if interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
         return;
     }
     let Some(PendingShown {
         shown: p,
         switch_to_gui,
-    }) = show_pending_dialog_box(&mut state.interface.popups, &mut t.popup, mode)
+    }) = show_pending_dialog_box(&mut interface.popups, &mut t.popup, mode)
     else {
         return;
     };
@@ -211,7 +216,7 @@ pub(crate) fn handle_message_script_dialog_result_message(
     // refused (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4), as is any asked while this one was up. The byte is read, as
     // the exe reads it: with no box up the first asked waits.
     let up = tree.0.lock().unwrap().popup;
-    let refused = gate(&mut world.interface.popups, up);
+    let refused = gate(&mut world.interface_mut().popups, up);
     if refused > 0 {
         debug!("gui: {refused} popups asked over the box up: refused");
     }
@@ -343,11 +348,11 @@ mod tests {
         let (tree, mut world, _) = boxed("");
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
             world
-                .interface
+                .interface_mut()
                 .popups
                 .push(paragon_core::gui::load_slot::failed_popup());
         });
-        assert!(world.interface.popups.is_empty());
+        assert!(world.interface().popups.is_empty());
         assert!(!tree.0.lock().unwrap().popup, "the box closes");
     }
 
@@ -359,15 +364,15 @@ mod tests {
         tree.0.lock().unwrap().popup = false;
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
             world
-                .interface
+                .interface_mut()
                 .popups
                 .push(paragon_core::gui::load_slot::failed_popup());
             world
-                .interface
+                .interface_mut()
                 .popups
                 .push(paragon_core::gui::load_slot::failed_popup());
         });
-        assert_eq!(world.interface.popups.len(), 1);
+        assert_eq!(world.interface().popups.len(), 1);
     }
 
     /// 0x00709977: the input text is the layer's at the press, read before the delivery.

@@ -85,7 +85,7 @@ fn load_area(
         // A clone of the cache shares its scripts: what the calls read is kept.
         let mut cache = world.resource::<crate::scripting::ScriptCache>().clone();
         let w = rules::rules_mut(world);
-        let from_save = w.save_marks.loaded_from_save();
+        let from_save = w.save_marks().loaded_from_save();
         send_module_events(w, from_save, &install, &mut cache, None); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
         if !paragon_core::game::party::player::load_from_savegame(w) {
@@ -123,7 +123,7 @@ fn load_area(
         // 9): the one shown drawn, the others' objects made and none drawn; then every area's waiting placeables and
         // creatures entered with their SPAWNs, in the list's order, before the area's load events (step 0xB,
         // `IsAnyObjectLoading` 0x006C6EE0, core's `World::enter_waiting_objects`).
-        let detail = rules::rules(world).interface.graphics_detail_level;
+        let detail = rules::rules(world).interface().graphics_detail_level;
         let to_build = paragon_core::world::transition::areas_to_build(rules::rules(world), &area.tag); // CALL 0x006C8D5F
         let mut built = Vec::new();
         let mut cache = world.resource::<crate::scripting::ScriptCache>().clone();
@@ -232,7 +232,7 @@ fn load_area(
     world.resource_scope(|world, layout_effects: Mut<crate::render::frame::AreaFrameEffects>| {
         world.resource_scope(|world, grade: Mut<crate::render::grade::AreaGradeSetting>| {
             crate::render::frame::load_area(
-                &mut rules::rules_mut(world).frame_effects,
+                rules::rules_mut(world).frame_effects_mut(),
                 &area.tag,
                 &layout_effects.0,
                 grade.0.as_ref(),
@@ -260,7 +260,7 @@ fn load_area(
     // and POSTTRANSITION, then the area's SPECIAL, PRELOADEXIT and POSTLOADEXIT (40, 38 and 39; 41, 42 and 43 after a saved
     // game's load). Paragon has its rooms in at once.
     // Step 3's AREALOAD_SPECIAL runs at once on the area's script, before the drain that delivers ENTER and PRELOADEXIT.
-    let saved = w.save_marks.loaded_from_save();
+    let saved = w.save_marks().loaded_from_save();
     paragon_core::world::area::area_load_steps(w, saved, &mut |w, area, special| {
         crate::scripting::with_world_functions(w, &install, &mut cache, None, |f| {
             f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
@@ -615,7 +615,7 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
     // Built from a struct of the save tree under its saved id: its triggers and areas of effect raise no ENTER or EXIT
     // until the party is placed (`CCArea::Load` 0x0068B1B0, the word set at 0x0068B36D).
     if area.saved_id.is_some() {
-        world.save_marks.area_built_from_tree(id);
+        world.save_marks_mut().area_built_from_tree(id);
     }
     // The area's minimum creature importance (+0x23C), which its save writes (`CCArea::WriteToSave` 0x00683C80).
     if let Some(min) = area.min_importance {

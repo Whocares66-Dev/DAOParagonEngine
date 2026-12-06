@@ -175,14 +175,14 @@ mod load_game_from_slot_tests {
     #[test]
     fn load_game_from_slot_unreadable_shows_the_box_and_resets_the_slot() {
         let mut w = World::default();
-        w.interface.load_game_from_slot(SlotLoad::Loaded {
+        w.interface_mut().load_game_from_slot(SlotLoad::Loaded {
             character: "Hero".into(),
             slot: 4,
             kind: 1,
         });
-        w.interface.load_game_from_slot(SlotLoad::Unreadable);
-        assert_eq!(w.interface.loaded_slot, LoadedSlot::default());
-        let [popup] = w.interface.popups.as_slice() else {
+        w.interface_mut().load_game_from_slot(SlotLoad::Unreadable);
+        assert_eq!(w.interface().loaded_slot, LoadedSlot::default());
+        let [popup] = w.interface().popups.as_slice() else {
             panic!("one box asked for");
         };
         assert_eq!(popup.message, LOAD_FAILED_TEXT);
@@ -197,34 +197,34 @@ mod load_game_from_slot_tests {
     #[test]
     fn load_game_from_slot_module_failure_resets_without_a_box() {
         let mut w = World::default();
-        w.interface.load_game_from_slot(SlotLoad::Loaded {
+        w.interface_mut().load_game_from_slot(SlotLoad::Loaded {
             character: "Hero".into(),
             slot: 4,
             kind: 1,
         });
-        w.interface.load_game_from_slot(SlotLoad::ModuleFailed);
-        assert_eq!(w.interface.loaded_slot, LoadedSlot::default());
-        assert!(w.interface.popups.is_empty());
+        w.interface_mut().load_game_from_slot(SlotLoad::ModuleFailed);
+        assert_eq!(w.interface().loaded_slot, LoadedSlot::default());
+        assert!(w.interface().popups.is_empty());
     }
 
     /// 0x005DA655 to 0x005DA668: a success records the character, slot and kind (+0x234, +0x250, +0x254).
     #[test]
     fn load_game_from_slot_success_records_character_slot_and_kind() {
         let mut w = World::default();
-        w.interface.load_game_from_slot(SlotLoad::Loaded {
+        w.interface_mut().load_game_from_slot(SlotLoad::Loaded {
             character: "Hero".into(),
             slot: 4,
             kind: 1,
         });
         assert_eq!(
-            w.interface.loaded_slot,
+            w.interface().loaded_slot,
             LoadedSlot {
                 character: "Hero".into(),
                 slot: 4,
                 kind: 1
             }
         );
-        assert!(w.interface.popups.is_empty());
+        assert!(w.interface().popups.is_empty());
     }
 }
 
@@ -386,8 +386,8 @@ mod missing_module_tests {
     fn the_missing_modules_box_names_it_with_one_button() {
         let mut w = World::default();
         let add_ins = vec![("DAO_PRC_LEL".to_owned(), "Leliana's Song".to_owned())];
-        w.interface.module_missing("DAO_PRC_LEL", Some(&add_ins));
-        let [popup] = w.interface.popups.as_slice() else {
+        w.interface_mut().module_missing("DAO_PRC_LEL", Some(&add_ins));
+        let [popup] = w.interface().popups.as_slice() else {
             panic!("one box asked for");
         };
         assert_eq!((popup.message, MODULE_MISSING_TEXT), (0x590B9, 0x590B9));
@@ -396,6 +396,6 @@ mod missing_module_tests {
         assert_eq!(button.label, 0x4F76C);
         assert_eq!(button.callback, "CClientExoApp.GUIDialogResult");
         assert_eq!((popup.kind, popup.input), (0, false));
-        assert_eq!(w.interface.loaded_slot, crate::gui::load_slot::LoadedSlot::default());
+        assert_eq!(w.interface().loaded_slot, crate::gui::load_slot::LoadedSlot::default());
     }
 }

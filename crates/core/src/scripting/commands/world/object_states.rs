@@ -391,7 +391,7 @@ impl Functions<'_> {
     /// CALL at 0x006D78B2).
     pub(crate) fn set_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        let loading = self.game.world.game_mode_controller.mode() == GameMode::Loading;
+        let loading = self.game.world.game_mode_controller().mode() == GameMode::Loading;
         let Some(c) = self.game.world.creature_mut(o) else {
             return Ok(());
         };

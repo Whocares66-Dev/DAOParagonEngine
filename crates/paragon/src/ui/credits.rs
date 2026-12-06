@@ -31,7 +31,6 @@
 
 use crate::audio::music::MusicCommand;
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -72,14 +71,15 @@ fn refresh_credit_entries(
 /// the start menu, the pregame's enter: the theme `music/_menu` once the start-up movies are over, and the scene pushed.
 pub(crate) fn pregame(
     tree: Res<SharedTree>,
-    state: rules::State,
+    interface: Res<paragon_core::gui::Interface>,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     install: Res<Install>,
     mut music: MessageWriter<MusicCommand>,
     mut in_menu: Local<bool>,
 ) {
     let mut t = tree.0.lock().unwrap();
-    let i = &state.interface;
-    if t.front_end == 2 && state.game_mode_controller.mode() == GameMode::Pregame && !t.to_start_menu {
+    let i = &*interface;
+    if t.front_end == 2 && controller.mode() == GameMode::Pregame && !t.to_start_menu {
         info!(
             "front end: ShowStartMenu (credits music {}, scene {})",
             i.end_credits_music, i.pregame_scene

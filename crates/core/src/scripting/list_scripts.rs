@@ -112,13 +112,13 @@ pub(crate) fn run_due(
     data: Option<&dyn crate::world::game::Data>,
     done: &mut Dispatched,
 ) {
-    if !world.list_scripts.due() {
+    if !world.module_lists().list_scripts.due() {
         return;
     }
-    world.list_scripts.state = State::Done;
+    world.module_lists_mut().list_scripts.state = State::Done;
     let Some(data) = data else { return };
-    let list = world.list_scripts.made_for.clone().unwrap_or_default();
-    let names = list_scripts_of(&data.list_scripts(), &list, &world.module_name);
+    let list = world.module_lists().list_scripts.made_for.clone().unwrap_or_default();
+    let names = list_scripts_of(&data.list_scripts(), &list, &world.module_lists().module_name);
     // OBJECT_SELF the controlled creature, read once before the first (0x006FA4C1).
     let caller = crate::game::party::selection::controlled(world);
     for name in names {

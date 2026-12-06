@@ -97,7 +97,7 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
     if world.get(o).is_none() {
         return;
     }
-    world.slice.move_level(o, -1, level);
+    world.slice_mut().move_level(o, -1, level);
     ccobject_set_ai_level(world, o, level); // slot 0x150, CALL EAX at 0x0064B467
 }
 
@@ -133,7 +133,7 @@ pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     if !(0..=MAX_AI_LEVEL).contains(&held) {
         return;
     }
-    world.slice.move_level(o, held, -1);
+    world.slice_mut().move_level(o, held, -1);
     ccobject_set_ai_level(world, o, -1); // slot 0x150, 0x0064B277
 }
 
@@ -292,21 +292,21 @@ mod tests {
         let mut w = World::default();
         let c = unlevelled(&mut w, 1)[0];
         for_script_set_ai_level(&mut w, c, 1);
-        assert_eq!((held_ai_level(&w, c), w.slice.list(1)), (1, &[c][..]));
+        assert_eq!((held_ai_level(&w, c), w.slice().list(1)), (1, &[c][..]));
         for_script_set_ai_level(&mut w, c, 2);
         assert_eq!(held_ai_level(&w, c), 2);
-        assert!(w.slice.list(1).is_empty());
-        assert_eq!(w.slice.list(2), &[c]);
+        assert!(w.slice().list(1).is_empty());
+        assert_eq!(w.slice().list(2), &[c]);
         for_script_set_ai_level(&mut w, c, -1);
         assert_eq!(held_ai_level(&w, c), -1);
-        assert!(w.slice.list(2).is_empty());
+        assert!(w.slice().list(2).is_empty());
         let read = crate::world::area::InstanceReactions {
             ai_level: Some(3),
             ..Default::default()
         };
         w.read_instance_reactions(c, &read);
         assert_eq!(held_ai_level(&w, c), 3);
-        assert!(w.slice.list(3).is_empty(), "the store appends to no list");
+        assert!(w.slice().list(3).is_empty(), "the store appends to no list");
     }
 
     /// The stored level (+0x2B0) has three writers: `CCObject`'s constructor (-1, 0x00699B0A), its copy (0x00751A3F) and
@@ -327,7 +327,7 @@ mod tests {
         update_ai_level(&mut w, c);
         set_ai_level(&mut w, c, 2);
         assert_eq!(held_ai_level(&w, c), 3);
-        assert!((0..5).all(|level| !w.slice.list(level).contains(&c)));
+        assert!((0..5).all(|level| !w.slice().list(level).contains(&c)));
     }
 
     /// `JNZ` at 0x0064B48B: with the lock set, no level asked changes the one held or its list.
@@ -340,7 +340,7 @@ mod tests {
         for level in [0, 3, 4, -1] {
             for_script_set_ai_level(&mut w, c, level);
             assert_eq!(held_ai_level(&w, c), 2, "{level}");
-            assert_eq!(w.slice.list(2), &[c], "{level}");
+            assert_eq!(w.slice().list(2), &[c], "{level}");
         }
     }
 
@@ -353,9 +353,9 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         for_script_set_ai_level(&mut w, a, 2);
         for_script_set_ai_level(&mut w, b, 2);
-        assert_eq!(w.slice.list(2), &[a, b]);
+        assert_eq!(w.slice().list(2), &[a, b]);
         for_script_set_ai_level(&mut w, a, 2);
-        assert_eq!(w.slice.list(2), &[a, b]);
+        assert_eq!(w.slice().list(2), &[a, b]);
         assert_eq!(held_ai_level(&w, a), 2);
     }
 
@@ -367,10 +367,10 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let q = w.add(ObjectType::Placeable, "q", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
-        let before = w.slice.list(0).to_vec();
+        let before = w.slice().list(0).to_vec();
         assert!(before.contains(&p) && before.contains(&q));
         for_script_set_ai_level(&mut w, p, 0);
-        assert_eq!(w.slice.list(0), before.as_slice());
+        assert_eq!(w.slice().list(0), before.as_slice());
         assert_eq!(held_ai_level(&w, p), 0);
     }
 
@@ -384,7 +384,7 @@ mod tests {
         for_script_set_ai_level(&mut w, b, 3);
         for_script_set_ai_level(&mut w, a, -1);
         assert_eq!(held_ai_level(&w, a), -1);
-        assert_eq!(w.slice.list(3), &[b]);
+        assert_eq!(w.slice().list(3), &[b]);
     }
 
     /// -1 asked of a new placeable is not the level it holds (0, from its making), so ClearAILevel takes it off list 0.
@@ -393,10 +393,10 @@ mod tests {
         let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
-        assert!(w.slice.list(0).contains(&p));
+        assert!(w.slice().list(0).contains(&p));
         for_script_set_ai_level(&mut w, p, -1);
         assert_eq!(held_ai_level(&w, p), -1);
-        assert!(!w.slice.list(0).contains(&p));
+        assert!(!w.slice().list(0).contains(&p));
     }
 
     /// `JMP 0x0064B400`: a new level of 0..=4 is stored, the object leaving its old list for the end of the new one.
@@ -407,7 +407,7 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         // The two alone, in their list's order (the controlled hero holds 4 too).
         let ours = |w: &World, level: usize| {
-            w.slice
+            w.slice()
                 .list(level)
                 .iter()
                 .copied()
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(held_ai_level(&w, a), 4);
         assert!(ours(&w, 1).is_empty());
         assert_eq!(ours(&w, 4), [b, a]);
-        assert_eq!(w.slice.list(4).last(), Some(&a), "at the end of the list");
+        assert_eq!(w.slice().list(4).last(), Some(&a), "at the end of the list");
         for_script_set_ai_level(&mut w, a, 0);
         assert_eq!(ours(&w, 0), [a]);
         assert_eq!(ours(&w, 4), [b]);
@@ -435,7 +435,7 @@ mod tests {
         for level in [5, 100, -2, i32::MIN, i32::MAX] {
             for_script_set_ai_level(&mut w, c, level);
             assert_eq!(held_ai_level(&w, c), 3, "{level}");
-            assert_eq!(w.slice.list(3), &[c], "{level}");
+            assert_eq!(w.slice().list(3), &[c], "{level}");
         }
     }
 
@@ -514,7 +514,7 @@ mod tests {
             let c = unlevelled(&mut w, 1)[0];
             call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(level)]);
             assert_eq!(held_ai_level(&w, c), level);
-            assert_eq!(w.slice.list(level as usize).last(), Some(&c));
+            assert_eq!(w.slice().list(level as usize).last(), Some(&c));
         }
     }
 
@@ -889,7 +889,7 @@ mod tests {
 
     /// The five level lists as they stand.
     fn all_lists(w: &World) -> Vec<Vec<u32>> {
-        (0..5).map(|l| w.slice.list(l).to_vec()).collect()
+        (0..5).map(|l| w.slice().list(l).to_vec()).collect()
     }
 
     /// `AIMaster::ClearAILevel` (0x0064B240): an object at a level of 0..=4 is erased from that level's list
@@ -901,11 +901,11 @@ mod tests {
         for &id in &ids {
             store_ai_level(&mut w, id, 2);
         }
-        assert_eq!(w.slice.list(2), ids.as_slice());
+        assert_eq!(w.slice().list(2), ids.as_slice());
         clear_ai_level(&mut w, ids[1]);
-        assert_eq!(w.slice.list(2), &[ids[0], ids[2]]);
+        assert_eq!(w.slice().list(2), &[ids[0], ids[2]]);
         for l in [0, 1, 3, 4] {
-            assert!(!w.slice.list(l).contains(&ids[1]));
+            assert!(!w.slice().list(l).contains(&ids[1]));
         }
     }
 
@@ -930,7 +930,7 @@ mod tests {
         let mut w = World::default();
         let ids = unlevelled(&mut w, 1);
         w.activity_mut(ids[0]).unwrap().ai_level.level = 1;
-        assert!(w.slice.list(1).is_empty(), "held but not listed");
+        assert!(w.slice().list(1).is_empty(), "held but not listed");
         clear_ai_level(&mut w, ids[0]);
         assert_eq!(ai_level(&w, ids[0]), -1);
     }
@@ -960,10 +960,10 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert_eq!(held_ai_level(&w, p), 0);
-        assert!(w.slice.list(0).contains(&p), "made at level 0");
+        assert!(w.slice().list(0).contains(&p), "made at level 0");
         clear_ai_level(&mut w, p);
         assert_eq!(held_ai_level(&w, p), -1);
-        assert!(!w.slice.list(0).contains(&p));
+        assert!(!w.slice().list(0).contains(&p));
     }
 
     /// A trigger and an area of effect hold level 0 from their making too (`SetAILevel(this, 0)` at 0x0079B20B and
@@ -977,13 +977,13 @@ mod tests {
         let a = w.add(ObjectType::AreaOfEffect, "a", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         for o in [t, a] {
-            assert!(w.slice.list(0).contains(&o), "made at level 0");
+            assert!(w.slice().list(0).contains(&o), "made at level 0");
             clear_ai_level(&mut w, o);
             assert_eq!(held_ai_level(&w, o), -1);
-            assert!(!w.slice.list(0).contains(&o));
+            assert!(!w.slice().list(0).contains(&o));
         }
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
-        assert!(!w.slice.list(0).contains(&t) && !w.slice.list(0).contains(&a));
+        assert!(!w.slice().list(0).contains(&t) && !w.slice().list(0).contains(&a));
     }
 
     /// `AIMaster::SetAILevel` (0x0064B400) clears the level held before it lists the new one (CALL at 0x0064B420), reading
@@ -993,10 +993,10 @@ mod tests {
         let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
-        assert!(w.slice.list(0).contains(&p), "made at level 0");
+        assert!(w.slice().list(0).contains(&p), "made at level 0");
         store_ai_level(&mut w, p, 2);
-        assert!(!w.slice.list(0).contains(&p));
-        assert_eq!(w.slice.list(2), &[p]);
+        assert!(!w.slice().list(0).contains(&p));
+        assert_eq!(w.slice().list(2), &[p]);
         assert_eq!(held_ai_level(&w, p), 2);
     }
 
@@ -1039,8 +1039,8 @@ mod tests {
             store_ai_level(&mut w, id, 1);
         }
         store_ai_level(&mut w, b, 3);
-        assert_eq!(w.slice.list(1), &[a, c]);
-        assert_eq!(w.slice.list(3), &[b]);
+        assert_eq!(w.slice().list(1), &[a, c]);
+        assert_eq!(w.slice().list(3), &[b]);
         assert_eq!(ai_level(&w, b), 3);
     }
 
@@ -1055,7 +1055,7 @@ mod tests {
         store_ai_level(&mut w, b, 0);
         assert_eq!(ai_level(&w, c), -1);
         store_ai_level(&mut w, c, 0);
-        assert_eq!(w.slice.list(0), &[a, b, c]);
+        assert_eq!(w.slice().list(0), &[a, b, c]);
         assert_eq!(ai_level(&w, c), 0);
     }
 
@@ -1070,7 +1070,7 @@ mod tests {
             store_ai_level(&mut w, id, 2);
         }
         store_ai_level(&mut w, a, 2);
-        assert_eq!(w.slice.list(2), &[b, c, a]);
+        assert_eq!(w.slice().list(2), &[b, c, a]);
         assert_eq!(ai_level(&w, a), 2);
     }
 }

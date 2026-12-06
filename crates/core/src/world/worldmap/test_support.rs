@@ -121,11 +121,11 @@ pub(crate) fn campaign() -> (World, Campaign) {
         ],
     };
     w.set_world_map_primary(ids.map);
-    w.world_map.set_player_location(ids.map, ids.pins[CAMP]);
+    w.world_map_mut().set_player_location(ids.map, ids.pins[CAMP]);
     for area in ["camp", "lot100ar_lothering", "arl100ar_redcliffe_village", "ran270ar"] {
         add_area(&mut w, area);
     }
-    w.game_mode_controller.set_mode_for_test(GameMode::Gui);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
     (w, ids)
 }
 

@@ -645,12 +645,12 @@ mod tests {
         let module = w.module();
         let area = w.add(ObjectType::Area, "ost100ar", "ost100ar", module, Vec3::ZERO);
         w.get_mut(area).unwrap().name.strref = Some(55);
-        w.stage_area = Some(area);
+        w.module_lists_mut().stage_area = Some(area);
         assert_eq!(player(&mut w, &data).attribute("Area"), Some("Ostagar"));
 
         let mut nowhere = World::default();
         let hero = nowhere.hero();
-        nowhere.stage_area = None;
+        nowhere.module_lists_mut().stage_area = None;
         nowhere.put_in_area(hero, OBJECT_INVALID);
         assert_eq!(player(&mut nowhere, &data).attribute("Area"), Some(""));
     }

@@ -67,10 +67,10 @@ pub(super) struct Followed<'w, 's> {
 }
 
 /// The script's zoom (`SetZoomLevel`, `ScriptCommand::SETCAMERAZOOM` 0x00666790) taken from the world's state for the
-/// camera's frame ([`update_camera`]); the state is marked changed only where there was one.
-pub(super) fn take_script_zoom(mut state: rules::StateMut) -> Option<f32> {
-    if state.interface.camera_zoom.is_some() {
-        state.interface.camera_zoom.take()
+/// camera's frame ([`update_camera`]); the interface is marked changed only where there was one.
+pub(super) fn take_script_zoom(mut interface: ResMut<paragon_core::gui::Interface>) -> Option<f32> {
+    if interface.camera_zoom.is_some() {
+        interface.camera_zoom.take()
     } else {
         None
     }
@@ -119,6 +119,10 @@ pub(super) fn update_camera(
     ground: crate::movement::ground::RayScene,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     world: rules::Rules,
+    (controller, interface): (
+        Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+        Res<paragon_core::gui::Interface>,
+    ),
     mut game: ResMut<GameCamera>,
     mut followed: Followed,
     (cutoff, clip): (Res<super::cutoff::Cutoff>, Res<super::projection::SceneClip>),
@@ -148,7 +152,7 @@ pub(super) fn update_camera(
         game.controller.set_script_zoom(zoom);
     }
     let world = &world;
-    let explore = world.game_mode_controller.mode().is_explore_or_combat();
+    let explore = controller.mode().is_explore_or_combat();
     // The orbit: the look button held and latched (controls.rs); the window's cursor is hidden and held only for it
     // (`ReadInput` calls PlatformWin32's slot 13 in the look button's branch alone, 0x007EDFFB). The camera's mouse inputs
     // are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and CameraPanMode 16).
@@ -199,7 +203,7 @@ pub(super) fn update_camera(
         // follow list (the controller's +0x30, `SetObjectFollowed` 0x007EED00: core's `camera_followed`). Off it, its
         // appearance's; on it, or with no appearance, its `head` bone's height over its model, 1.75 with none.
         let o = object.and_then(|d| world.drawn(d));
-        let on_list = o.is_some_and(|o| world.interface.camera_followed.contains(&o.id));
+        let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
         let appearance = object
             .and_then(|d| world.drawn_model_state(d))
             .filter(|m| m.appearance > 0 && !on_list)
@@ -406,7 +410,7 @@ mod tests {
     fn paused_app() -> App {
         let mut app = App::new();
         let mut world = paragon_core::world::World::default();
-        world.game_mode_controller.set_mode_for_test(GameMode::Explore);
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         let mut game = GameCamera::default();
         game.set_on(true);
         rules::rules_into(app.world_mut(), world);
@@ -502,7 +506,7 @@ mod tests {
     fn a_switch_into_a_mode_clears_the_rigs_behaviours_in_its_frame() {
         use paragon_core::camera::camera_rig::{ORBIT, POSITION_KEY};
         let mut world = paragon_core::world::World::default();
-        world.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
         let mut app = App::new();
         rules::rules_into(app.world_mut(), world);
         app.init_resource::<GameCamera>()

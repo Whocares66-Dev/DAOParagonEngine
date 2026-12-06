@@ -548,9 +548,9 @@ mod tests {
             let (mut w, _) = world();
             let hero = w.hero();
             call(&mut w, hero, SET_GAME_COMPLETION_PERCENTAGE, &[F(f32::NAN)]);
-            assert_eq!(w.interface.completion, 0.0);
+            assert_eq!(w.interface().completion, 0.0);
             call(&mut w, hero, SET_GAME_COMPLETION_PERCENTAGE, &[F(150.0)]);
-            assert_eq!(w.interface.completion, 100.0);
+            assert_eq!(w.interface().completion, 100.0);
         }
 
         /// `GetCommandIsPlayerIssued` (0x00651090, command 628): the command's player flag, which `QueuePlayerCommand` sets (0x0073D060).

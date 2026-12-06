@@ -816,7 +816,7 @@ fn in_dialogue_or_cutscene_asks_the_modes_own_list() {
     ];
     for (case, mode, listed, bound, answer) in cases {
         let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
-        w.game_mode_controller.set_mode_for_test(mode);
+        w.game_mode_controller_mut().set_mode_for_test(mode);
         if listed {
             w.insert_frozen(a);
         }

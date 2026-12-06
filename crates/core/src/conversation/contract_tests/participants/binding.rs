@@ -20,10 +20,10 @@ fn command(is_static: bool) -> CommandData {
 /// explore, where `SetActive(1)` alone leaves the showing to the band pass.
 fn hidden(kind: ObjectType) -> (World, u32) {
     let (mut w, o) = world_with(kind, "o", Vec3::ZERO);
-    w.game_mode_controller.set_mode_for_test(GameMode::Cutscene);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Cutscene);
     w.set_active(o, false);
     assert!(!w.model_state(o).unwrap().scene.shown(), "fixture: hidden");
-    w.game_mode_controller.set_mode_for_test(GameMode::Explore);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
     (w, o)
 }
 

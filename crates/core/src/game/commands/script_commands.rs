@@ -277,7 +277,7 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
     // OnPositionChanged has the flag 0: the linked objects and the trigger membership follow it there (0x006B610A).
     let has_appearance = game.world.model_state(object).is_some_and(|o| o.appearance != 0);
     if game.world.area(object).is_some() && has_appearance {
-        let loading = game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading;
+        let loading = game.world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
         let at = game.world.place(object).map_or(position, |o| o.position);
         let built = if loading {
             at

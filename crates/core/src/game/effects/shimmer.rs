@@ -118,7 +118,7 @@ pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectDa
     // A marker carries the row of its visual where a visual effect does: the maker of both reads it there
     // (`GetInteger(0)` at 0x007A00EA).
     marker.script.set(visuals::VFX_ROW, SHIMMER_ROW);
-    if world.interface.loot_shimmer && visuals::make(world, holder, marker) == VisualApplied::Refused {
+    if world.interface().loot_shimmer && visuals::make(world, holder, marker) == VisualApplied::Refused {
         return MarkerApplied::Refused;
     }
     MarkerApplied::Stands
@@ -144,9 +144,9 @@ pub(super) fn show_or_hide(world: &mut World, holder: u32, id: i32) {
 /// Whether nothing glitters now: the player's LootShimmer option is off (read at 0x007A0BCF), or the game is in a
 /// conversation or a cutscene (the game modes 4 and 5, tested at 0x007A0BDD and 0x007A0BD8).
 fn glitter_is_off(world: &World) -> bool {
-    !world.interface.loot_shimmer
+    !world.interface().loot_shimmer
         || matches!(
-            world.game_mode_controller.mode(),
+            world.game_mode_controller().mode(),
             crate::gui::GameMode::Cutscene | crate::gui::GameMode::Dialog
         )
 }

@@ -63,7 +63,7 @@ impl World {
     /// heard. Answers how many saved events the queue took back.
     pub fn place_party_after_load(&mut self, area: u32, arrive: impl FnOnce(&mut World)) -> usize {
         let Some(load) = self.game_load.take() else {
-            if self.save_marks.any_built_from_tree() {
+            if self.save_marks().any_built_from_tree() {
                 let party = crate::game::party::membership::travelling(self);
                 let own: Vec<u32> = self
                     .ids()
@@ -77,7 +77,7 @@ impl World {
                     })
                     .collect();
                 crate::game::combat::aoe::regions_found_again(self, own);
-                self.save_marks.areas_built();
+                self.save_marks_mut().areas_built();
             }
             arrive(self);
             return 0;
@@ -96,7 +96,7 @@ impl World {
         if let Some(selected) = load.selected {
             crate::game::party::selection::set_selection(self, selected, false); // CALL 0x00638560
         }
-        self.save_marks.areas_built(); // step 0x16, 0x006C82BC
+        self.save_marks_mut().areas_built(); // step 0x16, 0x006C82BC
         restored
     }
 }

@@ -271,7 +271,7 @@ pub(super) fn in_modes(w: &mut World, c: u32, modes: &[i32]) {
 
 /// `c` given party data (a quickbar), as joining the party pool gives it (0x0071CCD0).
 pub(super) fn party_data(w: &mut World, c: u32) {
-    w.interface.quickbars.insert(c, Default::default());
+    w.interface_mut().quickbars.insert(c, Default::default());
 }
 
 /// A use-ability command of `ability` queued at the back of `c`'s list.
@@ -473,13 +473,13 @@ pub(super) fn rule<T>(w: &mut World, call: impl FnOnce(&mut Functions<'_>) -> T)
 
 /// One client update of `c` of `seconds` (`CCCreature::AIUpdate` 0x006BD4D0 calling `TickCooldowns` at 0x006BD6A2).
 pub(super) fn client_update(w: &mut World, c: u32, seconds: f32) {
-    w.slice.set_client_pass([(c, Some(seconds))]);
+    w.slice_mut().set_client_pass([(c, Some(seconds))]);
     crate::world::properties::tick_cooldowns(w, seconds);
 }
 
 /// A frame of `seconds` in which `c`'s client update was throttled (its time gathered for a later update).
 pub(super) fn throttled_update(w: &mut World, c: u32, seconds: f32) {
-    w.slice.set_client_pass([(c, None)]);
+    w.slice_mut().set_client_pass([(c, None)]);
     crate::world::properties::tick_cooldowns(w, seconds);
 }
 
@@ -694,7 +694,7 @@ pub(super) fn tree_orders(w: &World, c: u32) -> Vec<crate::world::properties::Tr
 /// `c` given party data with `slots` ((bar, slot), ability) on its bars, as the interface leaves them.
 pub(super) fn on_bars(w: &mut World, c: u32, slots: &[((i32, i32), i32)]) {
     crate::gui::quickbar::ensure_party_data(w, c);
-    let bar = w.interface.quickbars.get_mut(&c).unwrap();
+    let bar = w.interface_mut().quickbars.get_mut(&c).unwrap();
     for &(at, ability) in slots {
         bar.slots.insert(at, crate::gui::quickbar::QuickSlot::ability(ability));
     }
@@ -702,7 +702,7 @@ pub(super) fn on_bars(w: &mut World, c: u32, slots: &[((i32, i32), i32)]) {
 
 /// The (bar, slot)s of `c`'s quickbars that hold `ability`, sorted.
 pub(super) fn slots_of(w: &World, c: u32, ability: i32) -> Vec<(i32, i32)> {
-    let mut at: Vec<(i32, i32)> = w.interface.quickbars[&c]
+    let mut at: Vec<(i32, i32)> = w.interface().quickbars[&c]
         .slots
         .iter()
         .filter(|(_, s)| s.ability == ability)
@@ -845,7 +845,7 @@ pub(super) fn ints(stack: &[Value]) -> Vec<i32> {
 
 /// `c`'s party data gone, as leaving the party pool takes it (`GetStats` 0x0069FE20 then answers none).
 pub(super) fn no_party_data(w: &mut World, c: u32) {
-    w.interface.quickbars.remove(&c);
+    w.interface_mut().quickbars.remove(&c);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1057,14 +1057,14 @@ pub(super) fn next_command(w: &World, c: u32) -> Option<CommandData> {
 /// Whether `c` has party data (a quickbar) and the interface's auto-level-up flag.
 pub(super) fn party_data_held(w: &World, c: u32) -> (bool, bool) {
     (
-        w.interface.quickbars.contains_key(&c),
-        w.interface.auto_level_up.contains_key(&c),
+        w.interface().quickbars.contains_key(&c),
+        w.interface().auto_level_up.contains_key(&c),
     )
 }
 
 /// `c` given the interface's auto-level-up flag, as the level-up screen leaves it.
 pub(super) fn auto_level_up(w: &mut World, c: u32) {
-    w.interface.auto_level_up.insert(c, 1);
+    w.interface_mut().auto_level_up.insert(c, 1);
 }
 
 /// Whether the party holds item instances for `c`.

@@ -98,7 +98,7 @@ pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         // kept for a table or row not found.
         let data = crate::scripting::install_data::InstallData::new(&install, None);
         if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
-            script.interface.load_hint = Some(strref);
+            script.interface_mut().load_hint = Some(strref);
         }
     }
     script.ask_area_transition(area, waypoint, paragon_core::scripting::value::OBJECT_INVALID);

@@ -222,7 +222,7 @@ fn write(world: &mut World, run: &Run) {
     } else {
         write_das(world, run);
     }
-    crate::save::profile::write(rules::rules(world));
+    crate::save::profile::write(rules::rules(world).interface());
 }
 
 /// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds` in
@@ -302,7 +302,7 @@ mod tests {
     fn app_world() -> World {
         let mut world = World::new();
         let mut script = paragon_core::world::World::default();
-        script.game_mode_controller.set_mode_for_test(GameMode::Explore);
+        script.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         rules::rules_into(&mut world, script);
         world.insert_resource(crate::scripting::ScriptCache::default());
         world.insert_resource(Saving::default());
@@ -360,13 +360,13 @@ mod tests {
         ] {
             let mut world = app_world();
             assert!(ask_ignoring_gate(&mut world, what(kind)));
-            assert_eq!(rules::rules(&world).game_mode_controller.mode(), GameMode::Explore);
+            assert_eq!(rules::rules(&world).game_mode_controller().mode(), GameMode::Explore);
             assert!(!rules::rules(&world).paused());
             rules::rules_mut(&mut world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
             run(&mut world);
             let w = rules::rules(&world);
-            assert_eq!(w.game_mode_controller.mode(), GameMode::Loading, "{kind:?}");
-            assert!(w.save_marks.writing(), "{kind:?}: a save is being written");
+            assert_eq!(w.game_mode_controller().mode(), GameMode::Loading, "{kind:?}");
+            assert!(w.save_marks().writing(), "{kind:?}: a save is being written");
             let saving = world.resource::<Saving>();
             assert_eq!(saving.run.as_ref().map(|r| &r.asked), Some(&what(kind).asked));
             assert!(w.paused(), "{kind:?}: the take pauses the game");

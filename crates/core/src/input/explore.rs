@@ -78,9 +78,9 @@ impl World {
     /// The input's share of a mode switch (`GameModeController::SwitchMode` 0x00641D30): the old mode's Leave, then the new
     /// one's Enter, on the gate and the explore mode's statics.
     pub(crate) fn switch_input_mode(&mut self, left: GameMode, entered: GameMode) {
-        let level_up = self.interface.chargen.level_up;
-        let training = self.interface.training_mode;
-        let input = &mut self.input;
+        let level_up = self.interface().chargen.level_up;
+        let training = self.interface().training_mode;
+        let input = self.input_mut();
         // The old mode's Leave takes its group if it is still there. CharGen's takes only `GameModeCharGen` (the name at
         // 0x00B12FF0 pushed at 0x007196B7 for the `Deactivate` at 0x007196E6), so a level-up's stays until the next enter
         // replaces it.
@@ -106,20 +106,20 @@ impl World {
     /// pressed byte is cleared where it says; in every other mode only `CursorOverGUI` is given or taken
     /// ([`update_input_context`], 0x00694730), so the group the explore mode left stays.
     pub fn update_cursor_input_context(&mut self, cursor: &ExploreCursor) {
-        if !self.game_mode_controller.mode().is_explore_or_combat() {
-            update_input_context(&mut self.input.modes, cursor.over_gui);
+        if !self.game_mode_controller().mode().is_explore_or_combat() {
+            update_input_context(&mut self.input_mut().modes, cursor.over_gui);
             return;
         }
         let context = explore_update_input_context(self, cursor);
         if context.disarm {
-            self.input.explore.move_pressed.disarm();
+            self.input_mut().explore.move_pressed.disarm();
         }
-        self.input.modes.activate(Slot::Cursor, context.group);
+        self.input_mut().modes.activate(Slot::Cursor, context.group);
     }
 
     /// `PreMoveCharacterToLocationMessage` (0x0070AAF0): `s_movePressed = 1`.
     pub fn pre_move_character_to_location(&mut self) {
-        self.input.explore.move_pressed.press();
+        self.input_mut().explore.move_pressed.press();
     }
 
     /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4, after `UpdateSelectedTargetMarker`): the
@@ -129,7 +129,7 @@ impl World {
         let controlled = crate::game::party::selection::controlled(self); // 0x007130C0 and 0x007130D7
         let attack = crate::gui::explore_target_marker::attack_target(self, controlled); // 0x007130C8, 0x007130DF
         if let Some(target) = attack {
-            self.input.explore.pending_target = Some(target);
+            self.input_mut().explore.pending_target = Some(target);
         }
     }
 
@@ -137,7 +137,7 @@ impl World {
     /// armed, the byte is cleared and the controlled creature, where there is one and it lives (slot 0x1D0 `IsDead`
     /// answering 0), walks to `ground`, the cursor's ground record (+0xD0) where its walkable byte (+0xD4) is set.
     pub fn move_character_to_location(&mut self, ground: Option<([f32; 3], bool)>) -> MoveClick {
-        if !self.input.explore.move_pressed.release() {
+        if !self.input_mut().explore.move_pressed.release() {
             return MoveClick::Click;
         }
         let controlled = crate::game::party::selection::controlled(self);
@@ -156,7 +156,7 @@ impl World {
 /// carries), then the filter's time run down by the mode's `dt` seconds, the game's pause not stopping it.
 pub fn update_explore_input(f: &mut crate::scripting::commands::Functions<'_>, dt: f32) {
     super::aim::check_targeting(f);
-    f.game.world.input.run_down_filter(dt);
+    f.game.world.input_mut().run_down_filter(dt);
 }
 
 impl super::InputState {
@@ -215,11 +215,11 @@ impl World {
         if refreshes.is_empty() {
             return;
         }
-        let mut modes = std::mem::take(&mut self.input.modes);
+        let mut modes = std::mem::take(&mut self.input_mut().modes);
         for id in refreshes {
             crate::game::creature_update::refresh_input_effect_groups(self, data, id, &mut modes);
         }
-        self.input.modes = modes;
+        self.input_mut().modes = modes;
     }
 }
 
@@ -233,14 +233,14 @@ mod tests {
     /// A world in `mode`, entered as the game enters one.
     fn world_in(mode: GameMode) -> World {
         let mut w = World::default();
-        if w.game_mode_controller.mode() != mode {
+        if w.game_mode_controller().mode() != mode {
             w.enter_mode(mode);
         }
         w
     }
 
     fn filtered(w: &World) -> bool {
-        w.input.modes.is_pushed(Group::PostCutsceneInputFilter)
+        w.input().modes.is_pushed(Group::PostCutsceneInputFilter)
     }
 
     /// `GameModeExplore::Enter` after a conversation (4, 0x0070E96B) or a cutscene (5, 0x0070E970) sets the timer and
@@ -251,7 +251,7 @@ mod tests {
             let mut w = World::default();
             w.switch_input_mode(from, GameMode::Explore);
             assert!(filtered(&w), "{from:?}");
-            assert_eq!(w.input.explore.filter_left(), POST_CUTSCENE_FILTER_SECONDS);
+            assert_eq!(w.input().explore.filter_left(), POST_CUTSCENE_FILTER_SECONDS);
         }
         let mut w = World::default();
         w.switch_input_mode(GameMode::Gui, GameMode::Explore);
@@ -276,11 +276,11 @@ mod tests {
     fn the_filter_runs_out_after_two_seconds_of_the_mode() {
         let mut w = world_in(GameMode::Explore);
         w.switch_input_mode(GameMode::Dialog, GameMode::Explore);
-        w.input.run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
+        w.input_mut().run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
         assert!(filtered(&w), "half the time left");
-        w.input.run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
+        w.input_mut().run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
         assert!(!filtered(&w), "at 0 the group is popped");
-        assert_eq!(w.input.explore.filter_left(), 0.0);
+        assert_eq!(w.input().explore.filter_left(), 0.0);
         w.switch_input_mode(GameMode::Explore, GameMode::Gui);
         w.switch_input_mode(GameMode::Gui, GameMode::Explore);
         assert!(!filtered(&w));
@@ -299,12 +299,15 @@ mod tests {
             size: 1.0,
         };
         let mut w = World::default();
-        w.input.aim.begin_script_targeting(request());
+        w.input_mut().aim.begin_script_targeting(request());
         w.switch_input_mode(GameMode::Explore, GameMode::Combat);
-        assert!(w.input.aim.is_in_targeting_mode(), "explore to combat keeps it");
+        assert!(w.input().aim.is_in_targeting_mode(), "explore to combat keeps it");
         w.switch_input_mode(GameMode::Combat, GameMode::Gui);
-        assert!(!w.input.aim.is_in_targeting_mode(), "combat to a screen ends it");
-        assert_eq!(w.input.aim.take_ended_cursor(), Some(crate::input::cursor::STANDARD));
+        assert!(!w.input().aim.is_in_targeting_mode(), "combat to a screen ends it");
+        assert_eq!(
+            w.input_mut().aim.take_ended_cursor(),
+            Some(crate::input::cursor::STANDARD)
+        );
     }
 
     /// `GameModeExplore::Enter` (0x0070E92D-0x0070E943): from any mode but explore and combat the pressed byte is cleared;
@@ -314,18 +317,18 @@ mod tests {
         let mut w = World::default();
         w.pre_move_character_to_location();
         w.switch_input_mode(GameMode::Explore, GameMode::Combat);
-        assert!(w.input.explore.move_armed());
+        assert!(w.input().explore.move_armed());
         w.switch_input_mode(GameMode::Dialog, GameMode::Explore);
-        assert!(!w.input.explore.move_armed());
+        assert!(!w.input().explore.move_armed());
     }
 
     /// The enter pushes `TrainingTutorialMode` while a training is under way (0x0070EA6D), in explore and in combat.
     #[test]
     fn entering_explore_during_a_training_pushes_the_tutorials_group() {
         let mut w = World::default();
-        w.interface.training_mode = SESSION;
+        w.interface_mut().training_mode = SESSION;
         w.switch_input_mode(GameMode::Gui, GameMode::Combat);
-        assert!(w.input.modes.is_pushed(Group::TrainingTutorialMode));
+        assert!(w.input().modes.is_pushed(Group::TrainingTutorialMode));
     }
 
     /// Each mode's Leave takes its group from the game mode's slot and the next one's Enter puts its own; the combat mode's
@@ -335,16 +338,16 @@ mod tests {
         let mut w = World::default();
         w.switch_input_mode(GameMode::Invalid, GameMode::Explore);
         assert!(
-            w.input
+            w.input()
                 .modes
                 .allows_input(crate::input::tables::NumberedInput::MoveCharacterForward)
         );
         w.switch_input_mode(GameMode::Explore, GameMode::Combat);
-        assert_eq!(w.input.modes.slot(Slot::GameMode), Some(Group::GameModeCombat.into()));
+        assert_eq!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeCombat.into()));
         w.switch_input_mode(GameMode::Combat, GameMode::Dialog);
-        assert_eq!(w.input.modes.slot(Slot::GameMode), Some(Group::GameModeDialog.into()));
+        assert_eq!(w.input().modes.slot(Slot::GameMode), Some(Group::GameModeDialog.into()));
         w.switch_input_mode(GameMode::Dialog, GameMode::Loading);
-        assert_eq!(w.input.modes.slot(Slot::GameMode), None, "loading has no group");
+        assert_eq!(w.input().modes.slot(Slot::GameMode), None, "loading has no group");
     }
 
     /// `GameModeExplore::Enter` (0x0070E820, 0x0070E92F: `MOV [ESI+0xBC], -1`) forgets the pending target, the combat mode's
@@ -352,14 +355,14 @@ mod tests {
     #[test]
     fn game_mode_explore_enter_0x0070e820_forgets_the_pending_target() {
         let mut w = World::default();
-        w.input.explore.pending_target = Some(5);
+        w.input_mut().explore.pending_target = Some(5);
         w.switch_input_mode(GameMode::Explore, GameMode::Dialog);
-        assert_eq!(w.input.explore.pending_target(), Some(5), "not in explore: kept");
+        assert_eq!(w.input().explore.pending_target(), Some(5), "not in explore: kept");
         w.switch_input_mode(GameMode::Dialog, GameMode::Explore);
-        assert_eq!(w.input.explore.pending_target(), None);
-        w.input.explore.pending_target = Some(5);
+        assert_eq!(w.input().explore.pending_target(), None);
+        w.input_mut().explore.pending_target = Some(5);
         w.switch_input_mode(GameMode::Explore, GameMode::Combat);
-        assert_eq!(w.input.explore.pending_target(), None);
+        assert_eq!(w.input().explore.pending_target(), None);
     }
 
     /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4): the controlled creature's attack target is stored as
@@ -373,17 +376,17 @@ mod tests {
             w.creature_mut(hero).unwrap().combat.set_attack_target(target);
         };
         w.store_pending_target();
-        assert_eq!(w.input.explore.pending_target(), None);
+        assert_eq!(w.input().explore.pending_target(), None);
         set(&mut w, Some(9));
         w.store_pending_target();
-        assert_eq!(w.input.explore.pending_target(), Some(9));
+        assert_eq!(w.input().explore.pending_target(), Some(9));
         set(&mut w, Some(12));
         w.store_pending_target();
-        assert_eq!(w.input.explore.pending_target(), Some(12));
+        assert_eq!(w.input().explore.pending_target(), Some(12));
         set(&mut w, None);
         w.store_pending_target();
         assert_eq!(
-            w.input.explore.pending_target(),
+            w.input().explore.pending_target(),
             Some(12),
             "no attack target: the last one stays"
         );

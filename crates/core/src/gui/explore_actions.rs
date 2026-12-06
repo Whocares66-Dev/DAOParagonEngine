@@ -282,7 +282,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     // `0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 / TEST AL,AL / JZ 0x0070cbc3`: the cached IsHostile byte.
     if is_hostile(world, creature) {
         KIND_ATTACK
-    } else if host.has_conversation(creature) && world.game_mode_controller.mode() != super::GameMode::Combat {
+    } else if host.has_conversation(creature) && world.game_mode_controller().mode() != super::GameMode::Combat {
         KIND_TALK
     } else {
         KIND_NONE
@@ -1633,12 +1633,12 @@ mod explore_mode_tests {
         let speaker = bystander(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
         for mode in [GameMode::Explore, GameMode::Gui, GameMode::Dialog] {
-            w.game_mode_controller.set_mode_for_test(mode);
+            w.game_mode_controller_mut().set_mode_for_test(mode);
             assert_eq!(get_primary_action_kind(&w, &host, speaker), KIND_TALK, "{mode:?}");
         }
-        w.game_mode_controller.set_mode_for_test(GameMode::Combat);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Combat);
         assert_eq!(get_primary_action_kind(&w, &host, speaker), KIND_NONE);
-        w.game_mode_controller.set_mode_for_test(GameMode::Explore);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         assert_eq!(get_primary_action_kind(&w, &Cursors::default(), speaker), KIND_NONE);
     }
 
@@ -1792,12 +1792,12 @@ mod explore_mode_tests {
         let speaker = bystander(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
         for mode in [GameMode::Explore, GameMode::Gui, GameMode::Dialog] {
-            w.game_mode_controller.set_mode_for_test(mode);
+            w.game_mode_controller_mut().set_mode_for_test(mode);
             assert_eq!(get_secondary_action_kind(&w, &host, speaker), KIND_TALK, "{mode:?}");
         }
-        w.game_mode_controller.set_mode_for_test(GameMode::Combat);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Combat);
         assert_eq!(get_secondary_action_kind(&w, &host, speaker), KIND_NONE);
-        w.game_mode_controller.set_mode_for_test(GameMode::Explore);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         assert_eq!(get_secondary_action_kind(&w, &Cursors::default(), speaker), KIND_NONE);
     }
 

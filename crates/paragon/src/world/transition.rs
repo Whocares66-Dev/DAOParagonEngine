@@ -179,7 +179,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
             .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
     }
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-    let detail = rules::rules(world).interface.graphics_detail_level;
+    let detail = rules::rules(world).interface().graphics_detail_level;
     let kept = {
         let w = rules::rules(world);
         paragon_core::world::transition::area_named(w, &area.tag).and_then(|id| {

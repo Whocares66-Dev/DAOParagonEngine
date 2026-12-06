@@ -304,7 +304,7 @@ pub struct FrameReport {
 /// the cursors, the pass under way, which creatures it has run, and each creature's `ObjectTimer`.
 ///
 /// Not yet run (`due` is `None`: a headless world, a test) every creature updates, with the frame's time.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct SliceState {
     slice: AiSlice,
     /// `AIMaster` +0x14 x level: the creatures of each level, appended as they join (`LevelList::AddUnique` 0x0064B2B0 is
@@ -339,6 +339,19 @@ pub struct SliceState {
     /// throttled or unlisted one. A creature the host has no gate for runs with the frame's time while listed. `None` before
     /// the host has said (a headless world, a test).
     client: Option<std::collections::HashMap<u32, Option<f32>>>,
+}
+
+impl crate::world::World {
+    /// The AIMaster's time slice ([`SliceState`]), a resource of the rules' world: which creatures the world pass
+    /// updates this frame and the time each is given.
+    pub fn slice(&self) -> &SliceState {
+        self.ecs().resource::<SliceState>()
+    }
+
+    /// [`Self::slice`], to change it.
+    pub fn slice_mut(&mut self) -> &mut SliceState {
+        self.ecs_mut().resource_mut::<SliceState>().into_inner()
+    }
 }
 
 impl SliceState {
@@ -516,7 +529,7 @@ impl SliceState {
 /// on each change of the byte, so the timer's next reading counts from the reactivation: its inactive time is never handed
 /// out (at the frame's grain: the reactivation's frame is given whole).
 pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool) -> bool {
-    let mut state = std::mem::take(&mut world.slice);
+    let mut state = std::mem::take(world.slice_mut());
     state.dt_ms.clear();
     state.order.clear();
     state.walk = None;
@@ -524,7 +537,7 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
     state.report = None;
     state.due = Some(Default::default());
     if !world.world_runs() {
-        world.slice = state;
+        *world.slice_mut() = state;
         return false;
     }
     state.clock_ms += f64::from(frame_ms);
@@ -544,7 +557,7 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
         state.report = Some(report);
     }
     state.walk = Some(Walk::new(loading));
-    world.slice = state;
+    *world.slice_mut() = state;
     true
 }
 
@@ -555,7 +568,7 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
 /// update returns before (the host's [`crate::game::creature_update`] gates then skip its parts). A creature's first update
 /// finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes +0 and +4, not +8).
 pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
-    let mut state = std::mem::take(&mut world.slice);
+    let mut state = std::mem::take(world.slice_mut());
     let meter = state.meter.clone();
     let mut clock = || (meter.0.clock)();
     if let Some((id, level, start)) = state.running.take()
@@ -598,7 +611,7 @@ pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
     }
     let Some((id, level)) = taken else {
         finish_report(&mut state);
-        world.slice = state;
+        *world.slice_mut() = state;
         return None;
     };
     state.due.get_or_insert_with(Default::default).insert(id);
@@ -610,7 +623,7 @@ pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
     if state.report.is_some() {
         state.running = Some((id, level, clock()));
     }
-    world.slice = state;
+    *world.slice_mut() = state;
     Some(id)
 }
 
@@ -967,7 +980,8 @@ mod tests {
     fn fake_clock(w: &mut crate::world::World) -> std::sync::Arc<std::sync::atomic::AtomicI64> {
         let t = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
         let c = t.clone();
-        w.slice.set_clock(move || c.load(std::sync::atomic::Ordering::Relaxed));
+        w.slice_mut()
+            .set_clock(move || c.load(std::sync::atomic::Ordering::Relaxed));
         t
     }
 
@@ -1096,13 +1110,13 @@ mod tests {
         fake_clock(&mut w);
         let a = creatures(&mut w, 1, 2);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
-        assert_eq!(w.slice.list(1), a.as_slice());
+        assert_eq!(w.slice().list(1), a.as_slice());
         // One leaves the level and a new one joins: the list keeps the order of the rest and appends the newcomer.
         crate::ai::ai_level::store_ai_level(&mut w, a[0], 2);
         let b = creatures(&mut w, 1, 1);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
-        assert_eq!(w.slice.list(1), &[a[1], b[0]]);
-        assert_eq!(w.slice.list(2), &[a[0]]);
+        assert_eq!(w.slice().list(1), &[a[1], b[0]]);
+        assert_eq!(w.slice().list(2), &[a[0]]);
     }
 
     /// A level list changes only in `AIMaster::SetAILevel` (0x0064B400, `LevelList::AddUnique` 0x0064B2B0 a `push_back`) and
@@ -1123,10 +1137,10 @@ mod tests {
             Vec3::ZERO,
         );
         assert!(c < p, "fixture: the creature has the lower id");
-        assert_eq!(w.slice.list(0), &[p], "listed as it is made, before any frame");
+        assert_eq!(w.slice().list(0), &[p], "listed as it is made, before any frame");
         crate::ai::ai_level::store_ai_level(&mut w, c, 0);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
-        assert_eq!(w.slice.list(0), &[p, c], "the frame keeps the calls' order");
+        assert_eq!(w.slice().list(0), &[p, c], "the frame keeps the calls' order");
     }
 
     /// `CCObject::SetAILevel` (0x00699FC0) stores the level and touches no list, and nothing in `World_Update` (0x0064B010)
@@ -1143,9 +1157,9 @@ mod tests {
         };
         w.read_instance_reactions(c, &read);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
-        assert!(w.slice.list(3).is_empty(), "a frame lists nothing");
+        assert!(w.slice().list(3).is_empty(), "a frame lists nothing");
         crate::ai::ai_level::store_ai_level(&mut w, c, 3);
-        assert_eq!(w.slice.list(3), &[c]);
+        assert_eq!(w.slice().list(3), &[c]);
     }
 
     /// Each class's destructor takes the object off its level's list (`AIMaster::ClearAILevel` 0x0064B240, called by
@@ -1167,9 +1181,9 @@ mod tests {
             crate::world::state::object::ObjectType::Trigger,
         ] {
             let gone = w.add(kind, "g", "", area, Vec3::ZERO);
-            assert_eq!(w.slice.list(0), &[kept, gone], "{kind:?}: listed as it is made");
+            assert_eq!(w.slice().list(0), &[kept, gone], "{kind:?}: listed as it is made");
             w.destroy(gone);
-            assert_eq!(w.slice.list(0), &[kept], "{kind:?}");
+            assert_eq!(w.slice().list(0), &[kept], "{kind:?}");
         }
     }
 
@@ -1199,11 +1213,11 @@ mod tests {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 1);
         crate::ai::ai_level::set_ai_level(&mut w, ids[0], 1);
-        assert_eq!(w.slice.list(1), &[ids[0]]);
+        assert_eq!(w.slice().list(1), &[ids[0]]);
         w.activity_mut(ids[0]).unwrap().ai_level.lock = false;
         crate::ai::ai_level::set_ai_level(&mut w, ids[0], 2);
-        assert!(w.slice.list(1).is_empty());
-        assert_eq!(w.slice.list(2), &[ids[0]]);
+        assert!(w.slice().list(1).is_empty());
+        assert_eq!(w.slice().list(2), &[ids[0]]);
     }
 
     /// `~CCCreature` (0x006BAFE0) clears the creature's AI level (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F):
@@ -1215,9 +1229,9 @@ mod tests {
         for id in &ids {
             crate::ai::ai_level::set_ai_level(&mut w, *id, 1);
         }
-        assert_eq!(w.slice.list(1), ids.as_slice(), "fixture: listed");
+        assert_eq!(w.slice().list(1), ids.as_slice(), "fixture: listed");
         w.destroy(ids[1]);
-        assert_eq!(w.slice.list(1), &[ids[0], ids[2]]);
+        assert_eq!(w.slice().list(1), &[ids[0], ids[2]]);
     }
 
     /// `VectorRemoveValue` (0x004E9640) is `std::remove` then `erase`: the objects left keep the order they had.
@@ -1230,7 +1244,7 @@ mod tests {
         }
         w.activity_mut(ids[1]).unwrap().ai_level.lock = false;
         crate::ai::ai_level::set_ai_level(&mut w, ids[1], 2);
-        assert_eq!(w.slice.list(1), &[ids[0], ids[2], ids[3]]);
+        assert_eq!(w.slice().list(1), &[ids[0], ids[2], ids[3]]);
     }
 
     /// `std::remove` (0x0086B2A0) compacts out every element equal to the value: a list holding the object twice loses
@@ -1240,11 +1254,11 @@ mod tests {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 3);
         let (a, b, c) = (ids[0], ids[1], ids[2]);
-        w.slice.lists[1] = vec![a, b, a, c, a];
+        w.slice_mut().lists[1] = vec![a, b, a, c, a];
         crate::ai::ai_level::store_ai_level(&mut w, a, 1);
         crate::ai::ai_level::set_ai_level(&mut w, a, 2);
-        assert_eq!(w.slice.list(1), &[b, c]);
-        assert_eq!(w.slice.list(2), &[a]);
+        assert_eq!(w.slice().list(1), &[b, c]);
+        assert_eq!(w.slice().list(2), &[a]);
     }
 
     /// `VectorContains` (0x008663A0) answering 0 skips the erase (`JNZ 0x0064B22D`): an object holding a level whose list
@@ -1257,8 +1271,8 @@ mod tests {
         crate::ai::ai_level::set_ai_level(&mut w, ids[1], 1);
         crate::ai::ai_level::store_ai_level(&mut w, ids[2], 1);
         crate::ai::ai_level::set_ai_level(&mut w, ids[2], 2);
-        assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
-        assert_eq!(w.slice.list(2), &[ids[2]]);
+        assert_eq!(w.slice().list(1), &[ids[0], ids[1]]);
+        assert_eq!(w.slice().list(2), &[ids[2]]);
         assert_eq!(w.activity(ids[2]).unwrap().ai_level.level, 2);
     }
 
@@ -1270,9 +1284,9 @@ mod tests {
         let ids = unlevelled(&mut w, 3);
         crate::ai::ai_level::set_ai_level(&mut w, ids[0], 1);
         crate::ai::ai_level::set_ai_level(&mut w, ids[1], 1);
-        assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
+        assert_eq!(w.slice().list(1), &[ids[0], ids[1]]);
         crate::ai::ai_level::set_ai_level(&mut w, ids[2], 1);
-        assert_eq!(w.slice.list(1), &[ids[0], ids[1], ids[2]]);
+        assert_eq!(w.slice().list(1), &[ids[0], ids[1], ids[2]]);
     }
 
     /// An object `VectorIndexOf` (0x0063C4B0) finds in the list is not pushed again (`JNZ 0x0064B2CE`): the list keeps its
@@ -1283,9 +1297,9 @@ mod tests {
         let ids = unlevelled(&mut w, 3);
         let (a, b, c) = (ids[0], ids[1], ids[2]);
         // `a` holds no level (so `ClearAILevel` takes it from no list) yet is listed at level 2.
-        w.slice.lists[2] = vec![b, a, c];
+        w.slice_mut().lists[2] = vec![b, a, c];
         crate::ai::ai_level::set_ai_level(&mut w, a, 2);
-        assert_eq!(w.slice.list(2), &[b, a, c]);
+        assert_eq!(w.slice().list(2), &[b, a, c]);
     }
 
     /// `AddUnique` answers 1 whether it appended or not (0x0064B2CE), so `SetAILevel` (`TEST EBX, EBX` 0x0064B458) always
@@ -1295,10 +1309,10 @@ mod tests {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 2);
         let (a, b) = (ids[0], ids[1]);
-        w.slice.lists[2] = vec![a, b];
+        w.slice_mut().lists[2] = vec![a, b];
         crate::ai::ai_level::set_ai_level(&mut w, a, 2);
         assert_eq!(w.activity(a).unwrap().ai_level.level, 2);
-        assert_eq!(w.slice.list(2), &[a, b]);
+        assert_eq!(w.slice().list(2), &[a, b]);
     }
 
     /// The `ObjectTimer` is the world time since the creature's own last update (0x006FA1D0), whatever kept the update from
@@ -1352,9 +1366,9 @@ mod tests {
             &mut |_, _| {},
         );
         assert_eq!(w.update_ms(in_pass, 16.0), 250.0);
-        assert_eq!(w.slice.object_timer_update(out_of_turn), 250.0);
+        assert_eq!(w.slice_mut().object_timer_update(out_of_turn), 250.0);
         assert_eq!(
-            w.slice.object_timer_update(out_of_turn),
+            w.slice_mut().object_timer_update(out_of_turn),
             0.0,
             "set again: the next counts from here"
         );
@@ -1408,18 +1422,18 @@ mod tests {
     fn the_profile_reports_what_the_pass_measured_and_reached() {
         let mut w = crate::world::World::default();
         let clock = fake_clock(&mut w);
-        w.slice.set_profiling(true);
+        w.slice_mut().set_profiling(true);
         let wolves = creatures(&mut w, 1, 9);
         let boss = creatures(&mut w, 4, 1)[0];
         // The boss's update costs 3100 us, 100 over level 4's budget, all of it a search timed as a part too.
         let mut ran = Vec::new();
         run_pass(&mut w, 16.0, false, &mut |w, id| {
             ran.push(id);
-            let _p = (id == boss).then(|| w.slice.time_part(boss, "search"));
+            let _p = (id == boss).then(|| w.slice().time_part(boss, "search"));
             let us = if id == boss { 3100 } else { 50 };
             clock.fetch_add(us, std::sync::atomic::Ordering::Relaxed);
         });
-        let r = w.slice.report().unwrap().clone();
+        let r = w.slice().report().unwrap().clone();
         assert_eq!(r.levels[4].charged_us, 3100);
         // Level 1 is left 92 of its 192 us: at 50 each two are reached.
         assert_eq!(
@@ -1432,10 +1446,10 @@ mod tests {
         let b = r.creatures.iter().find(|c| c.id == boss).unwrap();
         assert_eq!(b.parts, vec![("search", 3100)]);
         // Not profiling: no part is timed and no report kept.
-        w.slice.set_profiling(false);
-        assert!(w.slice.time_part(boss, "search").is_none());
+        w.slice_mut().set_profiling(false);
+        assert!(w.slice().time_part(boss, "search").is_none());
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
-        assert!(w.slice.report().is_none());
+        assert!(w.slice().report().is_none());
     }
 
     #[test]

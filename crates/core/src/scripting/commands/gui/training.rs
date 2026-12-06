@@ -20,7 +20,7 @@ impl Functions<'_> {
         if self.game.world.get(self.game.world.module()).is_none() {
             return Ok(());
         }
-        let ui = &mut self.game.world.interface; // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
+        let ui = self.game.world.interface_mut(); // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
         ui.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step,
             kind,
@@ -37,7 +37,7 @@ impl Functions<'_> {
         // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
         // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
         let arg = if args > 1 { m.pop_int()? } else { 0 };
-        if let Some(slot) = self.game.world.interface.gui_highlights.get_mut(element) {
+        if let Some(slot) = self.game.world.interface_mut().gui_highlights.get_mut(element) {
             *slot = Some(arg);
         }
         Ok(())
@@ -79,7 +79,7 @@ mod tests {
             let index = i32::try_from(slot).expect("a small index");
             crate::test_support::call(w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(index), I(index + 1)]);
         }
-        assert!(w.interface.gui_highlights.iter().all(Option::is_some));
+        assert!(w.interface().gui_highlights.iter().all(Option::is_some));
     }
 
     /// Runs `cells` (pushed in order, the last on top) then BeginTrainingStep with `args` arguments, then `after`; the
@@ -112,11 +112,11 @@ mod tests {
     #[test]
     fn begin_training_step_0x00663760_fails_on_a_step_that_is_no_int() {
         let (mut w, _) = crate::test_support::world();
-        w.interface.gui_highlights[1] = Some(3);
+        w.interface_mut().gui_highlights[1] = Some(3);
         let (result, _) = begin_training_step(&mut w, &[I(0), I(7), Value::Float(4.0)], 3, &[]);
         assert!(result.is_err());
-        assert!(w.interface.tutorials.waiting.is_none());
-        assert_eq!(w.interface.gui_highlights[1], Some(3));
+        assert!(w.interface().tutorials.waiting.is_none());
+        assert_eq!(w.interface().gui_highlights[1], Some(3));
     }
 
     /// `BeginTrainingStep` (0x00663760): an event type (the second cell) that is no int fails the command (-639, `JZ` at
@@ -124,11 +124,11 @@ mod tests {
     #[test]
     fn begin_training_step_0x00663760_fails_on_a_type_that_is_no_int() {
         let (mut w, _) = crate::test_support::world();
-        w.interface.gui_highlights[1] = Some(3);
+        w.interface_mut().gui_highlights[1] = Some(3);
         let (result, _) = begin_training_step(&mut w, &[I(0), Value::Float(7.0), I(4)], 3, &[]);
         assert!(result.is_err());
-        assert!(w.interface.tutorials.waiting.is_none());
-        assert_eq!(w.interface.gui_highlights[1], Some(3));
+        assert!(w.interface().tutorials.waiting.is_none());
+        assert_eq!(w.interface().gui_highlights[1], Some(3));
     }
 
     /// `BeginTrainingStep` (0x00663760): with three arguments a third cell that is no int fails the command (-639, `JZ` at
@@ -138,7 +138,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let (result, _) = begin_training_step(&mut w, &[Value::Float(9.0), I(7), I(4)], 3, &[]);
         assert!(result.is_err());
-        assert!(w.interface.tutorials.waiting.is_none());
+        assert!(w.interface().tutorials.waiting.is_none());
     }
 
     /// `BeginTrainingStep` (0x00663760): the event argument is popped only for more than 2 arguments (`JLE` at 0x006637A2),
@@ -150,11 +150,11 @@ mod tests {
         let (result, stack) = begin_training_step(&mut w, &[I(99), I(7), I(4)], 2, &[]);
         assert!(result.is_ok());
         assert!(matches!(stack.as_slice(), [Value::Int(99)]));
-        let waiting = w.interface.tutorials.waiting.unwrap();
+        let waiting = w.interface().tutorials.waiting.unwrap();
         assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, None));
         let (_, stack) = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
         assert!(stack.is_empty());
-        assert_eq!(w.interface.tutorials.waiting.unwrap().event, Some(9));
+        assert_eq!(w.interface().tutorials.waiting.unwrap().event, Some(9));
     }
 
     /// `BeginTrainingStep` (0x00663760): with no module (`GetModule` null, `JZ` at 0x006637C8) the arguments are popped and
@@ -162,21 +162,21 @@ mod tests {
     #[test]
     fn begin_training_step_0x00663760_does_nothing_without_a_module() {
         let (mut w, _) = crate::test_support::world();
-        w.interface.gui_highlights[2] = Some(5);
+        w.interface_mut().gui_highlights[2] = Some(5);
         let module = w.module();
         w.destroy(module);
         let (result, stack) = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
         assert!(result.is_ok());
         assert!(stack.is_empty());
-        assert!(w.interface.tutorials.waiting.is_none());
-        assert_eq!(w.interface.gui_highlights[2], Some(5));
+        assert!(w.interface().tutorials.waiting.is_none());
+        assert_eq!(w.interface().gui_highlights[2], Some(5));
     }
 
     /// The step a BeginTrainingStep(step, kind, arg) leaves the tutorial control waiting on (cells pushed last first).
     fn step_after(w: &mut crate::world::World, step: i32, kind: i32, arg: i32) -> crate::gui::tutorials::Waiting {
         let (result, _) = begin_training_step(w, &[I(arg), I(kind), I(step)], 3, &[]);
         assert!(result.is_ok());
-        w.interface.tutorials.waiting.expect("a step is stored")
+        w.interface().tutorials.waiting.expect("a step is stored")
     }
 
     /// `ForScript_BeginTrainingStep` (0x00693190, called at 0x006637FD) stores the step given through the step attribute's
@@ -219,10 +219,10 @@ mod tests {
     #[test]
     fn for_script_begin_training_step_0x00693190_turns_every_highlight_off() {
         let (mut w, _) = crate::test_support::world();
-        w.interface.gui_highlights[0] = Some(1);
-        w.interface.gui_highlights[GUI_HIGHLIGHTS - 1] = Some(2);
+        w.interface_mut().gui_highlights[0] = Some(1);
+        w.interface_mut().gui_highlights[GUI_HIGHLIGHTS - 1] = Some(2);
         step_after(&mut w, 4, 7, 9);
-        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+        assert_eq!(w.interface().gui_highlights, [None; GUI_HIGHLIGHTS]);
     }
 
     /// Nothing else changes: the training mode (+0x88), the completed sessions and the pause are as they were (the function
@@ -230,11 +230,14 @@ mod tests {
     #[test]
     fn for_script_begin_training_step_0x00693190_changes_nothing_else() {
         let (mut w, _) = crate::test_support::world();
-        w.interface.training_mode = 3;
-        w.interface.completed_training = 0b10;
+        w.interface_mut().training_mode = 3;
+        w.interface_mut().completed_training = 0b10;
         assert!(w.set_paused(true));
         step_after(&mut w, 4, 7, 9);
-        assert_eq!((w.interface.training_mode, w.interface.completed_training), (3, 0b10));
+        assert_eq!(
+            (w.interface().training_mode, w.interface().completed_training),
+            (3, 0b10)
+        );
         assert!(w.paused());
     }
 
@@ -254,9 +257,9 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         assert_eq!(crate::test_support::call(&mut w, hero, 848, &[I(2)]), []);
-        assert_eq!(w.interface.gui_highlights[2], Some(0));
+        assert_eq!(w.interface().gui_highlights[2], Some(0));
         crate::test_support::call(&mut w, hero, 848, &[I(3), I(5)]);
-        assert_eq!(w.interface.gui_highlights[3], Some(5));
+        assert_eq!(w.interface().gui_highlights[3], Some(5));
     }
 
     /// `HighlightGuiElement` (0x00663D30) reaches every slot of the gui's array, which the constructor (0x00613B40) makes 0x20
@@ -269,7 +272,7 @@ mod tests {
         let hero = w.hero();
         let element = i32::try_from(LAST_SLOT).expect("a small index");
         crate::test_support::call(&mut w, hero, 848, &[I(element), I(4)]);
-        assert_eq!(w.interface.gui_highlights[LAST_SLOT], Some(4));
+        assert_eq!(w.interface().gui_highlights[LAST_SLOT], Some(4));
     }
 
     /// Runs `HighlightGuiElement` (848) in a script: `cells` pushed in order (the last is the top: the element), the action
@@ -304,7 +307,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let (result, _) = highlight_gui_element(&mut w, &[I(5), Value::Float(2.0)], 2, &[]);
         assert!(result.is_err());
-        assert!(w.interface.gui_highlights.iter().all(Option::is_none));
+        assert!(w.interface().gui_highlights.iter().all(Option::is_none));
     }
 
     /// `HighlightGuiElement` (0x00663D30): with two arguments an argument that is no int fails the command (-639, `JZ` at
@@ -314,7 +317,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let (result, _) = highlight_gui_element(&mut w, &[Value::Float(5.0), I(2)], 2, &[]);
         assert!(result.is_err());
-        assert_eq!(w.interface.gui_highlights[2], None);
+        assert_eq!(w.interface().gui_highlights[2], None);
     }
 
     /// `HighlightGuiElement` (0x00663D30): with one argument the cell below the element is not popped (`JLE` at 0x00663D5E)
@@ -325,7 +328,7 @@ mod tests {
         let (result, stack) = highlight_gui_element(&mut w, &[I(99), I(2)], 1, &[]);
         assert!(result.is_ok());
         assert!(matches!(stack.as_slice(), [Value::Int(99)]));
-        assert_eq!(w.interface.gui_highlights[2], Some(0));
+        assert_eq!(w.interface().gui_highlights[2], Some(0));
     }
 
     /// `HighlightGuiElement` (0x00663D30) always passes the flag on (`PUSH 0x1` at 0x00663D8B): an argument of 0 leaves the
@@ -336,7 +339,7 @@ mod tests {
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(3), I(5)]);
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(3), I(0)]);
-        assert_eq!(w.interface.gui_highlights[3], Some(0));
+        assert_eq!(w.interface().gui_highlights[3], Some(0));
     }
 
     /// `HighlightGuiElement` (0x00663D30) answers 0 (`XOR EAX,EAX` at 0x00663D93) and pushes nothing: the script goes on.
@@ -355,7 +358,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(6), I(9)]);
-        assert_eq!(w.interface.gui_highlights[6], Some(9));
+        assert_eq!(w.interface().gui_highlights[6], Some(9));
     }
 
     /// `SetGuiHighlight` (0x0060EA60): the argument's write (0x0060EACF) replaces the slot's earlier one.
@@ -365,7 +368,7 @@ mod tests {
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(4), I(2)]);
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(4), I(8)]);
-        assert_eq!(w.interface.gui_highlights[4], Some(8));
+        assert_eq!(w.interface().gui_highlights[4], Some(8));
     }
 
     /// `SetGuiHighlight` (0x0060EA60): an index at the count or past it, compared unsigned (`JNC` at 0x0060EA87), writes
@@ -378,7 +381,7 @@ mod tests {
         for index in [count, count + 1, -1, i32::MIN] {
             crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(index), I(3)]);
         }
-        assert!(w.interface.gui_highlights.iter().all(Option::is_none));
+        assert!(w.interface().gui_highlights.iter().all(Option::is_none));
     }
 
     /// `SetGuiHighlight` (0x0060EA60): only the indexed slot is written; the others keep their flag and argument.
@@ -391,7 +394,7 @@ mod tests {
         let mut expected = [None; GUI_HIGHLIGHTS];
         expected[1] = Some(5);
         expected[2] = Some(7);
-        assert_eq!(w.interface.gui_highlights, expected);
+        assert_eq!(w.interface().gui_highlights, expected);
     }
 
     /// `SetAllGuiHighlights` (0x0060EAE0) calls `SetGuiHighlight` (0x0060EA60) for every slot with the flag off and argument 0:
@@ -403,9 +406,9 @@ mod tests {
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(0), I(5)]);
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(9), I(1)]);
         crate::test_support::call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(1), I(2), I(0)]);
-        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+        assert_eq!(w.interface().gui_highlights, [None; GUI_HIGHLIGHTS]);
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(9), I(3)]);
-        assert_eq!(w.interface.gui_highlights[9], Some(3));
+        assert_eq!(w.interface().gui_highlights[9], Some(3));
     }
 
     /// `SetAllGuiHighlights` (0x0060EAE0): the loop (0x0060EB10..0x0060EB20) runs to the array's count, so the last slot,
@@ -416,8 +419,8 @@ mod tests {
         let hero = w.hero();
         highlight_every_slot(&mut w, hero);
         crate::test_support::call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(1), I(2), I(0)]);
-        assert_eq!(w.interface.gui_highlights[0], None);
-        assert_eq!(w.interface.gui_highlights[GUI_HIGHLIGHTS - 1], None);
+        assert_eq!(w.interface().gui_highlights[0], None);
+        assert_eq!(w.interface().gui_highlights[GUI_HIGHLIGHTS - 1], None);
     }
 
     /// `ForScript_BeginTrainingStep` (0x00693190) calls `SetAllGuiHighlights(false)` (`PUSH 0x0` at 0x006931CA): every slot
@@ -428,7 +431,7 @@ mod tests {
         let hero = w.hero();
         highlight_every_slot(&mut w, hero);
         crate::test_support::call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(4), I(7), I(9)]);
-        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+        assert_eq!(w.interface().gui_highlights, [None; GUI_HIGHLIGHTS]);
     }
 
     /// `ForScript_SetTrainingMode` (0x00692E90) ending a session calls `SetAllGuiHighlights(false)` (ESI 0 at 0x0069307A):
@@ -437,12 +440,12 @@ mod tests {
     fn set_all_gui_highlights_0x0060eae0_turns_every_slot_off_when_a_session_ends() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        w.interface.tutorials.show = true;
+        w.interface_mut().tutorials.show = true;
         crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
-        assert_eq!(w.interface.training_mode, 3);
+        assert_eq!(w.interface().training_mode, 3);
         highlight_every_slot(&mut w, hero);
         crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(0)]);
-        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+        assert_eq!(w.interface().gui_highlights, [None; GUI_HIGHLIGHTS]);
     }
 
     /// `ForScript_SetTrainingMode` (0x00692E90): the same mode again returns before the ending's branch (0x00693064), so
@@ -451,12 +454,12 @@ mod tests {
     fn set_all_gui_highlights_0x0060eae0_not_called_for_the_same_training_mode() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        w.interface.tutorials.show = true;
+        w.interface_mut().tutorials.show = true;
         crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
         highlight_every_slot(&mut w, hero);
-        let before = w.interface.gui_highlights;
+        let before = w.interface().gui_highlights;
         crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
-        assert_eq!(w.interface.gui_highlights, before);
+        assert_eq!(w.interface().gui_highlights, before);
     }
 
     /// PlayOrStopMusic (0x0065CFD0), PlayMusic's and StopMusic's handler: the name popped as a string (0x0065D01A), 0 answered
@@ -509,9 +512,9 @@ mod tests {
         use crate::scripting::commands::names::SHOW_TUTORIAL;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let before = format!("{:?}", w.interface);
+        let before = format!("{:?}", w.interface());
         assert_eq!(crate::test_support::call(&mut w, hero, SHOW_TUTORIAL, &[I(3)]), []);
-        assert_eq!(format!("{:?}", w.interface), before);
+        assert_eq!(format!("{:?}", w.interface()), before);
     }
 
     /// A failed pop (EAX 0: the stack empty, or a top cell that is no int) gives `NEG`/`SBB`/`AND`/`ADD` at

@@ -1074,8 +1074,8 @@ mod items_tests {
         fn training(&mut self, kind: i32, event: Option<u64>) -> u32 {
             let hero = self.w.hero();
             crate::game::party::selection::set_selection(&mut self.w, hero, false);
-            self.w.interface.training_mode = 2;
-            self.w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting { step: 1, kind, event });
+            self.w.interface_mut().training_mode = 2;
+            self.w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting { step: 1, kind, event });
             hero
         }
 
@@ -1149,7 +1149,7 @@ mod items_tests {
         // No training mode: the unpause is not the training's, and nothing is sent.
         let mut r = Rig::new();
         r.training(1069, None);
-        r.w.interface.training_mode = 0;
+        r.w.interface_mut().training_mode = 0;
         r.w.set_paused(true);
         assert!(r.with(|f| f.user_set_paused(false)));
         assert_eq!(r.module_int("kind"), None);
@@ -1179,11 +1179,11 @@ mod items_tests {
             slot.template = format!("potion{n}_resref");
             bar.slots.insert((0, n), slot);
         }
-        r.w.interface.quickbars.insert(hero, bar);
+        r.w.interface_mut().quickbars.insert(hero, bar);
         // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances exist.
         r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
         let errors = |w: &World| -> Vec<i32> {
-            let bar = &w.interface.quickbars[&hero];
+            let bar = &w.interface().quickbars[&hero];
             (0..3)
                 .map(|n| bar.error(POTION_ABILITY, &format!("potion{n}")))
                 .collect()
@@ -1199,29 +1199,29 @@ mod items_tests {
         let other = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let mut bar = crate::gui::quickbar::Quickbar::default();
         bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
-        r.w.interface.quickbars.insert(other, bar);
+        r.w.interface_mut().quickbars.insert(other, bar);
         r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, other));
         r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
-        assert_eq!(r.w.interface.quickbars[&other].error(POTION_ABILITY, ""), -1);
-        r.w.interface.selected_char = Some(hero);
+        assert_eq!(r.w.interface().quickbars[&other].error(POTION_ABILITY, ""), -1);
+        r.w.interface_mut().selected_char = Some(hero);
         r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
         assert_eq!(
-            r.w.interface.quickbars[&other].error(POTION_ABILITY, ""),
+            r.w.interface().quickbars[&other].error(POTION_ABILITY, ""),
             -1,
             "another is selected"
         );
         // Selected, its one-slot bar is a cycle of one.
-        r.w.interface.selected_char = Some(other);
+        r.w.interface_mut().selected_char = Some(other);
         r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
         assert_eq!(
-            r.w.interface.quickbars[&other].error(POTION_ABILITY, ""),
+            r.w.interface().quickbars[&other].error(POTION_ABILITY, ""),
             crate::game::abilities::gate::REASON_NO_ITEM
         );
         // No bars: nothing to refresh, nothing made.
         let bare = creature(&mut r.w, r.area, 0, Vec3::ZERO);
-        r.w.interface.selected_char = Some(bare);
+        r.w.interface_mut().selected_char = Some(bare);
         r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, bare));
-        assert!(!r.w.interface.quickbars.contains_key(&bare));
+        assert!(!r.w.interface().quickbars.contains_key(&bare));
     }
 
     /// `AbilityChains::RebuildMovieQuickSlots` (0x0062E680) makes the instance of an item slot's ability only while the party
@@ -1242,13 +1242,13 @@ mod items_tests {
             bar.slots.insert((0, n), slot);
         }
         bar.slots.get_mut(&(0, 1)).unwrap().template = "potion1_resref".into();
-        r.w.interface.quickbars.insert(hero, bar);
+        r.w.interface_mut().quickbars.insert(hero, bar);
         let cycle = |r: &mut Rig| {
             r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
             for _ in 0..2 {
                 r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
             }
-            let bar = &r.w.interface.quickbars[&hero];
+            let bar = &r.w.interface().quickbars[&hero];
             [
                 bar.error(POTION_ABILITY, "potion0"),
                 bar.error(POTION_ABILITY, "potion1"),
@@ -1260,7 +1260,7 @@ mod items_tests {
             "only the slot with a resref has an instance to show its reason"
         );
         // The first slot is given its resref, but the bar is not dirty: nothing is rebuilt.
-        r.w.interface
+        r.w.interface_mut()
             .quickbars
             .get_mut(&hero)
             .unwrap()

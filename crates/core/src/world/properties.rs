@@ -263,7 +263,7 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
         .map(|p| property_total(world, creature, *p))
         .sum();
     let flag = points > 0.0;
-    if flag == world.interface.can_level_up.contains(&creature) {
+    if flag == world.interface().can_level_up.contains(&creature) {
         return;
     }
     // A change tells the party's alerts (SetLevelUp with the flag for a member of the active party, else with 0), then
@@ -271,9 +271,9 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     let marked = flag && membership::in_party(world, creature);
     world.tell(crate::gui::LevelUpNotice { creature, set: marked });
     if flag {
-        world.interface.can_level_up.insert(creature);
+        world.interface_mut().can_level_up.insert(creature);
     } else {
-        world.interface.can_level_up.remove(&creature);
+        world.interface_mut().can_level_up.remove(&creature);
     }
 }
 
@@ -337,7 +337,7 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
             .open_to(
                 class,
                 |ability| o.holds(ability),
-                |name| world.interface.has_achievement_by_name(Some(tables), name),
+                |name| world.interface().has_achievement_by_name(Some(tables), name),
             )
         })
 }

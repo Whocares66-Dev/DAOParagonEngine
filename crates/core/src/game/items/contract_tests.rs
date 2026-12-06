@@ -881,8 +881,8 @@ impl<T: Data> Bench<T> {
     pub(crate) fn training(&mut self, kind: i32, slot: Option<u64>) -> u32 {
         let hero = self.w.hero();
         crate::game::party::selection::set_selection(&mut self.w, hero, false);
-        self.w.interface.training_mode = 2;
-        self.w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+        self.w.interface_mut().training_mode = 2;
+        self.w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind,
             event: slot,
@@ -900,7 +900,7 @@ impl<T: Data> Bench<T> {
         for n in 0..QUICKBAR_SLOTS {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
-        self.w.interface.quickbars.insert(hero, bar);
+        self.w.interface_mut().quickbars.insert(hero, bar);
         self.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
         hero
     }
@@ -976,7 +976,7 @@ impl<T: Data> Bench<T> {
     /// Where the quickbar's usable walk of the creature stands.
     pub(crate) fn quickbar_cursor(&self, creature: u32) -> i64 {
         self.w
-            .interface
+            .interface()
             .quickbar_cursor
             .get(&creature)
             .copied()

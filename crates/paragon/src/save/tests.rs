@@ -58,13 +58,13 @@ fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
 fn ccparty_load_0x00637d50_the_pickers_status_is_always_taken() {
     let mut world = World::default();
     for status in [0, 1, 2] {
-        world.interface.party_picker = 5;
+        world.interface_mut().party_picker = 5;
         let saved = daolib_sys::save::SavedParty {
             picker_gui_status: status,
             ..Default::default()
         };
         super::savegame::world_restore::restore_party_settings(&mut world, &saved);
-        assert_eq!(world.interface.party_picker, status);
+        assert_eq!(world.interface().party_picker, status);
     }
 }
 

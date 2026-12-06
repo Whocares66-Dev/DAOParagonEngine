@@ -541,12 +541,12 @@ impl World {
     /// The milliseconds the creature's update is given this frame: the time since its last update (`ObjectTimer` +8, read at
     /// 0x006BE58D), which is the frame's when the slice has not been run. 0 for a creature the pass skipped.
     pub fn update_ms(&self, id: u32, frame_ms: f32) -> f32 {
-        self.slice.update_ms(id, frame_ms)
+        self.slice().update_ms(id, frame_ms)
     }
 
     /// [`World::update_ms`] in seconds.
     pub fn update_secs(&self, id: u32, frame_secs: f32) -> f32 {
-        self.slice.update_secs(id, frame_secs)
+        self.slice().update_secs(id, frame_secs)
     }
 
     /// The game is paused or not (the host's clock; `CClientExoApp::SetPaused` 0x005D6740): a paused world updates no
@@ -575,7 +575,7 @@ impl World {
         if self.paused() == paused {
             return true;
         }
-        if !paused && self.interface.training_mode != 0 {
+        if !paused && self.interface().training_mode != 0 {
             crate::gui::tutorials::refresh_popup(self);
             return false;
         }
@@ -589,7 +589,7 @@ impl World {
         clock.set_world_clocks_stopped(paused);
         clock.paused = paused;
         if !paused {
-            self.interface.tutorials.paused = false;
+            self.interface_mut().tutorials.paused = false;
         }
     }
 

@@ -114,9 +114,9 @@ pub(super) fn world_in(setting: Setting) -> World {
                 other => w.set_game_mode(other, true),
             }
             w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
-            assert_eq!(w.game_mode_controller.mode(), mode, "fixture: {mode:?}");
+            assert_eq!(w.game_mode_controller().mode(), mode, "fixture: {mode:?}");
         }
-        Setting::Training => w.interface.training_mode = 3,
+        Setting::Training => w.interface_mut().training_mode = 3,
         Setting::SaveUnderWay => w.begin_loading(crate::gui::mode_effects::LoadKind::Save as i32),
         Setting::LoadUnderWay => w.begin_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32),
         Setting::TransitionAsked => w.ask_area_transition("a", "b", OBJECT_INVALID),

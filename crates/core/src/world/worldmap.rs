@@ -214,7 +214,7 @@ impl Pin {
 
 /// The module's world map (`WorldMap`, 0x104 bytes): its maps and pins by object id, which are shown, the GUI status and
 /// the journey.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct WorldMap {
     /// Every map, in the order the resources were listed (`WorldMap` +0x58): an id is given in that order.
     maps: BTreeMap<u32, Map>,
@@ -234,6 +234,19 @@ pub struct WorldMap {
     screen_asked: bool,
     journey: journey::Journey,
     load_hold: load_hold::LoadHold,
+}
+
+impl crate::world::World {
+    /// The module's world map ([`WorldMap`]), a resource of the rules' world: its maps and pins, which are shown, and
+    /// the journey.
+    pub fn world_map(&self) -> &WorldMap {
+        self.ecs().resource::<WorldMap>()
+    }
+
+    /// [`Self::world_map`], to change it.
+    pub fn world_map_mut(&mut self) -> &mut WorldMap {
+        self.ecs_mut().resource_mut::<WorldMap>().into_inner()
+    }
 }
 
 impl WorldMap {

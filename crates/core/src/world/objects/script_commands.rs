@@ -440,7 +440,7 @@ impl World {
     /// as it stands in it (0x006B21C9). A snap
     /// that moves the creature does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
     pub(crate) fn create_physics_controller(&mut self, data: Option<&dyn Data>, o: u32) {
-        if self.game_mode_controller.mode() == crate::gui::GameMode::Loading {
+        if self.game_mode_controller().mode() == crate::gui::GameMode::Loading {
             return;
         }
         let Some(at) = self.place(o).map(|x| x.position) else {
@@ -1968,7 +1968,7 @@ mod creature_set_active_tests {
         assert_eq!(host.searches.get(), 1);
         let d = alive(&mut w, area);
         w.set_active(d, false);
-        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let host = Ground::default();
         set(&mut w, &host, d, true);
         assert!(w.activity(d).unwrap().active);

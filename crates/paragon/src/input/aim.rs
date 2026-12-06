@@ -110,10 +110,13 @@ pub fn perform_ability(
                     .and_then(|c| c.number())
                     .map(|n| n as f32)
             };
-            let w: &mut paragon_core::world::WorldState = world;
-            w.input
-                .aim
-                .begin_targeting(&mut w.interface, &cell, ability, caster, item, target_type);
+            world
+                .ecs_mut()
+                .resource_scope(|ecs, mut interface: Mut<paragon_core::gui::Interface>| {
+                    ecs.resource_mut::<paragon_core::input::InputState>()
+                        .aim
+                        .begin_targeting(&mut interface, &cell, ability, caster, item, target_type);
+                });
             info!("aiming ability {ability}");
         }
         Order::Nothing => {}
@@ -122,9 +125,12 @@ pub fn perform_ability(
 
 /// A script's `RequestTarget` begun as the aim, in the frame it was asked (core's `begin_requested_targeting`).
 /// The state is borrowed to write only in a frame that has a request.
-fn take_script_request(mut state: rules::StateMut) {
-    if state.interface.target_request.is_some() {
-        state.begin_requested_targeting();
+fn take_script_request(
+    mut interface: ResMut<paragon_core::gui::Interface>,
+    mut input: ResMut<paragon_core::input::InputState>,
+) {
+    if interface.target_request.is_some() {
+        input.begin_requested_targeting(&mut interface);
     }
 }
 
@@ -146,7 +152,7 @@ fn deliver_target_event(
     {
         info!("target event {}: {e}", request.event);
     }
-    world.input.aim.end();
+    world.input_mut().aim.end();
 }
 
 /// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event delivered.
@@ -190,7 +196,7 @@ pub fn perform_on_object(
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
 ) {
-    let aim = world.input.aim.aim().cloned();
+    let aim = world.input().aim.aim().cloned();
     let target_type = aim.as_ref().map(|a| a.target_type);
     let picked = paragon_core::gui::explore_targeting::perform_ability_on_player_message(world, target_type, object);
     if let (Some(aim), Some(picked)) = (aim, picked) {
@@ -213,7 +219,7 @@ fn perform_on_selected(
             crate::input::KeyMessage::Other("PerformAbilityOnSelectedTargetMessage")
         )
     });
-    let selected = rules::rules(world).input.explore.selected_target;
+    let selected = rules::rules(world).input().explore.selected_target;
     if let (true, Some(id)) = (asked, selected) {
         rules::with_scripts(world, |rules, install, cache, talks| {
             perform_on_object(rules, install, cache, talks, id)
@@ -269,7 +275,7 @@ pub fn perform_on_target_under_cursor(
     portrait: Option<u32>,
 ) {
     let w = &*world;
-    let Some(aim) = w.input.aim.aim().cloned() else {
+    let Some(aim) = w.input().aim.aim().cloned() else {
         return;
     };
     let portrait = portrait.filter(|id| w.get(*id).is_some());
@@ -304,7 +310,7 @@ fn aim_area(
     // The tables a creature's personal space is read from (core's `per_space_of`, slot 0x9C).
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     let (mark, inside) = w
-        .input
+        .input()
         .aim
         .aim()
         .and_then(|aim| {

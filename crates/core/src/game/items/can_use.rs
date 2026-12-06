@@ -196,7 +196,7 @@ pub fn quickbar_locked_out(world: &World, creature: u32) -> bool {
         .map(|o| i32::from(o.gear.can_change_equipment))
         .unwrap_or(1)
         != 0;
-    !can_change && world.interface.quickbars.get(&creature).is_some_and(|b| b.locked)
+    !can_change && world.interface().quickbars.get(&creature).is_some_and(|b| b.locked)
 }
 
 /// Whether an item has an ability for the party's item abilities (`party/item_abilities.rs`). Not the lock's test, which

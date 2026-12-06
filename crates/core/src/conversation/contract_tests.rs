@@ -90,7 +90,7 @@ impl Scripts for Book {
             name: name.to_owned(),
             parameter: world.conversation_globals.parameter,
             ambient: world.conversation_globals.ambient,
-            mode: world.game_mode_controller.mode(),
+            mode: world.game_mode_controller().mode(),
             owner_in_conversation: world.is_participant(self.owner),
             seen: world.lines_spoken.clone(),
         });
@@ -319,7 +319,7 @@ impl Stage {
     }
 
     fn game_mode(&self) -> GameMode {
-        self.world.game_mode_controller.mode()
+        self.world.game_mode_controller().mode()
     }
 
     /// The journal's newest conversation record: (speaker's name strref, text, the player's) per line.

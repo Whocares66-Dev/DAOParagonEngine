@@ -170,7 +170,7 @@ pub fn travel_with(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll, l
 fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<String>) {
     let here = world.place(world.hero()).map_or(0, |h| h.area);
     let moved = std::mem::replace(area, here) != here;
-    let loading = world.game_mode_controller.mode() == GameMode::Loading
+    let loading = world.game_mode_controller().mode() == GameMode::Loading
         || AREA_LOAD_EVENTS.clone().any(|kind| world.has_queued(kind));
     // A load the scripts begin with the map up and no journey (back from the camp to where the party left) is not the
     // load's screen: the GUI mode's leave pops the map as the mode changes.
@@ -191,7 +191,7 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
     let Some((travelling, animating)) = t.map_motion else {
         return;
     };
-    if world.world_map.movie_travelling() != travelling {
+    if world.world_map().movie_travelling() != travelling {
         log.push(format!(
             "world map: the movie travelling {travelling}, animating {animating}"
         ));
@@ -208,7 +208,7 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
 /// refused encounter's transition, completing it at once, sends the next), the screen taken down, and the close told when
 /// the leg's load is over.
 fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll) {
-    let loading = f.game.world.game_mode_controller.mode() == GameMode::Loading;
+    let loading = f.game.world.game_mode_controller().mode() == GameMode::Loading;
     match poll.leg {
         Leg::Sent if loading => poll.leg = Leg::Loading,
         Leg::Loading if !loading => {
@@ -217,12 +217,12 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
         }
         _ => {}
     }
-    let state = f.game.world.world_map.travel_state();
+    let state = f.game.world.world_map().travel_state();
     if state == TravelState::Idle {
         poll.sent_in = None;
         return;
     }
-    if poll.sent_in == Some(state) || !f.game.world.world_map.screen_asked() {
+    if poll.sent_in == Some(state) || !f.game.world.world_map().screen_asked() {
         return;
     }
     poll.sent_in = Some(state);
@@ -341,11 +341,11 @@ mod tests {
         };
         let mut tree = Tree::default();
         tree.written.insert(path.clone(), "1".into());
-        assert!(take_recently_activated(&mut tree, &mut w.world_map));
-        assert!(flashed(&w.world_map));
+        assert!(take_recently_activated(&mut tree, w.world_map_mut()));
+        assert!(flashed(w.world_map()));
         tree.written.insert(path, "false".into());
-        assert!(take_recently_activated(&mut tree, &mut w.world_map));
-        assert!(!flashed(&w.world_map));
+        assert!(take_recently_activated(&mut tree, w.world_map_mut()));
+        assert!(!flashed(w.world_map()));
         assert!(tree.written.is_empty());
     }
 }

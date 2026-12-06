@@ -68,8 +68,8 @@ impl World {
     /// GUI mode 0x007188C0) and the input layers of both modes, then for a mode, `GameMode::Enter` and the mode's own.
     /// No mode (-1) has no object and enters nothing (0x00641E50, [`GameMode::has_enter`]).
     pub(super) fn enter_game_mode(&mut self, mode: GameMode, old: GameMode, host: &mut dyn FrameHost) {
-        let loading_kind = self.interface.loading_kind;
-        self.interface.tutorials.mode_changed_by(old, mode, loading_kind);
+        let loading_kind = self.interface().loading_kind;
+        self.interface_mut().tutorials.mode_changed_by(old, mode, loading_kind);
         self.switch_input_mode(old, mode);
         if !mode.has_enter() {
             return;
@@ -85,7 +85,7 @@ impl World {
             GameMode::CharGen => self.char_gen_mode_enter(),
             // The picker's finished byte (+0x98) is the constructor's; the one standing object is entered again, so
             // the enter starts it clear.
-            GameMode::PartyPicker => self.interface.picker_finished = false,
+            GameMode::PartyPicker => self.interface_mut().picker_finished = false,
             _ => {}
         }
     }
@@ -97,7 +97,7 @@ impl World {
     fn enter_any_mode(&mut self, mode: GameMode) {
         self.band_pass_due = true;
         if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
-            self.interface.saving_flag = on;
+            self.interface_mut().saving_flag = on;
         }
     }
 
@@ -165,14 +165,14 @@ impl World {
     /// screen's show are the host's, on the mode entered.
     fn gui_mode_enter(&mut self) {
         self.modes.gui.finished = false;
-        self.interface.gui_was_paused = self.paused();
+        self.interface_mut().gui_was_paused = self.paused();
         self.set_paused(true);
     }
 
     /// `GameModeGUI::Leave` (0x007188C0): the game unpaused where it is paused and was not when the mode was entered
     /// (`SetPaused(0, 0)` at 0x007189A4).
     fn gui_mode_leave(&mut self) {
-        if self.paused() && !self.interface.gui_was_paused {
+        if self.paused() && !self.interface().gui_was_paused {
             self.set_paused(false);
         }
     }
@@ -183,7 +183,7 @@ impl World {
     /// the game stands. The screen's show and the creature selected on it are the host's, on the mode entered.
     fn char_gen_mode_enter(&mut self) {
         let paused = self.paused();
-        let enter = self.interface.chargen.enter(paused);
+        let enter = self.interface_mut().chargen.enter(paused);
         self.set_paused(true);
         if enter.unpause_animations {
             self.clock_mut().animation_pause.set_paused(false);
@@ -193,7 +193,7 @@ impl World {
     /// `GameModeCharGen::Leave` (0x00719690): the game unpaused where it is paused and was not when the mode was entered
     /// (`SetPaused(0, 0)` at 0x00719741).
     fn char_gen_mode_leave(&mut self) {
-        if self.interface.chargen.leave(self.paused()) {
+        if self.interface().chargen.leave(self.paused()) {
             self.set_paused(false);
         }
     }
@@ -201,8 +201,8 @@ impl World {
     /// `GameModePregame::Enter` (0x0064CB50): the box its data holds shown (+0x88 not null, `ShowPopup` 0x00606BD0 at
     /// 0x0064CCC4), a failed load's ([`Self::fail_load`]).
     fn pregame_mode_enter(&mut self) {
-        if let Some(popup) = self.interface.pregame_popup.take() {
-            self.interface.popups.push(popup);
+        if let Some(popup) = self.interface_mut().pregame_popup.take() {
+            self.interface_mut().popups.push(popup);
         }
     }
 
@@ -210,7 +210,7 @@ impl World {
     /// which `IsInterruptible` 0x006C58C0 reads; the store at 0x006C5966). `GameModeLoadingState::Begin` (0x006C50B0)
     /// does not touch that byte, so the enter alone clears it, each time the mode is entered.
     fn loading_mode_enter(&mut self) {
-        self.interface.loading_lod = false;
-        self.interface.loading.interruptible = false;
+        self.interface_mut().loading_lod = false;
+        self.interface_mut().loading.interruptible = false;
     }
 }

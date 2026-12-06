@@ -94,7 +94,7 @@ pub fn cycle(
     }
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
     let w = rules::rules(world);
-    let mut selected = w.input.explore.selected_target;
+    let mut selected = w.input().explore.selected_target;
     if selected.is_some_and(|id| w.get(id).is_none()) {
         selected = None;
     }
@@ -214,11 +214,11 @@ pub fn cycle(
 }
 
 /// The explore mode's selected target (`g_selectedTarget`) as [`cycle`] stepped it, written where it changed.
-pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut state: rules::StateMut) {
+pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<paragon_core::input::InputState>) {
     if let Some(selected) = selected
-        && state.input.explore.selected_target != selected
+        && input.explore.selected_target != selected
     {
-        state.input.explore.selected_target = selected;
+        input.explore.selected_target = selected;
     }
 }
 
@@ -245,8 +245,8 @@ pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) 
             // (0x0070D680, [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
             KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
                 let w = rules::rules(world);
-                let pending = w.input.explore.pending_target();
-                let mut selected = w.input.explore.selected_target;
+                let pending = w.input().explore.pending_target();
+                let mut selected = w.input().explore.selected_target;
                 let can_glow =
                     |id, o: &paragon_core::world::state::object::Object| pending_can_glow(w, &install, id, o);
                 let line = if *text == "ActivateLinearTargetModeMessage" {
@@ -269,8 +269,8 @@ pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) 
                 if let Some(Some(line)) = line {
                     info!("console: {line}");
                 }
-                if w.input.explore.selected_target != selected {
-                    rules::rules_mut(world).input.explore.selected_target = selected;
+                if w.input().explore.selected_target != selected {
+                    rules::rules_mut(world).input_mut().explore.selected_target = selected;
                 }
                 continue;
             }
@@ -279,13 +279,13 @@ pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) 
                 _ => continue,
             },
             KeyMessage::Other("PerformDefaultActionOnTargetMessage") => {
-                match rules::rules(world).input.explore.selected_target {
+                match rules::rules(world).input().explore.selected_target {
                     Some(id) => (id, false),
                     None => continue,
                 }
             }
             KeyMessage::Other("PerformSecondaryActionOnTargetMessage") => {
-                match rules::rules(world).input.explore.selected_target {
+                match rules::rules(world).input().explore.selected_target {
                     Some(id) => (id, true),
                     None => continue,
                 }

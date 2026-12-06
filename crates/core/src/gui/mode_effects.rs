@@ -321,7 +321,7 @@ impl CharGenMode {
 /// (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
 pub fn game_mode_char_gen_entered(world: &crate::world::World, tree: &mut super::tree::Tree) -> CharGenEnter {
     tree.set_selected_char(Some(crate::game::party::selection::controlled(world)));
-    world.interface.chargen.entered()
+    world.interface().chargen.entered()
 }
 
 // The party picker's opening and closing (`GameModePartyPicker::Update` 0x0076C720), per frame.
@@ -884,15 +884,15 @@ mod tests {
         let manual = save(crate::save::ask::SaveKind::Manual.number());
         let mut world = crate::world::World::default();
         world.enter_gui_mode(false);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
-        assert_eq!(world.game_mode_controller.base_request_mode(), GameMode::Explore);
-        assert!(accepts_load_request(manual, &world.game_mode_controller));
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
+        assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Explore);
+        assert!(accepts_load_request(manual, world.game_mode_controller()));
 
         let mut world = crate::world::World::default();
         world.set_game_mode(GameMode::Combat, false);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
-        assert_eq!(world.game_mode_controller.base_request_mode(), GameMode::Combat);
-        assert!(!accepts_load_request(manual, &world.game_mode_controller));
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
+        assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Combat);
+        assert!(!accepts_load_request(manual, world.game_mode_controller()));
     }
 
     /// `AcceptData` (0x006C6D90): a taken request calls slot 0x38, `SetLoadKind` (0x006C63F0), with its kind: the loading
@@ -910,10 +910,10 @@ mod tests {
             let mut world = crate::world::World::default();
             world.switch_mode_at_once(GameMode::Explore, true);
             let request = LoadRequest::for_kind(kind as i32, crate::save::ask::SaveKind::Manual.number());
-            assert!(accepts_load_request(request, &world.game_mode_controller), "{kind:?}");
+            assert!(accepts_load_request(request, world.game_mode_controller()), "{kind:?}");
             world.begin_loading(kind as i32);
-            assert_eq!(world.game_mode_controller.mode(), GameMode::Loading);
-            assert_eq!(world.interface.loading_kind, kind as i32, "{kind:?}");
+            assert_eq!(world.game_mode_controller().mode(), GameMode::Loading);
+            assert_eq!(world.interface().loading_kind, kind as i32, "{kind:?}");
         }
     }
 
@@ -995,7 +995,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         w.party_state.selection.put(&[hero]);
-        w.interface.chargen.level_up = level_up;
+        w.interface_mut().chargen.level_up = level_up;
         let tree = super::super::tree::Tree {
             selected_char: Some(hero + 1000),
             ..Default::default()
@@ -1062,7 +1062,7 @@ mod tests {
     fn enter_char_gen(w: &mut crate::world::World) {
         w.set_game_mode(GameMode::CharGen, false);
         w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::CharGen);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::CharGen);
     }
 
     /// `SetPaused(1, 0)` at 0x00719610 for both kinds: the world clocks stop, and with them the animation manager
@@ -1126,7 +1126,7 @@ mod tests {
             assert!(w.clock().animation_pause.paused());
             enter_char_gen(&mut w);
             assert_eq!(w.clock().animation_pause.paused(), level_up);
-            assert!(w.interface.chargen.was_paused);
+            assert!(w.interface().chargen.was_paused);
         }
     }
 

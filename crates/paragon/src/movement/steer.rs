@@ -153,7 +153,7 @@ pub(crate) fn drive_leader(
         {
             return;
         }
-        let explore_or_combat = w.game_mode_controller.mode().is_explore_or_combat();
+        let explore_or_combat = w.game_mode_controller().mode().is_explore_or_combat();
         if explore_or_combat {
             *steering_reset = true;
         }

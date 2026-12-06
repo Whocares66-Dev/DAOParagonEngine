@@ -405,15 +405,15 @@ fn start_with(world: &mut World, names: Vec<String>) {
     }
     let script = rules::rules_mut(world);
     // The list's end goes to the start menu, once (`GameModeMovie` +0x98, set by `PlayStartupMovies` 0x006DC730).
-    script.interface.movie.return_to_start_menu = true;
+    script.interface_mut().movie.return_to_start_menu = true;
     // Filed as ForScript_PlayMovie files it for PlayStartupMovies (the CALL at 0x006DC835 to 0x006DC680).
     script.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
 /// Drained every frame, nearly always empty.
-fn take(mut movies: ResMut<Movies>, mut state: rules::StateMut) {
-    for name in std::mem::take(&mut state.interface.movies) {
+fn take(mut movies: ResMut<Movies>, mut interface: ResMut<paragon_core::gui::Interface>) {
+    for name in std::mem::take(&mut interface.movies) {
         movies.push(Request {
             name,
             origin: Origin::Script,
@@ -485,7 +485,7 @@ fn play(world: &mut World, frame: &mut bevy::ecs::system::SystemState<PlayFrame>
     }
     // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a cut or a
     // conversation waits for the mode, which waits on the controller's stack.
-    let movie_mode = rules::rules(world).game_mode_controller.mode() == GameMode::Movie;
+    let movie_mode = rules::rules(world).game_mode_controller().mode() == GameMode::Movie;
     let Ok(params) = frame.get_mut(world) else {
         return;
     };
@@ -936,28 +936,28 @@ mod start_tests {
     fn no_list_goes_to_the_start_menu_unpaused() {
         let mut app = app();
         rules::rules_mut(app.world_mut()).set_paused(true);
-        let before = rules::rules(app.world()).game_mode_controller.mode();
+        let before = rules::rules(app.world()).game_mode_controller().mode();
         start_with(app.world_mut(), Vec::new());
         {
             let world = rules::rules(app.world());
             assert!(!world.paused(), "unpaused before the request");
-            assert_eq!(world.interface.pregame_scene, -1);
+            assert_eq!(world.interface().pregame_scene, -1);
             assert_eq!(
-                world.game_mode_controller.mode(),
+                world.game_mode_controller().mode(),
                 before,
                 "filed, not switched (0x005DD51F)"
             );
-            assert_eq!(world.game_mode_controller.requests().len(), 1);
-            assert_eq!(world.game_mode_controller.requests()[0].mode, GameMode::Pregame);
-            assert!(!world.game_mode_controller.requests()[0].force);
-            assert!(!world.interface.movie.active);
+            assert_eq!(world.game_mode_controller().requests().len(), 1);
+            assert_eq!(world.game_mode_controller().requests()[0].mode, GameMode::Pregame);
+            assert!(!world.game_mode_controller().requests()[0].force);
+            assert!(!world.interface().movie.active);
         }
         assert!(app.world().resource::<Movies>().queue.is_empty());
-        assert!(!rules::rules(app.world()).interface.movie.return_to_start_menu);
+        assert!(!rules::rules(app.world()).interface().movie.return_to_start_menu);
         // The controller's update takes it (0x00641F9A).
         rules::rules_mut(app.world_mut()).tick(0.0);
         let world = rules::rules(app.world());
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
         assert!(!world.paused());
     }
 
@@ -974,22 +974,22 @@ mod start_tests {
             let world = rules::rules(app.world());
             assert!(
                 world
-                    .game_mode_controller
+                    .game_mode_controller()
                     .requests()
                     .iter()
                     .all(|r| r.mode == GameMode::Movie),
                 "PlayStartupMovies answering true skips ReturnToStartMenu (JNZ 0x005DD5E4)"
             );
-            assert_eq!(world.game_mode_controller.requests().len(), 1);
-            assert!(world.interface.movie.active, "+0x84 set (0x006DC713)");
+            assert_eq!(world.game_mode_controller().requests().len(), 1);
+            assert!(world.interface().movie.active, "+0x84 set (0x006DC713)");
         }
         // Filed (0x006DC6D0); the controller's update takes it (0x00641F9A).
         rules::rules_mut(app.world_mut()).tick(0.0);
-        assert_eq!(rules::rules(app.world()).game_mode_controller.mode(), GameMode::Movie);
+        assert_eq!(rules::rules(app.world()).game_mode_controller().mode(), GameMode::Movie);
         let movies = app.world().resource::<Movies>();
         let names: Vec<&str> = movies.queue.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["a.bik", "b.bik"]);
         assert!(movies.queue.iter().all(|r| r.origin == Origin::Startup));
-        assert!(rules::rules(app.world()).interface.movie.return_to_start_menu);
+        assert!(rules::rules(app.world()).interface().movie.return_to_start_menu);
     }
 }

@@ -336,7 +336,7 @@ impl Functions<'_> {
         if creature(damager) && creature(target) {
             self.game
                 .world
-                .interface
+                .interface_mut()
                 .floaties
                 .push(crate::gui::FloatyRequest::Damage { damager, target });
         }
@@ -631,7 +631,7 @@ mod tests {
             let hero = w.hero();
             assert!(call(&mut w, hero, SIGNAL_DAMAGE, &[O(foe), O(hero)]).is_empty());
             assert_eq!(
-                w.interface.floaties,
+                w.interface().floaties,
                 [FloatyRequest::Damage {
                     damager: foe,
                     target: hero
@@ -651,7 +651,7 @@ mod tests {
                 assert!(call(&mut w, hero, SIGNAL_DAMAGE, &[O(other), O(hero)]).is_empty());
                 assert!(call(&mut w, hero, SIGNAL_DAMAGE, &[O(hero), O(other)]).is_empty());
             }
-            assert!(w.interface.floaties.is_empty());
+            assert!(w.interface().floaties.is_empty());
         }
     }
 

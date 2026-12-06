@@ -47,13 +47,13 @@ impl World {
     /// `ScriptBackend::ForScript_SetWorldMapPrimary` (0x00700D80): the map of the id made primary (none where the id is
     /// not a map), then the player pins found again.
     pub fn set_world_map_primary(&mut self, map: u32) {
-        self.world_map.primary = self.world_map.map_id(map);
+        self.world_map_mut().primary = self.world_map().map_id(map);
         self.refresh_player_pins();
     }
 
     /// `ScriptBackend::ForScript_SetWorldMapSecondary` (0x00700DB0): as the primary's.
     pub fn set_world_map_secondary(&mut self, map: u32) {
-        self.world_map.secondary = self.world_map.map_id(map);
+        self.world_map_mut().secondary = self.world_map().map_id(map);
         self.refresh_player_pins();
     }
 
@@ -61,7 +61,7 @@ impl World {
     /// made primary and the old primary secondary, each through its setter; with either unset, nothing. False where
     /// nothing was swapped.
     pub fn world_map_swap_maps(&mut self) -> bool {
-        let (Some(primary), Some(secondary)) = (self.world_map.primary, self.world_map.secondary) else {
+        let (Some(primary), Some(secondary)) = (self.world_map().primary, self.world_map().secondary) else {
             return false;
         };
         self.set_world_map_primary(secondary);
@@ -79,7 +79,7 @@ impl World {
         else {
             return;
         };
-        let wm = &mut self.world_map;
+        let wm = self.world_map_mut();
         for map in [wm.primary, wm.secondary].into_iter().flatten() {
             if let Some(pin) = wm.first_pin_of_area(map, &area) {
                 wm.set_player_location(map, pin);

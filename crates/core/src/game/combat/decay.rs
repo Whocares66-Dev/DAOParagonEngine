@@ -314,7 +314,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         return;
     }
     // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to delay 0.
-    if game.world.decay.pending.len() > get_corpse_limit(game.world.interface.graphics_detail_level) {
+    if game.world.decay.pending.len() > get_corpse_limit(game.world.interface().graphics_detail_level) {
         set_decay_delay(game.world, id, 0.0);
     }
     let total = game.world.decay.total_ms;
@@ -437,7 +437,7 @@ mod tests {
             w.destroy(g);
         }
         // Graphics detail 0: a limit of 5 (GetCorpseLimit 0x007C4BD0), under the 7 gone.
-        w.interface.graphics_detail_level = 0;
+        w.interface_mut().graphics_detail_level = 0;
         let fresh = corpse(&mut w, 0);
         run(&mut w, 1.0, 1);
         // Only the fresh corpse waits; it is not cut to delay 0 and nothing is queued for its destroy.
@@ -489,7 +489,7 @@ mod tests {
     fn too_many_corpses_cut_the_delay_to_nothing() {
         let mut w = World::default();
         // Graphics detail 0: a limit of 5 (GetCorpseLimit 0x007C4BD0).
-        w.interface.graphics_detail_level = 0;
+        w.interface_mut().graphics_detail_level = 0;
         let all: Vec<u32> = (0..8).map(|_| corpse(&mut w, 0)).collect();
         // The first update fills the pending list; the corpses seen over the limit are cut.
         run(&mut w, 1.0, 1);
@@ -616,7 +616,7 @@ mod tests {
     /// `GetCorpseLimit` (0x007C4BD0): GraphicsDetailLevel 3, the default, gives 20 (0x007C4C0B).
     #[test]
     fn get_corpse_limit_gives_20_at_the_default_detail_3() {
-        assert_eq!(World::default().interface.graphics_detail_level, 3);
+        assert_eq!(World::default().interface().graphics_detail_level, 3);
         assert_eq!(get_corpse_limit(3), 20);
     }
 
@@ -645,7 +645,7 @@ mod tests {
         let cut = |w: &World| all.iter().filter(|&&c| w.creature_data(c).decay.delay_set).count();
         run(&mut w, 1.0, 2);
         assert_eq!((w.decay.pending.len(), cut(&w)), (7, 0));
-        w.interface.graphics_detail_level = 0;
+        w.interface_mut().graphics_detail_level = 0;
         run(&mut w, 1.0, 1);
         assert_eq!((w.decay.pending.len(), cut(&w)), (5, 2));
     }
@@ -655,7 +655,7 @@ mod tests {
     #[test]
     fn a_corpse_is_cut_only_with_more_waiting_than_the_limit() {
         let mut w = World::default();
-        w.interface.graphics_detail_level = 0;
+        w.interface_mut().graphics_detail_level = 0;
         let all: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
         run(&mut w, 1.0, 1);
         let cut = all.iter().filter(|&&c| w.creature_data(c).decay.delay_set).count();
@@ -1041,7 +1041,7 @@ mod tests {
     fn decay_corpse_adds_the_bags_interactive_effect_once_when_it_shows_one() {
         let mut w = World::default();
         // The option's visual is the effect handler's own (0x007A01CD); the effect is added either way.
-        w.interface.loot_shimmer = false;
+        w.interface_mut().loot_shimmer = false;
         let step_with = |w: &mut World, c: u32| {
             let data = Lootable;
             let mut f = crate::scripting::delivery::functions(w);
@@ -1570,7 +1570,7 @@ mod corpse_tests {
     fn update_corpse_decay_leaves_a_revived_creature_on_the_pending_list() {
         let (mut w, area) = world();
         // A graphics detail outside 0 to 3 gives `GetCorpseLimit` (0x007C4BD0) its 0.
-        w.interface.graphics_detail_level = 4;
+        w.interface_mut().graphics_detail_level = 4;
         let revived = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 1);
         set_health(&mut w, revived, 5.0);

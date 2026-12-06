@@ -145,11 +145,11 @@ fn entering_a_mode_sets_clears_or_leaves_the_saving_flag() {
     for Saving { entered, from, after } in cases {
         for before in [false, true] {
             let mut w = world_in(from);
-            w.interface.saving_flag = before;
+            w.interface_mut().saving_flag = before;
             enter(&mut w, entered);
             // A base mode's request turns the flag off at the ask already (`SetGameMode` 0x006416B6).
             let expected = after.unwrap_or(before);
-            assert_eq!(w.interface.saving_flag, expected, "{entered:?} from {before}");
+            assert_eq!(w.interface().saving_flag, expected, "{entered:?} from {before}");
         }
     }
 }
@@ -160,12 +160,12 @@ fn entering_a_mode_sets_clears_or_leaves_the_saving_flag() {
 fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
     let mut w = world();
     let hero = w.hero();
-    w.interface.can_level_up.insert(hero);
-    w.interface.auto_level_up.insert(hero, 1);
+    w.interface_mut().can_level_up.insert(hero);
+    w.interface_mut().auto_level_up.insert(hero, 1);
     enter(&mut w, GameMode::Combat);
-    assert!(w.interface.auto_level_requests.is_empty(), "combat");
+    assert!(w.interface().auto_level_requests.is_empty(), "combat");
     enter(&mut w, GameMode::Explore);
-    assert_eq!(w.interface.auto_level_requests, [hero], "explore");
+    assert_eq!(w.interface().auto_level_requests, [hero], "explore");
 }
 
 /// While the party's auto level-up walks its members, each member shall be tested when its turn comes, after the member
@@ -192,15 +192,15 @@ fn the_auto_level_up_tests_each_member_when_its_turn_comes() {
     assert_eq!(order.len(), 2, "fixture: a party of two");
     let (first, second) = (order[0], order[1]);
     for o in [first, second] {
-        w.interface.auto_level_up.insert(o, 1);
+        w.interface_mut().auto_level_up.insert(o, 1);
     }
-    w.interface.can_level_up.insert(first);
+    w.interface_mut().can_level_up.insert(first);
     assert_eq!(auto_level_up_next(&w, 0, 2), Some((1, first)));
     // The first member's level-up script gave the second its level-up: it is sent at its turn.
-    w.interface.can_level_up.insert(second);
+    w.interface_mut().can_level_up.insert(second);
     assert_eq!(auto_level_up_next(&w, 1, 2), Some((2, second)));
     // And took it away again: a walk from the same place passes it over.
-    w.interface.can_level_up.remove(&second);
+    w.interface_mut().can_level_up.remove(&second);
     assert_eq!(auto_level_up_next(&w, 1, 2), None);
 }
 
@@ -234,7 +234,7 @@ fn entering_explore_or_combat_pauses_the_game_for_a_training_under_way() {
     } in cases
     {
         let mut w = world_in(if entered == Explore { Combat } else { Explore });
-        w.interface.training_mode = if training { SESSION } else { 0 };
+        w.interface_mut().training_mode = if training { SESSION } else { 0 };
         enter(&mut w, entered);
         assert_eq!(w.paused(), paused, "{entered:?}, training {training}");
     }
@@ -245,7 +245,7 @@ fn entering_explore_or_combat_pauses_the_game_for_a_training_under_way() {
 #[test]
 fn a_trainings_pause_refuses_the_hosts_unpause() {
     let mut w = world_in(GameMode::Combat);
-    w.interface.training_mode = SESSION;
+    w.interface_mut().training_mode = SESSION;
     enter(&mut w, GameMode::Explore);
     assert!(!w.set_paused(false));
     assert!(w.paused());
@@ -257,9 +257,9 @@ fn a_trainings_pause_refuses_the_hosts_unpause() {
 fn entering_explore_or_combat_turns_the_tutorials_on() {
     let mut w = world();
     for entered in [GameMode::Combat, GameMode::Explore] {
-        w.interface.tutorials.enabled = false;
+        w.interface_mut().tutorials.enabled = false;
         enter(&mut w, entered);
-        assert!(w.interface.tutorials.enabled, "{entered:?}");
+        assert!(w.interface().tutorials.enabled, "{entered:?}");
     }
 }
 
@@ -282,11 +282,11 @@ fn leaving_explore_for_a_load_turns_the_tutorials_off_unless_it_is_a_save() {
     ];
     for Tutorials { case, load, enabled } in cases {
         let mut w = world();
-        w.interface.tutorials.enabled = true;
+        w.interface_mut().tutorials.enabled = true;
         load(&mut w);
         update(&mut w, 1.0);
         assert_eq!(mode(&w), GameMode::Loading, "{case}");
-        assert_eq!(w.interface.tutorials.enabled, enabled, "{case}");
+        assert_eq!(w.interface().tutorials.enabled, enabled, "{case}");
     }
 }
 
@@ -387,16 +387,16 @@ fn a_start_up_movie_returns_to_the_start_menu_once() {
     } in cases
     {
         let mut w = world_in(GameMode::Movie);
-        w.interface.movie.return_to_start_menu = start_up;
+        w.interface_mut().movie.return_to_start_menu = start_up;
         assert!(w.set_paused(true));
-        w.interface.pregame_scene = 7;
+        w.interface_mut().pregame_scene = 7;
         w.finish_movie();
         w.finish_movie();
         assert_eq!(w.paused(), paused_after, "{case}");
         assert_eq!(waiting(&w), filed, "{case}: filed once, not switched");
-        assert!(w.game_mode_controller.requests().iter().all(|r| !r.force), "{case}");
+        assert!(w.game_mode_controller().requests().iter().all(|r| !r.force), "{case}");
         if start_up {
-            assert_eq!(w.interface.pregame_scene, -1, "{case}: no scene");
+            assert_eq!(w.interface().pregame_scene, -1, "{case}: no scene");
             update(&mut w, 1.0);
             assert_eq!(mode(&w), GameMode::Pregame, "{case}");
         }

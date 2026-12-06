@@ -71,8 +71,8 @@ impl World {
         self.forget_told::<crate::gui::QuestBanner>();
         self.forget_told::<crate::world::codex::CodexUpdate>();
         // `push 0x3f800000` for MapZoom's Set, `push 0` for LegendVisible's (0x0069D200).
-        self.map_zoom = 1.0;
-        self.legend_visible = false;
+        self.interface_mut().map_zoom = 1.0;
+        self.interface_mut().legend_visible = false;
     }
 }
 

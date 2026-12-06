@@ -14,7 +14,7 @@ use crate::scripting::value::OBJECT_INVALID;
 /// The death screen up: the pool's world in the death mode, `controlled` the selection.
 fn dead(controlled: &str) -> World {
     let mut w = picker_world(&POOL);
-    w.game_mode_controller.set_mode_for_test(GameMode::Dead);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Dead);
     let c = id(&w, controlled);
     w.party_state.selection.put(&[c]);
     w
@@ -39,7 +39,7 @@ fn the_resurrect_queues_death_res_party_for_the_controlled_creature() {
     for Raised { case, controlled, now } in cases {
         let mut w = dead(controlled);
         w.clock_mut().now = now;
-        w.interface.captured_on_death = true;
+        w.interface_mut().captured_on_death = true;
         assert!(death_resurrect(&mut w), "{case}");
         let (module, c) = (w.module(), id(&w, controlled));
         let pending = w.pending_events();
@@ -62,7 +62,7 @@ fn the_resurrect_queues_death_res_party_for_the_controlled_creature() {
             "{case}: object 0 alone"
         );
         assert_eq!(mode(&w), GameMode::Dead, "{case}");
-        assert!(w.interface.captured_on_death, "{case}: CapturedOnDeath left");
+        assert!(w.interface().captured_on_death, "{case}: CapturedOnDeath left");
     }
 }
 
@@ -102,7 +102,7 @@ fn a_resurrect_with_no_controlled_creature_or_out_of_the_death_mode_queues_nothi
     } in cases
     {
         let mut w = dead(HERO);
-        w.game_mode_controller.set_mode_for_test(in_mode);
+        w.game_mode_controller_mut().set_mode_for_test(in_mode);
         let selection = match selected {
             Selected::Nothing => vec![],
             Selected::Invalid => vec![OBJECT_INVALID],

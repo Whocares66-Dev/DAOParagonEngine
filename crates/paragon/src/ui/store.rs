@@ -41,7 +41,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// The store screen's show (`GUIStore::OnShow` 0x007296B0): its views made anew (core's `Tree::show_panel`).
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().show_panel(cx.world, Screen::Store);
-    info!("gui: store {:?} opened", cx.world.interface.store);
+    info!("gui: store {:?} opened", cx.world.interface().store);
 }
 
 /// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay` with the text of
@@ -68,7 +68,7 @@ pub(crate) fn message(
     let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     match name {
         "Store.BuyItem" | "Store.SellItem" => {
-            let Some(store) = world.interface.store else {
+            let Some(store) = world.interface().store else {
                 return true;
             };
             let (Some(&who), Some(&item)) = (n.first(), n.get(1)) else {

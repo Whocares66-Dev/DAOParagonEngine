@@ -440,7 +440,7 @@ fn module_lists(world: &World, save: &Save) -> (String, String) {
 /// The module being played and its override tag ([`paragon_core::gui::panels::saves::module_override_tag`]); none where no
 /// module is.
 fn current_module(world: &World) -> Option<(String, String)> {
-    let module = crate::scripting::rules::rules(world).module_name.clone();
+    let module = crate::scripting::rules::rules(world).module_lists().module_name.clone();
     if module.is_empty() {
         return None;
     }

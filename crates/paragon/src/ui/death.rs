@@ -36,11 +36,11 @@ pub(crate) fn tell(
     mut was: Local<bool>,
 ) -> bool {
     let world = rules::rules(world);
-    let dead = world.game_mode_controller.mode() == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
+    let dead = world.game_mode_controller().mode() == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
     if dead && !*was {
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = world
-            .interface
+            .interface()
             .death_hint
             .and_then(|strref| talks.string(strref))
             .unwrap_or_default();
@@ -53,7 +53,11 @@ pub(crate) fn tell(
         let t = tree.0.lock().unwrap();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",
-            if world.interface.captured_on_death { "" } else { "not " },
+            if world.interface().captured_on_death {
+                ""
+            } else {
+                "not "
+            },
             t.death_hint,
             t.saves.files.len()
         );
@@ -65,11 +69,11 @@ pub(crate) fn tell(
 
 /// The mode's leave as [`tell`] saw it (paragon-core's `game_mode_dead_leave`, 0x0076E2D0): the scene closed, its hint
 /// emptied, the full-screen screens popped; then whether the death was captured kept in the tree.
-pub(crate) fn leave(In(left): In<bool>, tree: Res<SharedTree>, mut state: rules::StateMut) {
+pub(crate) fn leave(In(left): In<bool>, tree: Res<SharedTree>, mut interface: ResMut<paragon_core::gui::Interface>) {
     if left {
-        paragon_core::game_modes::screens::game_mode_dead_leave(&mut state.interface, &mut tree.0.lock().unwrap());
+        paragon_core::game_modes::screens::game_mode_dead_leave(&mut interface, &mut tree.0.lock().unwrap());
     }
-    tree.0.lock().unwrap().captured = state.interface.captured_on_death;
+    tree.0.lock().unwrap().captured = interface.captured_on_death;
 }
 
 /// Captured's OK: the module told to raise the party (its handler sets explore again).

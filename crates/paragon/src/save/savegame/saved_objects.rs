@@ -1471,7 +1471,7 @@ mod tests {
             id,
             &saved,
         );
-        assert!(world.interface.can_level_up.contains(&id));
+        assert!(world.interface().can_level_up.contains(&id));
     }
 
     /// 0x006BEE41 and 0x006BEE79: the saved racial type and Interactive are the creature's after the load.
@@ -1893,7 +1893,7 @@ mod tests {
             ..Default::default()
         };
         restore_quickbars(&mut world, hero, &saved);
-        let bar = &world.interface.quickbars[&hero];
+        let bar = &world.interface().quickbars[&hero];
         assert_eq!(bar.current, 1);
         assert!(bar.locked);
         let of = |k| bar.slots.get(&k).map(|s| (s.ability, s.item));
@@ -1934,7 +1934,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         restore_quickbars(&mut world, other, &SavedCreature::default());
-        assert!(!world.interface.quickbars.contains_key(&other));
+        assert!(!world.interface().quickbars.contains_key(&other));
     }
 
     /// #303: a dual-wielding hero restored from a save takes Dual-Weapon Finesse's attack and defense +5 back from its

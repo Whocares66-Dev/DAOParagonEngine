@@ -187,7 +187,7 @@ pub(super) fn drive_camera(
 pub(super) fn drive_render_state(
     mut cutscenes: ResMut<Cutscenes>,
     mut reach: ResMut<crate::render::shadow::Reach>,
-    mut state: seam::StateMut,
+    mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
     mut lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
     mut kept: Local<Option<f32>>,
 ) {
@@ -196,7 +196,7 @@ pub(super) fn drive_render_state(
         && let Some(old) = kept.take()
     {
         reach.0.end_cut(old);
-        state.frame_effects.set_level_effects(true);
+        effects.set_level_effects(true);
         // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout (`CutscenePlayer::Teardown`,
         // CALL 0x00461F60 at 0x007E1759).
         if let Some(lights) = lights.as_mut() {
@@ -206,7 +206,7 @@ pub(super) fn drive_render_state(
     if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
         playing.render_loaded = true;
         *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
-        state.frame_effects.set_level_effects(playing.cut.enable_level_fbes);
+        effects.set_level_effects(playing.cut.enable_level_fbes);
         // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's +0x28 from
         // field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at
         // 0x007E429C).
@@ -223,9 +223,8 @@ pub(super) fn drive_frame_effects(
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     install: Res<crate::world::level::Install>,
-    mut state: seam::StateMut,
+    mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
 ) {
-    let effects = &mut state.frame_effects;
     let playing = cutscenes.playing.as_ref();
     let mut files = crate::render::frame::InstallFiles(&install.0);
     effects.update_cut_actions(playing.map_or(&[], |p| p.frame_effects.as_slice()), &mut files);
@@ -254,9 +253,9 @@ mod tests {
         }
         let mut world = paragon_core::world::World::default();
         world
-            .frame_effects
+            .frame_effects_mut()
             .load_area("area", std::iter::empty(), None, &mut NoFiles);
-        world.frame_effects.set_scene_active("area");
+        world.frame_effects_mut().set_scene_active("area");
         world
     }
 
@@ -298,7 +297,7 @@ mod tests {
         let mut loaded = paragon_core::rendering::shadow_maps::ShadowReach::default();
         loaded.begin_cut(RANGE);
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
-        assert!(!seam::rules(app.world()).frame_effects.level_effects_on());
+        assert!(!seam::rules(app.world()).frame_effects().level_effects_on());
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
         stamp += 1;
@@ -308,7 +307,7 @@ mod tests {
             app.world().resource::<crate::render::shadow::Reach>().0,
             paragon_core::rendering::shadow_maps::ShadowReach::default()
         );
-        assert!(seam::rules(app.world()).frame_effects.level_effects_on());
+        assert!(seam::rules(app.world()).frame_effects().level_effects_on());
     }
 
     /// `ActionSetFog::Reset` (0x007CD3F0), run at the teardown by `Actor::Reset` (slot +0x8, 0x007D8A91): the fog override a

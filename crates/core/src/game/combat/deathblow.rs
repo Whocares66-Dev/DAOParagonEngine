@@ -70,11 +70,11 @@ impl World {
     /// camera following the attacker. The controller's count is the cast's play's (its flag 5,
     /// `carry_out/step/play_animation.rs`).
     pub fn deathblow_begun(&mut self, attacker: u32, placement: i32) {
-        self.interface.time_scale.acquire(attacker);
+        self.interface_mut().time_scale.acquire(attacker);
         if placement == 0 {
             return;
         }
-        self.interface.camera_followed.push(attacker);
+        self.interface_mut().camera_followed.push(attacker);
         if let Some(c) = self
             .orders_mut(attacker)
             .and_then(|o| o.current.as_mut())
@@ -98,9 +98,9 @@ impl World {
             return;
         }
         if done.flags.get(FLAG_FOLLOWED).copied().unwrap_or(false) {
-            self.interface.camera_followed.retain(|&c| c != attacker);
+            self.interface_mut().camera_followed.retain(|&c| c != attacker);
         }
-        self.interface.time_scale.release(attacker);
+        self.interface_mut().time_scale.release(attacker);
         movement::set_controller_interaction_count(self, attacker, 1); // SetControllerInteractionCount 0x0069EBB0
         // The creature's vtable call after it in 0x00747360.
         self.end_manual_placement(attacker);

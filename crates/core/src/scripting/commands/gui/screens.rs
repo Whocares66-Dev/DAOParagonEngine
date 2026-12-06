@@ -22,7 +22,7 @@ impl Functions<'_> {
         // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
         // 0x00660FA6), the earlier hint kept.
         if let Some(strref) = set_load_hint(self.game.tables(), table, hint) {
-            self.game.world.interface.load_hint = Some(strref);
+            self.game.world.interface_mut().load_hint = Some(strref);
         }
         Ok(())
     }
@@ -92,7 +92,7 @@ impl Functions<'_> {
         } else {
             0
         }) != 0; // StackPopInteger, CALL 0x0066A5E9
-        self.game.world.interface.end_credits_music = credits; // 0x0066A61D
+        self.game.world.interface_mut().end_credits_music = credits; // 0x0066A61D
         // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and GM_PREGAME
         // filed, not switched (the controller's update takes it).
         self.game.world.return_to_start_menu(credits); // CALL 0x0066A633
@@ -132,8 +132,8 @@ impl Functions<'_> {
             {
                 h.container.cannot_add_items = !can_add;
             }
-            self.game.world.interface.open_container = Some(container);
-            self.game.world.interface.open_container_can_add = can_add;
+            self.game.world.interface_mut().open_container = Some(container);
+            self.game.world.interface_mut().open_container_can_add = can_add;
             // `ShowContainerGUIMessage` sent to the GUI system (0x0060C670), which shows the inventory as the
             // container's view (0x0060C530).
             openers::ask(self.game.world, crate::gui::panels::openers::ScreenAsk::Container);
@@ -146,7 +146,7 @@ impl Functions<'_> {
                 .filter(|o| o.kind == ObjectType::Placeable)
                 .and(self.game.world.model_state(container))
                 .and_then(|m| placeables::open_container_sound(self.game.tables, m.appearance));
-            self.game.world.interface.open_container_sound = sound;
+            self.game.world.interface_mut().open_container_sound = sound;
         }
         self.game.print("gui: inventory".to_owned());
         Ok(())
@@ -172,7 +172,7 @@ impl Functions<'_> {
         self.game.print(format!("gui: slideshow {stem}"));
         let opens = self.game.tables().conversation_opens(&stem); // `Conversation::Open` CALL 0x0068CF49
         if opens {
-            self.game.world.interface.slideshow = Some(stem);
+            self.game.world.interface_mut().slideshow = Some(stem);
         }
         Ok(())
     }
@@ -191,7 +191,7 @@ impl Functions<'_> {
         // command with -639 (`JNZ` at 0x0065ED02) before the movie is queued or the mode asked for.
         let name = m.stack_pop_resource()?.to_string(); // StackPopResource at 0x0065ECFB
         if !name.is_empty() {
-            self.game.world.interface.movies.push(name.clone());
+            self.game.world.interface_mut().movies.push(name.clone());
         }
         // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0), the OnMovie ducking event played
         // (0x006DC6FD) and the not-finished byte set (0x006DC713): the controller takes the mode at its update.
@@ -245,7 +245,7 @@ impl Functions<'_> {
         // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
         let table = if args >= 2 { m.pop_int()? } else { 205 }; // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call: `Functions::call`)
         if let Some(strref) = set_death_hint(self.game.tables(), table, hint) {
-            self.game.world.interface.death_hint = Some(strref);
+            self.game.world.interface_mut().death_hint = Some(strref);
         }
         Ok(())
     }
@@ -254,7 +254,7 @@ impl Functions<'_> {
         // ShowDeathScreen(bCaptured) (0x00660D60, DAOLib dev/script_commands/spells_combat.md): CapturedOnDeath is
         // 1 alone, then the game mode dead (2) always; the screen is the host's (GameModeDead shows GUIDeath).
         let captured = m.pop_int()? == 1;
-        self.game.world.interface.captured_on_death = captured;
+        self.game.world.interface_mut().captured_on_death = captured;
         // Filed (SHOWDEATHSCREEN's `SetGameMode(2, 0)`, the CALL at 0x00660DB1).
         self.game.world.set_game_mode(GameMode::Dead, false); // CALL 0x00660DB1
         self.game
@@ -292,21 +292,21 @@ impl Functions<'_> {
         // and stage are the host's.
         let area = m.pop_string()?.to_string();
         let table = m.pop_string()?.to_string();
-        self.game.world.interface.party_picker_area = area;
-        self.game.world.interface.party_picker_table = table;
+        self.game.world.interface_mut().party_picker_area = area;
+        self.game.world.interface_mut().party_picker_table = table;
         Ok(())
     }
 
     // SetPartyPickerGUIStatus 0x00663660: handler (DAOLib dev/script_commands)
     pub(crate) fn set_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         ui.party_picker = m.pop_int()?;
         Ok(())
     }
 
     // GetPartyPickerGUIStatus 0x006636B0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         m.push(Value::Int(ui.party_picker));
         Ok(())
     }
@@ -537,12 +537,12 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _, log) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
-        assert_eq!(w.game_mode_controller.requests().len(), 1);
-        let request = w.game_mode_controller.requests().front().unwrap();
+        assert_eq!(w.game_mode_controller().requests().len(), 1);
+        let request = w.game_mode_controller().requests().front().unwrap();
         assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
         assert!(request.data.is_none());
         assert_eq!(
-            w.game_mode_controller.base_request_mode(),
+            w.game_mode_controller().base_request_mode(),
             GameMode::Explore,
             "the picker is no base mode: the base slot is untouched"
         );
@@ -558,12 +558,12 @@ mod tests {
         for (status, mode) in [(0, GameMode::Explore), (1, GameMode::Explore), (2, GameMode::Combat)] {
             let mut w = crate::world::World::default();
             w.switch_mode_at_once(mode, true);
-            w.game_mode_controller.clear_requests();
-            w.interface.party_picker = status;
+            w.game_mode_controller_mut().clear_requests();
+            w.interface_mut().party_picker = status;
             let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
             assert!(ran, "the command does not fail");
             assert_eq!(
-                w.game_mode_controller
+                w.game_mode_controller()
                     .requests()
                     .iter()
                     .map(|r| r.mode)
@@ -571,7 +571,7 @@ mod tests {
                 [GameMode::PartyPicker],
                 "status {status}, mode {mode:?}"
             );
-            assert_eq!(w.interface.party_picker, status, "the status is not touched");
+            assert_eq!(w.interface().party_picker, status, "the status is not touched");
         }
     }
 
@@ -624,7 +624,7 @@ mod tests {
             );
             assert!(ran, "status {status}");
             assert_eq!(stack, [I(status)], "GetPartyPickerGUIStatus answers what was set");
-            assert_eq!(w.interface.party_picker, status);
+            assert_eq!(w.interface().party_picker, status);
         }
     }
 
@@ -645,7 +645,7 @@ mod tests {
         );
         assert!(ran);
         assert_eq!(stack, [I(1)], "the second call's value, the cell pushed first");
-        assert_eq!(w.interface.party_picker, 1);
+        assert_eq!(w.interface().party_picker, 1);
     }
 
     /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660 answers 0 on success (`XOR EAX, EAX` at 0x0066369F) and pushes
@@ -667,10 +667,10 @@ mod tests {
         use crate::scripting::commands::names::SET_PARTY_PICKER_GUI_STATUS;
         for cells in [vec![Value::Float(2.0)], vec![Value::String("2".into())], Vec::new()] {
             let mut w = crate::world::World::default();
-            w.interface.party_picker = 2;
+            w.interface_mut().party_picker = 2;
             let (ran, _) = run_party_picker_status(&mut w, &cells, &[(SET_PARTY_PICKER_GUI_STATUS, 1)]);
             assert!(!ran, "{cells:?}: the script fails");
-            assert_eq!(w.interface.party_picker, 2, "{cells:?}: the status is kept");
+            assert_eq!(w.interface().party_picker, 2, "{cells:?}: the status is kept");
         }
     }
 
@@ -680,7 +680,7 @@ mod tests {
     fn get_party_picker_gui_status_0x006636b0_takes_no_argument() {
         use crate::scripting::commands::names::GET_PARTY_PICKER_GUI_STATUS;
         let mut w = crate::world::World::default();
-        w.interface.party_picker = 2;
+        w.interface_mut().party_picker = 2;
         let (ran, stack) = run_party_picker_status(
             &mut w,
             &[I(7), Value::String("kept".into())],
@@ -697,7 +697,7 @@ mod tests {
         use crate::scripting::commands::names::GET_PARTY_PICKER_GUI_STATUS;
         for status in [0, 1, 2, 3, -5, 1000] {
             let mut w = crate::world::World::default();
-            w.interface.party_picker = status;
+            w.interface_mut().party_picker = status;
             let (ran, stack) = run_party_picker_status(&mut w, &[], &[(GET_PARTY_PICKER_GUI_STATUS, 0)]);
             assert!(ran, "status {status}");
             assert_eq!(stack, [I(status)], "status {status}");
@@ -725,12 +725,12 @@ mod tests {
     fn get_party_picker_gui_status_0x006636b0_reading_changes_nothing() {
         use crate::scripting::commands::names::GET_PARTY_PICKER_GUI_STATUS;
         let mut w = crate::world::World::default();
-        w.interface.party_picker = 2;
+        w.interface_mut().party_picker = 2;
         let get = (GET_PARTY_PICKER_GUI_STATUS, 0);
         let (ran, stack) = run_party_picker_status(&mut w, &[], &[get, get]);
         assert!(ran);
         assert_eq!(stack, [I(2), I(2)]);
-        assert_eq!(w.interface.party_picker, 2);
+        assert_eq!(w.interface().party_picker, 2);
     }
 
     /// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 answers 0 after a push that takes (0x006636D1..0x006636DA): the
@@ -740,7 +740,7 @@ mod tests {
         use crate::scripting::commands::names::GET_PARTY_PICKER_GUI_STATUS;
         use crate::scripting::machine::{Machine, Op, Script};
         let mut w = crate::world::World::default();
-        w.interface.party_picker = 1;
+        w.interface_mut().party_picker = 1;
         let ops = vec![
             Op::Action {
                 command: GET_PARTY_PICKER_GUI_STATUS,
@@ -768,10 +768,14 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore, "filed, not switched");
+        assert_eq!(
+            w.game_mode_controller().mode(),
+            GameMode::Explore,
+            "filed, not switched"
+        );
         w.tick(w.clock().now);
         assert_eq!(
-            w.game_mode_controller.mode(),
+            w.game_mode_controller().mode(),
             GameMode::PartyPicker,
             "the update takes it"
         );
@@ -790,7 +794,7 @@ mod tests {
             &[I(5)],
         );
         assert_eq!(
-            w.interface.screen_asks,
+            w.interface().screen_asks,
             [crate::gui::panels::openers::ScreenAsk::Crafting { skill: 5 }]
         );
     }
@@ -802,11 +806,11 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(0)]);
-        assert!(w.interface.screen_asks.is_empty());
+        assert!(w.interface().screen_asks.is_empty());
         crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(3)]);
         crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(0)]);
         assert_eq!(
-            w.interface.screen_asks,
+            w.interface().screen_asks,
             [crate::gui::panels::openers::ScreenAsk::Crafting { skill: 3 }]
         );
     }
@@ -828,7 +832,7 @@ mod tests {
                 .0
                 .is_err()
         );
-        assert!(w.interface.screen_asks.is_empty());
+        assert!(w.interface().screen_asks.is_empty());
     }
 
     /// ShowCraftingGUI (0x00663AB0) answers 0 (`XOR EAX, EAX` at 0x00663B66) and pushes nothing for the script.
@@ -867,12 +871,12 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            w.game_mode_controller.base_request_mode(),
+            w.game_mode_controller().base_request_mode(),
             crate::gui::GameMode::Explore
         );
-        assert!(w.game_mode_controller.requests().is_empty());
+        assert!(w.game_mode_controller().requests().is_empty());
         w.tick(1.0);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
     }
 
     /// `SetGameMode(mode, 0, 0)` (CALL 0x006414A0 at 0x0065E511): filed unforced, with no data, and nothing switched in the
@@ -887,16 +891,16 @@ mod tests {
                 .0
                 .is_ok()
         );
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
         assert_eq!(
             (
-                w.game_mode_controller.base_request_mode(),
-                w.game_mode_controller.base_request_force()
+                w.game_mode_controller().base_request_mode(),
+                w.game_mode_controller().base_request_force()
             ),
             (GameMode::Combat, false)
         );
         w.tick(1.0);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Combat);
 
         let mut w = crate::world::World::default();
         assert!(
@@ -904,8 +908,8 @@ mod tests {
                 .0
                 .is_ok()
         );
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
-        let request = w.game_mode_controller.requests().front().expect("the request filed");
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
+        let request = w.game_mode_controller().requests().front().expect("the request filed");
         assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
         assert!(request.data.is_none());
     }
@@ -935,12 +939,12 @@ mod tests {
         use crate::scripting::commands::names::PLAY_CUTSCENE;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let before = format!("{:?}", w.interface);
+        let before = format!("{:?}", w.interface());
         assert_eq!(
             crate::test_support::call(&mut w, hero, PLAY_CUTSCENE, &[Value::Object(hero)]),
             []
         );
-        assert_eq!(format!("{:?}", w.interface), before);
+        assert_eq!(format!("{:?}", w.interface()), before);
     }
 
     /// A failed pop (EAX 0) gives `NEG`/`SBB`/`AND`/`ADD` at 0x00651258-0x00651261 the value -0x27F (-639), so the script
@@ -961,15 +965,15 @@ mod tests {
         use crate::gui::GameMode;
         use crate::scripting::commands::names::PLAY_MOVIE;
         let mut w = crate::world::World::default();
-        let before = w.game_mode_controller.mode();
+        let before = w.game_mode_controller().mode();
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
         assert!(result.is_ok());
-        assert_eq!(w.interface.movies, ["Intro.bik"]);
-        assert_eq!(w.game_mode_controller.mode(), before);
-        assert!(w.game_mode_controller.request_waiting());
-        assert!(w.interface.movie.active);
+        assert_eq!(w.interface().movies, ["Intro.bik"]);
+        assert_eq!(w.game_mode_controller().mode(), before);
+        assert!(w.game_mode_controller().request_waiting());
+        assert!(w.interface().movie.active);
         w.tick(1.0);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
     }
 
     /// An empty name queues nothing (`JBE` at 0x006DC6B7) but still files mode 10 (0x006DC6D0).
@@ -980,10 +984,10 @@ mod tests {
         let mut w = crate::world::World::default();
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("".into())]);
         assert!(result.is_ok());
-        assert!(w.interface.movies.is_empty());
-        assert!(w.game_mode_controller.request_waiting());
+        assert!(w.interface().movies.is_empty());
+        assert!(w.game_mode_controller().request_waiting());
         w.tick(1.0);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
     }
 
     /// `GameModeMovie::QueueMovie` (0x006DC660): each name is appended behind the ones before (push_back, 0x006DC674), exactly
@@ -996,7 +1000,7 @@ mod tests {
             let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
             assert!(result.is_ok());
         }
-        assert_eq!(w.interface.movies, ["Intro.bik", "second", "Third.BIK"]);
+        assert_eq!(w.interface().movies, ["Intro.bik", "second", "Third.BIK"]);
     }
 
     /// `GameModeMovie::QueueMovie` (0x006DC660): an empty name (length +0x14 of 0, `JBE` at 0x006DC668) is dropped, the list
@@ -1009,7 +1013,7 @@ mod tests {
             let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
             assert!(result.is_ok());
         }
-        assert_eq!(w.interface.movies, ["a", "b"]);
+        assert_eq!(w.interface().movies, ["a", "b"]);
     }
 
     /// `ForScript_PlayMovie` (0x006DC680): each call plays `audio_categories/ducking/OnMovie` once, with no object and no
@@ -1049,15 +1053,15 @@ mod tests {
         use crate::gui::GameMode;
         use crate::scripting::commands::names::PLAY_MOVIE;
         let mut w = crate::world::World::default();
-        assert!(!w.interface.movie.active, "fixture: no movie asked for");
+        assert!(!w.interface().movie.active, "fixture: no movie asked for");
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
         assert!(result.is_ok());
-        assert!(w.interface.movie.active);
+        assert!(w.interface().movie.active);
         w.tick(1.0);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
-        assert!(w.interface.movie.active, "still playing: only Finish clears it");
-        w.interface.movie.finish();
-        assert!(!w.interface.movie.active);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
+        assert!(w.interface().movie.active, "still playing: only Finish clears it");
+        w.interface_mut().movie.finish();
+        assert!(!w.interface().movie.active);
     }
 
     /// `ForScript_PlayMovie` (0x006DC680): past the name's queueing (0x006DC6BA) the mode is asked for (0x006DC6D0), then
@@ -1073,18 +1077,18 @@ mod tests {
             event: "earlier".into(),
         };
         w.tell(earlier.clone());
-        let before = w.game_mode_controller.mode();
+        let before = w.game_mode_controller().mode();
         w.play_movie();
-        assert!(w.interface.movies.is_empty());
-        assert!(w.game_mode_controller.request_waiting());
-        assert_eq!(w.game_mode_controller.mode(), before, "filed, not switched");
+        assert!(w.interface().movies.is_empty());
+        assert!(w.game_mode_controller().request_waiting());
+        assert_eq!(w.game_mode_controller().mode(), before, "filed, not switched");
         assert_eq!(
             w.told::<crate::gui::sound::SoundRequest>(),
             [earlier, SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)]
         );
-        assert!(w.interface.movie.active);
+        assert!(w.interface().movie.active);
         w.tick(1.0);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
     }
 
     /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.
@@ -1131,7 +1135,7 @@ mod tests {
         let store = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
         assert!(ran);
-        assert_eq!(w.interface.store, Some(store));
+        assert_eq!(w.interface().store, Some(store));
         assert_eq!(log, ["gui: store"]);
     }
 
@@ -1143,14 +1147,14 @@ mod tests {
         let first = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         let second = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         open_store_run(&mut w, Value::Object(first));
-        assert_eq!(w.interface.store, Some(first));
+        assert_eq!(w.interface().store, Some(first));
         let (ran, _, log) = open_store_run(&mut w, Value::Object(second));
         assert!(ran);
-        assert_eq!(w.interface.store, Some(second));
+        assert_eq!(w.interface().store, Some(second));
         assert_eq!(log, ["gui: store"]);
         // The first again: the token follows the last store sent the message.
         open_store_run(&mut w, Value::Object(first));
-        assert_eq!(w.interface.store, Some(first));
+        assert_eq!(w.interface().store, Some(first));
     }
 
     /// 0x007EB9D0 asks for the full-screen `Store` GUI at every message (`SetFullScreenGUIMessage("Store")` sent at
@@ -1162,7 +1166,7 @@ mod tests {
         for _ in 0..2 {
             let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
             assert!(ran);
-            assert_eq!(w.interface.store, Some(store));
+            assert_eq!(w.interface().store, Some(store));
             assert_eq!(log, ["gui: store"]);
         }
     }
@@ -1178,12 +1182,12 @@ mod tests {
         for o in [hero, chest] {
             let (ran, _, log) = open_store_run(&mut w, Value::Object(o));
             assert!(ran, "{o:#x} does not fail the command");
-            assert_eq!(w.interface.store, None, "{o:#x}");
+            assert_eq!(w.interface().store, None, "{o:#x}");
             assert!(log.is_empty());
         }
         open_store_run(&mut w, Value::Object(store));
         open_store_run(&mut w, Value::Object(chest));
-        assert_eq!(w.interface.store, Some(store));
+        assert_eq!(w.interface().store, Some(store));
     }
 
     /// An id with no object (`GetObjectById` null, `JZ` at 0x0065A912): OBJECT_INVALID, an id never made and a destroyed
@@ -1196,7 +1200,7 @@ mod tests {
         for o in [crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000, gone] {
             let (ran, _, _) = open_store_run(&mut w, Value::Object(o));
             assert!(ran, "{o:#x}");
-            assert_eq!(w.interface.store, None, "{o:#x}");
+            assert_eq!(w.interface().store, None, "{o:#x}");
         }
     }
 
@@ -1208,7 +1212,7 @@ mod tests {
         for cell in [I(1), Value::Float(1.0), Value::String("store".into())] {
             let (ran, _, _) = open_store_run(&mut w, cell);
             assert!(!ran);
-            assert_eq!(w.interface.store, None);
+            assert_eq!(w.interface().store, None);
         }
     }
 
@@ -1287,7 +1291,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _) = set_death_hint_with(&mut w, &[I(2)], true);
         assert!(ran);
-        assert_eq!(w.interface.death_hint, Some(20502));
+        assert_eq!(w.interface().death_hint, Some(20502));
     }
 
     /// Two arguments: the second is popped (0x00660E32) and is the table.
@@ -1296,7 +1300,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _) = set_death_hint_with(&mut w, &[I(2), I(272)], true);
         assert!(ran);
-        assert_eq!(w.interface.death_hint, Some(27202));
+        assert_eq!(w.interface().death_hint, Some(27202));
     }
 
     /// The StrRef read is made a LocString as it is (0x00660E88-0x00660E91): 0 and a negative one are set too.
@@ -1305,9 +1309,9 @@ mod tests {
         let mut w = crate::world::World::default();
         set_death_hint_with(&mut w, &[I(1)], true);
         set_death_hint_with(&mut w, &[I(5)], true);
-        assert_eq!(w.interface.death_hint, Some(0));
+        assert_eq!(w.interface().death_hint, Some(0));
         set_death_hint_with(&mut w, &[I(6)], true);
-        assert_eq!(w.interface.death_hint, Some(u32::MAX));
+        assert_eq!(w.interface().death_hint, Some(u32::MAX));
     }
 
     /// A row the table has not: the getter answers false (`JZ` at 0x00660E86) and the earlier hint stays.
@@ -1317,7 +1321,7 @@ mod tests {
         set_death_hint_with(&mut w, &[I(3)], true);
         let (ran, _) = set_death_hint_with(&mut w, &[I(99)], true);
         assert!(ran);
-        assert_eq!(w.interface.death_hint, Some(20503));
+        assert_eq!(w.interface().death_hint, Some(20503));
     }
 
     /// A table the install has not: `FindTable` answers null (`JZ` at 0x00660E6A) and the earlier hint stays; so too with no
@@ -1328,10 +1332,10 @@ mod tests {
         set_death_hint_with(&mut w, &[I(3), I(272)], true);
         let (ran, _) = set_death_hint_with(&mut w, &[I(3), I(17)], true);
         assert!(ran);
-        assert_eq!(w.interface.death_hint, Some(27203));
+        assert_eq!(w.interface().death_hint, Some(27203));
         let (ran, _) = set_death_hint_with(&mut w, &[I(1)], false);
         assert!(ran);
-        assert_eq!(w.interface.death_hint, Some(27203));
+        assert_eq!(w.interface().death_hint, Some(27203));
     }
 
     /// After the death screen's close (`GUIDeath::Close` 0x0072E250 empties the hint), a row not found keeps that empty
@@ -1340,12 +1344,12 @@ mod tests {
     fn set_death_hint_0x00660dc0_after_gui_death_close_0x0072e250_keeps_the_emptied_hint() {
         let mut w = crate::world::World::default();
         set_death_hint_with(&mut w, &[I(3)], true);
-        crate::game_modes::screens::gui_death_close(&mut w.interface);
+        crate::game_modes::screens::gui_death_close(w.interface_mut());
         let (ran, _) = set_death_hint_with(&mut w, &[I(99)], true);
         assert!(ran);
-        assert_eq!(w.interface.death_hint, None);
+        assert_eq!(w.interface().death_hint, None);
         set_death_hint_with(&mut w, &[I(2)], true);
-        assert_eq!(w.interface.death_hint, Some(20502));
+        assert_eq!(w.interface().death_hint, Some(20502));
     }
 
     /// The command pushes nothing (0x00660EC1); a failed pop of either int fails it (-639, 0x00660E00): with nothing to pop,
@@ -1358,7 +1362,7 @@ mod tests {
         assert!(stack.is_empty());
         let (ran, _) = set_death_hint_with(&mut w, &[I(1), st("x")], true);
         assert!(!ran);
-        assert_eq!(w.interface.death_hint, Some(20501));
+        assert_eq!(w.interface().death_hint, Some(20501));
         let (ran, _) = set_death_hint_with(&mut w, &[st("x")], true);
         assert!(!ran);
     }
@@ -1392,7 +1396,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _) = set_load_hint_with(&mut w, &[I(2), I(272)], true);
         assert!(ran);
-        assert_eq!(w.interface.load_hint, Some(27202));
+        assert_eq!(w.interface().load_hint, Some(27202));
     }
 
     /// One argument: the table stays 206, loadhints (0x00660F3D), the second pop skipped (`JL` at 0x00660F45).
@@ -1401,7 +1405,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _) = set_load_hint_with(&mut w, &[I(2)], true);
         assert!(ran);
-        assert_eq!(w.interface.load_hint, Some(20602));
+        assert_eq!(w.interface().load_hint, Some(20602));
     }
 
     /// The StrRef read is made a LocString as it is (0x00660FA8-0x00660FB1): 0 and a negative one are set too.
@@ -1410,9 +1414,9 @@ mod tests {
         let mut w = crate::world::World::default();
         set_load_hint_with(&mut w, &[I(1)], true);
         set_load_hint_with(&mut w, &[I(5)], true);
-        assert_eq!(w.interface.load_hint, Some(0));
+        assert_eq!(w.interface().load_hint, Some(0));
         set_load_hint_with(&mut w, &[I(6)], true);
-        assert_eq!(w.interface.load_hint, Some(u32::MAX));
+        assert_eq!(w.interface().load_hint, Some(u32::MAX));
     }
 
     /// A row the table has not (`JZ` at 0x00660FA6) or a table the install has not (`JZ` at 0x00660F8A), or no tables at
@@ -1423,13 +1427,13 @@ mod tests {
         set_load_hint_with(&mut w, &[I(3)], true);
         let (ran, _) = set_load_hint_with(&mut w, &[I(99)], true);
         assert!(ran);
-        assert_eq!(w.interface.load_hint, Some(20603));
+        assert_eq!(w.interface().load_hint, Some(20603));
         let (ran, _) = set_load_hint_with(&mut w, &[I(3), I(17)], true);
         assert!(ran);
-        assert_eq!(w.interface.load_hint, Some(20603));
+        assert_eq!(w.interface().load_hint, Some(20603));
         let (ran, _) = set_load_hint_with(&mut w, &[I(1)], false);
         assert!(ran);
-        assert_eq!(w.interface.load_hint, Some(20603));
+        assert_eq!(w.interface().load_hint, Some(20603));
     }
 
     /// Each found row replaces the hint whole: the last found is kept, and the death hint's command leaves it.
@@ -1438,11 +1442,11 @@ mod tests {
         let mut w = crate::world::World::default();
         set_load_hint_with(&mut w, &[I(3)], true);
         set_load_hint_with(&mut w, &[I(4), I(272)], true);
-        assert_eq!(w.interface.load_hint, Some(27204));
+        assert_eq!(w.interface().load_hint, Some(27204));
         set_death_hint_with(&mut w, &[I(1)], true);
-        assert_eq!(w.interface.load_hint, Some(27204));
+        assert_eq!(w.interface().load_hint, Some(27204));
         set_load_hint_with(&mut w, &[I(1)], true);
-        assert_eq!(w.interface.load_hint, Some(20601));
+        assert_eq!(w.interface().load_hint, Some(20601));
     }
 
     /// The command pushes nothing (0x00660FD7); a failed pop of either int fails it (-639, 0x00660F20) and sets nothing.
@@ -1454,9 +1458,9 @@ mod tests {
         assert!(stack.is_empty());
         let (ran, _) = set_load_hint_with(&mut w, &[I(2), st("x")], true);
         assert!(!ran);
-        assert_eq!(w.interface.load_hint, Some(20601));
+        assert_eq!(w.interface().load_hint, Some(20601));
         let (ran, _) = set_load_hint_with(&mut w, &[st("x")], true);
         assert!(!ran);
-        assert_eq!(w.interface.load_hint, Some(20601));
+        assert_eq!(w.interface().load_hint, Some(20601));
     }
 }

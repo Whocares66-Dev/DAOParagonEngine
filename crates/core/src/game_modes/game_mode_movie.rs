@@ -14,8 +14,8 @@ impl World {
         self.tell(crate::gui::sound::SoundRequest::Stop {
             event: crate::audio::ducking::ON_MOVIE.into(),
         }); // CALL 0x005BA100 at 0x006DC0DC
-        self.interface.movie.finish(); // MOV byte ptr [ESI + 0x84], 0x0 at 0x006DC0F9
-        if std::mem::take(&mut self.interface.movie.return_to_start_menu) {
+        self.interface_mut().movie.finish(); // MOV byte ptr [ESI + 0x84], 0x0 at 0x006DC0F9
+        if std::mem::take(&mut self.interface_mut().movie.return_to_start_menu) {
             self.return_to_start_menu(false); // CALL 0x005DD310 at 0x006DC111
         }
     }

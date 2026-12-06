@@ -51,7 +51,7 @@ pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
     else {
         return false;
     };
-    if o.kind == ObjectType::Creature && !world.slice.is_flagged(object) {
+    if o.kind == ObjectType::Creature && !world.slice().is_flagged(object) {
         return false;
     }
     if world.get(crate::game::party::player::controlled_area(world)).is_none() {
@@ -325,7 +325,7 @@ mod tests {
         );
         world.place_mut(hero).unwrap().position = NEAR_AT;
         assert!(is_object_near_camera_focus(&world, hero));
-        world.slice.set_flagged([]);
+        world.slice_mut().set_flagged([]);
         assert!(!is_object_near_camera_focus(&world, hero), "+0xCFC clear");
     }
 

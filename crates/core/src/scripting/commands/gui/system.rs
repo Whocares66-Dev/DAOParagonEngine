@@ -13,7 +13,7 @@ impl Functions<'_> {
         let z = m.pop_float()?;
         // 0x006667CC: `TEST AH,0x41` is also true for an unordered compare, so a NaN takes the <= 0 path and stores -1.
         let z = if z.is_nan() { 0.0 } else { z.clamp(0.0, 1.0) };
-        self.game.world.interface.camera_zoom = Some(z + z - 1.0); // 0x006667E1: value + value - 1.0
+        self.game.world.interface_mut().camera_zoom = Some(z + z - 1.0); // 0x006667E1: value + value - 1.0
         Ok(())
     }
 
@@ -99,7 +99,7 @@ impl Functions<'_> {
 
     // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
     pub(crate) fn set_cheat_used_flag(&mut self) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         ui.cheat_used = true;
         Ok(())
     }
@@ -170,24 +170,26 @@ impl Functions<'_> {
 
     // GetGraphicsDetailLevel: the host's option.
     pub(crate) fn get_graphics_detail_level(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface.graphics_detail_level));
+        m.push(Value::Int(self.game.world.interface().graphics_detail_level));
         Ok(())
     }
 
     // The options the host sets (DragonAge.ini): GetAutoPauseCombatStatus 0x0065E520, GetShowSpecialMoveFloaties
     // 0x00666340 and GetGamePlotAssist 0x00666B10 read them from ClientOptions.
     pub(crate) fn get_auto_pause_combat_status(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface.auto_pause_combat.into()));
+        m.push(Value::Int(self.game.world.interface().auto_pause_combat.into()));
         Ok(())
     }
 
     pub(crate) fn get_show_special_move_floaties(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface.show_special_move_floaties.into()));
+        m.push(Value::Int(
+            self.game.world.interface().show_special_move_floaties.into(),
+        ));
         Ok(())
     }
 
     pub(crate) fn get_game_plot_assist(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface.plot_assist));
+        m.push(Value::Int(self.game.world.interface().plot_assist));
         Ok(())
     }
 
@@ -227,7 +229,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         for level in [0, 1, 2, 4] {
-            w.interface.graphics_detail_level = level;
+            w.interface_mut().graphics_detail_level = level;
             assert_eq!(
                 crate::test_support::call(&mut w, hero, GET_GRAPHICS_DETAIL_LEVEL, &[]),
                 [I(level)]
@@ -242,7 +244,7 @@ mod tests {
         use crate::scripting::commands::names::GET_GRAPHICS_DETAIL_LEVEL;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        w.interface.graphics_detail_level = 1;
+        w.interface_mut().graphics_detail_level = 1;
         let stack = crate::test_support::call_counted(&mut w, hero, GET_GRAPHICS_DETAIL_LEVEL, &[I(7)], 0);
         assert_eq!(stack, [I(7), I(1)]);
     }
@@ -265,9 +267,9 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, SET_ZOOM_LEVEL, &[Value::Float(f32::NAN)]);
-        assert_eq!(w.interface.camera_zoom, Some(-1.0));
+        assert_eq!(w.interface().camera_zoom, Some(-1.0));
         crate::test_support::call(&mut w, hero, SET_ZOOM_LEVEL, &[Value::Float(0.75)]);
-        assert_eq!(w.interface.camera_zoom, Some(0.5));
+        assert_eq!(w.interface().camera_zoom, Some(0.5));
     }
 
     /// `SetCheatUsedFlag` (0x00665890 over 0x00643570) takes no argument: a cell already on the stack stays there, nothing
@@ -286,9 +288,9 @@ mod tests {
     fn set_cheat_used_flag_0x00643570_sets_the_flag() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        assert!(!w.interface.cheat_used);
+        assert!(!w.interface().cheat_used);
         crate::test_support::call(&mut w, hero, SET_CHEAT_USED_FLAG, &[]);
-        assert!(w.interface.cheat_used);
+        assert!(w.interface().cheat_used);
     }
 
     /// The byte is only ever written 1, never read first: a second call leaves the flag set.
@@ -298,7 +300,7 @@ mod tests {
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, SET_CHEAT_USED_FLAG, &[]);
         crate::test_support::call(&mut w, hero, SET_CHEAT_USED_FLAG, &[]);
-        assert!(w.interface.cheat_used);
+        assert!(w.interface().cheat_used);
     }
 
     /// `SETCHEATUSEDFLAG` 0x00665890 answers 0 on both paths (`XOR EAX, EAX` at 0x006658A4): the command never fails, and the
@@ -321,7 +323,7 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(machine.stack().to_vec(), [I(9)]);
-        assert!(w.interface.cheat_used);
+        assert!(w.interface().cheat_used);
     }
 
     /// `PUSH 0x1` at 0x00651AB6 into StackPushInteger (0x00651AB8): the answer is 1, PLATFORM_PC, whatever the world.
@@ -460,13 +462,13 @@ mod tests {
     fn get_auto_pause_combat_status_0x0065e520_pushes_the_option() {
         use crate::scripting::commands::names::GET_AUTO_PAUSE_COMBAT_STATUS;
         let mut w = crate::world::World::default();
-        w.interface.auto_pause_combat = true;
+        w.interface_mut().auto_pause_combat = true;
         let (result, stack) = run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[I(7)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(7), I(1)]);
 
         let mut w = crate::world::World::default();
-        w.interface.auto_pause_combat = false;
+        w.interface_mut().auto_pause_combat = false;
         let (result, stack) = run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[I(7)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(7), I(0)]);
@@ -477,11 +479,11 @@ mod tests {
     fn get_auto_pause_combat_status_0x0065e520_follows_the_option() {
         use crate::scripting::commands::names::GET_AUTO_PAUSE_COMBAT_STATUS;
         let mut w = crate::world::World::default();
-        w.interface.auto_pause_combat = false;
+        w.interface_mut().auto_pause_combat = false;
         assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(0)]);
-        w.interface.auto_pause_combat = true;
+        w.interface_mut().auto_pause_combat = true;
         assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(1)]);
-        w.interface.auto_pause_combat = false;
+        w.interface_mut().auto_pause_combat = false;
         assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(0)]);
     }
 
@@ -491,7 +493,7 @@ mod tests {
     fn get_show_special_move_floaties_0x00666340_pushes_1_when_on() {
         use crate::scripting::commands::names::GET_SHOW_SPECIAL_MOVE_FLOATIES;
         let mut w = crate::world::World::default();
-        w.interface.show_special_move_floaties = true;
+        w.interface_mut().show_special_move_floaties = true;
         let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(1)]);
@@ -502,7 +504,7 @@ mod tests {
     fn get_show_special_move_floaties_0x00666340_pushes_0_when_off() {
         use crate::scripting::commands::names::GET_SHOW_SPECIAL_MOVE_FLOATIES;
         let mut w = crate::world::World::default();
-        w.interface.show_special_move_floaties = false;
+        w.interface_mut().show_special_move_floaties = false;
         let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(0)]);
@@ -514,7 +516,7 @@ mod tests {
     fn get_show_special_move_floaties_0x00666340_pops_nothing_and_succeeds() {
         use crate::scripting::commands::names::GET_SHOW_SPECIAL_MOVE_FLOATIES;
         let mut w = crate::world::World::default();
-        w.interface.show_special_move_floaties = true;
+        w.interface_mut().show_special_move_floaties = true;
         let cells = [I(7), Value::Float(2.5)];
         let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &cells);
         assert!(result.is_ok());
@@ -526,12 +528,12 @@ mod tests {
     fn get_show_special_move_floaties_0x00666340_follows_the_option() {
         use crate::scripting::commands::names::GET_SHOW_SPECIAL_MOVE_FLOATIES;
         let mut w = crate::world::World::default();
-        w.interface.show_special_move_floaties = false;
+        w.interface_mut().show_special_move_floaties = false;
         assert_eq!(
             run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]).1,
             [I(0)]
         );
-        w.interface.show_special_move_floaties = true;
+        w.interface_mut().show_special_move_floaties = true;
         assert_eq!(
             run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]).1,
             [I(1)]
@@ -545,7 +547,7 @@ mod tests {
         use crate::scripting::commands::names::GET_GAME_PLOT_ASSIST;
         for level in [0, 1, 2, 7, -3] {
             let mut w = crate::world::World::default();
-            w.interface.plot_assist = level;
+            w.interface_mut().plot_assist = level;
             let (result, stack) = run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]);
             assert!(result.is_ok());
             assert_eq!(stack, [I(level)], "level {level}");
@@ -558,7 +560,7 @@ mod tests {
     fn get_game_plot_assist_0x00666b10_pops_nothing_and_succeeds() {
         use crate::scripting::commands::names::GET_GAME_PLOT_ASSIST;
         let mut w = crate::world::World::default();
-        w.interface.plot_assist = 2;
+        w.interface_mut().plot_assist = 2;
         let cells = [I(7), Value::String("s".into())];
         let (result, stack) = run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &cells);
         assert!(result.is_ok());
@@ -570,9 +572,9 @@ mod tests {
     fn get_game_plot_assist_0x00666b10_follows_the_option() {
         use crate::scripting::commands::names::GET_GAME_PLOT_ASSIST;
         let mut w = crate::world::World::default();
-        w.interface.plot_assist = 0;
+        w.interface_mut().plot_assist = 0;
         assert_eq!(run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]).1, [I(0)]);
-        w.interface.plot_assist = 2;
+        w.interface_mut().plot_assist = 2;
         assert_eq!(run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]).1, [I(2)]);
     }
 

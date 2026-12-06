@@ -128,7 +128,7 @@ fn drive_movies(
     movies: &mut Movies,
 ) {
     // `CloseHud` closed the HUD's seven (core's `Interface::hud_closed`), read before the world is lent to the movies.
-    let hud_was_closed = rules::rules(world).interface.hud_closed;
+    let hud_was_closed = rules::rules(world).interface().hud_closed;
     let Ok(drive) = params.get_mut(world) else { return };
     let Drive {
         time,

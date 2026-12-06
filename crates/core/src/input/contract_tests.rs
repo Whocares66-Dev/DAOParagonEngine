@@ -641,24 +641,24 @@ fn outside_explore_the_cursors_slot_keeps_what_explore_left() {
         walkable_ground: true,
         ..Default::default()
     });
-    w.game_mode_controller.set_mode_for_test(GameMode::Gui);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
     let over_gui = |over_gui| ExploreCursor {
         over_gui,
         ..Default::default()
     };
     w.update_cursor_input_context(&over_gui(true));
-    assert_eq!(w.input.modes.slot(Slot::Cursor), Some(Group::CursorOverGUI.into()));
+    assert_eq!(w.input().modes.slot(Slot::Cursor), Some(Group::CursorOverGUI.into()));
     w.update_cursor_input_context(&over_gui(false));
-    assert_eq!(w.input.modes.slot(Slot::Cursor), None);
+    assert_eq!(w.input().modes.slot(Slot::Cursor), None);
     let mut w = World::default();
     w.update_cursor_input_context(&ExploreCursor {
         walkable_ground: true,
         ..Default::default()
     });
-    w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
     w.update_cursor_input_context(&over_gui(false));
     assert_eq!(
-        w.input.modes.slot(Slot::Cursor),
+        w.input().modes.slot(Slot::Cursor),
         Some(Group::CursorOverStaticGeometry.into())
     );
 }
@@ -828,15 +828,15 @@ fn the_aim_ends_on_a_cancel_or_on_leaving_for_another_mode() {
         size: 2.0,
     };
     let mut w = World::default();
-    w.input.aim.begin_script_targeting(request.clone());
+    w.input_mut().aim.begin_script_targeting(request.clone());
     w.enter_mode(GameMode::Combat);
-    assert!(w.input.aim.is_in_targeting_mode());
+    assert!(w.input().aim.is_in_targeting_mode());
     w.enter_mode(GameMode::Dead);
-    assert!(!w.input.aim.is_in_targeting_mode());
-    w.input.aim.begin_script_targeting(request);
-    let (row, sound) = w.input.aim.cancel();
+    assert!(!w.input().aim.is_in_targeting_mode());
+    w.input_mut().aim.begin_script_targeting(request);
+    let (row, sound) = w.input_mut().aim.cancel();
     assert_eq!((row, sound), (3, "Click"));
-    assert!(!w.input.aim.is_in_targeting_mode());
+    assert!(!w.input().aim.is_in_targeting_mode());
 }
 
 /// The filter after a conversation or a cutscene (`GameModeExplore::Enter` 0x0070E820, `Update` 0x00712F90): for two
@@ -846,14 +846,14 @@ fn the_aim_ends_on_a_cancel_or_on_leaving_for_another_mode() {
 fn for_two_seconds_after_a_cutscene_escape_opens_no_menu() {
     let menu = "ToggleFullScreenGUIMessage MainMenu";
     let mut w = World::default();
-    assert!(w.input.modes.allows_text(menu));
+    assert!(w.input().modes.allows_text(menu));
     w.switch_input_mode(GameMode::Explore, GameMode::Cutscene);
     w.switch_input_mode(GameMode::Cutscene, GameMode::Explore);
-    assert!(!w.input.modes.allows_text(menu));
+    assert!(!w.input().modes.allows_text(menu));
     let second =
         |w: &mut World| super::explore::update_explore_input(&mut crate::scripting::delivery::functions(w), 1.0);
     second(&mut w);
-    assert!(!w.input.modes.allows_text(menu));
+    assert!(!w.input().modes.allows_text(menu));
     second(&mut w);
-    assert!(w.input.modes.allows_text(menu));
+    assert!(w.input().modes.allows_text(menu));
 }

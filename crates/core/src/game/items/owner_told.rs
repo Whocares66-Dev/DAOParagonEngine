@@ -148,7 +148,7 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
     let flags = game.world.inventory_flags;
     if flags & NO_EVENTS == 0 {
         raise_to_controlled(game, InventoryEvent::Added, item);
-        if flags & NO_ALERT == 0 && game.world.game_mode_controller.mode() != GameMode::Loading {
+        if flags & NO_ALERT == 0 && game.world.game_mode_controller().mode() != GameMode::Loading {
             game.world.tell(crate::gui::ItemsReceived);
         }
     }

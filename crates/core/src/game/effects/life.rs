@@ -250,7 +250,7 @@ fn follow_with_camera(world: &mut World, tables: Option<&dyn Data>, holder: u32,
         .and_then(|d| d.m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, ""))
         .is_some_and(|f| f != 0);
     if follows {
-        world.interface.camera_followed.push(holder);
+        world.interface_mut().camera_followed.push(holder);
         e.engine.set(CAMERA_FOLLOWS_MARK, 1);
     }
 }
@@ -495,7 +495,7 @@ pub(super) fn remove(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notif
         return;
     };
     if e.engine.get(CAMERA_FOLLOWS_MARK) == 1 {
-        game.world.interface.camera_followed.retain(|&c| c != holder); // 0x007A0928
+        game.world.interface_mut().camera_followed.retain(|&c| c != holder); // 0x007A0928
     }
     match EngineType::of(e.kind) {
         Some(engine_type) => remove_engine_type(game, engine_type, holder, id, at, &e, notify),

@@ -259,8 +259,8 @@ impl Functions<'_> {
     /// is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
     pub(crate) fn set_training_mode(&mut self, requested: i32) -> Result<(), String> {
         // GetGameMode (CALL 0x005D5E70 at 0x006930BE), read before the interface is borrowed: nothing below changes it.
-        let game_mode = self.game.world.game_mode_controller.mode();
-        let ui = &mut self.game.world.interface;
+        let game_mode = self.game.world.game_mode_controller().mode();
+        let ui = self.game.world.interface_mut();
         let mut mode = requested;
         if mode != 0 {
             let bit = if ui.tutorials.show && mode <= 32 {
@@ -299,10 +299,10 @@ impl Functions<'_> {
             }
             return Ok(());
         }
-        if self.game.world.game_mode_controller.mode().is_explore_or_combat() {
+        if self.game.world.game_mode_controller().mode().is_explore_or_combat() {
             self.game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
-        self.game.world.interface.training_mode = mode; // 0x00692FD0
+        self.game.world.interface_mut().training_mode = mode; // 0x00692FD0
         let controlled = crate::game::party::selection::controlled(self.game.world);
         if self.game.world.get(controlled).is_some() {
             let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
@@ -327,7 +327,7 @@ impl Functions<'_> {
         }
         // The block written is that area's chunk manager's (`area->chunkManager_658->liveAtmosphere`, 0x00664A5B): a set on
         // another area than the last begins from that area's own layout.
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         if ui.atmosphere_area != area {
             ui.atmosphere.clear();
             ui.atmosphere_area = area;
@@ -392,13 +392,13 @@ mod atmosphere_tests {
             run(&mut w, SET_ATMOSPHERE_RGB, &[I(5), F(1.0), F(1.0), F(1.0)]).is_ok(),
             "no area: a bad id returns"
         );
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
         let hero = w.hero();
         w.party_state.selection.put(&[hero]);
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(8), F(1.0)]).is_err());
         assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(5), F(1.0), F(1.0), F(1.0)]).is_err());
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), F(1.0)]).is_ok());
-        assert_eq!(w.interface.atmosphere.len(), 1);
+        assert_eq!(w.interface().atmosphere.len(), 1);
     }
 
     /// ResetAtmosphere does nothing without a controlled area (JZ at 0x00664E94), and clears the sets with one.
@@ -409,10 +409,10 @@ mod atmosphere_tests {
         run(&mut w, SET_ATMOSPHERE, &[I(3), F(1.0)]).unwrap();
         w.party_state.selection.put(&[]); // nobody controlled: no area
         run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
-        assert_eq!(w.interface.atmosphere.len(), 1, "kept: no area, nothing reset");
+        assert_eq!(w.interface().atmosphere.len(), 1, "kept: no area, nothing reset");
         w.party_state.selection.put(&[hero]);
         run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
     }
 
     /// The ids SETATMOSPHERE's jump table (0x00664A77, table 0x00664CE4) sends to its default, -640 (0x00664CD6).
@@ -426,10 +426,10 @@ mod atmosphere_tests {
         for id in (0..=29).filter(|id| !NO_FLOAT.contains(id)) {
             let value = id as f32 + 0.25;
             assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(value)]).is_ok(), "id {id}");
-            let stored = w.interface.atmosphere.iter().find(|(p, _)| *p == id).map(|e| e.1[0]);
+            let stored = w.interface().atmosphere.iter().find(|(p, _)| *p == id).map(|e| e.1[0]);
             assert_eq!(stored, Some(value), "id {id}");
         }
-        assert_eq!(w.interface.atmosphere.len(), 25);
+        assert_eq!(w.interface().atmosphere.len(), 25);
     }
 
     /// 0x00664A10: a second set of one id writes the same slot again, so the last value is the one kept.
@@ -438,7 +438,7 @@ mod atmosphere_tests {
         let (mut w, _area) = world();
         run(&mut w, SET_ATMOSPHERE, &[I(29), F(1.0)]).unwrap();
         run(&mut w, SET_ATMOSPHERE, &[I(29), F(2.5)]).unwrap();
-        let entries: Vec<_> = w.interface.atmosphere.iter().filter(|(p, _)| *p == 29).collect();
+        let entries: Vec<_> = w.interface().atmosphere.iter().filter(|(p, _)| *p == 29).collect();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].1[0], 2.5);
     }
@@ -451,7 +451,7 @@ mod atmosphere_tests {
         for id in NO_FLOAT.into_iter().chain([30, 31, 1000, -1, i32::MIN]) {
             assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(1.0)]).is_err(), "id {id}");
         }
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
     }
 
     /// 0x00664A10: with no controlled area (`JZ` at 0x00664A59) a good id is not set either, and the command succeeds.
@@ -462,7 +462,7 @@ mod atmosphere_tests {
         for id in [0, 3, 29, 8, 30, -1] {
             assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(1.0)]).is_ok(), "id {id}");
         }
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
     }
 
     /// 0x00664A10: a first cell that is no int (`JNZ` at 0x00664A25 not taken) or a second that is no float (`JZ` at
@@ -473,7 +473,7 @@ mod atmosphere_tests {
         assert!(run(&mut w, SET_ATMOSPHERE, &[F(3.0), F(1.0)]).is_err(), "no int first");
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), I(1)]).is_err(), "no float second");
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), Value::String("x".into())]).is_err());
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
     }
 
     /// 0x00664A10 stores the popped float as it is (FLD, FSTP of a float): no clamp, a negative, a large value and zero kept.
@@ -482,7 +482,7 @@ mod atmosphere_tests {
         let (mut w, _area) = world();
         for value in [-7.5, 0.0, 12345.0, 1.0e-3] {
             run(&mut w, SET_ATMOSPHERE, &[I(5), F(value)]).unwrap();
-            let stored = w.interface.atmosphere.iter().find(|(p, _)| *p == 5).map(|e| e.1[0]);
+            let stored = w.interface().atmosphere.iter().find(|(p, _)| *p == 5).map(|e| e.1[0]);
             assert_eq!(stored, Some(value));
         }
     }
@@ -504,7 +504,7 @@ mod atmosphere_tests {
     /// The live value of a field of the hero's area's atmosphere, over the fixture's layout.
     fn live(w: &World, name: &str, layout: Option<&[f32]>) -> Option<Vec<f32>> {
         let area = crate::game::party::selection::get_controlled_area(w);
-        crate::rendering::atmosphere::live_value(name, layout, w.interface.atmosphere_of(area))
+        crate::rendering::atmosphere::live_value(name, layout, w.interface().atmosphere_of(area))
     }
 
     /// While a script has set a value of the controlled creature's area's atmosphere, that area's sky, clouds and fog shall
@@ -554,14 +554,14 @@ mod atmosphere_tests {
         let (mut w, _area) = world();
         run(&mut w, SET_ATMOSPHERE, &[I(24), F(0.5)]).unwrap();
         let set_on = crate::game::party::selection::get_controlled_area(&w);
-        assert_eq!(set_on, w.interface.atmosphere_area);
+        assert_eq!(set_on, w.interface().atmosphere_area);
         let other = set_on.map(|a| a + 1);
-        assert!(w.interface.atmosphere_of(other).is_empty());
+        assert!(w.interface().atmosphere_of(other).is_empty());
         assert_eq!(
             crate::rendering::atmosphere::live_value(
                 "AtmoFogIntensity",
                 Some(&[AREA_FOG_INTENSITY]),
-                w.interface.atmosphere_of(other)
+                w.interface().atmosphere_of(other)
             ),
             Some(vec![AREA_FOG_INTENSITY])
         );
@@ -569,7 +569,7 @@ mod atmosphere_tests {
 
     /// The stored value of a sky entry, by its id.
     fn sky(w: &World, id: i32) -> Option<[f32; 3]> {
-        w.interface.atmosphere.iter().find(|(p, _)| *p == id).map(|e| e.1)
+        w.interface().atmosphere.iter().find(|(p, _)| *p == id).map(|e| e.1)
     }
 
     fn rgb(w: &mut World, id: i32, [r, g, b]: [f32; 3]) -> Result<(), String> {
@@ -586,7 +586,7 @@ mod atmosphere_tests {
         assert_eq!(sky(&w, 0), Some([0.1, 0.0, 0.0]));
         assert_eq!(sky(&w, 1), Some([0.2, 0.0, 0.0]));
         assert_eq!(sky(&w, 2), Some([0.3, 0.0, 0.0]));
-        assert_eq!(w.interface.atmosphere.len(), 3);
+        assert_eq!(w.interface().atmosphere.len(), 3);
     }
 
     /// 0x00664D60, id 21 (0x00664E25): the floats go to block +0x68, +0x6C and +0x70, SetAtmosphere's ids 11, 12 and 13.
@@ -598,7 +598,7 @@ mod atmosphere_tests {
         assert_eq!(sky(&w, 11), Some([0.4, 0.0, 0.0]));
         assert_eq!(sky(&w, 12), Some([0.5, 0.0, 0.0]));
         assert_eq!(sky(&w, 13), Some([0.6, 0.0, 0.0]));
-        assert_eq!(w.interface.atmosphere.len(), 3);
+        assert_eq!(w.interface().atmosphere.len(), 3);
     }
 
     /// 0x00664D60 and 0x00664A10 write the same floats: the later write of either command is the value kept.
@@ -619,7 +619,7 @@ mod atmosphere_tests {
             Some([0.5, 0.0, 0.0]),
             "the colour after SetAtmosphere replaces it"
         );
-        assert_eq!(w.interface.atmosphere.len(), 6);
+        assert_eq!(w.interface().atmosphere.len(), 6);
     }
 
     /// 0x00664D60, id 23 (0x00664DFF): block +0x00..+0x08, no SetAtmosphere id's: one entry of the three floats, a later set
@@ -633,7 +633,7 @@ mod atmosphere_tests {
         assert_eq!(sky(&w, FOG_COLOUR), Some([0.7, 0.8, 0.9]));
         run(&mut w, SET_ATMOSPHERE, &[I(0), F(5.0)]).unwrap();
         assert_eq!(sky(&w, FOG_COLOUR), Some([0.7, 0.8, 0.9]));
-        assert_eq!(w.interface.atmosphere.len(), 2);
+        assert_eq!(w.interface().atmosphere.len(), 2);
     }
 
     /// 0x00664D60: with an area, any id but 20, 21 and 23 returns -640 (0x00664DF4) and sets nothing.
@@ -643,7 +643,7 @@ mod atmosphere_tests {
         for id in [22, 19, 24, 0, 1, 11, -1, i32::MIN] {
             assert!(rgb(&mut w, id, [1.0, 1.0, 1.0]).is_err(), "id {id}");
         }
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
     }
 
     /// 0x00664D60: with no controlled area (`JZ` at 0x00664DD1) any id, a good one included, returns 0 and sets nothing.
@@ -654,7 +654,7 @@ mod atmosphere_tests {
         for id in [SUN_COLOUR, CLOUD_COLOUR, FOG_COLOUR, 22, -1] {
             assert!(rgb(&mut w, id, [1.0, 1.0, 1.0]).is_ok(), "id {id}");
         }
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
     }
 
     /// 0x00664D60: a first cell that is no int, or any of the three after it that is no float, fails with -639 (0x00664D76).
@@ -665,7 +665,7 @@ mod atmosphere_tests {
         assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(SUN_COLOUR), I(1), F(1.0), F(1.0)]).is_err());
         assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(SUN_COLOUR), F(1.0), I(1), F(1.0)]).is_err());
         assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(FOG_COLOUR), F(1.0), F(1.0), I(1)]).is_err());
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
     }
 
     /// 0x00664D60 stores each float as popped (FLD, FSTP at 0x00664DFF..0x00664E5E), with no clamp: values below 0 and above
@@ -703,7 +703,7 @@ mod atmosphere_tests {
         rgb(&mut w, CLOUD_COLOUR, [0.4, 0.5, 0.6]).unwrap();
         rgb(&mut w, FOG_COLOUR, [0.7, 0.8, 0.9]).unwrap();
         assert!(run(&mut w, RESET_ATMOSPHERE, &[]).is_ok());
-        assert!(w.interface.atmosphere.is_empty(), "{:?}", w.interface.atmosphere);
+        assert!(w.interface().atmosphere.is_empty(), "{:?}", w.interface().atmosphere);
     }
 
     /// 0x00664E80: after a reset the set commands write over the restored block again, each set taken afresh.
@@ -717,7 +717,7 @@ mod atmosphere_tests {
         assert_eq!(sky(&w, 3), None, "the reset value is not brought back");
         assert_eq!(sky(&w, 4), Some([2.0, 0.0, 0.0]));
         assert_eq!(sky(&w, FOG_COLOUR), Some([0.1, 0.2, 0.3]));
-        assert_eq!(w.interface.atmosphere.len(), 2);
+        assert_eq!(w.interface().atmosphere.len(), 2);
     }
 
     /// 0x00664E80 pops nothing and pushes nothing, and answers 0 (`XOR EAX, EAX` at 0x00664EA1) with or without an area and
@@ -730,7 +730,7 @@ mod atmosphere_tests {
         let stack = crate::test_support::call_counted(&mut w, hero, RESET_ATMOSPHERE, &under, 0);
         assert_eq!(stack.len(), 2);
         assert!(stack.contains(&I(5)) && stack.contains(&F(1.5)));
-        assert!(w.interface.atmosphere.is_empty());
+        assert!(w.interface().atmosphere.is_empty());
         w.party_state.selection.put(&[]);
         assert!(run(&mut w, RESET_ATMOSPHERE, &[]).is_ok(), "no area: still 0");
     }
@@ -752,7 +752,7 @@ mod tests {
         let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
         assert_eq!(
-            w.game_mode_controller
+            w.game_mode_controller()
                 .requests()
                 .iter()
                 .map(|r| r.mode)
@@ -880,7 +880,7 @@ mod tests {
                 assert!(f.game.printed().is_empty());
             }
             assert!(w.told::<crate::gui::sound::SoundRequest>().is_empty());
-            assert!(!w.interface.end_credits_music);
+            assert!(!w.interface().end_credits_music);
         }
     }
 
@@ -1052,12 +1052,12 @@ mod tests {
         use crate::gui::quickbar::QuickSlot;
         let (mut w, area) = crate::test_support::world();
         let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
-        let bar = w.interface.quickbars.entry(c).or_default();
+        let bar = w.interface_mut().quickbars.entry(c).or_default();
         bar.slots.insert((0, 0), QuickSlot::ability(100));
         bar.slots.insert((0, 1), QuickSlot::ability(103));
         let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(0)]);
         assert!(ok);
-        let mut slots: Vec<_> = w.interface.quickbars[&c]
+        let mut slots: Vec<_> = w.interface().quickbars[&c]
             .slots
             .iter()
             .map(|(k, s)| (*k, s.ability))

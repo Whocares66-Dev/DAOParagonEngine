@@ -30,7 +30,7 @@ fn the_host_parts_run_under_the_mode_the_switch_entered_and_the_frames_clock() {
     w.set_game_mode(GameMode::PartyPicker, false);
     let mut seen = Vec::new();
     walk(&mut w, &mut |w, part| {
-        seen.push((part, w.game_mode_controller.mode(), w.clock().now))
+        seen.push((part, w.game_mode_controller().mode(), w.clock().now))
     });
     assert_eq!(
         seen[..2],
@@ -54,7 +54,7 @@ fn a_conversation_left_by_the_switch_is_left_at_the_switchs_host_part() {
     let mut seen = Vec::new();
     walk(&mut w, &mut |w, part| {
         if matches!(part, HostPart::Switched | HostPart::Client) {
-            seen.push((part, w.game_mode_controller.mode()));
+            seen.push((part, w.game_mode_controller().mode()));
         }
     });
     assert_eq!(

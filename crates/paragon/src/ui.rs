@@ -81,8 +81,8 @@ use bevy::prelude::*;
 pub(crate) struct FloatyLayerPlayed;
 
 /// The scripts' floaty requests dropped where no floaty layer plays them (no interface, or its movie not played).
-pub(crate) fn drop_floaty_requests(mut state: crate::scripting::rules::StateMut) {
-    if !state.interface.floaties.is_empty() {
-        state.interface.floaties.clear();
+pub(crate) fn drop_floaty_requests(mut interface: ResMut<paragon_core::gui::Interface>) {
+    if !interface.floaties.is_empty() {
+        interface.floaties.clear();
     }
 }

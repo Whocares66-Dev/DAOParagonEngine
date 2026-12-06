@@ -366,7 +366,7 @@ pub fn handle_message_char_gen_end_message(
                     steps.push(CharGenEndStep::UpdateCharacterPortrait);
                     steps.push(CharGenEndStep::WriteHeroStatsXml);
                 }
-            } else if heros_end && !world.interface.can_level_up.contains(&hero) {
+            } else if heros_end && !world.interface().can_level_up.contains(&hero) {
                 // 0x007FCC99: then to 0x007FCD12, whose drain a level-up's mode skips.
                 steps.push(CharGenEndStep::RecordStorySoFarLevelUp);
             }

@@ -187,7 +187,7 @@ mod visibility;
 /// its own), the time slice's real clock still: what most tests start from.
 pub(super) fn world() -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
-    w.slice.set_clock(|| 0);
+    w.slice_mut().set_clock(|| 0);
     (w, area)
 }
 
@@ -356,17 +356,17 @@ pub(super) fn set_animation_paused(w: &mut World, on: bool) {
 
 /// The tutorial control's training mode (+0x88), as a tutorial's script sets it.
 pub(super) fn training(w: &mut World, mode: i32) {
-    w.interface.training_mode = mode;
+    w.interface_mut().training_mode = mode;
 }
 
 /// The tutorial control's pause byte (+0x84), set as a tutorial's popup sets it, or read.
 pub(super) fn set_tutorial_paused(w: &mut World, on: bool) {
-    w.interface.tutorials.paused = on;
+    w.interface_mut().tutorials.paused = on;
 }
 
 /// The tutorial control's pause byte (+0x84).
 pub(super) fn tutorial_paused(w: &World) -> bool {
-    w.interface.tutorials.paused
+    w.interface().tutorials.paused
 }
 
 /// The game mode switched to at once, as `GameModeController::SwitchMode` (0x00641D30) makes it.
@@ -376,12 +376,12 @@ pub(super) fn switch_mode(w: &mut World, mode: crate::gui::GameMode) {
 
 /// The game mode as the controller holds it, with no switch made (a test's starting mode).
 pub(super) fn in_mode(w: &mut World, mode: crate::gui::GameMode) {
-    w.game_mode_controller.set_mode_for_test(mode);
+    w.game_mode_controller_mut().set_mode_for_test(mode);
 }
 
 /// The game mode now.
 pub(super) fn mode(w: &World) -> crate::gui::GameMode {
-    w.game_mode_controller.mode()
+    w.game_mode_controller().mode()
 }
 
 /// Whether the world is held by a cutscene.
@@ -532,7 +532,7 @@ pub(super) fn out_of_time(count: usize, kind: i32) -> World {
         assert!(queue_kind(&mut w, (0, 0), kind));
     }
     let now = std::sync::atomic::AtomicI64::new(0);
-    w.slice
+    w.slice_mut()
         .set_clock(move || now.fetch_add(PAST_ANY_BUDGET_US, std::sync::atomic::Ordering::Relaxed));
     w
 }
@@ -546,7 +546,7 @@ pub(super) fn loading(w: &mut World) {
 pub(super) fn slice_clock(w: &mut World) -> Arc<std::sync::atomic::AtomicI64> {
     let clock = Arc::new(std::sync::atomic::AtomicI64::new(0));
     let read = clock.clone();
-    w.slice
+    w.slice_mut()
         .set_clock(move || read.load(std::sync::atomic::Ordering::Relaxed));
     clock
 }
@@ -570,7 +570,7 @@ pub(super) fn listed_as(w: &mut World, id: u32, level: i32) -> u32 {
 
 /// Whether `o` is on the AI master's update list of `level` (`AIMaster::levelLists`).
 pub(super) fn on_update_list(w: &World, level: usize, o: u32) -> bool {
-    w.slice.list(level).contains(&o)
+    w.slice().list(level).contains(&o)
 }
 
 /// One frame's level pass in which each object updated but the hero draws `Random(bound)` (0x0064EAB0) from the world's
@@ -946,14 +946,14 @@ pub(super) fn install_asked(
 
 /// The tutorial control (the module's +0x498), as the interface reads it.
 pub(super) fn tutorial_control(w: &World) -> &crate::gui::tutorials::TutorialControl {
-    &w.interface.tutorials
+    &w.interface().tutorials
 }
 
 /// The tutorial control switched off and its tutorials not shown (`Enabled` +0x74, the `ShowTutorials` option), as the
 /// options leave it.
 pub(super) fn tutorials_off(w: &mut World) {
-    w.interface.tutorials.enabled = false;
-    w.interface.tutorials.show = false;
+    w.interface_mut().tutorials.enabled = false;
+    w.interface_mut().tutorials.show = false;
 }
 
 /// A creature whose template declares the local int COUNT (1) and UNTOUCHED (2) and the float RATE (1.5), in [`world`]'s
@@ -997,7 +997,8 @@ pub(super) const FADE_MS: f64 = 500.0;
 /// shown and whole.
 pub(super) fn fading_world() -> (World, u32) {
     let mut w = bare_world();
-    w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
+    w.game_mode_controller_mut()
+        .set_mode_for_test(crate::gui::GameMode::Explore);
     let here = area_of(&w, w.hero());
     let p = object(&mut w, here, ObjectType::Placeable, "p", Vec3::ZERO);
     (w, p)
@@ -1082,7 +1083,7 @@ pub(super) fn corpse_faded_to(w: &mut World, c: u32, fade: Option<f32>) {
 
 /// The graphics detail level set in the options (`SetGraphicsDetailLevel` 0x00458EB0).
 pub(super) fn graphics_detail(w: &mut World, level: i32) {
-    w.interface.creature_show_distance = crate::world::objects::scene::creature_show_distance(level);
+    w.interface_mut().creature_show_distance = crate::world::objects::scene::creature_show_distance(level);
 }
 
 /// `c` fighting `target` (its combat data's attack target), or no one.
@@ -1102,7 +1103,7 @@ pub(super) fn loaded_inactive(w: &mut World, o: u32) {
 
 /// `o` held by the conversation running in the dialogue mode (`Conversation::HasParticipant`), or by a cutscene.
 pub(super) fn held_by_scene(w: &mut World, o: u32, mode: crate::gui::GameMode) {
-    w.game_mode_controller.set_mode_for_test(mode);
+    w.game_mode_controller_mut().set_mode_for_test(mode);
     w.insert_scene_bound(o);
 }
 
@@ -2021,12 +2022,12 @@ pub(super) fn module_loads(w: &mut World, from_save: bool) -> crate::scripting::
 /// party picker table `given` (as SetPartyPickerStage gives them): (area, table).
 pub(super) fn stage_names(given: (&str, &str)) -> (String, String) {
     let mut w = bare_world();
-    w.interface.party_picker_area = given.0.into();
-    w.interface.party_picker_table = given.1.into();
+    w.interface_mut().party_picker_area = given.0.into();
+    w.interface_mut().party_picker_table = given.1.into();
     crate::world::area::default_char_stage_names(&mut w);
     (
-        w.interface.party_picker_area.clone(),
-        w.interface.party_picker_table.clone(),
+        w.interface().party_picker_area.clone(),
+        w.interface().party_picker_table.clone(),
     )
 }
 
@@ -2113,7 +2114,7 @@ pub(super) const LIST_SCRIPT_EVENT: i32 = 0x50;
 pub(super) fn list_of_two() -> World {
     let mut w = bare_world();
     let entries = [("a", "l"), ("b", "l")];
-    w.list_order = crate::world::transition::ListOrder(
+    w.module_lists_mut().list_order = crate::world::transition::ListOrder(
         entries
             .iter()
             .map(|(a, l)| crate::world::transition::ListEntry::read(a, l, None))
@@ -2806,7 +2807,7 @@ pub(super) fn active_byte(w: &mut World, id: u32, active: bool) {
 /// The campaign's area lists as the module reads them (`CSAreaList::ReadAreas` 0x006FBFF0): each entry (area tag, list,
 /// Area_ID) in the read order, none of their areas built.
 pub(super) fn lists(w: &mut World, entries: &[(&str, &str, Option<u32>)]) {
-    w.list_order = crate::world::transition::ListOrder(
+    w.module_lists_mut().list_order = crate::world::transition::ListOrder(
         entries
             .iter()
             .map(|&(a, l, id)| crate::world::transition::ListEntry::read(a, l, id))
@@ -2860,12 +2861,12 @@ pub(super) fn arrival_read(w: &mut World, target: &str, row: bool) -> (bool, i32
         w.set_load_kind(arrival_load_kind(same) as i32);
         true
     });
-    (failed.is_some(), w.interface.loading_kind)
+    (failed.is_some(), w.interface().loading_kind)
 }
 
 /// Whether the load is under way, whether it shows the world map as its screen, and its error.
 pub(super) fn load_state(w: &World) -> (bool, bool, i32) {
-    let i = &w.interface;
+    let i = w.interface();
     (i.loading.active, i.loading_world_map_asked, i.loading_error)
 }
 
@@ -2876,7 +2877,7 @@ pub(super) fn loading_kind(w: &mut World, kind: i32) {
 
 /// The load's kind.
 pub(super) fn load_kind(w: &World) -> i32 {
-    w.interface.loading_kind
+    w.interface().loading_kind
 }
 
 /// The waypoint the arrival names, found as `ReadArrivalPoint` finds it (`GetWaypointIdByTag` 0x005FF890): its place and
@@ -3126,7 +3127,8 @@ fn entry_table(cells: &crate::test_support::TableRows) -> crate::test_support::T
 pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     use crate::math::Vec2;
     let (mut w, area) = world();
-    w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
+    w.game_mode_controller_mut()
+        .set_mode_for_test(crate::gui::GameMode::Loading);
     let hero = w.hero();
     let trigger = object(&mut w, area, ObjectType::Trigger, "t", Vec3::ZERO);
     w.script_state_mut(trigger).expect("the trigger").script = "plate".into();
@@ -3208,12 +3210,12 @@ pub(super) fn list_step(w: &mut World) -> bool {
 
 /// The area list's step cursor (`CSAreaList` +0xC4).
 pub(super) fn list_cursor(w: &World) -> usize {
-    w.area_cursor
+    w.module_lists().area_cursor
 }
 
 /// The current list made the one named `list` behind the module's back (a list of no entries).
 pub(super) fn current_list_named(w: &mut World, list: &str) {
-    w.current_list = Some(list.into());
+    w.module_lists_mut().current_list = Some(list.into());
 }
 
 /// The area of the list made as `CSAreaList::LoadAreas` (0x006FABB0) makes it: under the id asked for it, the save tree's
@@ -3284,7 +3286,8 @@ pub(super) fn read_areas(
 
 /// The list "l" read anew from `elements` (the module's read of its file), replacing what it held.
 pub(super) fn list_read(w: &mut World, elements: &[(Option<String>, Option<u32>)]) {
-    w.list_order = crate::world::transition::ListOrder(crate::world::transition::read_areas("l", elements, |_| None));
+    w.module_lists_mut().list_order =
+        crate::world::transition::ListOrder(crate::world::transition::read_areas("l", elements, |_| None));
 }
 
 /// A creature parked in `area`'s pool `pool` as `CreatePoolCreatures` (0x00687570) leaves one: tagged `tag`, at the

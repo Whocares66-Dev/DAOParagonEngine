@@ -159,8 +159,8 @@ impl LoadScreen {
 
 /// The engine's load mode (9) is under way for a load, not a save: a save's loading mode (kind 3) shows the Saving
 /// scene, not this one (saving.rs).
-pub fn load_mode(state: &paragon_core::world::WorldState) -> bool {
-    state.game_mode_controller.mode() == GameMode::Loading && state.interface.loading_kind != 3
+pub fn load_mode(world: &paragon_core::world::World) -> bool {
+    world.game_mode_controller().mode() == GameMode::Loading && world.interface().loading_kind != 3
 }
 
 fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, With<Backdrop>>) {
@@ -218,12 +218,12 @@ fn run(world: &mut World, frame: &mut SystemState<RunFrame>) {
     let seen = {
         let script = rules::rules(world);
         RulesSeen {
-            mode: script.game_mode_controller.mode(),
+            mode: script.game_mode_controller().mode(),
             loading: load_mode(script),
-            loaded_from_save: script.save_marks.loaded_from_save(),
-            load_hint: script.interface.load_hint,
-            world_map_asked: script.interface.loading_world_map_asked,
-            travel_state: script.world_map.travel_state().number(),
+            loaded_from_save: script.save_marks().loaded_from_save(),
+            load_hint: script.interface().load_hint,
+            world_map_asked: script.interface().loading_world_map_asked,
+            travel_state: script.world_map().travel_state().number(),
         }
     };
     let Ok(frame) = frame.get_mut(world) else {
@@ -231,7 +231,7 @@ fn run(world: &mut World, frame: &mut SystemState<RunFrame>) {
     };
     let told = run_screen(frame, &seen);
     if told.hint_taken {
-        rules::rules_mut(world).interface.load_hint = None;
+        rules::rules_mut(world).interface_mut().load_hint = None;
     }
     // Load step 7 waits on the world map's movie only while the load's screen is the world map (+0x14C == 0x10) and its scene is
     // up (GUIWorldMap +0xBC; 0x006C91F2, 0x006C9206): the script world holds POSTLOADEXIT under the same two tests. Told every

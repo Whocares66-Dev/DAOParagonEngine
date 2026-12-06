@@ -188,7 +188,7 @@ fn listed(ran: &[(String, u32, i32)]) -> Vec<&str> {
 #[test]
 fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit() {
     let mut w = world();
-    w.module_name = "single player".into();
+    w.module_lists_mut().module_name = "single player".into();
     let [a, b, c] = [("a", "list_one"), ("b", "list_one"), ("c", "list_two")].map(|(tag, list)| {
         let o = w.add(ObjectType::Area, tag, tag, 0, Vec3::ZERO);
         w.get_mut(o).unwrap().list = list.into();
@@ -233,7 +233,7 @@ fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit() {
     );
     // The stage entered before any list: the first list entered after still runs its scripts.
     let mut w = world();
-    w.module_name = SINGLE_PLAYER.into();
+    w.module_lists_mut().module_name = SINGLE_PLAYER.into();
     let stage = w.add(ObjectType::Area, SHARED_STAGE, SHARED_STAGE, 0, Vec3::ZERO);
     w.get_mut(stage).unwrap().list = SHARED_STAGE.into();
     let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
@@ -247,8 +247,8 @@ fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit() {
 
 /// `list` made the current list and brought to its run (the area step at 0x006FA700), then `run_due` once: who ran what.
 fn run_list(w: &mut World, book: &mut Book, table: &PrcTable, list: &str) -> Dispatched {
-    w.list_scripts.entered(Some(list.to_owned()));
-    w.list_scripts.preload_ran();
+    w.module_lists_mut().list_scripts.entered(Some(list.to_owned()));
+    w.module_lists_mut().list_scripts.preload_ran();
     run_again(w, book, table)
 }
 
@@ -350,24 +350,28 @@ fn a_new_list_starts_unrun_at_its_first_entry_with_its_own_scripts() {
     let table = prc(&[(1, "list_one", "one"), (2, "list_two", "two"), (3, "any", "s")]);
     let mut enter_and_step = |w: &mut World, area: u32| {
         w.enter(area);
-        w.list_scripts.preload_ran();
+        w.module_lists_mut().list_scripts.preload_ran();
         ran(&run_again(w, &mut book, &table))
             .into_iter()
             .map(|r| r.0.to_owned())
             .collect::<Vec<_>>()
     };
     assert_eq!(enter_and_step(&mut w, a), ["one", "s"]);
-    w.area_cursor = 1;
+    w.module_lists_mut().area_cursor = 1;
     assert!(
         enter_and_step(&mut w, b).is_empty(),
         "another area of the same list: none"
     );
-    assert_eq!(w.area_cursor, 1, "its cursor where it was");
-    w.area_cursor = 3;
+    assert_eq!(w.module_lists().area_cursor, 1, "its cursor where it was");
+    w.module_lists_mut().area_cursor = 3;
     assert_eq!(
         enter_and_step(&mut w, c),
         ["two", "s"],
         "a new list: its own, not the previous one's"
     );
-    assert_eq!(w.area_cursor, 0, "a new list's cursor at its first entry");
+    assert_eq!(
+        w.module_lists().area_cursor,
+        0,
+        "a new list's cursor at its first entry"
+    );
 }

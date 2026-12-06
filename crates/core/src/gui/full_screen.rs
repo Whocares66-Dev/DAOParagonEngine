@@ -486,7 +486,7 @@ impl Tree {
             self.handle_message_hide_full_screen_gui_message(world, true);
             return Toggled::Hidden;
         }
-        let mode = world.game_mode_controller.mode();
+        let mode = world.game_mode_controller().mode();
         match self.handle_message_set_full_screen_gui_message(name, world_map_status, mode) {
             Some(shown) => Toggled::Shown(shown),
             None => Toggled::Refused,
@@ -579,7 +579,7 @@ impl Tree {
     /// dead mode stays under it until its leave pops it. The loot panel is the inventory on the stack
     /// (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
     pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) {
-        let mode = world.game_mode_controller.mode();
+        let mode = world.game_mode_controller().mode();
         follow.over_death = self.any_screen() && (follow.over_death || mode == GameMode::Dead);
         let asks = self.front_end == super::tree::IN_GAME
             && (self.up(Screen::PopupLayer)
@@ -587,7 +587,7 @@ impl Tree {
                     && self.any_screen()
                     && !follow.over_death));
         // The screens as they stand now, which the switch's `OnGameModeChanged` asks of them.
-        self.report_screens(&mut world.interface);
+        self.report_screens(world.interface_mut());
         if std::mem::replace(&mut follow.asked, asks) != asks {
             follow.entered = false;
             if asks {
@@ -606,11 +606,11 @@ impl Tree {
             self.select_default_character(redirect);
         } else if mode != GameMode::Gui && follow.entered {
             follow.entered = false;
-            let map_loading = mode == GameMode::Loading && world.interface.loading_world_map_asked;
+            let map_loading = mode == GameMode::Loading && world.interface().loading_world_map_asked;
             let map_loading = super::system::keeps_world_map_up(
                 map_loading,
                 self.up(Screen::WorldMap),
-                world.world_map.travel_state().number(),
+                world.world_map().travel_state().number(),
             );
             if !map_loading {
                 self.pop_full_screens();

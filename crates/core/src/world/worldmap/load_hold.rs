@@ -49,18 +49,18 @@ impl WorldMap {
 impl World {
     /// The host's load screen says whether the world map is the load's screen and is up.
     pub fn set_world_map_load_screen(&mut self, up: bool) {
-        self.world_map.load_hold.load_screen = up;
+        self.world_map_mut().load_hold.load_screen = up;
     }
 
     /// The movie's answer to `GetTravelling`, asked each frame by the host while a leg is under way.
     pub fn set_world_map_movie_travelling(&mut self, travelling: bool) {
-        self.world_map.load_hold.movie_travelling = travelling;
+        self.world_map_mut().load_hold.movie_travelling = travelling;
     }
 
     /// Whether the area load holds this event: the area's POSTLOADEXIT waits while the map is the load's screen and its
     /// movie is travelling (0x006C91F2 to 0x006C9233). A journey the movie never drew, or a screen gone, holds nothing.
     pub(crate) fn world_map_holds(&self, kind: i32) -> bool {
-        let hold = &self.world_map.load_hold;
+        let hold = &self.world_map().load_hold;
         hold.load_screen && hold.movie_travelling && POSTLOADEXIT.contains(&kind)
     }
 
@@ -79,7 +79,7 @@ impl World {
     /// pause ([`World::set_paused`]), whoever paused before. Step 7's first test, the area's resources still loading
     /// (0x006C91D6), never holds here: the host has loaded them before the steps begin.
     pub(crate) fn load_step_pause(&mut self, released: Option<i32>) {
-        let hold = &self.world_map.load_hold;
+        let hold = &self.world_map().load_hold;
         match released {
             Some(kind) if POSTLOADEXIT.contains(&kind) => {
                 self.set_paused(false);

@@ -46,6 +46,23 @@ pub struct ChanterBoard {
     pub entries: Vec<ChanterEntry>,
 }
 
+/// The Chanter's board ShowChantersGUI built, for the screen; none until then and after it is cleared. A resource of
+/// the rules' world, reached through [`World::chanter_board`](crate::world::World::chanter_board).
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::resource::Resource)]
+pub struct ChanterBoardKept(pub Option<ChanterBoard>);
+
+impl crate::world::World {
+    /// The Chanter's board kept for the screen ([`ChanterBoardKept`]): none until ShowChantersGUI builds one.
+    pub fn chanter_board(&self) -> &Option<ChanterBoard> {
+        &self.ecs().resource::<ChanterBoardKept>().0
+    }
+
+    /// [`Self::chanter_board`], to change it.
+    pub fn chanter_board_mut(&mut self) -> &mut Option<ChanterBoard> {
+        &mut self.ecs_mut().resource_mut::<ChanterBoardKept>().into_inner().0
+    }
+}
+
 impl ChanterBoard {
     /// `ChanterBoard::AddEntry` (0x006F3370): the plot found by its resref exactly (`ForScript_GetPlotGUID` 0x0075CB30, at
     /// 0x006F33DA) and its visible flag set (`PlotManager::GetPlotFlag` 0x0075EA60, no script call, owner -1, at 0x006F33F6),
@@ -147,7 +164,7 @@ impl Functions<'_> {
     /// ("Chanters")` sent to the GUI system (`Messages::Send` at 0x00662FEB).
     pub fn show_chanters(&mut self, id: i32) {
         let board = self.build_chanter_board(id);
-        self.game.world.chanter_board = Some(board);
+        *self.game.world.chanter_board_mut() = Some(board);
         crate::gui::panels::openers::ask(
             self.game.world,
             crate::gui::panels::openers::ScreenAsk::FullScreen(crate::gui::full_screen::Screen::Chanters),
@@ -163,7 +180,7 @@ impl Functions<'_> {
         let Some(entry) = self
             .game
             .world
-            .chanter_board
+            .chanter_board_mut()
             .as_mut()
             .and_then(|b| b.entries.get_mut(index))
         else {
@@ -182,7 +199,7 @@ impl Functions<'_> {
     /// and the board freed and the journal's ChanterBoard attribute left empty (its change told to its observers, the
     /// attribute's slot +0x24 at 0x006F25D7: here the screen's copy, which the host takes again); with none, nothing.
     pub fn clear_chanter_board(&mut self) {
-        self.game.world.chanter_board = None;
+        *self.game.world.chanter_board_mut() = None;
     }
 }
 
@@ -396,9 +413,9 @@ mod tests {
         let (mut w, _) = board_world();
         let mut f = functions(&mut w);
         f.show_chanters(3);
-        assert!(f.game.world.chanter_board.is_some());
+        assert!(f.game.world.chanter_board().is_some());
         f.clear_chanter_board();
-        assert!(f.game.world.chanter_board.is_none());
+        assert!(f.game.world.chanter_board().is_none());
         assert!(!f.accept_chanters_quest(0));
     }
 
@@ -411,7 +428,7 @@ mod tests {
         f.show_chanters(3);
         f.game
             .world
-            .chanter_board
+            .chanter_board_mut()
             .as_mut()
             .unwrap()
             .entries
@@ -421,7 +438,7 @@ mod tests {
         let refs: Vec<_> = f
             .game
             .world
-            .chanter_board
+            .chanter_board()
             .as_ref()
             .unwrap()
             .entries
@@ -437,11 +454,11 @@ mod tests {
         let (mut w, _) = board_world();
         let mut f = functions(&mut w);
         f.clear_chanter_board();
-        assert!(f.game.world.chanter_board.is_none());
+        assert!(f.game.world.chanter_board().is_none());
         f.show_chanters(3);
         f.clear_chanter_board();
         f.clear_chanter_board();
-        assert!(f.game.world.chanter_board.is_none());
+        assert!(f.game.world.chanter_board().is_none());
         assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
     }
 
@@ -460,7 +477,7 @@ mod tests {
             .plots
             .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         f.show_chanters(3);
-        let board = f.game.world.chanter_board.as_ref().unwrap();
+        let board = f.game.world.chanter_board().as_ref().unwrap();
         let entries: Vec<_> = board
             .entries
             .iter()
@@ -600,10 +617,10 @@ mod tests {
         f.game.scripts = Some(&mut scripts);
         assert!(!f.accept_chanters_quest(0));
         f.show_chanters(3);
-        let before = f.game.world.chanter_board.clone();
+        let before = f.game.world.chanter_board().clone();
         assert!(!f.accept_chanters_quest(2));
         assert!(!f.accept_chanters_quest(usize::MAX));
-        assert_eq!(f.game.world.chanter_board, before);
+        assert_eq!(*f.game.world.chanter_board(), before);
         assert!(!f.plot_flag("lot100pt_bears", 2, OBJECT_INVALID, false));
         assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
     }
@@ -620,7 +637,7 @@ mod tests {
             .plots
             .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         assert!(f.accept_chanters_quest(1));
-        let board = f.game.world.chanter_board.as_ref().unwrap();
+        let board = f.game.world.chanter_board().as_ref().unwrap();
         let entries: Vec<_> = board
             .entries
             .iter()
@@ -668,7 +685,7 @@ mod tests {
     #[test]
     fn accept_of_an_unresolved_plot_sets_nothing_and_answers_true() {
         let (mut w, _) = board_world();
-        w.chanter_board = Some(ChanterBoard {
+        *w.chanter_board_mut() = Some(ChanterBoard {
             entries: vec![entry("LOT100PT_BEARS", 2), entry("nowhere", 2)],
             ..ChanterBoard::default()
         });
@@ -680,7 +697,7 @@ mod tests {
         assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
         f.game.scripts = None;
         assert!(!f.plot_flag("lot100pt_bears", 2, OBJECT_INVALID, false));
-        let board = f.game.world.chanter_board.as_ref().unwrap();
+        let board = f.game.world.chanter_board().as_ref().unwrap();
         assert!(board.entries.iter().all(|e| e.accepted));
     }
 
@@ -696,7 +713,7 @@ mod tests {
         let mut f = functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         f.show_chanters(3);
-        assert!(f.game.world.chanter_board.as_ref().unwrap().entries[1].accepted);
+        assert!(f.game.world.chanter_board().as_ref().unwrap().entries[1].accepted);
         assert!(f.accept_chanters_quest(1));
         assert!(f.accept_chanters_quest(1));
         assert_eq!(script_runs(f.game.printed()).len(), 2, "{:?}", f.game.take_printed());
@@ -809,7 +826,7 @@ mod tests {
         w.plots.load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
         let mut f = functions(&mut w);
         f.show_chanters(3);
-        let board = f.game.world.chanter_board.clone().unwrap();
+        let board = f.game.world.chanter_board().clone().unwrap();
         assert_eq!(
             (board.header.as_str(), board.label.as_str()),
             ("text 337587", "Lothering")
@@ -831,9 +848,9 @@ mod tests {
         assert!(f.accept_chanters_quest(0));
         assert!(!f.accept_chanters_quest(2));
         assert!(f.plot_flag("lot100pt_bears", 2, OBJECT_INVALID, false));
-        assert!(f.game.world.chanter_board.as_ref().unwrap().entries[0].accepted);
+        assert!(f.game.world.chanter_board().as_ref().unwrap().entries[0].accepted);
         f.clear_chanter_board();
-        assert!(f.game.world.chanter_board.is_none() && !f.accept_chanters_quest(0));
+        assert!(f.game.world.chanter_board().is_none() && !f.accept_chanters_quest(0));
         // No header string: "?" and the label.
         assert_eq!(f.build_chanter_board(7).header, "?Camp");
         // A board with no row is empty.
@@ -927,7 +944,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(sheet);
         f.show_chanters(BOARD);
-        f.game.world.chanter_board.clone().expect("a board is always kept")
+        f.game.world.chanter_board().clone().expect("a board is always kept")
     }
 
     fn refs(board: &ChanterBoard) -> Vec<&str> {
@@ -943,7 +960,7 @@ mod tests {
     #[test]
     fn build_chanter_board_replaces_the_old_board_even_without_tables() {
         let (mut w, _) = board_world();
-        w.chanter_board = Some(ChanterBoard {
+        *w.chanter_board_mut() = Some(ChanterBoard {
             id: 9,
             header: "old".into(),
             texture: "old.tga".into(),
@@ -959,7 +976,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&sheet);
         f.show_chanters(BOARD);
-        let board = f.game.world.chanter_board.as_ref().expect("a board is kept");
+        let board = f.game.world.chanter_board().as_ref().expect("a board is kept");
         assert_eq!((board.id, shape(board)), (BOARD, ("", "", 0)));
     }
 
@@ -1119,7 +1136,7 @@ mod tests {
         let (result, stack) = show_chanters_gui(&mut w, &[Value::Int(3)]);
         assert!(result.is_ok(), "{result:?}");
         assert!(stack.is_empty(), "{stack:?}");
-        assert_eq!(w.chanter_board.as_ref().map(|b| b.id), Some(3));
+        assert_eq!(w.chanter_board().as_ref().map(|b| b.id), Some(3));
     }
 
     /// 0x00662F88: a cell that is no int (or none) fails the command (-639 at 0x00662F8A) before the board is built.
@@ -1129,7 +1146,7 @@ mod tests {
         assert!(show_chanters_gui(&mut w, &[]).0.is_err());
         assert!(show_chanters_gui(&mut w, &[Value::Float(3.0)]).0.is_err());
         assert!(show_chanters_gui(&mut w, &[Value::String("3".into())]).0.is_err());
-        assert!(w.chanter_board.is_none());
+        assert!(w.chanter_board().is_none());
     }
 
     /// 0x00662F91..0x00662FA3: the popped int is the board BuildChanterBoard builds, kept as it built it.
@@ -1137,7 +1154,7 @@ mod tests {
     fn open_chanters_gui_builds_the_board_it_is_given() {
         let (mut w, _) = board_world();
         assert!(show_chanters_gui(&mut w, &[Value::Int(3)]).0.is_ok());
-        let kept = w.chanter_board.clone().expect("the board is kept");
+        let kept = w.chanter_board().clone().expect("the board is kept");
         let (mut fresh, _) = board_world();
         let built = functions(&mut fresh).build_chanter_board(3);
         assert_eq!(kept, built);
@@ -1151,7 +1168,7 @@ mod tests {
         let (mut w, _) = board_world();
         assert!(show_chanters_gui(&mut w, &[Value::Int(3)]).0.is_ok());
         assert!(show_chanters_gui(&mut w, &[Value::Int(7)]).0.is_ok());
-        let board = w.chanter_board.as_ref().expect("a board is kept");
+        let board = w.chanter_board().as_ref().expect("a board is kept");
         assert_eq!((board.id, board.header.as_str()), (7, "?Camp"));
         assert!(board.entries.is_empty());
     }
@@ -1167,7 +1184,7 @@ mod tests {
         let (mut w, _) = board_world();
         let (result, _) = show_chanters_gui(&mut w, &[Value::Int(9)]);
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(w.chanter_board.as_ref().map(|b| b.id), Some(9));
+        assert_eq!(w.chanter_board().as_ref().map(|b| b.id), Some(9));
     }
 
     /// 0x006F48E5: a row whose ID the table does not give is read as row 0.

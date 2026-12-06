@@ -207,7 +207,7 @@ fn in_the_loading_mode_an_attach_lists_its_creature_owner() {
         let (mut w, area) = scan_world();
         let c = creature_at(&mut w, area, 0.0);
         if loading {
-            w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+            w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         }
         let mut e = aoe_effect(SPHERE_ROW);
         apply(&mut w, c, &mut e);

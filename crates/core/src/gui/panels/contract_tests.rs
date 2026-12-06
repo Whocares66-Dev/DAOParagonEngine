@@ -85,14 +85,14 @@ fn a_panel_opened_closes_every_screen_up() {
     let hero = w.hero();
     let mut t = in_game();
     t.full_screens.show_only(Screen::Inventory);
-    w.interface.open_container = Some(store);
+    w.interface_mut().open_container = Some(store);
     call(&mut w, hero, OPEN_STORE, &[O(store)]);
     assert_eq!(deliver(&mut t, &mut w), [Screen::Store]);
     assert_eq!(t.full_screens.ids(), [Screen::Store]);
     assert!(!t.up(Screen::Inventory));
-    assert_eq!(w.interface.open_container, None);
+    assert_eq!(w.interface().open_container, None);
     assert_eq!(
-        w.interface.store,
+        w.interface().store,
         Some(store),
         "the store stays bound as the data tree's `Store`"
     );
@@ -160,7 +160,7 @@ fn a_panels_show_reads_what_its_command_made() {
     call(&mut w, hero, SHOW_CHANTERS_GUI, &[I(3)]);
     assert_eq!(deliver(&mut t, &mut w), [Screen::Chanters]);
     t.show_panel(&w, Screen::Chanters);
-    assert_eq!(t.chanters, w.chanter_board);
+    assert_eq!(t.chanters, *w.chanter_board());
     assert!(t.get("Journal.ChanterBoard.Header").is_some());
     t.close_panel(Screen::Chanters);
     assert_eq!(t.chanters, None);

@@ -140,7 +140,7 @@ pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
     if world.get(o).is_some_and(|c| c.kind != ObjectType::Creature) {
         return distance < OBJECT_SHOW_DISTANCE;
     }
-    if distance < world.interface.creature_show_distance {
+    if distance < world.interface().creature_show_distance {
         return true;
     }
     distance < FIGHT_SHOW_DISTANCE
@@ -164,7 +164,10 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     if world.object(o).is_none() {
         return;
     }
-    let fades = matches!(world.game_mode_controller.mode(), GameMode::Explore | GameMode::Combat);
+    let fades = matches!(
+        world.game_mode_controller().mode(),
+        GameMode::Explore | GameMode::Combat
+    );
     let target = fade_target_of(world, o, shown);
     let Some(area) = world.place(o).map(|at| at.area) else {
         return;
@@ -559,7 +562,8 @@ mod tests {
     /// A creature of the hero's area, shown as it starts, in a mode whose changes fade.
     fn creature_in_explore() -> (World, u32) {
         let mut w = World::default();
-        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
+        w.game_mode_controller_mut()
+            .set_mode_for_test(crate::gui::GameMode::Explore);
         let here = w.place(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         (w, c)

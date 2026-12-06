@@ -633,7 +633,7 @@ impl AmbientDialogs {
     /// the entry (`EndEntry(owner, 0)`). Then the barks read from a save are made again. `voice_done` answers, for an entry's
     /// owner, whether its line's voice has finished (none for a line without one).
     pub fn update(&mut self, talk: &mut Talk<'_>, dt: f32, voice_done: &dyn Fn(u32) -> Option<bool>) {
-        let running = !talk.world.paused() && talk.world.game_mode_controller.mode().ambient_barks();
+        let running = !talk.world.paused() && talk.world.game_mode_controller().mode().ambient_barks();
         if !running {
             if !std::mem::replace(&mut self.gate_was_shut, true) {
                 self.entries.iter_mut().for_each(|e| e.timer = 0.0);
@@ -725,7 +725,7 @@ impl AmbientDialogs {
 /// `Arm`'s first refusal (0x006FF1E4 to 0x006FF225): the game mode is 4, not finished, and `GameModeDialog::IsParticipant`
 /// (0x0068CC30, [`World::is_participant`]) names the speaker.
 pub fn speaker_in_dialogue(world: &World, speaker: u32) -> bool {
-    world.game_mode_controller.mode() == crate::gui::GameMode::Dialog
+    world.game_mode_controller().mode() == crate::gui::GameMode::Dialog
         && !world.dialogue_finished()
         && world.is_participant(speaker)
 }

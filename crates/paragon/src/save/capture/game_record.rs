@@ -252,10 +252,10 @@ pub fn capture_of_kind(
     save.world_timer = world.world_timer();
     save.next_effect_id = paragon_core::game::effects::effect_counter(world);
     // The version struct's cheat byte (16007), which SetCheatUsedFlag (0x00643570) sets on the game's save.
-    save.cheat_used = world.interface.cheat_used;
+    save.cheat_used = world.interface().cheat_used;
     // The player's map settings, PLYR's 16295 and 16296.
-    save.map_zoom = world.map_zoom;
-    save.map_legend = world.legend_visible;
+    save.map_zoom = world.interface().map_zoom;
+    save.map_legend = world.interface().legend_visible;
     save.events = events_of(world);
     if let Some(base) = base {
         keep_stored_poses(&mut save, base, tree);
@@ -1695,10 +1695,10 @@ mod tests {
         };
         world.party_state.stored_items.insert(old, stored);
         world
-            .interface
+            .interface_mut()
             .quickbars
             .insert(hero, paragon_core::gui::quickbar::Quickbar::default());
-        world.interface.auto_level_up.insert(hero, 2);
+        world.interface_mut().auto_level_up.insert(hero, 2);
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(first.party.new_items, vec![new], "only the item marked new");
@@ -1856,7 +1856,7 @@ mod tests {
     #[test]
     fn the_partys_settings_are_saved_as_they_stand() {
         let (mut world, _) = party_world(&[]);
-        world.interface.party_picker = 1;
+        world.interface_mut().party_picker = 1;
         world.party_state.backpack_sort = 2;
         world.party_state.auto_level_default = true;
         world.party_state.quickbar_locked = true;

@@ -134,7 +134,7 @@ impl SaveKind {
 /// (`PublishSavingEnabled` 0x006CB6F0: the module's +0x498 object, the `ScriptBackend` `SETTRAININGMODE` writes, has its
 /// mode at +0x88).
 pub fn saving_enabled(world: &World) -> bool {
-    world.interface.saving_flag && world.interface.training_mode == 0
+    world.interface().saving_flag && world.interface().training_mode == 0
 }
 
 /// Whether a save of `kind` passes the proxy's two tests: the controller's gate unless it is a post-campaign save, and

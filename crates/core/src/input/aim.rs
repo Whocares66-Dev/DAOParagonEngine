@@ -213,17 +213,17 @@ fn sized(shape: AimShape, size: f32, length: f32, scale: f32) -> Aim {
 /// [`crate::gui::explore_targeting::check_targeting`], `CanUseAbility` asked with the install's tables `f` carries); a
 /// script's request is left alone.
 pub fn check_targeting(f: &mut crate::scripting::commands::Functions<'_>) {
-    let mut aim = f.game.world.input.aim.take();
+    let mut aim = f.game.world.input_mut().aim.take();
     let ended = crate::gui::explore_targeting::check_targeting(f, &mut aim, |aim: &Aim| (aim.caster, aim.ability));
-    f.game.world.input.aim.put_back(aim, ended);
+    f.game.world.input_mut().aim.put_back(aim, ended);
 }
 
-impl crate::world::WorldState {
+impl crate::input::InputState {
     /// A script's `RequestTarget` (`Interface::request_target`, 0x00664840) begun as the aim (`BeginScriptTargeting`
-    /// 0x0070BB70).
-    pub fn begin_requested_targeting(&mut self) {
-        if let Some(request) = self.interface.target_request.take() {
-            self.input.aim.begin_script_targeting(request);
+    /// 0x0070BB70): the request taken from the interface.
+    pub fn begin_requested_targeting(&mut self, interface: &mut crate::gui::Interface) {
+        if let Some(request) = interface.target_request.take() {
+            self.aim.begin_script_targeting(request);
         }
     }
 }
@@ -239,10 +239,10 @@ pub fn use_ability(
     target: u32,
     point: Option<crate::math::Vec3>,
 ) -> crate::gui::explore_actions::AbilityOrder {
-    let mut aim = f.game.world.input.aim.take();
+    let mut aim = f.game.world.input_mut().aim.take();
     let (order, cursor) =
         crate::gui::explore_actions::game_mode_explore_use_ability(f, &mut aim, ability, caster, item, target, point);
-    f.game.world.input.aim.put_back(aim, Some(cursor));
+    f.game.world.input_mut().aim.put_back(aim, Some(cursor));
     order
 }
 

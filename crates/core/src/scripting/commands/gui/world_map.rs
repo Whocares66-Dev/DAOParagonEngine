@@ -11,7 +11,7 @@ impl Functions<'_> {
     /// The world map, where the module that holds it exists.
     fn module_world_map(&mut self) -> Option<&mut WorldMap> {
         self.game.world.get(self.game.world.module())?;
-        Some(&mut self.game.world.world_map)
+        Some(self.game.world.world_map_mut())
     }
 
     /// `SetWorldMapLocationStatus(pin, status[, suppress flash])` (0x0066DC90 over `MapLocation::SetStatus` 0x0066DA00):
@@ -22,7 +22,7 @@ impl Functions<'_> {
         let suppress = args > 2 && m.pop_int()? != 0;
         self.game
             .world
-            .world_map
+            .world_map_mut()
             .set_pin_status(pin, PinStatus(status), suppress);
         Ok(())
     }
@@ -31,7 +31,7 @@ impl Functions<'_> {
     pub(crate) fn set_world_map_player_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let map = m.pop_object()?;
         let pin = m.pop_object()?;
-        self.game.world.world_map.set_player_location(map, pin);
+        self.game.world.world_map_mut().set_player_location(map, pin);
         Ok(())
     }
 
@@ -65,7 +65,7 @@ impl Functions<'_> {
     pub(crate) fn set_world_map_location_loc_name(&mut self, m: &mut Machine) -> Result<(), String> {
         let pin = m.pop_object()?;
         let id = m.pop_int()?;
-        self.game.world.world_map.set_pin_name(pin, id as u32);
+        self.game.world.world_map_mut().set_pin_name(pin, id as u32);
         Ok(())
     }
 
@@ -78,7 +78,7 @@ impl Functions<'_> {
         if self.module_world_map().is_none() {
             return Ok(());
         }
-        let start = start.filter(|&pin| self.game.world.world_map.pin(pin).is_some());
+        let start = start.filter(|&pin| self.game.world.world_map().pin(pin).is_some());
         self.game.world.world_map_start_travelling(&area, &waypoint, start);
         Ok(())
     }

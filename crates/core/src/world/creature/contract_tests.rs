@@ -153,7 +153,7 @@ pub(super) fn rows() -> Rows {
 /// time slice's clock still.
 pub(super) fn world() -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
-    w.slice.set_clock(|| 0);
+    w.slice_mut().set_clock(|| 0);
     w.set_property_rows(rows());
     (w, area)
 }
@@ -390,7 +390,7 @@ pub(super) fn locked_quickbar(w: &mut World, c: u32) {
         locked: true,
         ..Default::default()
     };
-    w.interface.quickbars.insert(c, bar);
+    w.interface_mut().quickbars.insert(c, bar);
 }
 
 /// A creature at the origin of `area`, as [`creature`] makes it: whether it is a humanoid is its appearance's

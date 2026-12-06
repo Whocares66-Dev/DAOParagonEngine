@@ -147,7 +147,7 @@ fn stage_marks(app: &mut App) {
 /// head publishes its own ([`modes::publish_switch`]).
 fn take_the_load(world: &mut World) {
     if !scripting::rules::rules(world)
-        .game_mode_controller
+        .game_mode_controller()
         .has_loading_request()
     {
         return;

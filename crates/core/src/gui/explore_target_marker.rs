@@ -38,7 +38,7 @@ pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u3
 /// (0x0071280B), and the new is kept (0x00712810). The byte holds while no explore update runs.
 pub fn update_selected_target_marker(world: &mut World, data: Option<&dyn Data>) {
     let target = common_attack_target(world, data);
-    let marked = world.interface.marked_target;
+    let marked = world.interface().marked_target;
     if marked == target {
         return;
     }
@@ -47,7 +47,7 @@ pub fn update_selected_target_marker(world: &mut World, data: Option<&dyn Data>)
             c.cursor_targeted = on;
         }
     }
-    world.interface.marked_target = target;
+    world.interface_mut().marked_target = target;
 }
 
 #[cfg(test)]
@@ -136,7 +136,7 @@ mod tests {
         update_selected_target_marker(&mut w, None);
         assert!(marked(&w, x));
         assert!(!marked(&w, y));
-        assert_eq!(w.interface.marked_target, Some(x));
+        assert_eq!(w.interface().marked_target, Some(x));
     }
 
     /// 0x007127FE then 0x0071280B: a new common target is marked and the old one cleared.
@@ -151,7 +151,7 @@ mod tests {
         update_selected_target_marker(&mut w, None);
         assert!(marked(&w, y));
         assert!(!marked(&w, x));
-        assert_eq!(w.interface.marked_target, Some(y));
+        assert_eq!(w.interface().marked_target, Some(y));
     }
 
     /// 0x007127BA (the targets differ): the common target is -1, the old mark is cleared and none is set.
@@ -164,7 +164,7 @@ mod tests {
         attack(&mut w, a, y);
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x) && !marked(&w, y), "they differ");
-        assert_eq!(w.interface.marked_target, None);
+        assert_eq!(w.interface().marked_target, None);
     }
 
     /// 0x00712775 (no one selected): the common target is -1, the old mark is cleared and none is set.
@@ -178,7 +178,7 @@ mod tests {
         w.party_state.selection.put(&[]);
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x), "no one selected");
-        assert_eq!(w.interface.marked_target, None);
+        assert_eq!(w.interface().marked_target, None);
     }
 
     /// `AttackTarget` (0x0070B980): a dead member's target is -1, which breaks the agreement.
@@ -190,7 +190,7 @@ mod tests {
         crate::test_support::set_health(&mut w, a, 0.0);
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x));
-        assert_eq!(w.interface.marked_target, None);
+        assert_eq!(w.interface().marked_target, None);
     }
 
     /// `GetSelectionFiltered(MARKER_FILTER)` (0x00712750): a member whose effects carry the flag is left out, so the rest's
@@ -221,7 +221,7 @@ mod tests {
         w.creature_data_mut(x).cursor_targeted = false;
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x));
-        assert_eq!(w.interface.marked_target, Some(x));
+        assert_eq!(w.interface().marked_target, Some(x));
     }
 
     /// 0x007127F8 (`GetCreatureById` null): a placeable target sets no byte but is kept as the marked id, the creature
@@ -239,7 +239,7 @@ mod tests {
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x));
         assert!(!marked(&w, chest));
-        assert_eq!(w.interface.marked_target, Some(chest));
+        assert_eq!(w.interface().marked_target, Some(chest));
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
         update_selected_target_marker(&mut w, None);

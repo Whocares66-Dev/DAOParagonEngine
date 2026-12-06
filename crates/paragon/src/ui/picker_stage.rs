@@ -75,13 +75,13 @@ fn activate(
     sets: Query<&crate::world::level::stage_set::StageSet>,
     install: Res<Install>,
     mut stage: ResMut<PickerStage>,
-    mut state: rules::StateMut,
+    mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
 ) {
     let up = tree.0.lock().unwrap().picker.is_some();
     if up == stage.previous.is_some() {
         return;
     }
-    let effects = &mut state.frame_effects;
+    let effects = &mut *effects;
     if up {
         // The set is made a frame after the opening asks for it: the stage is made current once it is there.
         let Ok(set) = sets.single() else { return };
@@ -646,7 +646,7 @@ fn clone_states(
         .collect();
     Some(CloneStates {
         entries,
-        table: world.interface.party_picker_table.clone(),
+        table: world.interface().party_picker_table.clone(),
         of,
     })
 }

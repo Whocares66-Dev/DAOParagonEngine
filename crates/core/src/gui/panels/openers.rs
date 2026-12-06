@@ -36,12 +36,12 @@ pub enum ScreenAsk {
 
 /// The message filed for the host, as the command's `Messages::Send` to the GUI system.
 pub fn ask(world: &mut World, ask: ScreenAsk) {
-    world.interface.screen_asks.push(ask);
+    world.interface_mut().screen_asks.push(ask);
 }
 
 /// The messages the scripts sent since the host last took them, in order.
 pub fn take_screen_asks(world: &mut World) -> Vec<ScreenAsk> {
-    std::mem::take(&mut world.interface.screen_asks)
+    std::mem::take(&mut world.interface_mut().screen_asks)
 }
 
 impl Tree {
@@ -52,8 +52,8 @@ impl Tree {
     /// full screen. Any other screen shown alone closes the loot panel with the rest of the stack (`ShowOnlyFullScreen`
     /// 0x00611740 pops the inventory, its view).
     pub fn handle_screen_ask(&mut self, world: &mut World, ask: ScreenAsk) -> Option<Screen> {
-        let status = world.world_map.gui_status();
-        let mode = world.game_mode_controller.mode();
+        let status = world.world_map().gui_status();
+        let mode = world.game_mode_controller().mode();
         let shown = match ask {
             ScreenAsk::FullScreen(screen) => {
                 self.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
@@ -65,7 +65,7 @@ impl Tree {
             }
         };
         if shown.is_some() {
-            world.interface.open_container = None;
+            world.interface_mut().open_container = None;
         }
         shown
     }
@@ -95,7 +95,7 @@ impl Tree {
     pub fn show_panel(&mut self, world: &World, screen: Screen) {
         match screen {
             Screen::Store => self.category = super::item_list::ALL_ITEMS_KEY,
-            Screen::Chanters => self.chanters.clone_from(&world.chanter_board),
+            Screen::Chanters => self.chanters.clone_from(world.chanter_board()),
             _ => {}
         }
     }

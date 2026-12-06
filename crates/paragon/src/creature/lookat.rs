@@ -119,6 +119,8 @@ pub(crate) fn controlled_look(
     In(spot): In<Option<(u32, bool)>>,
     time: Res<Time>,
     mut state: rules::StateMut,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    input: Res<paragon_core::input::InputState>,
     inputs: Option<Res<crate::input::Inputs>>,
     camera: Option<Res<crate::camera::GameCamera>>,
     under: Option<Res<crate::input::controls::UnderCursor>>,
@@ -135,7 +137,7 @@ pub(crate) fn controlled_look(
     let dt = time.delta_secs().min(0.1);
     let lead = controlled.iter().next();
     let camera = camera.as_deref().filter(|c| c.is_on());
-    let active = state.game_mode_controller.mode().is_explore_or_combat() && lead.is_some() && camera.is_some();
+    let active = controller.mode().is_explore_or_combat() && lead.is_some() && camera.is_some();
     let mut writes: Vec<Slot2> = Vec::new();
     let mut cursor_cleared = false;
     let mut offset = (0.0, 0.0);
@@ -147,7 +149,7 @@ pub(crate) fn controlled_look(
             .as_deref()
             .is_some_and(|i| i.is_down(paragon_core::input::tables::NumberedInput::FreeLookMode));
         // Combat's `UpdateLookAtOffset` does nothing (core's `GameMode::updates_look_at_offset`): the offset stays (0, 0).
-        if state.game_mode_controller.mode().updates_look_at_offset() {
+        if controller.mode().updates_look_at_offset() {
             // The pitch goes where the camera is above the roof cutoff over its focus (the controller's slot 0x38,
             // 0x0076F6E0, at 0x0070B91D), which is not the tactical view's flag; with no area's cutoff, the default's.
             let above = cutoff.as_deref().map_or_else(
@@ -169,7 +171,7 @@ pub(crate) fn controlled_look(
             .as_deref()
             .is_some_and(|i| i.is_down(paragon_core::input::tables::NumberedInput::PreSelection));
         let over_interface = over.as_deref().is_some_and(|o| o.over);
-        let aiming = state.input.aim.is_in_targeting_mode();
+        let aiming = input.aim.is_in_targeting_mode();
         let object = match under.as_deref() {
             Some(crate::input::controls::UnderCursor::Object(_)) => Some(spot.is_some()),
             _ => None,
@@ -181,7 +183,7 @@ pub(crate) fn controlled_look(
         };
         cursor_cleared |= hovered == Some(Slot2::Clear);
         writes.extend(hovered);
-        let now = state.input.explore.selected_target;
+        let now = input.explore.selected_target;
         if now != *last_selected {
             *last_selected = now;
             writes.push(now.map_or(Slot2::Clear, Slot2::Set));

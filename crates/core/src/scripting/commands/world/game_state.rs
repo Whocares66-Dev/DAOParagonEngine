@@ -82,7 +82,7 @@ impl Functions<'_> {
     // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
     // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
     pub(crate) fn get_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mode = self.game.world.game_mode_controller.script_mode();
+        let mode = self.game.world.game_mode_controller().script_mode();
         m.push(Value::Int(mode as i32));
         Ok(())
     }
@@ -90,7 +90,7 @@ impl Functions<'_> {
     // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
     // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.
     pub(crate) fn get_game_difficulty(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface.game_difficulty));
+        m.push(Value::Int(self.game.world.interface().game_difficulty));
         Ok(())
     }
 
@@ -100,7 +100,7 @@ impl Functions<'_> {
     // difference of two readings. Left: the count's origin, Windows' start in the exe and the clock's first reading
     // here, so a first reading is small where the exe's is the machine's uptime.
     pub(crate) fn get_low_res_timer(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ms = self.game.world.slice.now_us().div_euclid(MICROSECONDS_PER_MS);
+        let ms = self.game.world.slice().now_us().div_euclid(MICROSECONDS_PER_MS);
         m.push(Value::Int(ms as u32 as i32));
         Ok(())
     }

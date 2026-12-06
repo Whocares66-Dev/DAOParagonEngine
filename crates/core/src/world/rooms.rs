@@ -651,7 +651,7 @@ impl World {
         self.get(area)
             .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?;
         let doors = self.area_doors(area, data);
-        let loading = self.game_mode_controller.mode() == crate::gui::GameMode::Loading;
+        let loading = self.game_mode_controller().mode() == crate::gui::GameMode::Loading;
         let rooms = &mut self.area_entry(area).rooms;
         if vis.suspended_for_cut(cut, rooms) {
             return None;

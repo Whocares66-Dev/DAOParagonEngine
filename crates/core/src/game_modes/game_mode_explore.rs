@@ -24,10 +24,10 @@ impl World {
     pub(super) fn game_mode_explore_enter(&mut self, mode: GameMode) {
         if mode == GameMode::Explore {
             let members = crate::gui::explore_targeting::auto_level_up_party(self);
-            self.interface.auto_level_requests.extend(members);
+            self.interface_mut().auto_level_requests.extend(members);
         }
         // The `TrainingTutorialMode` group pushed with the pause (0x0070EA6D) is the input's (`crate::input::explore`).
-        if self.interface.training_mode != 0 {
+        if self.interface().training_mode != 0 {
             self.set_paused(true);
         }
     }

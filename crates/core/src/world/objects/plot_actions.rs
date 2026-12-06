@@ -271,7 +271,7 @@ impl Functions<'_> {
     /// world/rooms.rs's, and its layout update is the engine's own streaming of the area's chunks, which Bevy's assets replace) and then the army's cooldowns.
     pub fn update_module(&mut self, dt: f32) {
         if self.game.world.module() == crate::scripting::value::OBJECT_INVALID
-            || !self.game.world.game_mode_controller.mode().updates_module()
+            || !self.game.world.game_mode_controller().mode().updates_module()
         {
             return;
         }

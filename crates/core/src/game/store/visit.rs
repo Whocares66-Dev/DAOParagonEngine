@@ -30,14 +30,14 @@ pub fn open(world: &mut World, store: u32) -> bool {
     if get(world, store).is_none() {
         return false;
     }
-    world.interface.store = Some(store);
+    world.interface_mut().store = Some(store);
     true
 }
 
 /// The store screen closed: the visit ended over the bound store, and the binding cleared. With no store bound the message
 /// reaches nothing (`Messages::Send` 0x004D20C6) and the binding is cleared all the same.
 pub fn close(game: &mut Game<'_>) {
-    if let Some(store) = game.world.interface.store.take() {
+    if let Some(store) = game.world.interface_mut().store.take() {
         end_visit(game, store);
     }
 }

@@ -100,7 +100,7 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
         w.holdings_mut(creature).unwrap().equipped.insert(5, item);
         w.effects_mut(creature).unwrap().push(unmade(creature));
         w.effects_mut(item).unwrap().push(unmade(item));
-        w.game_mode_controller.set_mode_for_test(mode);
+        w.game_mode_controller_mut().set_mode_for_test(mode);
         rule(&mut w, None, |f| {
             crate::game::items::equipment::build_model(&mut f.game, creature, changed)
         });

@@ -233,7 +233,7 @@ impl Host for Hook {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
                 let has = self
                     .lend
-                    .with(|lent| lent.world.interface.has_achievement_by_name(Some(&data), args))?;
+                    .with(|lent| lent.world.interface().has_achievement_by_name(Some(&data), args))?;
                 Some(ExternalValue::Bool(has).into())
             }
             // "<creature> <ability>": `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, asked of the world's creature

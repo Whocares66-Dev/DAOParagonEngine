@@ -117,7 +117,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
     savegame::area_overlay::apply_area_state(world, area, &saved.vars, &saved.effects);
     world.declared_vars.insert(area, declared);
     world
-        .interface
+        .interface_mut()
         .explored
         .insert(saved.tag.to_ascii_lowercase(), saved.explored.clone());
     for c in &saved.creatures {

@@ -57,7 +57,7 @@ fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
     let o = w.abilities(hero).expect("the hero");
     let holds = [
         (Mark::Clock, w.clock().now > before),
-        (Mark::Switched, w.game_mode_controller.mode() == GameMode::Combat),
+        (Mark::Switched, w.game_mode_controller().mode() == GameMode::Combat),
         (Mark::HandedOut, w.clip_events.waiting() == 0),
         (Mark::Cooled, o.cooldowns().remaining(COOLING, "") < COOLDOWN),
         (
@@ -66,7 +66,7 @@ fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
                 .iter()
                 .any(|(to, q)| *to == hero && q.event.kind == crate::scripting::event_types::heartbeat2::KIND),
         ),
-        (Mark::AreaStepped, w.area_cursor != CURSOR_OFF_START),
+        (Mark::AreaStepped, w.module_lists().area_cursor != CURSOR_OFF_START),
         (
             Mark::ModuleCounted,
             w.plot_actions.cooldowns[&ACTION].remaining < ACTION_COOLDOWN,
@@ -107,7 +107,7 @@ impl Walked {
             event,
             script: None,
         });
-        w.area_cursor = CURSOR_OFF_START;
+        w.module_lists_mut().area_cursor = CURSOR_OFF_START;
         w.party_state.selection.put(&[hero]);
         w.plot_actions.load_table([(ACTION, 1)]);
         w.plot_actions.set_state(ACTION, 1);

@@ -487,7 +487,7 @@ fn a_plot_of_no_quest_or_codex_type_tells_nothing() {
 #[test]
 fn a_quest_alert_keeps_the_mode_it_was_raised_in() {
     let mut w = quests();
-    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
     set_all(&mut w, &[("top2", 0)]);
     w.enter_mode(GameMode::Explore);
     let modes: Vec<GameMode> = w.told::<crate::gui::QuestNotice>().iter().map(|n| n.mode).collect();
@@ -716,7 +716,7 @@ fn a_tutorial_types_flag_queues_a_page() {
             entry_type: KIND,
             ..quest_plot("t", "t", 7, flags)
         }]);
-        w.interface.tutorials.show = case.show;
+        w.interface_mut().tutorials.show = case.show;
         set_by(&mut w, &data, "t", 0, true);
         assert_eq!(pages(&w), case.pages, "{}", case.name);
     }
@@ -760,7 +760,7 @@ fn a_tutorial_flag_sets_the_next_while_the_plot_lists_it() {
             tutorial("SHUFFLED", "shuffled", &[2, 0, 1]),
         ]);
         w.plots.load(&[("unloaded".to_owned(), [0; 4])]);
-        w.interface.tutorials.show = case.show;
+        w.interface_mut().tutorials.show = case.show;
         let data = quest_tables("board_top");
         set_by(&mut w, &data, case.key, 0, true);
         let set: Vec<bool> = (0..5).map(|flag| read_by(&mut w, &data, case.key, flag)).collect();

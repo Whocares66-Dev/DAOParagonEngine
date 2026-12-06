@@ -283,8 +283,11 @@ pub const GUI_HIGHLIGHTS: usize = 0x20;
 pub const CHAMPIONSHIP_SLOTS: usize = 31;
 pub const TOURNAMENT_SLOTS: usize = 15;
 
-/// What the interface and the game's meta functions keep, in the world.
-#[derive(Clone, Debug)]
+/// What the interface and the game's meta functions keep, one resource of the rules' world (#532: it left `WorldState`
+/// with the player's area-map settings, which the map's movie reads and sets), reached through
+/// [`World::interface`](crate::world::World::interface) and
+/// [`World::interface_mut`](crate::world::World::interface_mut).
+#[derive(Clone, Debug, bevy_ecs::resource::Resource)]
 pub struct Interface {
     /// The creature `UpdateSelectedTargetMarker` (0x00712700) last marked as the party's common attack target, its static
     /// `s_markedTargetId` (0x00C06798); none for -1 ([`crate::gui::explore_target_marker::update_selected_target_marker`]).
@@ -531,6 +534,23 @@ pub struct Interface {
     /// `OnGameModeChanged` asks of them. The host reports them; the switch reads them.
     pub full_screen_panel: bool,
     pub popup_up: bool,
+    /// The player's area-map settings: `CCPlayer` +0x64 MapZoom (a float) and +0x74 LegendVisible (a bool), which the
+    /// map's movie reads and sets (`Player.MapZoom`, `Player.LegendVisible`, Map.as) and a save keeps with the player
+    /// (16295, 16296). A new party sets them to 1.0 and false (`CreateParty` 0x0069D200).
+    pub map_zoom: f32,
+    pub legend_visible: bool,
+}
+
+impl crate::world::World {
+    /// The interface's state ([`Interface`]), a resource of the rules' world.
+    pub fn interface(&self) -> &Interface {
+        self.ecs().resource::<Interface>()
+    }
+
+    /// [`Self::interface`], to change it.
+    pub fn interface_mut(&mut self) -> &mut Interface {
+        self.ecs_mut().resource_mut::<Interface>().into_inner()
+    }
 }
 
 /// The colour (deep pink) `GameModeExplore::BeginTargeting` gives its "Target Required" status message (0x0070BA30).
@@ -650,8 +670,8 @@ impl Interface {
 /// away from loading (`IsLoading` 0x00640070, the current mode +0x78 is 9); in loading, shut where the loading mode's
 /// kind (its slot +0x34, called at 0x006CB77D) is 2 or 3 (`CMP AX` at 0x006CB782, 0x006CB788), open for any other.
 pub fn may_autosave(world: &crate::world::World) -> bool {
-    let ui = &world.interface;
-    let has_loading_request = world.game_mode_controller.has_loading_request(); // CALL 0x00640360
+    let ui = world.interface();
+    let has_loading_request = world.game_mode_controller().has_loading_request(); // CALL 0x00640360
     if has_loading_request {
         return false;
     }
@@ -659,7 +679,8 @@ pub fn may_autosave(world: &crate::world::World) -> bool {
     // The kind, `GetLoadKind` 0x006C58D0 through slot +0x34; 2 and 3 refused (`CMP AX` at 0x006CB782, 0x006CB788).
     use crate::gui::mode_effects::LoadKind;
     let kind = LoadKind::from_i32(ui.loading_kind);
-    world.game_mode_controller.mode() != GameMode::Loading || !matches!(kind, Some(LoadKind::GameLoad | LoadKind::Save))
+    world.game_mode_controller().mode() != GameMode::Loading
+        || !matches!(kind, Some(LoadKind::GameLoad | LoadKind::Save))
 }
 
 impl Default for Interface {
@@ -747,6 +768,8 @@ impl Default for Interface {
             hud_closed: false,
             full_screen_panel: false,
             popup_up: false,
+            map_zoom: 0.0,
+            legend_visible: false,
         }
     }
 }

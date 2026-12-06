@@ -16,7 +16,7 @@ fn a_saved_games_load_raises_module_load_the_heros_enter_the_saved_events_then_t
     let (mut w, area) = loaded(&[(module, 1001), (module, 1002)], |_, _| OBJECT_INVALID);
     assert_eq!(w.module(), module);
     let hero = w.hero();
-    let saved = w.save_marks.loaded_from_save();
+    let saved = w.save_marks().loaded_from_save();
     let stage = crate::world::area::send_module_events(&mut w, saved);
     assert_eq!(
         stage.kind,
@@ -49,7 +49,7 @@ fn a_load_lists_the_creatures_inside_a_region_in_silence_and_their_leaving_raise
     let (mut w, area) = loaded(&[], |_, _| OBJECT_INVALID);
     let inside = standing(&mut w, area, 1.0);
     let aoe = sphere(&mut w, area);
-    w.save_marks.area_built_from_tree(area);
+    w.save_marks_mut().area_built_from_tree(area);
     w.place_party_after_load(area, |_| {});
     assert!(
         region_events(&w, aoe).is_empty(),
@@ -57,7 +57,7 @@ fn a_load_lists_the_creatures_inside_a_region_in_silence_and_their_leaving_raise
     );
     assert!(w.creature_data(inside).regions.contains(&aoe), "listed all the same");
     assert!(
-        !w.save_marks.built_from_tree(area),
+        !w.save_marks().built_from_tree(area),
         "the word cleared after the placement"
     );
     w.place_mut(inside).unwrap().position = Vec3::new(9.0, 0.0, 0.0);
@@ -77,7 +77,7 @@ fn a_list_come_back_to_keeps_its_own_creatures_silent_and_hears_the_partys_arriv
     let member = standing(&mut w, area, -1.0);
     set_follower_state(&mut w, member, ACTIVE);
     let aoe = sphere(&mut w, area);
-    w.save_marks.area_built_from_tree(area);
+    w.save_marks_mut().area_built_from_tree(area);
     w.place_party_after_load(area, |_| {});
     assert!(w.creature_data(own).regions.contains(&aoe) && region_events(&w, aoe).is_empty());
     crate::game::combat::aoe::creatures_moved(&mut w);
@@ -118,7 +118,7 @@ fn a_hero_that_cannot_be_made_ends_the_load_at_the_start_menu() {
     let failure = w.fail_load(crate::gui::mode_effects::FAIL_CHARACTER);
     assert_eq!(failure.reason, Some("FAILED CHARACTER LOAD"));
     update(&mut w, 1.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Pregame);
 }
 
 /// When a loaded game's clocks are read, the player shall count the play time on from the saved value and the world

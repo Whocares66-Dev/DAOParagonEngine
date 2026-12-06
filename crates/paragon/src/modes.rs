@@ -47,7 +47,7 @@ impl Plugin for ModesPlugin {
         }
         let world = app.world();
         let mode = if rules::has_rules(world) {
-            rules::rules(world).game_mode_controller.mode()
+            rules::rules(world).game_mode_controller().mode()
         } else {
             Default::default()
         };
@@ -68,8 +68,8 @@ pub fn mode_is(rule: fn(GameMode) -> bool) -> impl FnMut(Option<Res<State<GameMo
 pub fn enter_for_test(world: &mut World, mode: GameMode) {
     let left = {
         let script = rules::rules_mut(world);
-        let left = script.game_mode_controller.mode();
-        script.game_mode_controller.set_mode_for_test(mode);
+        let left = script.game_mode_controller().mode();
+        script.game_mode_controller_mut().set_mode_for_test(mode);
         left
     };
     publish_switch(
@@ -108,7 +108,7 @@ mod tests {
     /// and like the picker runs no objects' pass), the host parts' schedules empty but for the client pass's probe.
     fn frame_app(install: std::sync::Arc<daolib_sys::Index>) -> App {
         let mut world = paragon_core::world::World::default();
-        world.game_mode_controller.set_mode_for_test(GameMode::CharGen);
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::CharGen);
         let mut app = App::new();
         rules::rules_into(app.world_mut(), world);
         app.add_plugins(bevy::time::TimePlugin)
@@ -128,10 +128,11 @@ mod tests {
             })
             .add_systems(
                 ClientPass,
-                |state: Res<State<GameMode>>, world: rules::State, mut seen: ResMut<Seen>| {
+                |state: Res<State<GameMode>>,
+                 controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+                 mut seen: ResMut<Seen>| {
                     let enters = seen.enters;
-                    seen.client
-                        .push((*state.get(), world.game_mode_controller.mode(), enters));
+                    seen.client.push((*state.get(), controller.mode(), enters));
                 },
             )
             .add_systems(
@@ -311,7 +312,7 @@ mod tests {
             publish_switch(app.world_mut(), switch);
         }
         app.update();
-        let controller = &rules::rules(app.world()).game_mode_controller;
+        let controller = rules::rules(app.world()).game_mode_controller();
         let (mode, left) = (controller.mode(), controller.previous_mode());
         assert_eq!(
             *app.world().resource::<State<GameMode>>().get(),

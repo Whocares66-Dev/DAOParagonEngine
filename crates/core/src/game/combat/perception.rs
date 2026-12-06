@@ -228,7 +228,7 @@ pub fn begin_perception(
     let frame_ms = ((world.clock().now - world.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
     world.perceive_clock = world.clock().now;
     rebuild_creature_trees(world, view, rooms);
-    if !world.game_mode_controller.mode().perceives() {
+    if !world.game_mode_controller().mode().perceives() {
         return None;
     }
     let tracking = survival(world);

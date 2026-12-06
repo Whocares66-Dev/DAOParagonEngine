@@ -197,7 +197,7 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
         let point = f
             .inputs
             .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-        let aiming = w.input.aim.is_in_targeting_mode();
+        let aiming = w.input().aim.is_in_targeting_mode();
         let dt = f.time.delta_secs();
         if !f.countdown.explore_update(dt, aiming, point) {
             return;
@@ -268,7 +268,7 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
     }
     // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
     // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame.
-    if rules::rules(world).game_mode_controller.mode().is_explore_or_combat() {
+    if rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
         let cursor = match found {
             UnderCursor::Object(id) => Some(id),
             _ => None,
@@ -569,7 +569,7 @@ impl PickScene<'_, '_> {
     /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting` 0x00C35F60).
     fn skips(&self, w: &paragon_core::world::World) -> u32 {
         let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
-        paragon_core::gui::system::pick_skips(w, tactical, w.input.aim.is_in_targeting_mode())
+        paragon_core::gui::system::pick_skips(w, tactical, w.input().aim.is_in_targeting_mode())
     }
 }
 
@@ -774,7 +774,7 @@ fn cursor_pick_traced(
         collision.room_at(at).and_then(|r| scene.rooms.state_of(r))
             == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
     };
-    let (skips, aim_target_type) = (scene.skips(w), w.input.aim.aim_target_type());
+    let (skips, aim_target_type) = (scene.skips(w), w.input().aim.aim_target_type());
     pick(
         &hits,
         scene.flag_b(),
@@ -991,9 +991,9 @@ pub(crate) fn drag_box(
         return;
     }
     let state = rules::rules(world);
-    let explore = state.game_mode_controller.mode().is_explore_or_combat();
+    let explore = state.game_mode_controller().mode().is_explore_or_combat();
     // The targeting contexts bind no drag while an ability is aimed (0x00710120).
-    let aimed = state.input.aim.is_in_targeting_mode();
+    let aimed = state.input().aim.is_in_targeting_mode();
     world.try_resource_scope(|world, mut drag: Mut<DragBox>| {
         // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B: the
         // box's visible byte +0x78 cleared): in another mode no press begins one.

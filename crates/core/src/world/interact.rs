@@ -132,7 +132,7 @@ pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) 
     creature == crate::game::party::selection::controlled(world)
         || crate::gui::explore_actions::is_hostile(world, creature)
         || crate::game::party::membership::in_party(world, creature)
-        || world.game_mode_controller.mode() != crate::gui::GameMode::Combat
+        || world.game_mode_controller().mode() != crate::gui::GameMode::Combat
         || world.creature(creature).is_some_and(|c| !c.combat.state().is_out())
 }
 
@@ -372,7 +372,8 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
         w.model_state_mut(c).unwrap().shown_in_room = true;
-        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Combat);
+        w.game_mode_controller_mut()
+            .set_mode_for_test(crate::gui::GameMode::Combat);
         (w, c)
     }
 
@@ -391,7 +392,8 @@ mod tests {
         w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
+        w.game_mode_controller_mut()
+            .set_mode_for_test(crate::gui::GameMode::Explore);
     }
 
     /// 0x006AD203-0x006AD20D: `CCObject::CanGlow` (0x00695640) false answers false at once, whatever else holds: not shown
@@ -435,7 +437,8 @@ mod tests {
     /// active and interactive (+0x42C), outside combat.
     fn hover_world() -> (World, u32, u32) {
         let (mut w, c) = glow_world();
-        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
+        w.game_mode_controller_mut()
+            .set_mode_for_test(crate::gui::GameMode::Explore);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         for id in [c, p] {
             w.activity_mut(id).unwrap().active = true;
@@ -670,7 +673,7 @@ mod tests {
             crate::gui::GameMode::Dialog,
             crate::gui::GameMode::Cutscene,
         ] {
-            w.game_mode_controller.set_mode_for_test(mode);
+            w.game_mode_controller_mut().set_mode_for_test(mode);
             assert!(creature_can_glow(&w, None, c), "{mode:?}");
         }
     }

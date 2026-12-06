@@ -102,10 +102,10 @@ fn one_switch_an_update_the_oldest_request_first() {
 fn a_no_saving_base_mode_asked_for_turns_saving_off_in_the_call() {
     for asked in [GameMode::Combat, GameMode::Dead] {
         let mut w = world();
-        w.interface.saving_flag = true;
+        w.interface_mut().saving_flag = true;
         w.set_game_mode(asked, false);
         assert_eq!(mode(&w), GameMode::Explore, "{asked:?}");
-        assert!(!w.interface.saving_flag, "{asked:?}");
+        assert!(!w.interface().saving_flag, "{asked:?}");
     }
 }
 
@@ -131,10 +131,10 @@ fn a_switch_records_the_mode_left() {
     let mut w = world();
     w.set_game_mode(GameMode::Dead, false);
     update(&mut w, 1.0);
-    assert_eq!(w.game_mode_controller.previous_mode(), GameMode::Explore);
+    assert_eq!(w.game_mode_controller().previous_mode(), GameMode::Explore);
     update(&mut w, 2.0);
     assert_eq!(
-        w.game_mode_controller.previous_mode(),
+        w.game_mode_controller().previous_mode(),
         GameMode::Explore,
         "an update with no switch records none"
     );
@@ -171,7 +171,7 @@ fn queued_requests_come_in_order_then_the_last_base_request() {
     }
     assert_eq!(entered, [Movie, PartyPicker, PartyPicker, Dead]);
     assert_eq!(
-        w.game_mode_controller.previous_mode(),
+        w.game_mode_controller().previous_mode(),
         PartyPicker,
         "combat was never entered"
     );
@@ -217,7 +217,7 @@ fn a_request_for_the_current_mode_is_dropped_unless_forced() {
         finish(&mut w);
         update(&mut w, 1.0);
         assert_eq!(mode(&w), after, "{case}");
-        assert!(w.game_mode_controller.requests().is_empty(), "{case}: dropped");
+        assert!(w.game_mode_controller().requests().is_empty(), "{case}: dropped");
         assert_eq!(mode_changes(&due_events(&mut w)).len(), usize::from(switched), "{case}");
     }
 }
@@ -255,7 +255,7 @@ fn under_an_interruptible_mode_a_queued_request_is_taken_and_a_base_request_wait
         ask(&mut w);
         update(&mut w, 1.0);
         assert_eq!(mode(&w), after, "{case}");
-        assert_eq!(w.game_mode_controller.base_request_mode(), base, "{case}");
+        assert_eq!(w.game_mode_controller().base_request_mode(), base, "{case}");
     }
 }
 
@@ -264,7 +264,7 @@ fn under_an_interruptible_mode_a_queued_request_is_taken_and_a_base_request_wait
 #[test]
 fn a_refused_conversation_under_a_panel_leaves_the_panel() {
     let mut w = world_in(GameMode::Gui);
-    w.game_mode_controller.insert_request(ModeRequest {
+    w.game_mode_controller_mut().insert_request(ModeRequest {
         mode: GameMode::Dialog,
         force: true,
         data: Some(ModeData::Conversation(conversation("talk"))),
@@ -276,7 +276,7 @@ fn a_refused_conversation_under_a_panel_leaves_the_panel() {
     w.update_game_mode(&mut host);
     assert_eq!(host.offered, ["talk"]);
     assert_eq!(mode(&w), GameMode::Gui);
-    assert_eq!(w.game_mode_controller.base_request_mode(), GameMode::Explore);
+    assert_eq!(w.game_mode_controller().base_request_mode(), GameMode::Explore);
 }
 
 /// While a conversation, a cut, a movie, the party picker or a saved game's load is not finished, the controller shall
@@ -303,7 +303,7 @@ fn an_unfinished_holding_mode_takes_no_request() {
         trace.never(&Shown::Mode(GameMode::Combat));
         assert_eq!(waiting(&w), [GameMode::Gui], "{start:?}: the queued request kept");
         assert_eq!(
-            w.game_mode_controller.base_request_mode(),
+            w.game_mode_controller().base_request_mode(),
             GameMode::Combat,
             "{start:?}"
         );
@@ -340,12 +340,12 @@ fn a_finished_holding_mode_gives_way_to_the_queue_then_the_base_request() {
     {
         let mut w = world_in(start);
         during(&mut w);
-        let base = w.game_mode_controller.base_request_mode();
+        let base = w.game_mode_controller().base_request_mode();
         assert!(w.mark_cutscene_finished() || w.mark_dialogue_finished(), "{case}");
         update(&mut w, 1.0);
         assert_eq!(mode(&w), entered, "{case}");
         assert_eq!(
-            w.game_mode_controller.base_request_mode(),
+            w.game_mode_controller().base_request_mode(),
             base,
             "{case}: the base request stays"
         );
@@ -386,7 +386,7 @@ fn entering_the_front_end_or_a_load_discards_the_queue() {
         w.set_game_mode(Movie, false);
         end_conversation(&mut w, &mut Recorder::default());
         assert_eq!(mode(&w), entered, "{case}");
-        assert_eq!(w.game_mode_controller.requests().len(), kept, "{case}");
+        assert_eq!(w.game_mode_controller().requests().len(), kept, "{case}");
     }
 }
 
@@ -485,7 +485,7 @@ fn a_request_the_leave_files_replaces_the_base_request_in_the_same_switch() {
         end_conversation(&mut w, &mut host);
         assert_eq!(mode(&w), entered, "{case}");
         assert_eq!(waiting(&w), queue, "{case}");
-        let c = &w.game_mode_controller;
+        let c = w.game_mode_controller();
         assert_eq!((c.base_request_mode(), c.base_request_force()), base, "{case}");
         assert_eq!(
             mode_changes(&due_events(&mut w)),
@@ -562,7 +562,7 @@ fn a_switch_sets_the_huds_state_for_the_mode_entered() {
         }
         end_conversation(&mut w, &mut Recorder::default());
         assert_eq!(mode(&w), entered);
-        assert_eq!((w.interface.hud, w.interface.hud_closed), hud, "{entered:?}");
+        assert_eq!((w.interface().hud, w.interface().hud_closed), hud, "{entered:?}");
         assert_eq!(due_events(&mut w).len(), 1, "{entered:?}: event 60 given after");
     }
 }

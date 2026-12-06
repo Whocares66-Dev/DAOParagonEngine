@@ -41,7 +41,6 @@
 //! again is unread; frame_draw.rs).
 
 use crate::render::frame_draw::{Input, SEMANTICS};
-use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
@@ -458,10 +457,9 @@ fn frame_buffer_effects_startup(
     install: Res<crate::world::level::Install>,
     mut images: ResMut<Assets<Image>>,
     mut curves: ResMut<ColourCurves>,
-    mut state: rules::StateMut,
+    mut effects: ResMut<FrameEffects>,
 ) {
     let options = crate::ui::options::load();
-    let effects = &mut state.frame_effects;
     effects.apply_changed_options(
         options.number("VideoOptions.EnableFrameBufferEffects") != 0.0,
         (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3),
@@ -483,13 +481,12 @@ fn show_level_alone(
     shown: Res<crate::world::level::AreaToShow>,
     grade: Res<crate::render::grade::AreaGradeSetting>,
     install: Res<crate::world::level::Install>,
-    mut state: rules::StateMut,
+    mut effects: ResMut<FrameEffects>,
 ) {
     if !layout.is_changed() || shown.0.is_some() {
         return;
     }
-    let effects = &mut state.frame_effects;
-    load_area(effects, &level.0, &layout.0, grade.0.as_ref(), &install.0);
+    load_area(&mut effects, &level.0, &layout.0, grade.0.as_ref(), &install.0);
     effects.select_for_focus(&level.0);
     effects.set_scene_active(&level.0);
 }
@@ -497,12 +494,12 @@ fn show_level_alone(
 /// The curve core puts in force, loaded once it changes (`SetAreaColorCurve` 0x00458990: the area's curve loaded at once,
 /// Load's flags 1, 0x004589B7, from the file core's `texture_manager_load_file` gives); the default where it names none.
 fn follow_curve(
-    state: rules::State,
+    effects: Res<FrameEffects>,
     install: Option<Res<crate::world::level::Install>>,
     mut curves: ResMut<ColourCurves>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let named = state.frame_effects.curve();
+    let named = effects.curve();
     if named == curves.area.as_ref().map(|(n, _)| n.as_str()) {
         return;
     }
@@ -516,8 +513,7 @@ fn follow_curve(
 /// to `scene_focalplane` (0x00BF2200), left as it was with no camera (0x00455D66). Its effect delta time
 /// (`g_graphics+0x3C` to 0x00C1E8B8) is the real frame time [`tick`] passes. Paragon also keeps the camera's near
 /// plane, which turns the depth buffer's depth into a distance (dof.rs).
-fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, mut state: rules::StateMut) {
-    let effects = &mut state.frame_effects;
+fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, mut effects: ResMut<FrameEffects>) {
     for projection in &cameras {
         if let Projection::Perspective(p) = projection {
             effects.cache_camera(p.near, p.far);
@@ -527,14 +523,19 @@ fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, m
 
 /// The frame effects' clocks moved on by the frame's real seconds (`FrameEffects::begin_frame`). They are presentation's,
 /// read each frame by the frame's plan (frame_draw.rs `extract_plan`).
-fn tick(real: Res<Time<Real>>, clock: Res<paragon_core::world::state::timer::WorldClock>, mut state: rules::StateMut) {
+fn tick(
+    real: Res<Time<Real>>,
+    clock: Res<paragon_core::world::state::timer::WorldClock>,
+    mut effects: ResMut<FrameEffects>,
+) {
     let paused = clock.paused();
-    state.frame_effects.begin_frame(real.delta_secs(), paused);
+    effects.begin_frame(real.delta_secs(), paused);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::rules;
     use daolib_sys::read_frame_effects;
     use paragon_core::rendering::frame_effects::effect_file::{Runtime, parse_size};
 
@@ -553,7 +554,7 @@ mod tests {
         ));
         app.update();
         assert_eq!(
-            rules::rules(app.world()).frame_effects.focal_plane(),
+            rules::rules(app.world()).frame_effects().focal_plane(),
             far,
             "the camera's far plane was cached"
         );
@@ -1829,7 +1830,7 @@ mod tests {
         let mut app = App::new();
         let mut world = paragon_core::world::World::default();
         world
-            .frame_effects
+            .frame_effects_mut()
             .load_named_by_material("x", &mut Compiled(vec![named("x", 0, 0, false)]));
         let mut real = Time::<Real>::default();
         real.update_with_duration(std::time::Duration::ZERO);
@@ -1855,7 +1856,7 @@ mod tests {
     }
 
     fn effects(app: &App) -> &FrameEffects {
-        &rules::rules(app.world()).frame_effects
+        rules::rules(app.world()).frame_effects()
     }
 
     /// The `scene_focalplane` an effect is given now.

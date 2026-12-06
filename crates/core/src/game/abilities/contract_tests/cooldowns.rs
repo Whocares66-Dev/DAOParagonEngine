@@ -235,7 +235,7 @@ fn a_timer_runs_only_with_the_creatures_own_client_update() {
     assert_eq!(left(&mut w, cr, TOUGH, ""), 20.0, "throttled: nothing taken off");
     let other = creature(&mut w, area);
     cooling(&mut w, other, 20.0);
-    w.slice.set_client_pass([(cr, Some(3.0)), (other, None)]);
+    w.slice_mut().set_client_pass([(cr, Some(3.0)), (other, None)]);
     crate::world::properties::tick_cooldowns(&mut w, 1.0);
     assert_eq!(left(&mut w, cr, TOUGH, ""), 17.0, "the gathered seconds at once");
     assert_eq!(

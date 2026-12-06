@@ -624,7 +624,7 @@ pub(crate) struct Stage {
 impl Stage {
     pub(crate) fn new() -> Self {
         let (mut w, area) = world();
-        w.slice.set_clock(|| 0);
+        w.slice_mut().set_clock(|| 0);
         Self {
             w,
             area,
@@ -643,7 +643,7 @@ impl Stage {
     /// of a creature's very first update.
     pub(crate) fn creature(&mut self, at: Vec3) -> u32 {
         let c = creature(&mut self.w, self.area, 0, at);
-        self.w.slice.object_timer_update(c);
+        self.w.slice_mut().object_timer_update(c);
         set_health(&mut self.w, c, 10.0);
         self.bodies.insert(c, Bare::default());
         c

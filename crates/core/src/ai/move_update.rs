@@ -116,7 +116,7 @@ pub fn request_path(
     }
     // The time slice's profile names this call's part of the creature's update, and the stamp's lift and its putting back
     // apart.
-    let _search = world.slice.time_part(object, "search");
+    let _search = world.slice().time_part(object, "search");
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.remove_path_blocker(object);
     let mover = mover_of(world, tables, object);
@@ -147,7 +147,7 @@ pub fn request_path(
         }
         None => {}
     }
-    let lift = world.slice.time_part(object, "lift");
+    let lift = world.slice().time_part(object, "lift");
     let lifted: Vec<(u32, CreatureStamp)> = {
         let Some(grid) = world.walk_grid_of_mut(object) else {
             return Answer::NoPath;
@@ -182,7 +182,7 @@ pub fn request_path(
         probe.as_ref(),
         random,
     );
-    let lift = world.slice.time_part(object, "lift");
+    let lift = world.slice().time_part(object, "lift");
     if let Some(grid) = world.walk_grid_of_mut(object) {
         for (id, stamp) in lifted {
             grid.place_creature(id, stamp);

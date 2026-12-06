@@ -219,7 +219,7 @@ pub(super) fn scene(role: Role) -> Scene {
     let hero = stage.w.hero();
     stage.w.activity_mut(hero).expect("the hero").active = true;
     stage.w.place_mut(hero).expect("the hero").position = START;
-    stage.w.slice.object_timer_update(hero);
+    stage.w.slice_mut().object_timer_update(hero);
     crate::test_support::set_health(&mut stage.w, hero, HEALTH);
     let mut body = Bare::default();
     body.controller.walk_speed = WALK_SPEED;

@@ -129,7 +129,7 @@ impl World {
     /// loading mode, for a size outside 1 to 50 and for a template that already has a pool there.
     pub fn create_pool(&mut self, area: u32, name: &str, size: i32) -> bool {
         let key = pool_key(name);
-        if self.game_mode_controller.mode() != crate::gui::GameMode::Loading
+        if self.game_mode_controller().mode() != crate::gui::GameMode::Loading
             || !(1..=50).contains(&size)
             || self.pool(area, &key).is_some()
         {

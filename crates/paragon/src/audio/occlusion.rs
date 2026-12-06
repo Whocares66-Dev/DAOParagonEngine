@@ -75,6 +75,7 @@ fn occlude(
     time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,
     world: Rules,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     install: Res<Install>,
     volumes: Res<crate::audio::mixer::Volumes>,
     ground: RayScene,
@@ -87,7 +88,7 @@ fn occlude(
         return;
     }
     let dt = time.delta_secs();
-    let mode = world.game_mode_controller.mode();
+    let mode = controller.mode();
     mixer.each_spatial(&volumes, |spec: &Spatial, state: &mut OcclusionState, gain: f32| {
         state.smooth_occlusion(dt);
         let at_start = state.take_start();

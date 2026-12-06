@@ -2120,7 +2120,8 @@ mod tests {
         assert!(shown(&w, cs[1]));
         // Bound to the conversation running: left shown, though far.
         w.insert_scene_bound(cs[2]);
-        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
+        w.game_mode_controller_mut()
+            .set_mode_for_test(crate::gui::GameMode::Dialog);
         assert!(w.object_in_dialog_or_cutscene(cs[2]));
         m.put_in_band(&mut w, cs[2], 100.0, 3, pass());
         assert!(shown(&w, cs[2]), "bound: left as it is");

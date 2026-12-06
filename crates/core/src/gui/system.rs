@@ -40,7 +40,7 @@ pub(super) fn gui_opened_int(scene: i32, container: bool) -> i32 {
 /// module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event through the tutorial control
 /// ([`Functions::send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8 ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
 pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
-    if scene < 0 || !f.game.world.interface.gui_shown.insert(scene) {
+    if scene < 0 || !f.game.world.interface_mut().gui_shown.insert(scene) {
         return false;
     }
     let module = f.game.world.module();
@@ -61,7 +61,7 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
 
 /// A GUI scene has been closed or hidden: its shown byte is clear, so opening it again raises the event again.
 pub fn gui_closed(world: &mut crate::world::World, scene: i32) {
-    world.interface.gui_shown.remove(&scene);
+    world.interface_mut().gui_shown.remove(&scene);
 }
 
 /// The character `SetValue`'s argument is cut at (`PUSH 0x20` at 0x0051BD7F, `std::wstring::find` from 0).
@@ -250,11 +250,11 @@ pub fn gui_external_get_value(
 /// `GuiExternal::GetCurrentModuleName` 0x0051EE10 (registered by `GuiCommands` 0x005228E0; its arguments unread): with
 /// the app (`g_clientExoApp` 0x00C327EC, 0x0051EE39; always there in Paragon) and a module
 /// (`CClientExoApp::GetModule` 0x005D4FC0, `TEST EAX,EAX` 0x0051EE46), the module's name
-/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::world::WorldState::module_name`]) as a wide string to the movie
+/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::world::area_list::ModuleLists::module_name`]) as a wide string to the movie
 /// (GFx type 5, 0x0051EE84), even an empty one; with no module, null (GFx type 1, 0x0051EEEC). `None` answered is null.
 pub fn gui_external_get_current_module_name(world: &crate::world::World) -> Option<String> {
     world.get(world.module())?;
-    Some(world.module_name.clone())
+    Some(world.module_lists().module_name.clone())
 }
 
 /// `GuiExternal::ReplaceDesignerTags` 0x0051F2F0: the first argument's string (its value, argument +8, read at
@@ -558,10 +558,10 @@ pub fn gui_item_examine(name: &str) -> Option<String> {
 /// hands scene 8's +0x24C) for any container, a creature or a store as well as a placeable, and not the placeable's
 /// +0x618. Here: the container OpenInventory opened, while it is still there, with that byte.
 pub fn handle_message_show_container_gui_message(w: &crate::world::World) -> Option<(u32, bool)> {
-    w.interface
+    w.interface()
         .open_container
         .filter(|c| w.get(*c).is_some())
-        .map(|c| (c, w.interface.open_container_can_add))
+        .map(|c| (c, w.interface().open_container_can_add))
 }
 
 /// The steps `FirstPrereqOf` gives `FindPrereqRoot` (`PUSH 0x14` at 0x00716029).
@@ -885,7 +885,7 @@ mod tests {
     #[test]
     fn get_current_module_name_answers_the_modules_name() {
         let mut w = crate::world::World::default();
-        w.module_name = "single player".into();
+        w.module_lists_mut().module_name = "single player".into();
         assert_eq!(
             gui_external_get_current_module_name(&w),
             Some("single player".to_owned())
@@ -897,7 +897,7 @@ mod tests {
     #[test]
     fn get_current_module_name_answers_an_empty_name_as_a_string() {
         let mut w = crate::world::World::default();
-        w.module_name = String::new();
+        w.module_lists_mut().module_name = String::new();
         assert_eq!(gui_external_get_current_module_name(&w), Some(String::new()));
     }
 
@@ -906,7 +906,7 @@ mod tests {
     #[test]
     fn get_current_module_name_without_a_module_is_null() {
         let mut w = crate::world::World::default();
-        w.module_name = "single player".into();
+        w.module_lists_mut().module_name = "single player".into();
         let module = w.module();
         w.destroy(module);
         assert_eq!(gui_external_get_current_module_name(&w), None);
@@ -917,7 +917,7 @@ mod tests {
     #[test]
     fn get_current_module_name_keeps_the_names_text() {
         let mut w = crate::world::World::default();
-        w.module_name = " Single Player ".into();
+        w.module_lists_mut().module_name = " Single Player ".into();
         assert_eq!(
             gui_external_get_current_module_name(&w),
             Some(" Single Player ".to_owned())
@@ -980,8 +980,8 @@ mod tests {
         let hero = w.hero();
         crate::game::party::selection::set_selection(&mut w, hero, false);
         if let Some(kind) = training {
-            w.interface.training_mode = 2;
-            w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+            w.interface_mut().training_mode = 2;
+            w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
                 step: 1,
                 kind,
                 event: None,
@@ -1011,7 +1011,7 @@ mod tests {
     fn show_scene_of_no_scene_does_nothing() {
         let mut w = scene_world(Some(TRAINING_GUI_INVENTORY_OPENED));
         assert!(show_scene(&mut w, -1, false).is_empty());
-        assert!(w.interface.gui_shown.is_empty());
+        assert!(w.interface().gui_shown.is_empty());
     }
 
     /// 0x0060AEB0: a scene already shown (its byte +0xBC, 0x0060AFA3) raises nothing (`JNZ 0x0060b165`): neither
@@ -1205,10 +1205,10 @@ mod tests {
     #[test]
     fn get_current_module_name_answers_a_copy() {
         let mut w = crate::world::World::default();
-        w.module_name = "single player".into();
+        w.module_lists_mut().module_name = "single player".into();
         let first = gui_external_get_current_module_name(&w);
-        assert_eq!(w.module_name, "single player");
-        w.module_name = "another module".into();
+        assert_eq!(w.module_lists().module_name, "single player");
+        w.module_lists_mut().module_name = "another module".into();
         assert_eq!(first, Some("single player".to_owned()));
         assert_eq!(
             gui_external_get_current_module_name(&w),
@@ -2235,8 +2235,8 @@ mod tests {
     fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container() {
         let (mut w, _, chest, _) = containers();
         assert_eq!(handle_message_show_container_gui_message(&w), None);
-        w.interface.open_container = Some(chest);
-        w.interface.open_container_can_add = true;
+        w.interface_mut().open_container = Some(chest);
+        w.interface_mut().open_container_can_add = true;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
     }
 
@@ -2246,10 +2246,10 @@ mod tests {
     fn handle_message_show_container_gui_message_0x0060c670_hands_the_messages_can_add_for_any_container() {
         let (mut w, hero, _, store) = containers();
         for c in [store, hero] {
-            w.interface.open_container = Some(c);
-            w.interface.open_container_can_add = false;
+            w.interface_mut().open_container = Some(c);
+            w.interface_mut().open_container_can_add = false;
             assert_eq!(handle_message_show_container_gui_message(&w), Some((c, false)));
-            w.interface.open_container_can_add = true;
+            w.interface_mut().open_container_can_add = true;
             assert_eq!(handle_message_show_container_gui_message(&w), Some((c, true)));
         }
     }
@@ -2260,11 +2260,11 @@ mod tests {
     fn handle_message_show_container_gui_message_0x0060c670_ignores_the_placeables_own_flag() {
         let (mut w, _, chest, _) = containers();
         w.placeable_mut(chest).unwrap().container.cannot_add_items = true;
-        w.interface.open_container = Some(chest);
-        w.interface.open_container_can_add = true;
+        w.interface_mut().open_container = Some(chest);
+        w.interface_mut().open_container_can_add = true;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
         w.placeable_mut(chest).unwrap().container.cannot_add_items = false;
-        w.interface.open_container_can_add = false;
+        w.interface_mut().open_container_can_add = false;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
     }
 
@@ -2272,12 +2272,12 @@ mod tests {
     #[test]
     fn handle_message_show_container_gui_message_0x0060c670_takes_the_latest_can_add() {
         let (mut w, _, chest, store) = containers();
-        w.interface.open_container = Some(chest);
-        w.interface.open_container_can_add = true;
+        w.interface_mut().open_container = Some(chest);
+        w.interface_mut().open_container_can_add = true;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-        w.interface.open_container_can_add = false;
+        w.interface_mut().open_container_can_add = false;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
-        w.interface.open_container = Some(store);
+        w.interface_mut().open_container = Some(store);
         assert_eq!(handle_message_show_container_gui_message(&w), Some((store, false)));
     }
 

@@ -10,7 +10,7 @@ use paragon_core::world::state::object::ObjectType;
 /// The cheat flag the save carries (the version struct's SavegameCheatUsed 16007 = 0x3E87, which `SetCheatUsedFlag`
 /// 0x00643570 sets on the game's save and nothing clears): the game goes on having used a cheat, and saves it so.
 fn restore_cheat(world: &mut World, save: &Save) {
-    world.interface.cheat_used = save.cheat_used;
+    world.interface_mut().cheat_used = save.cheat_used;
 }
 
 /// The player's map settings from the save's PlayerChar (`CCPlayer::LoadFromSavegame` 0x0069DBB0): with its MapZoom
@@ -19,8 +19,8 @@ fn restore_cheat(world: &mut World, save: &Save) {
 /// the original always has them; one of Paragon's own from before carries a new party's, which the load's own
 /// `CreateParty` (0x0069D200) left.
 fn restore_map_settings(world: &mut World, save: &Save) {
-    world.map_zoom = save.map_zoom;
-    world.legend_visible = save.map_legend;
+    world.interface_mut().map_zoom = save.map_zoom;
+    world.interface_mut().legend_visible = save.map_legend;
 }
 
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702 set);
@@ -454,7 +454,7 @@ pub fn import_hero(
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them
 /// once the pool and the backpack are back.
 pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::SavedParty) {
-    world.interface.party_picker = p.picker_gui_status;
+    world.interface_mut().party_picker = p.picker_gui_status;
     // The party's settings as `CCParty::Load` (0x00637D50) reads them after the lines seen: AutoLevelDefault (16291),
     // QuickbarLocked (16292), HoldPositions (16293), RunInDriveMode (16294), QuickbarExpandValue (16310), the picker's
     // status (above) and the backpack's sort (16299); then the stored items (16288, the map at +0x434 keyed by item)
@@ -782,14 +782,14 @@ mod tests {
         );
         let mut world = World::default();
         restore_cheat(&mut world, &save);
-        assert!(!world.interface.cheat_used);
-        world.interface.cheat_used = true;
-        save.cheat_used = world.interface.cheat_used;
+        assert!(!world.interface().cheat_used);
+        world.interface_mut().cheat_used = true;
+        save.cheat_used = world.interface().cheat_used;
         let json = serde_json::to_string(&save).unwrap();
         let read: Save = serde_json::from_str(&json).unwrap();
         let mut again = World::default();
         restore_cheat(&mut again, &read);
-        assert!(again.interface.cheat_used);
+        assert!(again.interface().cheat_used);
         // A save of Paragon's before the field: the key is absent.
         let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
         value.as_object_mut().unwrap().remove("cheat_used");

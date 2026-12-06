@@ -89,12 +89,12 @@ fn a_merged_childs_trails_carry_routes_on_the_parent() {
     w.add_world_maps(vec![campaign_map(), extra]);
     let wow = w.by_tag("wm_wow", 0).expect("map");
     w.set_world_map_primary(wow);
-    w.game_mode_controller.set_mode_for_test(GameMode::Gui);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
     let pin = w.by_tag("gwb_pin", 0).expect("pin");
-    w.world_map.set_player_location(wow, pin);
+    w.world_map_mut().set_player_location(wow, pin);
     assert!(w.world_map_travel("gwb", REDCLIFFE));
     w.world_map_start_travelling("", "", None);
-    assert_eq!(w.world_map.primary().unwrap().1.route_after_encounter(), [(7.0, 7.0)]);
+    assert_eq!(w.world_map().primary().unwrap().1.route_after_encounter(), [(7.0, 7.0)]);
 }
 
 /// What a map's file gives the map and its pins (`MapObject::LoadFromResource` 0x007C8E40): its kind, its pins in order,
@@ -104,10 +104,10 @@ fn a_maps_file_gives_its_kind_and_its_pins_in_order() {
     let mut w = World::default();
     w.add_world_maps(vec![campaign_map(), map("", vec![pin("untagged_pin", "x")])]);
     let wow = w.by_tag("wm_wow", 0).expect("map");
-    let m = w.world_map.map(wow).expect("map");
+    let m = w.world_map().map(wow).expect("map");
     assert_eq!((m.kind(), m.resource()), (7, "wide_open_world.map"));
     let statuses: Vec<_> = w
-        .world_map
+        .world_map()
         .pins_of(wow)
         .map(|(_, p)| (p.tag().to_owned(), p.status().0))
         .collect();
@@ -119,7 +119,7 @@ fn a_maps_file_gives_its_kind_and_its_pins_in_order() {
             ("wml_wow_redcliffe".to_owned(), 2)
         ]
     );
-    assert_eq!(w.world_map.maps().count(), 2, "the map with no tag is kept");
+    assert_eq!(w.world_map().maps().count(), 2, "the map with no tag is kept");
 }
 
 /// The lookups by name: a map by its tag, the first of two, exactly (`FindMapByName` 0x00700EB0); a pin by its tag on a
@@ -136,7 +136,7 @@ fn maps_and_pins_are_found_by_their_names() {
         map("twin", vec![]),
         fade,
     ]);
-    let wm = &w.world_map;
+    let wm = w.world_map();
     let first = wm.maps().next().map(|(id, _)| id);
     assert_eq!(wm.map_tagged("twin"), first, "the first of two maps");
     assert_eq!(wm.map_tagged("TWIN"), None, "exactly");
@@ -206,7 +206,7 @@ fn which_map_is_shown() {
         let den = w.by_tag("wm_denerim", 0).expect("map");
         (case.run)(&mut w, c.map, den);
         let tag = |m: Option<(u32, &crate::world::worldmap::Map)>| m.map(|(_, m)| m.tag().to_owned());
-        let shown = (tag(w.world_map.primary()), tag(w.world_map.secondary()));
+        let shown = (tag(w.world_map().primary()), tag(w.world_map().secondary()));
         let expected = (case.shown.0.map(str::to_owned), case.shown.1.map(str::to_owned));
         assert_eq!(shown, expected, "{}", case.name);
     }
@@ -223,30 +223,30 @@ fn the_player_pins_follow_the_current_area() {
     party_in(&mut w, "lot100ar_lothering");
     w.refresh_player_pins();
     assert_eq!(
-        w.world_map.map(c.map).unwrap().player(),
+        w.world_map().map(c.map).unwrap().player(),
         Some(c.pins[LOTHERING]),
         "the primary"
     );
     assert_eq!(
-        w.world_map.map(den).unwrap().player(),
+        w.world_map().map(den).unwrap().player(),
         w.by_tag("den_market", 0),
         "the secondary"
     );
     // The stage's area, while one is set, is the current one.
     let stage = w.by_tag("arl100ar_redcliffe_village", 0).expect("area");
-    w.stage_area = Some(stage);
+    w.module_lists_mut().stage_area = Some(stage);
     w.refresh_player_pins();
     assert_eq!(
-        w.world_map.map(c.map).unwrap().player(),
+        w.world_map().map(c.map).unwrap().player(),
         Some(c.pins[REDCLIFFE]),
         "the stage's area"
     );
-    w.stage_area = None;
+    w.module_lists_mut().stage_area = None;
     let hero = w.hero();
     w.put_in_area(hero, OBJECT_INVALID);
     w.refresh_player_pins();
     assert_eq!(
-        w.world_map.map(c.map).unwrap().player(),
+        w.world_map().map(c.map).unwrap().player(),
         Some(c.pins[REDCLIFFE]),
         "no current area"
     );
@@ -266,13 +266,13 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
         }]);
         let m = w.by_tag("m", 0).expect("map");
         w.set_world_map_primary(m);
-        w.game_mode_controller.set_mode_for_test(GameMode::Gui);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
         let pin = w.by_tag("a", 0).expect("pin");
-        w.world_map.set_player_location(m, pin);
+        w.world_map_mut().set_player_location(m, pin);
         for _ in 0..8 {
             assert!(w.world_map_travel("a", 1));
             w.world_map_start_travelling("x", "y", None);
-            let (_, map) = w.world_map.primary().expect("map");
+            let (_, map) = w.world_map().primary().expect("map");
             let k = map.route_before_encounter().len();
             assert!(reach.contains(&k), "n {n}: k {k}");
             assert_eq!(k + map.route_after_encounter().len(), n);
@@ -287,7 +287,7 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
     w.read_world_map_from_save(&saved);
     w.world_map_start_travelling("", "", None);
     assert!(
-        w.world_map.primary().unwrap().1.route_after_encounter().is_empty(),
+        w.world_map().primary().unwrap().1.route_after_encounter().is_empty(),
         "no pin at the index"
     );
     // An encounter with no route and no player pin meets nowhere: both lists empty (0x007C7B91 wants both pins).
@@ -295,10 +295,10 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
     w.add_world_maps(vec![map("m", vec![pin("a", "a"), pin("b", "b")])]);
     let m = w.by_tag("m", 0).expect("map");
     w.set_world_map_primary(m);
-    w.game_mode_controller.set_mode_for_test(GameMode::Gui);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
     assert!(w.world_map_travel("a", 1));
     w.world_map_start_travelling("x", "y", None);
-    let (_, map) = w.world_map.primary().expect("map");
+    let (_, map) = w.world_map().primary().expect("map");
     assert!(map.route_before_encounter().is_empty() && map.route_after_encounter().is_empty());
 }
 
@@ -343,7 +343,7 @@ fn the_journeys_steps() {
             name: "completing an encounter keeps its area and asks the map up",
             run: |w| {
                 w.world_map_start_travelling("ran270ar", "start", None);
-                w.world_map.close_screen();
+                w.world_map_mut().close_screen();
                 w.world_map_complete_random_encounter();
             },
             after: (TravelState::ToDestination, false, true, "ran270ar"),
@@ -361,7 +361,7 @@ fn the_journeys_steps() {
     for case in cases {
         let (mut w, _) = campaign();
         (case.run)(&mut w);
-        let wm = &w.world_map;
+        let wm = w.world_map();
         let got = (
             wm.travel_state(),
             wm.transition_begun(),
@@ -470,11 +470,11 @@ fn the_loads_end_takes_the_map_down() {
         };
         t.full_screens.show_and_push(screen);
         let mut w = World::default();
-        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let mut poll = TravelPoll::default();
         travel(&mut t, &mut w, &mut poll, &mut Vec::new());
         assert_eq!(t.up(screen), screen != Screen::None, "{case}: still loading");
-        w.game_mode_controller.set_mode_for_test(GameMode::Explore);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         travel(&mut t, &mut w, &mut poll, &mut Vec::new());
         assert_eq!(!t.up(screen) && screen != Screen::None, closes, "{case}");
         assert_eq!(t.map_leg, Leg::None, "{case}");
@@ -497,12 +497,12 @@ fn a_journey_runs_without_the_movie() {
         "the encounter's leg"
     );
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
-    assert!(w.world_map.transition_begun(), "sent once");
-    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+    assert!(w.world_map().transition_begun(), "sent once");
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
-    w.game_mode_controller.set_mode_for_test(GameMode::Explore);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
-    assert_eq!(w.world_map.travel_state(), TravelState::Idle, "closed after the load");
+    assert_eq!(w.world_map().travel_state(), TravelState::Idle, "closed after the load");
     w.world_map_complete_random_encounter();
     w.take_raised_now();
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
@@ -528,7 +528,7 @@ fn the_movies_messages_are_taken() {
         assert!(message_with(message, &mut t, &mut f, &mut log), "{message}");
     }
     assert!(!message_with("WorldMap.Other", &mut t, &mut f, &mut log));
-    assert_eq!(w.world_map.last_clicked_pin(), 0, "no pin at 9");
+    assert_eq!(w.world_map().last_clicked_pin(), 0, "no pin at 9");
 }
 
 /// The movie's view of the primary map: its pins in order with their statuses, the player pin's area, the journey's
@@ -539,8 +539,8 @@ fn the_movie_reads_the_primary_map() {
     assert!(WorldMapView::of(&WorldMap::default(), &|_| String::new(), |_| String::new()).is_none());
     assert!(w.world_map_travel("camp", REDCLIFFE));
     w.world_map_start_travelling("", "", None);
-    w.world_map.set_pin_status(c.pins[LOTHERING], PinStatus(5), false);
-    let view = WorldMapView::of(&w.world_map, &|id| format!("text {id}"), |kind| {
+    w.world_map_mut().set_pin_status(c.pins[LOTHERING], PinStatus(5), false);
+    let view = WorldMapView::of(w.world_map(), &|id| format!("text {id}"), |kind| {
         format!("picture {kind}")
     })
     .unwrap();
@@ -563,7 +563,8 @@ fn the_movie_reads_the_primary_map() {
 #[test]
 fn a_pins_load_takes_what_the_save_has() {
     let (mut w, c) = campaign();
-    w.world_map.set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, false);
+    w.world_map_mut()
+        .set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, false);
     let mut save = w.world_map_for_save();
     let saved_pin = &mut save.maps[0].pins[LOTHERING];
     saved_pin.name = None;
@@ -571,9 +572,9 @@ fn a_pins_load_takes_what_the_save_has() {
     saved_pin.recently_activated = false;
     saved_pin.last_state = PinStatus(6);
     let (mut loaded, _) = campaign();
-    loaded.world_map.set_pin_name(c.pins[LOTHERING], 77);
+    loaded.world_map_mut().set_pin_name(c.pins[LOTHERING], 77);
     loaded.read_world_map_from_save(&save);
-    let p = loaded.world_map.pin(c.pins[LOTHERING]).expect("pin");
+    let p = loaded.world_map().pin(c.pins[LOTHERING]).expect("pin");
     assert_eq!(p.name(), 77, "no saved name keeps the pin's");
     assert!(!p.activated_once(), "no saved byte keeps the pin's");
     assert!(!p.recently_activated());
@@ -598,7 +599,7 @@ fn a_pins_load_takes_what_the_save_has() {
     };
     w.read_world_map_from_save(&saved);
     let twin = w.by_tag("twin", 0).expect("map");
-    let statuses: Vec<_> = w.world_map.pins_of(twin).map(|(_, p)| p.status().0).collect();
+    let statuses: Vec<_> = w.world_map().pins_of(twin).map(|(_, p)| p.status().0).collect();
     assert_eq!(statuses, [2, 4]);
     // A saved tag of another case names no map (`FindMapByName` compares exactly).
     let saved = SavedWorldMap {
@@ -606,7 +607,7 @@ fn a_pins_load_takes_what_the_save_has() {
         ..Default::default()
     };
     w.read_world_map_from_save(&saved);
-    assert!(w.world_map.primary().is_none());
+    assert!(w.world_map().primary().is_none());
     // A saved empty area names a pin of an empty area (`SetPlayerLocationByArea` 0x007C5D60 is called whatever the
     // string, 0x007C8114); a saved pin whose tag the map lacks is passed by.
     let mut w = World::default();
@@ -628,9 +629,9 @@ fn a_pins_load_takes_what_the_save_has() {
     };
     w.read_world_map_from_save(&saved);
     let m = w.by_tag("m", 0).expect("map");
-    assert_eq!(w.world_map.map(m).unwrap().player(), w.by_tag("blank", 0));
+    assert_eq!(w.world_map().map(m).unwrap().player(), w.by_tag("blank", 0));
     assert!(
-        w.world_map
+        w.world_map()
             .pins_of(m)
             .all(|(_, p)| p.status() == PinStatus::ACTIVE && !p.recently_activated())
     );
@@ -641,8 +642,9 @@ fn a_pins_load_takes_what_the_save_has() {
     save.maps[0].pins[LOTHERING].recently_activated = true;
     save.maps[0].pins[LOTHERING].activated_once = Some(false);
     w.read_world_map_from_save(&save);
-    w.world_map.set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, true);
-    let p = w.world_map.pin(c.pins[LOTHERING]).unwrap();
+    w.world_map_mut()
+        .set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, true);
+    let p = w.world_map().pin(c.pins[LOTHERING]).unwrap();
     assert!(p.recently_activated() && p.activated_once());
 }
 
@@ -670,8 +672,8 @@ fn the_route_starts_from_the_first_pin_of_the_starts_tag() {
     }]);
     let m = w.by_tag("m", 0).expect("map");
     w.set_world_map_primary(m);
-    w.game_mode_controller.set_mode_for_test(GameMode::Gui);
-    let pins: Vec<u32> = w.world_map.pins_of(m).map(|(id, _)| id).collect();
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+    let pins: Vec<u32> = w.world_map().pins_of(m).map(|(id, _)| id).collect();
     for (case, start, expected) in [
         ("the first pin of the tag", pins[2], vec![(1.0, 1.0)]),
         ("another case is another tag", pins[1], vec![(2.0, 2.0)]),
@@ -679,7 +681,7 @@ fn the_route_starts_from_the_first_pin_of_the_starts_tag() {
         assert!(w.world_map_travel("first", 3));
         w.world_map_start_travelling("", "", Some(start));
         assert_eq!(
-            w.world_map.primary().unwrap().1.route_after_encounter(),
+            w.world_map().primary().unwrap().1.route_after_encounter(),
             expected,
             "{case}"
         );
@@ -708,7 +710,7 @@ fn the_world_map_commands_pop_their_arguments() {
             args: 2,
             without_module: true,
             changed: |w| {
-                let p = w.world_map.pin(w.by_tag("wml_wow_lothering", 0).unwrap()).unwrap();
+                let p = w.world_map().pin(w.by_tag("wml_wow_lothering", 0).unwrap()).unwrap();
                 p.status() == PinStatus::ACTIVE && p.recently_activated()
             },
         },
@@ -725,7 +727,7 @@ fn the_world_map_commands_pop_their_arguments() {
             args: 3,
             without_module: true,
             changed: |w| {
-                let p = w.world_map.pin(w.by_tag("wml_wow_lothering", 0).unwrap()).unwrap();
+                let p = w.world_map().pin(w.by_tag("wml_wow_lothering", 0).unwrap()).unwrap();
                 p.status() == PinStatus::ACTIVE && !p.recently_activated()
             },
         },
@@ -740,7 +742,7 @@ fn the_world_map_commands_pop_their_arguments() {
             },
             args: 2,
             without_module: true,
-            changed: |w| w.world_map.primary().unwrap().1.player() == w.by_tag("wml_wow_redcliffe", 0),
+            changed: |w| w.world_map().primary().unwrap().1.player() == w.by_tag("wml_wow_redcliffe", 0),
         },
         Case {
             name: "SetWorldMapGuiStatus(status)",
@@ -748,7 +750,7 @@ fn the_world_map_commands_pop_their_arguments() {
             cells: |_| vec![Value::Int(-3)],
             args: 1,
             without_module: false,
-            changed: |w| w.world_map.gui_status() == -3,
+            changed: |w| w.world_map().gui_status() == -3,
         },
         Case {
             name: "SetWorldMapLocationLocName(pin, strref)",
@@ -756,7 +758,7 @@ fn the_world_map_commands_pop_their_arguments() {
             cells: |w| vec![Value::Object(w.by_tag("wml_wow_camp", 0).unwrap()), Value::Int(-2)],
             args: 2,
             without_module: true,
-            changed: |w| w.world_map.pin(w.by_tag("wml_wow_camp", 0).unwrap()).unwrap().name() == (-2i32) as u32,
+            changed: |w| w.world_map().pin(w.by_tag("wml_wow_camp", 0).unwrap()).unwrap().name() == (-2i32) as u32,
         },
         Case {
             name: "SetWorldMapPrimary(map)",
@@ -764,7 +766,7 @@ fn the_world_map_commands_pop_their_arguments() {
             cells: |_| vec![Value::Object(OBJECT_INVALID)],
             args: 1,
             without_module: false,
-            changed: |w| w.world_map.primary().is_none(),
+            changed: |w| w.world_map().primary().is_none(),
         },
         Case {
             name: "SetWorldMapSecondary(map)",
@@ -772,7 +774,7 @@ fn the_world_map_commands_pop_their_arguments() {
             cells: |w| vec![Value::Object(w.by_tag("wm_wow", 0).unwrap())],
             args: 1,
             without_module: false,
-            changed: |w| w.world_map.secondary().is_some(),
+            changed: |w| w.world_map().secondary().is_some(),
         },
         Case {
             name: "OpenPrimaryWorldMap()",
@@ -780,7 +782,7 @@ fn the_world_map_commands_pop_their_arguments() {
             cells: |_| vec![],
             args: 0,
             without_module: false,
-            changed: |w| w.world_map.screen_asked(),
+            changed: |w| w.world_map().screen_asked(),
         },
         Case {
             name: "WorldMapStartTravelling(area, waypoint)",
@@ -788,7 +790,7 @@ fn the_world_map_commands_pop_their_arguments() {
             cells: |_| vec![Value::String("ran270ar".into()), Value::String("start".into())],
             args: 2,
             without_module: false,
-            changed: |w| w.world_map.encounter() == ("ran270ar", "start"),
+            changed: |w| w.world_map().encounter() == ("ran270ar", "start"),
         },
         Case {
             name: "WorldMapStartTravelling(area, waypoint, pin)",
@@ -802,7 +804,7 @@ fn the_world_map_commands_pop_their_arguments() {
             },
             args: 3,
             without_module: false,
-            changed: |w| w.world_map.primary().unwrap().1.route_after_encounter() == [(8.0, 8.0), (9.0, 9.0)],
+            changed: |w| w.world_map().primary().unwrap().1.route_after_encounter() == [(8.0, 8.0), (9.0, 9.0)],
         },
         Case {
             name: "WorldMapStartTravelling(area, waypoint, a map, no pin)",
@@ -816,7 +818,7 @@ fn the_world_map_commands_pop_their_arguments() {
             },
             args: 3,
             without_module: false,
-            changed: |w| w.world_map.primary().unwrap().1.route_after_encounter() == CAMP_TO_REDCLIFFE,
+            changed: |w| w.world_map().primary().unwrap().1.route_after_encounter() == CAMP_TO_REDCLIFFE,
         },
         Case {
             name: "WorldMapCompleteRandomEncounter()",
@@ -824,7 +826,7 @@ fn the_world_map_commands_pop_their_arguments() {
             cells: |_| vec![],
             args: 0,
             without_module: false,
-            changed: |w| w.world_map.travel_state() == TravelState::ToDestination,
+            changed: |w| w.world_map().travel_state() == TravelState::ToDestination,
         },
     ];
     for case in cases {
@@ -852,13 +854,13 @@ fn the_world_map_commands_pop_their_arguments() {
     }
     // ClosePrimaryWorldMap takes the map down, with the module alone.
     let (mut w, _) = campaign();
-    w.world_map.open_screen();
+    w.world_map_mut().open_screen();
     assert_eq!(command(&mut w, CLOSE_PRIMARY_WORLD_MAP, &[], 0), Ok(Vec::new()));
-    assert!(!w.world_map.screen_asked());
+    assert!(!w.world_map().screen_asked());
     // OpenPrimaryWorldMap asks no primary map (0x006FFF40 sends the message whatever the map).
     let mut w = World::default();
     assert_eq!(command(&mut w, OPEN_PRIMARY_WORLD_MAP, &[], 0), Ok(Vec::new()));
-    assert!(w.world_map.screen_asked());
+    assert!(w.world_map().screen_asked());
 }
 
 /// While the world map is up, its movie shall read the status a script last set, the index of the pin last clicked and
@@ -870,19 +872,20 @@ fn the_movie_reads_the_status_the_last_pin_and_a_pins_first_activation() {
     let (mut w, c) = campaign();
     let read = |w: &World, path: &str| {
         let t = Tree {
-            worldmap: WorldMapView::of(&w.world_map, &|_| String::new(), |_| String::new()).unwrap(),
+            worldmap: WorldMapView::of(w.world_map(), &|_| String::new(), |_| String::new()).unwrap(),
             ..Default::default()
         };
         t.get(path).unwrap()
     };
     let flash = |w: &World, pin: usize| read(w, &format!("WorldMap.PrimaryMap.Locations.{pin}.RecentlyActivated"));
     assert_eq!(read(&w, "WorldMap.GUIStatus"), "0", "a new map's, not a fixed 2");
-    w.world_map.set_gui_status(1);
+    w.world_map_mut().set_gui_status(1);
     assert!(w.world_map_travel("camp", REDCLIFFE));
-    w.world_map.set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, false);
+    w.world_map_mut()
+        .set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, false);
     assert_eq!(read(&w, "WorldMap.GUIStatus"), "1");
     assert_eq!(read(&w, "WorldMap.LastClickedPinIndex"), REDCLIFFE.to_string());
     assert_eq!((flash(&w, LOTHERING).as_str(), flash(&w, CAMP).as_str()), ("1", "0"));
-    w.world_map.set_pin_recently_activated(c.pins[LOTHERING], false);
+    w.world_map_mut().set_pin_recently_activated(c.pins[LOTHERING], false);
     assert_eq!(flash(&w, LOTHERING), "0");
 }

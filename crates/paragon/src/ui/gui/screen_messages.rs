@@ -99,8 +99,8 @@ pub(super) fn screen_message(
                 if t.front_end != 2 {
                     return true;
                 }
-                let status = world.world_map.gui_status();
-                let mode = world.game_mode_controller.mode();
+                let status = world.world_map().gui_status();
+                let mode = world.game_mode_controller().mode();
                 match name {
                     "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
                         t.handle_message_set_full_screen_gui_message(args, status, mode)
@@ -186,7 +186,7 @@ pub(super) fn screen_message(
             };
             let target = levelup_target(
                 controlled,
-                world.interface.can_level_up.contains(&controlled),
+                world.interface().can_level_up.contains(&controlled),
                 flagged,
                 asked,
                 can,
@@ -336,11 +336,11 @@ pub(super) fn screen_message(
         // keeps with the player (16295, 16296).
         "Player.MapZoom" => {
             if let Ok(zoom) = args.trim().parse() {
-                world.map_zoom = zoom;
+                world.interface_mut().map_zoom = zoom;
             }
         }
         "Player.LegendVisible" => {
-            world.legend_visible = matches!(args.trim(), "true" | "1");
+            world.interface_mut().legend_visible = matches!(args.trim(), "true" | "1");
         }
         // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party hero's
         // record takes the value the paper creature's took.
@@ -540,7 +540,7 @@ fn full_screen_shown(
     talks: &Talks,
     screen: Screen,
 ) {
-    world.interface.open_container = None;
+    world.interface_mut().open_container = None;
     let selected = {
         let t = tree.0.lock().unwrap();
         t.members.get(t.selected).map(|m| m.id)

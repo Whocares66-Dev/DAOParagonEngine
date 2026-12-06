@@ -47,7 +47,7 @@ impl Functions<'_> {
         let value = m.pop_float()?;
         self.game
             .world
-            .frame_effects
+            .frame_effects_mut()
             .set_effect_resource(&effect, &resource, value);
         Ok(())
     }
@@ -56,7 +56,7 @@ impl Functions<'_> {
         // FB_SetEffectEnabled (0x006519B0): the effect switched on (any non-zero) or off.
         let effect = m.pop_string()?.to_string();
         let on = m.pop_int()? != 0;
-        self.game.world.frame_effects.set_effect_enabled(&effect, on);
+        self.game.world.frame_effects_mut().set_effect_enabled(&effect, on);
         Ok(())
     }
 
@@ -85,7 +85,7 @@ impl Functions<'_> {
         // Nothing without a controlled area (GetControlledArea's call at 0x00664E8D, JZ at 0x00664E94).
         let area = selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664E8D
         if area.is_some() {
-            self.game.world.interface.atmosphere.clear();
+            self.game.world.interface_mut().atmosphere.clear();
         }
         Ok(())
     }

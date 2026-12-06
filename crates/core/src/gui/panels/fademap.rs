@@ -146,14 +146,14 @@ mod tests {
             let (id, _) = wm.fade_map().expect("the Fade map");
             wm.pins_of(id).map(|(_, p)| p.last_state().0).collect()
         };
-        let before = last(&w.world_map);
+        let before = last(w.world_map());
         let mut tree = Tree::default();
         tree.written
             .insert("WorldMap.FadeMap.Locations.0.LastState".into(), "x".into());
         tree.written
             .insert("WorldMap.FadeMap.Locations.1.LastState".into(), "2".into());
-        assert!(take_last_states(&mut tree, &mut w.world_map));
-        assert_eq!(last(&w.world_map), [before[0], 2]);
+        assert!(take_last_states(&mut tree, w.world_map_mut()));
+        assert_eq!(last(w.world_map()), [before[0], 2]);
         assert!(tree.written.is_empty());
     }
 }

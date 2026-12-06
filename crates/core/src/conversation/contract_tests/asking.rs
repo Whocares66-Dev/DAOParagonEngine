@@ -570,5 +570,5 @@ fn saving_is_off_while_a_dialogue_runs() {
     let mut s = Stage::new(line_reply_line());
     s.ask();
     s.take();
-    assert!(!s.world.interface.saving_flag);
+    assert!(!s.world.interface().saving_flag);
 }

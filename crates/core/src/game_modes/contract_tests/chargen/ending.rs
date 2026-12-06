@@ -135,7 +135,7 @@ fn an_end_takes_its_steps_in_the_exes_order() {
             w.destroy(m);
         }
         if given.contains(&Flagged) {
-            w.interface.can_level_up.insert(hero);
+            w.interface_mut().can_level_up.insert(hero);
         }
         let creature = match who {
             Hero => hero,

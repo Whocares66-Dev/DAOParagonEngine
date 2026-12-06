@@ -52,7 +52,7 @@ impl Functions<'_> {
         }
         let blocks = door_blocks(self.game.world, self.game.tables, o);
         let scene_mode = matches!(
-            self.game.world.game_mode_controller.mode(),
+            self.game.world.game_mode_controller().mode(),
             GameMode::Dialog | GameMode::Cutscene
         );
         let open = !blocks && (in_scene || !scene_mode);
@@ -67,7 +67,7 @@ impl Functions<'_> {
     /// its state after it. The host calls this as a conversation or a cutscene begins (`restore` false) and ends (true).
     pub fn show_doors_for_scene(&mut self, restore: bool) {
         let scene_mode = matches!(
-            self.game.world.game_mode_controller.mode(),
+            self.game.world.game_mode_controller().mode(),
             GameMode::Dialog | GameMode::Cutscene
         );
         let area = crate::game::party::player::controlled_area(self.game.world);

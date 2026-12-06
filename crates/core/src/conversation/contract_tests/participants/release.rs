@@ -287,7 +287,7 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
 /// update returning at its head, 0x006BE51C) for [`HELD_FRAMES`] frames and is held no more.
 fn held_creature() -> (World, u32) {
     let mut w = World::default();
-    w.slice.set_clock(|| 0);
+    w.slice_mut().set_clock(|| 0);
     let area = w.place(w.hero()).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     let o = w.activity_mut(c).unwrap();
@@ -560,7 +560,7 @@ fn a_release_restarts_the_objects_timer() {
     let pass = |w: &mut World| run_pass(w, FRAME_MS, false, &mut |_, _| {});
     // A creature: one released and one let go without the release, after the same hold.
     let mut w = World::default();
-    w.slice.set_clock(|| 0);
+    w.slice_mut().set_clock(|| 0);
     let area = w.place(w.hero()).unwrap().area;
     let [released, held]: [u32; 2] = std::array::from_fn(|i| {
         let id = w.add(ObjectType::Creature, &format!("c{i}"), "", area, Vec3::ZERO);
@@ -593,7 +593,7 @@ fn a_release_restarts_the_objects_timer() {
 
     // A placeable: its timer read only after the release.
     let mut w = World::default();
-    w.slice.set_clock(|| 0);
+    w.slice_mut().set_clock(|| 0);
     let area = w.place(w.hero()).unwrap().area;
     let [released, kept]: [u32; 2] = std::array::from_fn(|i| {
         let id = w.add(ObjectType::Placeable, &format!("p{i}"), "", area, Vec3::ZERO);
@@ -605,7 +605,11 @@ fn a_release_restarts_the_objects_timer() {
     }
     pass(&mut w);
     for p in [released, kept] {
-        assert_eq!(w.slice.object_timer_update(p), 0.0, "fixture: a timer not yet set");
+        assert_eq!(
+            w.slice_mut().object_timer_update(p),
+            0.0,
+            "fixture: a timer not yet set"
+        );
     }
     for _ in 0..3 {
         pass(&mut w);
@@ -616,9 +620,9 @@ fn a_release_restarts_the_objects_timer() {
     );
     pass(&mut w);
     assert_eq!(
-        w.slice.object_timer_update(released),
+        w.slice_mut().object_timer_update(released),
         FRAME_MS,
         "a placeable: counted from the release"
     );
-    assert_eq!(w.slice.object_timer_update(kept), 4.0 * FRAME_MS);
+    assert_eq!(w.slice_mut().object_timer_update(kept), 4.0 * FRAME_MS);
 }

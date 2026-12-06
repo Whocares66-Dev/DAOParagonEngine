@@ -87,7 +87,7 @@ pub(in crate::scripting) fn lod_bands(
     use paragon_core::game::performing::{Candidate, ChunkOrigin, PassContext};
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
-    let mode = world.game_mode_controller.mode();
+    let mode = world.game_mode_controller().mode();
     let (manager, chunk_origin) = &mut *timing;
     // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this
     // frame's camera has set the focus already (slot 0x58), the copy comes after the pass (CCModule::Update, last, below).

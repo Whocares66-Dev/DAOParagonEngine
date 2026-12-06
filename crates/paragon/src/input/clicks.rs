@@ -74,11 +74,11 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
     for message in messages {
         // An aim begun in the GUI mode lives on there (`GameModeGUI::PerformAbility` 0x00718110), and Escape cancels it.
         if message == KeyMessage::CancelAbilityTargeting {
-            let (row, column) = rules::rules_mut(world).input.aim.cancel();
+            let (row, column) = rules::rules_mut(world).input_mut().aim.cancel();
             sounds.push(row, column);
             continue;
         }
-        if !rules::rules(world).game_mode_controller.mode().is_explore_or_combat() {
+        if !rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
             continue;
         }
         let object = match under {

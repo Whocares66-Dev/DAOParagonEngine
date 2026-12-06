@@ -14,7 +14,7 @@ fn party_scene(stock: &[(&str, i32, bool)]) -> (Scene, u32) {
 
 /// The screen closed over the store it shows.
 fn close_bound(s: &mut Scene) {
-    s.b.w.interface.store = Some(s.store);
+    s.b.w.interface_mut().store = Some(s.store);
     s.b.with(|f| close(&mut f.game));
 }
 
@@ -25,9 +25,9 @@ fn opening_a_store_binds_it_to_the_screen() {
     let mut s = scene(stock_of(&[], |_| {}));
     let (store, hero) = (s.store, s.hero);
     assert!(!open(&mut s.b.w, hero), "a creature is no store");
-    assert_eq!(s.b.w.interface.store, None);
+    assert_eq!(s.b.w.interface().store, None);
     assert!(open(&mut s.b.w, store));
-    assert_eq!(s.b.w.interface.store, Some(store));
+    assert_eq!(s.b.w.interface().store, Some(store));
 }
 
 /// When an item is bought and sold back, or sold and bought back, in one visit, the store shall immediately trade it at
@@ -288,12 +288,12 @@ fn closing_the_screen_lets_the_store_go() {
     set_mark(&mut s.b.w, sword, Sold);
     s.b.with(|f| close(&mut f.game));
     assert_eq!(
-        (s.b.w.interface.store, mark(&s, sword)),
+        (s.b.w.interface().store, mark(&s, sword)),
         (None, Sold),
         "nothing shown: no message"
     );
     close_bound(&mut s);
-    assert_eq!(s.b.w.interface.store, None);
+    assert_eq!(s.b.w.interface().store, None);
     assert!(s.b.w.get(s.store).is_some(), "let go, not destroyed");
     assert_eq!(mark(&s, sword), Unmarked);
 }

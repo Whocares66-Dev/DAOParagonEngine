@@ -295,7 +295,7 @@ pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>)
         return;
     };
     let now = matches!(
-        rules::rules(world).game_mode_controller.mode(),
+        rules::rules(world).game_mode_controller().mode(),
         paragon_core::gui::GameMode::Dialog | paragon_core::gui::GameMode::Cutscene
     );
     if std::mem::replace(&mut *in_scene, now) == now {

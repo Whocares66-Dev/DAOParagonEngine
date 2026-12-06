@@ -62,7 +62,7 @@ struct EngineValues {
 
 /// The game's frame effects: every effect alive, the lists, the current area's list and colour curve, the game's own
 /// effects, the option and the detail level, and the engine's values.
-#[derive(Debug)]
+#[derive(Debug, bevy_ecs::resource::Resource)]
 pub struct FrameEffects {
     /// The programs read, by their file's name in lower case; none for a name no file gave. Paragon reads a file once
     /// where the exe reads it at each load; each load still has its own unshared targets ([`loaded`]).
@@ -89,6 +89,19 @@ pub struct FrameEffects {
     /// The detail level (0x00BF22C8) an effect's detail floor is held against.
     detail: i32,
     engine: EngineValues,
+}
+
+impl crate::world::World {
+    /// The frame effects ([`FrameEffects`]), a resource of the rules' world: every effect alive, each area's list and
+    /// the current one.
+    pub fn frame_effects(&self) -> &FrameEffects {
+        self.ecs().resource::<FrameEffects>()
+    }
+
+    /// [`Self::frame_effects`], to change it.
+    pub fn frame_effects_mut(&mut self) -> &mut FrameEffects {
+        self.ecs_mut().resource_mut::<FrameEffects>().into_inner()
+    }
 }
 
 impl Default for FrameEffects {

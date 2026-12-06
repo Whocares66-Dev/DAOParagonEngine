@@ -127,13 +127,13 @@ fn hover(
     glow: Res<ObjectGlow>,
 ) -> Option<u32> {
     let w = rules::rules(world);
-    let selected = w.input.explore.selected_target;
+    let selected = w.input().explore.selected_target;
     let before = if std::mem::replace(&mut *last_selected, selected) != selected {
         selected
     } else {
         glow.hover
     };
-    if w.game_mode_controller.mode().is_explore_or_combat() {
+    if w.game_mode_controller().mode().is_explore_or_combat() {
         let cursor = match *under {
             UnderCursor::Object(id) => Some(id),
             _ => None,
@@ -337,7 +337,7 @@ mod tests {
     /// `ObjectGlowEnabled` (input 0x2C) held or not.
     fn app(mode: GameMode, held: bool) -> App {
         let mut world = paragon_core::world::World::default();
-        world.game_mode_controller.set_mode_for_test(mode);
+        world.game_mode_controller_mut().set_mode_for_test(mode);
         let mut inputs = crate::input::Inputs::default();
         if held {
             inputs.hold(NumberedInput::ObjectGlowEnabled);

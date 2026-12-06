@@ -52,7 +52,8 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 /// ([`World::from_ecs_mut`]), never by a copy. Each object is an entity, found by its id through
 /// [`Objects`](crate::world::state::object_table::Objects) ([`World::get`]); what the world keeps besides its objects is
 /// one resource, [`WorldState`], which `World` dereferences to, so the rules read `world.areas` as before, and its clock
-/// another, [`WorldClock`] ([`World::clock`]).
+/// another, [`WorldClock`] ([`World::clock`]); each concern that has left the state is a resource of its own, reached
+/// through its accessors (the interface, [`World::interface`]; the mode controller, [`World::game_mode_controller`]; ...).
 #[repr(transparent)]
 pub struct World(bevy_ecs::world::World);
 
@@ -64,11 +65,6 @@ pub struct WorldState {
     /// The frame clock's reading at which the play time read 0 (`CCPlayer` +0x84, the sample `ResetPlayTime` 0x0069D2B0 takes,
     /// less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
-    /// The player's area-map settings: `CCPlayer` +0x64 MapZoom (a float) and +0x74 LegendVisible (a bool), which the map's
-    /// movie reads and sets (`Player.MapZoom`, `Player.LegendVisible`, Map.as) and a save keeps with the player (16295,
-    /// 16296). A new party sets them to 1.0 and false (`CreateParty` 0x0069D200).
-    pub map_zoom: f32,
-    pub legend_visible: bool,
     /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
     pub perceive_clock: f64,
     /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
@@ -145,20 +141,6 @@ pub struct WorldState {
     /// before any script ran: a save leaves out the one still at its declared value (an original's keeps none of the
     /// declared ones that are untouched).
     pub declared_vars: HashMap<u32, Locals>,
-    /// What the interface, the options and the game's meta functions keep (gui.rs): the
-    /// game mode, the world map, map pins, level-up flags, achievements, ...
-    pub interface: crate::gui::Interface,
-    /// The frame effects: every effect alive, each area's list and the current one, the game's own (rendering/frame_effects.rs).
-    pub frame_effects: crate::rendering::frame_effects::FrameEffects,
-    /// The module's world map (`CCModule` +0x48C): its maps and pins, which are shown, and the journey (world/worldmap.rs).
-    pub world_map: crate::world::worldmap::WorldMap,
-    /// The game mode controller (`CClientExoApp`'s, made at 0x005DC030): the current mode, the base request and the
-    /// queue of requests (game_modes/game_mode_controller.rs).
-    pub game_mode_controller: crate::game_modes::game_mode_controller::GameModeController,
-    /// The input's gate, the explore mode's input state and the aim (input.rs), which the mode switch moves.
-    pub input: crate::input::InputState,
-    /// The swings' animation table and each attacker's last pick from it (combat/attack/swing_row.rs).
-    pub swing_rows: crate::game::combat::attack::swing_row::CombatAnimPicker,
     /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
     /// ([`crate::ai::pathfinding::area_grids`]).
     pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
@@ -180,8 +162,6 @@ pub struct WorldState {
     pub plot_actions: crate::world::objects::plot_actions::PlotActions,
     /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
     pub journal: Journal,
-    /// The Chanter's board ShowChantersGUI built, for the screen (chanters.rs); none until then and after it is cleared.
-    pub chanter_board: Option<crate::game::chanters::ChanterBoard>,
     /// Who the player controls and who follows outside the party (party.rs).
     pub party_state: crate::game::party::PartyData,
     /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430; perception.rs).
@@ -208,9 +188,6 @@ pub struct WorldState {
     pub dying: Vec<Dying>,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
     pub decay: crate::game::combat::decay::Decays,
-    /// The AIMaster's time slice: which creatures the world pass updates this frame and the time each is given
-    /// ([`crate::ai::ai_slice::begin_frame`]).
-    pub slice: crate::ai::ai_slice::SliceState,
     /// The conversation being deleted (`Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it begins, so while its end
     /// action runs and the participants are released; `HasParticipant` 0x007F0930 answers false then). The host sets it
     /// around the end.
@@ -228,9 +205,6 @@ pub struct WorldState {
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
     pub band_pass_due: bool,
-    /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set, by
-    /// 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470) answers it first.
-    pub stage_area: Option<u32>,
     /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
     /// the loaded projectiles to destroy); the host drains it.
     pub command_ends: Vec<crate::game::end_shared::CommandEnd>,
@@ -276,20 +250,8 @@ pub struct WorldState {
     pub(crate) pools_due: bool,
     /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
     area_lists: HashMap<String, String>,
-    /// The campaign's areas in its tree's order, each by its tag with its list (the host's, from its .cif).
-    pub list_order: crate::world::transition::ListOrder,
     /// The running campaign's .cif package list, as the .cif gives it (`IsPackageLoaded`).
     packages: Vec<String>,
-    /// The area list the party is in: the list of the area last entered (`enter`); none where the
-    /// lists are not known, and then `by_tag` searches every object.
-    pub current_list: Option<String>,
-    /// The add-in scripts the current area list runs once (list_scripts.rs: `CSAreaList` +0xCC/+0xDC).
-    pub list_scripts: crate::scripting::list_scripts::ListScripts,
-    /// The current area list's update cursor (`CSAreaList` +0xC4, 0x006FA700): the index of the area its next step updates.
-    pub area_cursor: usize,
-    /// The module's name, `CCModule::ForScript_GetName` 0x0051B370 (module +0x230): the start menu's LoadModule argument,
-    /// "single player", which the host gives. The list scripts' runner tests it without case (0x006FBC3C, 0x004C0350).
-    pub module_name: String,
     /// The engine's global inventory flags (0x00C371B4) as an add runs under them: 0x2 no INVENTORY_ADDED, 0x4 no
     /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
     /// alone from here (`Functions::add_item`); 0 outside an add.
@@ -347,8 +309,6 @@ pub struct WorldState {
     /// explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever wrote it last. None: no layout
     /// (the exe's null at 0x007C4B2D). The host writes it.
     pub layout_origin: Option<Vec3>,
-    /// The marks a save and a load leave for the holders ([`crate::save::marks`]).
-    pub save_marks: crate::save::marks::SaveMarks,
     /// A saved game's load, held from the reading of the save until its party is placed ([`crate::save::game_load`]).
     pub(crate) game_load: Option<crate::save::game_load::GameLoad>,
 }
@@ -376,8 +336,6 @@ impl Default for WorldState {
         Self {
             module: OBJECT_INVALID,
             play_zero: 0.0,
-            map_zoom: 0.0,
-            legend_visible: false,
             perceive_clock: 0.0,
             areas: Default::default(),
             tag_index: Default::default(),
@@ -406,18 +364,11 @@ impl Default for WorldState {
             cutscenes_asked: Vec::new(),
             hostile: HashMap::new(),
             declared_vars: HashMap::new(),
-            interface: Default::default(),
-            frame_effects: Default::default(),
-            world_map: Default::default(),
-            game_mode_controller: Default::default(),
-            input: Default::default(),
-            swing_rows: Default::default(),
             walk_grids: Default::default(),
             destroyed: Vec::new(),
             additive_animations: Vec::new(),
             plot_actions: Default::default(),
             journal: Default::default(),
-            chanter_board: None,
             party_state: Default::default(),
             survival: Default::default(),
             survival_tables: None,
@@ -429,13 +380,11 @@ impl Default for WorldState {
             party_properties: crate::world::properties::definitions::party_list_without_tables(),
             dying: Vec::new(),
             decay: crate::game::combat::decay::Decays::default(),
-            slice: Default::default(),
             conversation_ending: false,
             keep_out: Default::default(),
             released_walkers: Vec::new(),
             modes: Default::default(),
             band_pass_due: false,
-            stage_area: None,
             command_ends: Vec::new(),
             deathblow_ends: Vec::new(),
             placement_snaps: Vec::new(),
@@ -450,12 +399,7 @@ impl Default for WorldState {
             pools: Vec::new(),
             pools_due: false,
             area_lists: HashMap::new(),
-            list_order: Default::default(),
             packages: Vec::new(),
-            current_list: None,
-            list_scripts: Default::default(),
-            area_cursor: 0,
-            module_name: String::new(),
             inventory_flags: 0,
             commands_ended: Vec::new(),
             path_clears: Vec::new(),
@@ -473,7 +417,6 @@ impl Default for WorldState {
             visuals: crate::game::effects::visuals::Orders::default(),
             pictures: Pictures::default(),
             layout_origin: None,
-            save_marks: crate::save::marks::SaveMarks::default(),
             game_load: None,
         }
     }
@@ -576,6 +519,16 @@ impl std::fmt::Debug for World {
             .field("animation_scene", &animation_scene)
             .field("state", &**self)
             .field("clock", self.clock())
+            .field("interface", self.interface())
+            .field("world_map", self.world_map())
+            .field("game_mode_controller", self.game_mode_controller())
+            .field("input", self.input())
+            .field("frame_effects", self.frame_effects())
+            .field("save_marks", self.save_marks())
+            .field("module_lists", self.module_lists())
+            .field("slice", self.slice())
+            .field("swing_rows", self.swing_rows())
+            .field("chanter_board", self.chanter_board())
             .finish()
     }
 }
@@ -608,6 +561,16 @@ impl World {
         ecs.insert_resource(crate::world::state::object_table::Objects::default());
         ecs.insert_resource(WorldState::default());
         ecs.insert_resource(WorldClock::default());
+        ecs.insert_resource(crate::gui::Interface::default());
+        ecs.insert_resource(crate::world::worldmap::WorldMap::default());
+        ecs.insert_resource(crate::game_modes::game_mode_controller::GameModeController::default());
+        ecs.insert_resource(crate::input::InputState::default());
+        ecs.insert_resource(crate::rendering::frame_effects::FrameEffects::default());
+        ecs.insert_resource(crate::save::marks::SaveMarks::default());
+        ecs.insert_resource(crate::world::area_list::ModuleLists::default());
+        ecs.insert_resource(crate::ai::ai_slice::SliceState::default());
+        ecs.insert_resource(crate::game::combat::attack::swing_row::CombatAnimPicker::default());
+        ecs.insert_resource(crate::game::chanters::ChanterBoardKept::default());
         told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
@@ -645,7 +608,32 @@ impl World {
         told::replace(&mut world.0, &mut self.0);
         **world = std::mem::take(&mut *self);
         *world.clock_mut() = std::mem::take(self.clock_mut());
+        world.take_resource::<crate::gui::Interface>(&mut self);
+        world.take_resource::<crate::world::worldmap::WorldMap>(&mut self);
+        world.take_resource::<crate::game_modes::game_mode_controller::GameModeController>(&mut self);
+        world.take_resource::<crate::input::InputState>(&mut self);
+        world.take_resource::<crate::rendering::frame_effects::FrameEffects>(&mut self);
+        world.take_resource::<crate::save::marks::SaveMarks>(&mut self);
+        world.take_resource::<crate::world::area_list::ModuleLists>(&mut self);
+        world.take_resource::<crate::ai::ai_slice::SliceState>(&mut self);
+        world.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut self);
+        world.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut self);
         world
+    }
+
+    /// `made`'s resource `R` in place of this world's (put in where this world has none yet), `made` left with `R`'s
+    /// default; the one this world held is handed back. What a world moved in or a module unloaded does with each
+    /// concern that has left [`WorldState`] for a resource of its own.
+    pub(crate) fn take_resource<R>(&mut self, made: &mut World) -> R
+    where
+        R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
+    {
+        let from = made
+            .0
+            .get_resource_mut::<R>()
+            .map(|mut r| std::mem::take(&mut *r))
+            .unwrap_or_default();
+        std::mem::replace(self.0.get_resource_or_init::<R>().into_inner(), from)
     }
 
     /// The Bevy world the rules' world is.
@@ -717,7 +705,7 @@ impl World {
             logged_at,
             text: text.to_owned(),
         };
-        self.interface.story_events.push(event);
+        self.interface_mut().story_events.push(event);
     }
 }
 
@@ -779,19 +767,49 @@ mod tests {
         assert_eq!(World::from_ecs(&ecs).ids(), ids);
     }
 
+    /// Fixture: what the world made beside keeps in its interface, its module's lists and its Chanter's board.
+    const MADE_ZOOM: f32 = 0.5;
+    const MADE_MODULE: &str = "made module";
+    const MADE_BOARD: i32 = 7;
+
+    /// When a world made beside is moved into the host's Bevy world, each concern that is a resource of its own (the
+    /// interface, the mode controller, the module's lists, the Chanter's board, ...) shall be the made world's, not the
+    /// one the host's world held.
+    #[test]
+    fn the_concerns_moved_into_the_app_are_the_made_worlds() {
+        let mut made = World::default();
+        made.interface_mut().map_zoom = MADE_ZOOM;
+        made.game_mode_controller_mut().set_mode_for_test(GameMode::Combat);
+        made.module_lists_mut().module_name = MADE_MODULE.to_owned();
+        *made.chanter_board_mut() = Some(crate::game::chanters::ChanterBoard {
+            id: MADE_BOARD,
+            ..Default::default()
+        });
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs)
+            .game_mode_controller_mut()
+            .set_mode_for_test(GameMode::Explore);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(world.interface().map_zoom, MADE_ZOOM);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
+        assert_eq!(world.module_lists().module_name, MADE_MODULE);
+        assert_eq!(world.chanter_board().as_ref().map(|b| b.id), Some(MADE_BOARD));
+    }
+
     /// `ReturnToStartMenu` (0x005DD310): with bShowCredits and a module, the module's name is what its credits are looked
     /// for under (`ForScript_GetName` at 0x005DD452); without credits (`JZ` at 0x005DD3FD) or without a module (`JZ` at
     /// 0x005DD449) none.
     #[test]
     fn return_to_start_menu_0x005dd310_keeps_the_modules_name_for_credits_alone() {
-        let mut w = World::default().with(|s| s.module_name = "My Campaign".into());
+        let mut w = World::default();
+        w.module_lists_mut().module_name = "My Campaign".into();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface.pregame_credits_module.as_deref(), Some("My Campaign"));
+        assert_eq!(w.interface().pregame_credits_module.as_deref(), Some("My Campaign"));
         w.return_to_start_menu(false);
-        assert_eq!(w.interface.pregame_credits_module, None);
+        assert_eq!(w.interface().pregame_credits_module, None);
         w.module = OBJECT_INVALID;
         w.return_to_start_menu(true);
-        assert_eq!(w.interface.pregame_credits_module, None);
+        assert_eq!(w.interface().pregame_credits_module, None);
     }
 
     fn unix_now() -> u64 {
@@ -809,7 +827,7 @@ mod tests {
         w.for_script_log_story_event(3, "");
         w.for_script_log_story_event(9, "");
         w.for_script_log_story_event(5, "");
-        let ids: Vec<u32> = w.interface.story_events.iter().map(|e| e.id).collect();
+        let ids: Vec<u32> = w.interface().story_events.iter().map(|e| e.id).collect();
         assert_eq!(ids, [3, 9, 5]);
     }
 
@@ -818,7 +836,7 @@ mod tests {
     fn for_script_log_story_event_0x00643bf0_keeps_the_id_as_given() {
         let mut w = World::default();
         w.for_script_log_story_event(12345, "");
-        assert_eq!(w.interface.story_events[0].id, 12345);
+        assert_eq!(w.interface().story_events[0].id, 12345);
     }
 
     /// Field 0x424C is GetPlayTime's answer at the log (0x0069D340, called at 0x00643C92): whole seconds, truncated.
@@ -829,7 +847,7 @@ mod tests {
         w.for_script_log_story_event(1, "");
         w.tick(42.2);
         w.for_script_log_story_event(2, "");
-        let times: Vec<u32> = w.interface.story_events.iter().map(|e| e.play_time).collect();
+        let times: Vec<u32> = w.interface().story_events.iter().map(|e| e.play_time).collect();
         assert_eq!(times, [10, 42], "truncated, not rounded, and read at each log");
     }
 
@@ -841,7 +859,7 @@ mod tests {
         w.reset_play_time();
         w.tick(37.0);
         w.for_script_log_story_event(1, "");
-        assert_eq!(w.interface.story_events[0].play_time, 7);
+        assert_eq!(w.interface().story_events[0].play_time, 7);
     }
 
     /// Field 0x424D is the UTC time of the log in seconds since 1970 (`_time64` at 0x00643C77, SetUInt64 at 0x00643CDC).
@@ -851,7 +869,7 @@ mod tests {
         let before = unix_now();
         w.for_script_log_story_event(1, "");
         let after = unix_now();
-        let at = w.interface.story_events[0].logged_at;
+        let at = w.interface().story_events[0].logged_at;
         assert!((before..=after).contains(&at), "{before} <= {at} <= {after}");
     }
 
@@ -860,7 +878,7 @@ mod tests {
     fn for_script_log_story_event_0x00643bf0_keeps_the_string_as_given() {
         let mut w = World::default();
         w.for_script_log_story_event(1, "shot_0001");
-        assert_eq!(w.interface.story_events[0].text, "shot_0001");
+        assert_eq!(w.interface().story_events[0].text, "shot_0001");
     }
 
     /// No search before the append: the same id logged twice is two elements.
@@ -869,7 +887,7 @@ mod tests {
         let mut w = World::default();
         w.for_script_log_story_event(4, "");
         w.for_script_log_story_event(4, "");
-        assert_eq!(w.interface.story_events.len(), 2);
+        assert_eq!(w.interface().story_events.len(), 2);
     }
 
     /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the loading
@@ -893,7 +911,7 @@ mod tests {
         let mut w = World::default().with(|s| s.band_pass_due = false);
         loading_entered(&mut w);
         w.switch_mode_at_once(GameMode::Loading, true);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Loading);
         assert!(w.band_pass_due, "the base enter asks the band pass");
         assert_eq!(
             loading_entered(&mut w),
@@ -902,13 +920,13 @@ mod tests {
         );
 
         w.band_pass_due = false;
-        w.interface.loading.interruptible = true;
+        w.interface_mut().loading.interruptible = true;
         w.set_loading_lod();
         w.switch_mode_at_once(GameMode::Loading, true);
         assert!(w.band_pass_due, "a forced re-entry enters again");
         assert_eq!(loading_entered(&mut w), 1, "a forced re-entry is a switch again");
-        assert!(!w.interface.loading.interruptible);
-        assert!(!w.interface.loading_lod);
+        assert!(!w.interface().loading.interruptible);
+        assert!(!w.interface().loading_lod);
     }
 
     /// `GameMode::Enter` (0x00694AE0) sets the band pass timer to -1 (0x00694B99) on every enter, a forced enter of the
@@ -920,14 +938,14 @@ mod tests {
         assert!(w.band_pass_due);
         w.band_pass_due = false;
         w.switch_mode_at_once(GameMode::Combat, true);
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Combat);
         assert!(w.band_pass_due, "the same mode forced again is entered again");
         // A switch to no mode enters none (0x00641E50), so asks none.
         w.switch_mode_at_once(GameMode::Dialog, true);
         w.set_game_mode(GameMode::Invalid, false);
         w.band_pass_due = false;
         w.leave_dialogue();
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Invalid);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Invalid);
         assert!(!w.band_pass_due);
     }
 }

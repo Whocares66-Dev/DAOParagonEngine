@@ -9,15 +9,14 @@
 //! list (its length and head), which wakes the movie as the engine's change notice does.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
 use paragon_core::gui::panels::tutorials::{Entry, View};
 
 /// The tree's copy of the world's tutorial control, each frame.
-pub fn refresh(state: rules::State, tree: Res<SharedTree>, talks: Res<Talks>) {
-    let control = &state.interface.tutorials;
+pub fn refresh(interface: Res<paragon_core::gui::Interface>, tree: Res<SharedTree>, talks: Res<Talks>) {
+    let control = &interface.tutorials;
     let text = |id: u32| {
         if id == u32::MAX {
             String::new()

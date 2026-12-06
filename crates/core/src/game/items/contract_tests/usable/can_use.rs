@@ -167,8 +167,8 @@ fn a_locked_quickbar_keeps_a_creature_from_an_item_with_an_ability() {
             ..Default::default()
         };
         match bar {
-            Bar::Locked => _ = g.w.interface.quickbars.insert(c, quickbar(true)),
-            Bar::Unlocked => _ = g.w.interface.quickbars.insert(c, quickbar(false)),
+            Bar::Locked => _ = g.w.interface_mut().quickbars.insert(c, quickbar(true)),
+            Bar::Unlocked => _ = g.w.interface_mut().quickbars.insert(c, quickbar(false)),
             Bar::Missing => {}
         }
         g.data(item).ability = ability;

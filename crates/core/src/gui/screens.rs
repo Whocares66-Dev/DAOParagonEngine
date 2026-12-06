@@ -483,9 +483,9 @@ mod tests {
     fn game_mode_pregame_enter_0x0064cb50_pushes_the_credits_the_data_holds() {
         let mut w = World::default();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface.pregame_scene, Screen::Credits.id());
+        assert_eq!(w.interface().pregame_scene, Screen::Credits.id());
         let mut t = Tree {
-            pregame_scene: w.interface.pregame_scene,
+            pregame_scene: w.interface().pregame_scene,
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| false);
@@ -500,11 +500,11 @@ mod tests {
     #[test]
     fn return_to_start_menu_0x005dd310_shows_the_modules_credits_where_it_has_them() {
         let mut w = World::default();
-        w.module_name = "Awakening".into();
+        w.module_lists_mut().module_name = "Awakening".into();
         w.return_to_start_menu(true);
         let mut t = Tree {
-            pregame_scene: w.interface.pregame_scene,
-            pregame_credits_module: w.interface.pregame_credits_module.clone(),
+            pregame_scene: w.interface().pregame_scene,
+            pregame_credits_module: w.interface().pregame_credits_module.clone(),
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |f| f == "awakening_en-us.cre");
@@ -517,11 +517,11 @@ mod tests {
     #[test]
     fn return_to_start_menu_0x005dd310_shows_dao_where_the_module_has_no_credits() {
         let mut w = World::default();
-        w.module_name = "Single Player".into();
+        w.module_lists_mut().module_name = "Single Player".into();
         w.return_to_start_menu(true);
         let mut t = Tree {
-            pregame_scene: w.interface.pregame_scene,
-            pregame_credits_module: w.interface.pregame_credits_module.clone(),
+            pregame_scene: w.interface().pregame_scene,
+            pregame_credits_module: w.interface().pregame_credits_module.clone(),
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |f| f == "dao_en-us.cre");
@@ -533,11 +533,11 @@ mod tests {
     #[test]
     fn return_to_start_menu_0x005dd310_without_credits_leaves_the_credits_name() {
         let mut w = World::default();
-        w.module_name = "Awakening".into();
+        w.module_lists_mut().module_name = "Awakening".into();
         w.return_to_start_menu(false);
         let mut t = Tree {
-            pregame_scene: w.interface.pregame_scene,
-            pregame_credits_module: w.interface.pregame_credits_module.clone(),
+            pregame_scene: w.interface().pregame_scene,
+            pregame_credits_module: w.interface().pregame_credits_module.clone(),
             credits_name: "earlier_en-us.cre".into(),
             ..Tree::default()
         };
@@ -552,9 +552,9 @@ mod tests {
     fn game_mode_pregame_enter_0x0064cb50_pushes_nothing_for_minus_one() {
         let mut w = World::default();
         w.return_to_start_menu(false);
-        assert_eq!(w.interface.pregame_scene, NO_PREGAME_SCENE);
+        assert_eq!(w.interface().pregame_scene, NO_PREGAME_SCENE);
         let mut t = Tree {
-            pregame_scene: w.interface.pregame_scene,
+            pregame_scene: w.interface().pregame_scene,
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| false);
@@ -1348,7 +1348,10 @@ mod tests {
         let mut tree = Tree::default();
         let world = World::default();
         assert!(!tree.bookback.show_contents);
-        assert!(tree.book_message("GUIBookback.ShowBookContents", world.world_map.travel_state().number()));
+        assert!(tree.book_message(
+            "GUIBookback.ShowBookContents",
+            world.world_map().travel_state().number()
+        ));
         assert!(tree.bookback.show_contents);
     }
 
@@ -1357,7 +1360,7 @@ mod tests {
     fn register_message_handlers_0x00717530_routes_show_book_front() {
         let mut tree = Tree::default();
         let world = World::default();
-        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map.travel_state().number()));
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map().travel_state().number()));
         assert!(tree.bookback.front_up);
     }
 
@@ -1368,7 +1371,7 @@ mod tests {
         let mut tree = Tree::default();
         let mut world = World::default();
         world.world_map_complete_random_encounter();
-        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map.travel_state().number()));
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map().travel_state().number()));
         assert!(!tree.bookback.front_up);
     }
 
@@ -1378,7 +1381,7 @@ mod tests {
         let mut tree = Tree::default();
         let world = World::default();
         tree.bookback.front_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map.travel_state().number()));
+        assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map().travel_state().number()));
         assert!(!tree.bookback.front_up);
     }
 
@@ -1406,7 +1409,7 @@ mod tests {
         let mut tree = Tree::default();
         let world = World::default();
         tree.bookback.back_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map.travel_state().number()));
+        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map().travel_state().number()));
         assert!(!tree.bookback.back_up);
     }
 
@@ -1415,8 +1418,8 @@ mod tests {
     fn register_message_handlers_0x00717530_registers_only_the_four() {
         let mut tree = Tree::default();
         let world = World::default();
-        assert!(!tree.book_message("GUIBookback.SetShowBlack", world.world_map.travel_state().number()));
-        assert!(!tree.book_message("ShowBookBack", world.world_map.travel_state().number()));
+        assert!(!tree.book_message("GUIBookback.SetShowBlack", world.world_map().travel_state().number()));
+        assert!(!tree.book_message("ShowBookBack", world.world_map().travel_state().number()));
         assert_eq!(tree.bookback, BookBack::default());
     }
 
@@ -1426,17 +1429,20 @@ mod tests {
     fn register_class_0x00717560_leaves_the_four_messages_routed() {
         let mut tree = Tree::default();
         let world = World::default();
-        assert!(tree.book_message("GUIBookback.ShowBookContents", world.world_map.travel_state().number()));
-        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map.travel_state().number()));
+        assert!(tree.book_message(
+            "GUIBookback.ShowBookContents",
+            world.world_map().travel_state().number()
+        ));
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map().travel_state().number()));
         {
             let t = &tree;
             assert!(t.bookback.show_contents);
             assert!(t.bookback.front_up);
         }
-        assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map.travel_state().number()));
+        assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map().travel_state().number()));
         assert!(!tree.bookback.front_up);
         tree.bookback.back_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map.travel_state().number()));
+        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map().travel_state().number()));
         assert!(!tree.bookback.back_up);
     }
 
@@ -1448,15 +1454,15 @@ mod tests {
         let mut twice = Tree::default();
         let world = World::default();
         for name in ["GUIBookback.ShowBookContents", "GUIBookback.ShowBookFront"] {
-            assert!(once.book_message(name, world.world_map.travel_state().number()));
-            assert!(twice.book_message(name, world.world_map.travel_state().number()));
-            assert!(twice.book_message(name, world.world_map.travel_state().number()));
+            assert!(once.book_message(name, world.world_map().travel_state().number()));
+            assert!(twice.book_message(name, world.world_map().travel_state().number()));
+            assert!(twice.book_message(name, world.world_map().travel_state().number()));
         }
         assert_eq!(once.bookback, twice.bookback);
         for name in ["GUIBookback.HideBookFront", "GUIBookback.HideBookBack"] {
-            assert!(once.book_message(name, world.world_map.travel_state().number()));
-            assert!(twice.book_message(name, world.world_map.travel_state().number()));
-            assert!(twice.book_message(name, world.world_map.travel_state().number()));
+            assert!(once.book_message(name, world.world_map().travel_state().number()));
+            assert!(twice.book_message(name, world.world_map().travel_state().number()));
+            assert!(twice.book_message(name, world.world_map().travel_state().number()));
         }
         assert_eq!(once.bookback, twice.bookback);
     }
@@ -1719,12 +1725,12 @@ mod tests {
         world.switch_mode_at_once(GameMode::Explore, true);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::CharGen);
         let mut t = stacked(Screen::LevelUp, &[]);
         t.handle_message_hide_full_screen_gui_message(&mut world, true);
-        assert!(!world.interface.chargen.is_interruptible());
+        assert!(!world.interface().chargen.is_interruptible());
         world.tick(0.0);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
     }
 
     /// In character creation with the hero's folder not made (`SaveGame::CreateCharacterFolder` false, the JZ at
@@ -1735,12 +1741,12 @@ mod tests {
         world.switch_mode_at_once(GameMode::Explore, true);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::CharGen);
         let mut t = stacked(Screen::LevelUp, &[]);
         assert!(t.handle_message_hide_full_screen_gui_message(&mut world, false));
-        assert!(world.interface.chargen.is_interruptible(), "creation is not finished");
+        assert!(world.interface().chargen.is_interruptible(), "creation is not finished");
         assert!(!t.any_screen(), "the screen is closed all the same");
         world.tick(0.0);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::CharGen);
     }
 }

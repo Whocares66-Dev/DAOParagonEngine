@@ -247,11 +247,11 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World, mut done: Local<bool
 /// 0x007FCF60) delivers CHARGEN_AUTOLEVEL on the module for the creature at once, before the next member is tested.
 /// Exclusive: each member's event runs on the whole world before the next is tested.
 pub fn auto_level_party(world: &mut bevy::ecs::world::World) {
-    if !rules::has_rules(world) || rules::rules(world).interface.auto_level_requests.is_empty() {
+    if !rules::has_rules(world) || rules::rules(world).interface().auto_level_requests.is_empty() {
         return;
     }
     rules::with_scripts(world, |world, install, cache, talks| {
-        world.interface.auto_level_requests.clear();
+        world.interface_mut().auto_level_requests.clear();
         let count = paragon_core::game::party::membership::members(world).len();
         let mut at = 0;
         while let Some((next, creature)) = paragon_core::gui::explore_targeting::auto_level_up_next(world, at, count) {

@@ -121,7 +121,7 @@ pub(crate) fn reapply_hand_item_effects(game: &mut Game<'_>, creature: u32) {
 /// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
 /// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::world::objects::scene::set_visible`]).
 pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
-    if game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading {
+    if game.world.game_mode_controller().mode() == crate::gui::GameMode::Loading {
         return;
     }
     super::suspend::apply_all_effects(game, creature, Notify::Quiet);

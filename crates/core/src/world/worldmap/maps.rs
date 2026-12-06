@@ -136,7 +136,7 @@ impl World {
         let mut pins = Vec::with_capacity(def.pins.len());
         for pin in def.pins {
             let id = self.add(ObjectType::MapPatch, &pin.tag, &pin.tag, module, Vec3::ZERO);
-            self.world_map.pins.insert(id, Pin::new(map, pin));
+            self.world_map_mut().pins.insert(id, Pin::new(map, pin));
             pins.push(id);
         }
         let record = Map {
@@ -147,6 +147,6 @@ impl World {
             trails: def.trails,
             ..Map::default()
         };
-        self.world_map.maps.insert(map, record);
+        self.world_map_mut().maps.insert(map, record);
     }
 }

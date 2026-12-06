@@ -30,7 +30,7 @@ pub(crate) fn area_of(
         effects: effects_of(world.effects(area)?),
         // What the party has explored (SavegameAreaMap), as the fog keeps it.
         explored: world
-            .interface
+            .interface()
             .explored
             .get(&a.tag.to_ascii_lowercase())
             .cloned()
@@ -258,7 +258,7 @@ mod tests {
         let mut world = World::default();
         let area = one_area(&mut world);
         let bits = vec![0x01, 0xFF, 0x00, 0x80];
-        world.interface.explored.insert("tst_area".into(), bits.clone());
+        world.interface_mut().explored.insert("tst_area".into(), bits.clone());
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
         assert_eq!(saved.explored, bits);
     }

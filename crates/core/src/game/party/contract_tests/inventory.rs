@@ -357,7 +357,7 @@ fn items_made_for_the_party_raise_the_alert_unless_suppressed_or_loading() {
             Maker::Stranger => g.stranger(),
         };
         if loading {
-            g.w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+            g.w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         }
         g.w.forget_told::<crate::gui::ItemsReceived>();
         g.call(

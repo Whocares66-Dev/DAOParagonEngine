@@ -22,11 +22,23 @@
 use std::collections::BTreeSet;
 
 /// The two words of the loading state and the areas' built-from-the-tree words.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct SaveMarks {
     loaded_from_save: bool,
     writing: bool,
     built_from_tree: BTreeSet<u32>,
+}
+
+impl crate::world::World {
+    /// The marks a save and a load leave for the holders ([`SaveMarks`]), a resource of the rules' world.
+    pub fn save_marks(&self) -> &SaveMarks {
+        self.ecs().resource::<SaveMarks>()
+    }
+
+    /// [`Self::save_marks`], to change it.
+    pub fn save_marks_mut(&mut self) -> &mut SaveMarks {
+        self.ecs_mut().resource_mut::<SaveMarks>().into_inner()
+    }
 }
 
 impl SaveMarks {

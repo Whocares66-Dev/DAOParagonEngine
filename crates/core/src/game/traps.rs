@@ -182,7 +182,7 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     };
     if !still_door(world, Some(tables), placeable)
         || !placement::on_position_changed(world, tables, creature, at, at, true)
-        || world.game_mode_controller.mode() == crate::gui::GameMode::Loading
+        || world.game_mode_controller().mode() == crate::gui::GameMode::Loading
     {
         return false;
     }

@@ -299,12 +299,12 @@ struct Names {
 /// The scripts' floaty requests taken for [`update`] in a frame it has a camera to make them in (else they wait). Drained
 /// every frame, nearly always empty.
 fn take_requests(
-    mut state: rules::StateMut,
+    mut interface: ResMut<paragon_core::gui::Interface>,
     cameras: Query<&Camera, With<PathCamera>>,
 ) -> Option<Vec<paragon_core::gui::FloatyRequest>> {
     let camera = cameras.iter().find(|c| c.is_active)?;
     camera.physical_viewport_size()?;
-    Some(std::mem::take(&mut state.interface.floaties))
+    Some(std::mem::take(&mut interface.floaties))
 }
 
 /// The frame's floaties: the scripts' requests ([`take_requests`]), the markers, the barks, then the layer's pass and its

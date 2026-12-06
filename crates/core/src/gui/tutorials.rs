@@ -38,8 +38,8 @@ impl Functions<'_> {
     /// (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the script has run, on the
     /// creature as its OBJECT_SELF, before the call returns. Whether it was delivered.
     pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
-        let mode = self.game.world.interface.training_mode;
-        let Some(mode) = self.game.world.interface.tutorials.send_event(mode, kind, event) else {
+        let mode = self.game.world.interface().training_mode;
+        let Some(mode) = self.game.world.interface().tutorials.send_event(mode, kind, event) else {
             return false;
         };
         let controlled = crate::game::party::selection::controlled(self.game.world);
@@ -63,11 +63,11 @@ impl Functions<'_> {
         if self.game.world.paused() == paused {
             return true;
         }
-        if !paused && self.game.world.interface.training_mode != 0 {
+        if !paused && self.game.world.interface().training_mode != 0 {
             let waits = self
                 .game
                 .world
-                .interface
+                .interface()
                 .tutorials
                 .waiting
                 .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
@@ -182,8 +182,8 @@ impl World {
     /// ([`TutorialControl::consume_in`]) and, where that empties a list this control had paused the game for in explore or
     /// combat, the game unpaused (`SetPaused(0, 0)` at 0x006936FA, [`World::set_paused`], refused in a training mode as every unpause is).
     pub fn consume_tutorial(&mut self, what: Consume) {
-        let mode = self.game_mode_controller.mode();
-        if self.interface.tutorials.consume_in(what, mode) {
+        let mode = self.game_mode_controller().mode();
+        if self.interface_mut().tutorials.consume_in(what, mode) {
             self.set_paused(false);
         }
     }
@@ -196,7 +196,7 @@ impl World {
     /// (`GUIScene::OnShow`, 0x0072E17E).
     pub fn gui_main_menu_on_show(&mut self) {
         if self.get(self.module()).is_some() {
-            self.interface.tutorials.enabled = false;
+            self.interface_mut().tutorials.enabled = false;
         }
     }
 }
@@ -207,8 +207,8 @@ impl World {
 /// for its script, inside the call (`CCObject::DeliverEventScript` 0x006985F0 with L"genev_tutorial", the last call of
 /// 0x00693290), paused or not ([`World::deliver_now`]).
 pub fn queue_training_event(world: &mut World, kind: i32) {
-    let training_mode = world.interface.training_mode;
-    let Some(mode) = world.interface.tutorials.send_event(training_mode, kind, None) else {
+    let training_mode = world.interface().training_mode;
+    let Some(mode) = world.interface().tutorials.send_event(training_mode, kind, None) else {
         return;
     };
     let controlled = crate::game::party::selection::controlled(world);
@@ -378,7 +378,7 @@ mod tests {
     fn a_tutorial_flag_adds_its_page_and_the_following_pages() {
         let mut world = World::default();
         set(&mut world, "tut", 0);
-        let list = &world.interface.tutorials;
+        let list = &world.interface().tutorials;
         let pages: Vec<_> = list
             .entries
             .iter()
@@ -391,7 +391,7 @@ mod tests {
         assert!(!world.plots.stored_flag("AA", 4));
         // A plot of another type adds nothing.
         set(&mut world, "quest", 0);
-        assert_eq!(world.interface.tutorials.entries.len(), 3);
+        assert_eq!(world.interface().tutorials.entries.len(), 3);
     }
 
     #[test]
@@ -400,11 +400,11 @@ mod tests {
         // second combat's WR_SetPlotFlag of the same tutorial flag queues nothing, though the pages were consumed.
         let mut world = World::default();
         set(&mut world, "tut", 0);
-        world.interface.tutorials.consume(Consume::All);
-        assert!(!world.interface.tutorials.paused);
+        world.interface_mut().tutorials.consume(Consume::All);
+        assert!(!world.interface().tutorials.paused);
         set(&mut world, "tut", 0);
-        assert!(world.interface.tutorials.entries.is_empty());
-        assert!(!world.interface.tutorials.paused);
+        assert!(world.interface().tutorials.entries.is_empty());
+        assert!(!world.interface().tutorials.paused);
         // The flag read back as set.
         assert!(world.plots.stored_flag("AA", 0));
     }
@@ -412,10 +412,10 @@ mod tests {
     #[test]
     fn with_show_tutorials_off_nothing_is_added_but_the_later_flags_are_set() {
         let mut world = World::default();
-        world.interface.tutorials.show = false;
+        world.interface_mut().tutorials.show = false;
         set(&mut world, "tut", 0);
-        assert!(world.interface.tutorials.entries.is_empty());
-        assert!(!world.interface.tutorials.paused);
+        assert!(world.interface().tutorials.entries.is_empty());
+        assert!(!world.interface().tutorials.paused);
         assert!((0..=2).all(|flag| world.plots.stored_flag("AA", flag)));
     }
 
@@ -440,11 +440,14 @@ mod tests {
         let mut world = World::default();
         set(&mut world, "tut", 0);
         world.set_paused(true);
-        assert!(world.interface.tutorials.paused, "pausing leaves the flag");
+        assert!(world.interface().tutorials.paused, "pausing leaves the flag");
         world.set_paused(false);
-        assert!(!world.interface.tutorials.paused);
+        assert!(!world.interface().tutorials.paused);
         world.set_paused(true);
-        let lifts = world.interface.tutorials.consume_in(Consume::All, GameMode::Explore);
+        let lifts = world
+            .interface_mut()
+            .tutorials
+            .consume_in(Consume::All, GameMode::Explore);
         assert!(!lifts, "nothing of the control's to lift");
     }
 
@@ -452,7 +455,7 @@ mod tests {
     fn consuming_the_head_or_all_unpauses_when_empty() {
         let mut world = World::default();
         set(&mut world, "tut", 0);
-        let t = &mut world.interface.tutorials;
+        let t = &mut world.interface_mut().tutorials;
         t.consume(Consume::Head);
         assert_eq!(t.entries.len(), 2);
         assert!(t.paused);
@@ -542,7 +545,7 @@ mod tests {
     #[test]
     fn enabled_follows_the_game_mode() {
         let mut world = World::default();
-        let enabled = |w: &World| w.interface.tutorials.enabled;
+        let enabled = |w: &World| w.interface().tutorials.enabled;
         assert!(!enabled(&world));
         world.switch_mode_at_once(GameMode::Combat, false);
         assert!(enabled(&world));
@@ -578,10 +581,10 @@ mod tests {
         world.switch_mode_at_once(GameMode::Combat, false);
         world.switch_mode_at_once(GameMode::Explore, false);
         world.enter_gui_mode(false);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
-        assert!(world.interface.tutorials.enabled);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
+        assert!(world.interface().tutorials.enabled);
         world.gui_main_menu_on_show();
-        assert!(!world.interface.tutorials.enabled);
+        assert!(!world.interface().tutorials.enabled);
     }
 
     /// `GUIMainMenu::OnShow` 0x0072E130: the off is whatever the mode (no mode test before `SetEnabled(0)`), combat's too.
@@ -589,12 +592,12 @@ mod tests {
     fn the_escape_menus_show_turns_the_tutorials_off_in_any_mode() {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Combat, false);
-        assert!(world.interface.tutorials.enabled);
+        assert!(world.interface().tutorials.enabled);
         world.gui_main_menu_on_show();
-        assert!(!world.interface.tutorials.enabled);
+        assert!(!world.interface().tutorials.enabled);
         // Already off: stays off.
         world.gui_main_menu_on_show();
-        assert!(!world.interface.tutorials.enabled);
+        assert!(!world.interface().tutorials.enabled);
     }
 
     /// `GUIMainMenu::OnShow` 0x0072E130 then the menu's close: the flag stays off while the menu is up, and leaving the GUI
@@ -607,14 +610,14 @@ mod tests {
         world.enter_gui_mode(false);
         world.gui_main_menu_on_show();
         // A tutorial added under the menu: kept, not shown, no pause outside explore or combat.
-        let current = world.game_mode_controller.mode();
-        world.interface.tutorials.add_tutorial(page(1, "a"), current);
-        assert!(!world.interface.tutorials.enabled);
-        assert!(!world.interface.tutorials.paused);
-        assert_eq!(world.interface.tutorials.entries.len(), 1);
+        let current = world.game_mode_controller().mode();
+        world.interface_mut().tutorials.add_tutorial(page(1, "a"), current);
+        assert!(!world.interface().tutorials.enabled);
+        assert!(!world.interface().tutorials.paused);
+        assert_eq!(world.interface().tutorials.entries.len(), 1);
         world.leave_gui_mode();
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
-        assert!(world.interface.tutorials.enabled);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
+        assert!(world.interface().tutorials.enabled);
     }
 
     /// `GUIMainMenu::OnShow` 0x0072E130 with no module (`GetModule` null, the jump at 0x0072E140 past `SetEnabled`): the
@@ -623,12 +626,12 @@ mod tests {
     fn with_no_module_the_escape_menus_show_leaves_the_tutorials() {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Combat, false);
-        assert!(world.interface.tutorials.enabled);
+        assert!(world.interface().tutorials.enabled);
         let module = world.module();
         world.destroy(module);
         assert!(world.get(module).is_none());
         world.gui_main_menu_on_show();
-        assert!(world.interface.tutorials.enabled);
+        assert!(world.interface().tutorials.enabled);
     }
 
     /// `GUIMainMenu::OnShow` 0x0072E130 writes only the enabled flag (`SetEnabled` 0x00692E60: the control's +0x74): the
@@ -643,22 +646,22 @@ mod tests {
             event: None,
         });
         {
-            let t = &mut world.interface.tutorials;
+            let t = &mut world.interface_mut().tutorials;
             t.entries = vec![page(1, "x"), page(2, "y")];
             t.paused = true;
             t.waiting = waiting;
         }
-        let show = world.interface.tutorials.show;
+        let show = world.interface().tutorials.show;
         for _ in 0..2 {
             world.gui_main_menu_on_show();
-            let t = &world.interface.tutorials;
+            let t = &world.interface().tutorials;
             assert!(!t.enabled);
             assert_eq!(titles(t), [1, 2]);
             assert!(t.paused);
             assert_eq!(t.waiting, waiting);
             assert_eq!(t.show, show);
         }
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Combat);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
     }
 
     /// `GameModeCombat::Leave` (0x0076E630) runs explore's leave (the CALL 0x00711480 at 0x0076E69C) with the mode left for:
@@ -667,10 +670,10 @@ mod tests {
     fn combat_left_for_the_start_menu_turns_the_tutorials_off() {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Combat, false);
-        assert!(world.interface.tutorials.enabled);
+        assert!(world.interface().tutorials.enabled);
         world.switch_mode_at_once(GameMode::Pregame, false);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
-        assert!(!world.interface.tutorials.enabled);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
+        assert!(!world.interface().tutorials.enabled);
     }
 
     /// `GameModeGUI::Leave` (0x007188C0): `SetEnabled(0)` (0x0071898A) whatever the mode left for. Into a conversation or a
@@ -682,10 +685,13 @@ mod tests {
             world.switch_mode_at_once(GameMode::Combat, false);
             world.switch_mode_at_once(GameMode::Explore, false);
             world.enter_gui_mode(false);
-            assert!(world.interface.tutorials.enabled, "the GUI mode's enter keeps the flag");
+            assert!(
+                world.interface().tutorials.enabled,
+                "the GUI mode's enter keeps the flag"
+            );
             world.switch_mode_at_once(next, force);
-            assert_eq!(world.game_mode_controller.mode(), next);
-            assert!(!world.interface.tutorials.enabled, "{next:?}");
+            assert_eq!(world.game_mode_controller().mode(), next);
+            assert!(!world.interface().tutorials.enabled, "{next:?}");
         }
         for base in [GameMode::Explore, GameMode::Combat] {
             let mut world = World::default();
@@ -693,10 +699,10 @@ mod tests {
             world.switch_mode_at_once(base, false);
             world.enter_gui_mode(false);
             world.gui_main_menu_on_show();
-            assert!(!world.interface.tutorials.enabled);
+            assert!(!world.interface().tutorials.enabled);
             world.leave_gui_mode();
-            assert_eq!(world.game_mode_controller.mode(), base);
-            assert!(world.interface.tutorials.enabled, "{base:?}");
+            assert_eq!(world.game_mode_controller().mode(), base);
+            assert!(world.interface().tutorials.enabled, "{base:?}");
         }
     }
 
@@ -710,7 +716,7 @@ mod tests {
         assert!(world.leave_gui_mode(), "entered unpaused: the leave unpauses");
         world.enter_gui_mode(true);
         assert!(!world.leave_gui_mode(), "entered paused: the pause stays");
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
     }
 
     /// `GameModeGUI::Leave` (0x007188C0) is the controller's call on any switch out of mode 3: a conversation taking the mode
@@ -722,12 +728,12 @@ mod tests {
         world.switch_mode_at_once(GameMode::Combat, false);
         world.switch_mode_at_once(GameMode::Explore, false);
         world.enter_gui_mode(false);
-        assert!(world.interface.tutorials.enabled);
+        assert!(world.interface().tutorials.enabled);
         world.switch_mode_at_once(GameMode::Dialog, false);
-        assert!(!world.interface.tutorials.enabled);
+        assert!(!world.interface().tutorials.enabled);
         assert!(!world.leave_gui_mode());
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
-        assert!(!world.interface.tutorials.enabled);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Dialog);
+        assert!(!world.interface().tutorials.enabled);
     }
 
     /// A full-screen screen stands for the GUI mode (#200): the world map's travel leaves it for the load, so the box is off
@@ -735,7 +741,7 @@ mod tests {
     #[test]
     fn the_world_maps_travel_leaves_the_gui_mode() {
         let mut world = World::default();
-        let enabled = |w: &World| w.interface.tutorials.enabled;
+        let enabled = |w: &World| w.interface().tutorials.enabled;
         world.switch_mode_at_once(GameMode::Combat, false);
         world.switch_mode_at_once(GameMode::Explore, false);
         world.enter_gui_mode(false);
@@ -760,8 +766,8 @@ mod tests {
         let mut world = World::default();
         world.enter_gui_mode(false);
         set(&mut world, "tut", 0);
-        assert_eq!(world.interface.tutorials.entries.len(), 3);
-        assert!(!world.interface.tutorials.paused);
+        assert_eq!(world.interface().tutorials.entries.len(), 3);
+        assert!(!world.interface().tutorials.paused);
     }
 
     /// AddTutorial 0x00693F10: the codex compare is `wstring::compare != 0` (0x004C0E50), case-sensitive: a resref differing
@@ -825,7 +831,7 @@ mod tests {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Explore, false);
         set(&mut world, "tut", 2);
-        let t = &world.interface.tutorials;
+        let t = &world.interface().tutorials;
         assert_eq!(
             t.entries,
             [Tutorial {
@@ -845,7 +851,7 @@ mod tests {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Explore, false);
         set(&mut world, "tut", 2);
-        let t = &world.interface.tutorials;
+        let t = &world.interface().tutorials;
         assert!(t.entries.iter().all(|e| e.allow_pausing));
         assert!(t.paused);
     }
@@ -856,7 +862,7 @@ mod tests {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Explore, false);
         set(&mut world, "calm", 0);
-        let t = &world.interface.tutorials;
+        let t = &world.interface().tutorials;
         assert_eq!(t.entries.len(), 1);
         assert!(!t.entries[0].allow_pausing);
         assert_eq!(t.entries[0].codex, "calm");
@@ -869,8 +875,8 @@ mod tests {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Explore, false);
         set(&mut world, "nothing", 0);
-        assert!(world.interface.tutorials.entries.is_empty());
-        assert!(!world.interface.tutorials.paused);
+        assert!(world.interface().tutorials.entries.is_empty());
+        assert!(!world.interface().tutorials.paused);
     }
 
     /// The tree's view of a control, as the host's refresh fills it (crates/paragon/src/ui/tutorials.rs `refresh`).
@@ -924,7 +930,7 @@ mod tests {
         for kind in [0, 5, crate::world::TRAINING_UNPAUSE] {
             assert_eq!(t.send_event(2, kind, None), None, "event {kind}");
         }
-        assert_eq!(World::default().interface.training_mode, 0);
+        assert_eq!(World::default().interface().training_mode, 0);
     }
 
     /// The token Tutorials (0x00693BF0) has TrainingStep (+0x8C, 0x00693B95): 0 at first, then the step BeginTrainingStep
@@ -953,9 +959,9 @@ mod tests {
         use crate::test_support::call;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let step = |w: &World| tree_of(&w.interface.tutorials).get("Tutorials.TrainingStep");
+        let step = |w: &World| tree_of(&w.interface().tutorials).get("Tutorials.TrainingStep");
         call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
-        assert_eq!(w.interface.training_mode, 3);
+        assert_eq!(w.interface().training_mode, 3);
         assert_eq!(step(&w).as_deref(), Some("0"));
         call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(4), I(7)]);
         assert_eq!(step(&w).as_deref(), Some("4"));
@@ -1063,14 +1069,19 @@ mod tests {
     fn a_training_mode_refuses_the_consumes_unpause() {
         let mut world = World::default();
         world.set_paused(true);
-        world.interface.training_mode = 2;
-        world.interface.tutorials.entries = vec![page(1, "a")];
-        world.interface.tutorials.paused = true;
-        assert!(world.interface.tutorials.consume_in(Consume::All, GameMode::Explore));
+        world.interface_mut().training_mode = 2;
+        world.interface_mut().tutorials.entries = vec![page(1, "a")];
+        world.interface_mut().tutorials.paused = true;
+        assert!(
+            world
+                .interface_mut()
+                .tutorials
+                .consume_in(Consume::All, GameMode::Explore)
+        );
         assert!(!world.set_paused(false));
         assert!(world.paused());
         // Outside a training mode the same unpause goes on.
-        world.interface.training_mode = 0;
+        world.interface_mut().training_mode = 0;
         assert!(world.set_paused(false));
         assert!(!world.paused());
     }
@@ -1117,8 +1128,8 @@ mod send_event_tests {
 
     fn training(mode: i32, kind: i32) -> World {
         let mut w = World::default();
-        w.interface.training_mode = mode;
-        w.interface.tutorials.waiting = Some(Waiting {
+        w.interface_mut().training_mode = mode;
+        w.interface_mut().tutorials.waiting = Some(Waiting {
             step: 4,
             kind,
             event: None,
@@ -1164,7 +1175,7 @@ mod send_event_tests {
 
         // In a training mode too: the refusal is only of an unpause (0x005D6740).
         let mut w = World::default();
-        w.interface.training_mode = 2;
+        w.interface_mut().training_mode = 2;
         assert!(toggle(&mut w));
         assert!(w.paused());
     }
@@ -1222,7 +1233,7 @@ mod send_event_tests {
         crate::scripting::delivery::functions(&mut w).user_set_paused(false);
         assert!(w.paused());
         let mut free = World::default();
-        free.interface.training_mode = 3;
+        free.interface_mut().training_mode = 3;
         assert!(free.set_paused(false), "already unpaused: nothing to refuse");
     }
 
@@ -1255,17 +1266,17 @@ mod send_event_tests {
     #[test]
     fn a_refresh_leaves_the_pause_and_the_tutorials_as_they_were() {
         let mut w = training(2, 5);
-        w.interface.tutorials.entries.push(Tutorial {
+        w.interface_mut().tutorials.entries.push(Tutorial {
             title: 1,
             text: 2,
             codex: "tut".into(),
             allow_pausing: true,
         });
-        w.interface.tutorials.paused = true;
-        let before = w.interface.tutorials.clone();
+        w.interface_mut().tutorials.paused = true;
+        let before = w.interface().tutorials.clone();
         assert!(!w.set_paused(false));
         assert!(w.paused());
-        let after = &w.interface.tutorials;
+        let after = &w.interface().tutorials;
         assert_eq!(after.entries, before.entries);
         assert_eq!(after.paused, before.paused);
         assert_eq!(after.waiting, before.waiting);
@@ -1289,7 +1300,7 @@ mod send_event_tests {
         assert!(w.set_paused(true), "already paused");
         assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(true));
         let mut free = World::default();
-        free.interface.training_mode = 2;
+        free.interface_mut().training_mode = 2;
         assert!(free.set_paused(false), "already unpaused");
         assert!(w.told::<crate::gui::views::Invoke>().is_empty());
         assert!(free.told::<crate::gui::views::Invoke>().is_empty());

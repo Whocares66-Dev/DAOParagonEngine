@@ -125,7 +125,7 @@ fn set_full_screen_leaves_the_scene_alone_on_the_stack() {
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(&mut w, &mut follow);
     w.tick(0.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
 }
 
 /// Property 6: the world map is refused at its GUI status 0, nothing changed; a name that is no scene pops every screen.
@@ -342,7 +342,7 @@ fn a_box_in_explore_runs_the_gui_mode_until_it_closes() {
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(&mut w, &mut follow);
     w.tick(0.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
     assert_eq!(t.full_screens.ids(), [Screen::PopupLayer]);
     t.handle_message_dialog_box_closed_message(&mut w);
     assert!(!t.popup && !t.any_screen());
@@ -416,7 +416,7 @@ fn a_container_opens_the_inventory_alone_on_the_stack() {
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(&mut w, &mut follow);
     w.update_game_mode(&mut NoHost);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
     t.handle_message_set_full_screen_gui_message("Journal", 1, GameMode::Gui);
     assert!(!t.up(Screen::Inventory));
     assert!(!t.screen_open("inventory"));

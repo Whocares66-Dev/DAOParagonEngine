@@ -26,7 +26,7 @@ impl Functions<'_> {
             qualified,
             dead,
         };
-        self.game.world.interface.general_scoreboard.push(entry);
+        self.game.world.interface_mut().general_scoreboard.push(entry);
         Ok(())
     }
 
@@ -46,7 +46,7 @@ impl Functions<'_> {
         let id = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         let name = m.pop_string()?.to_string();
         let (flag, is_player) = (m.pop_int()? != 0, m.pop_int()? != 0);
-        let ui = &mut self.game.world.interface;
+        let ui = self.game.world.interface_mut();
         let slots = if command == SET_CHAMPIONSHIP_SCOREBOARD_ENTRY {
             &mut ui.championship_scoreboard
         } else {
@@ -87,7 +87,7 @@ mod tests {
     }
 
     fn all_empty(w: &crate::world::World) -> bool {
-        w.interface
+        w.interface()
             .tournament_scoreboard
             .iter()
             .all(|e| *e == crate::gui::BracketEntry::default())
@@ -102,10 +102,10 @@ mod tests {
         let (ran, stack) = set_tournament(&mut w, &[I(3), st("Knight"), I(1), I(0)]);
         assert!(ran);
         assert!(stack.is_empty());
-        assert_eq!(w.interface.tournament_scoreboard[3], entry("Knight", true, false));
+        assert_eq!(w.interface().tournament_scoreboard[3], entry("Knight", true, false));
         let (ran, _) = set_tournament(&mut w, &[I(4), st("Hero"), I(0), I(1)]);
         assert!(ran);
-        assert_eq!(w.interface.tournament_scoreboard[4], entry("Hero", false, true));
+        assert_eq!(w.interface().tournament_scoreboard[4], entry("Hero", false, true));
     }
 
     /// Both flags are any non-zero (`SETNZ` at 0x00663590 and 0x00663598): a negative or large int is true, 0 alone false.
@@ -116,7 +116,7 @@ mod tests {
             let (ran, _) = set_tournament(&mut w, &[I(0), st("a"), I(value), I(value)]);
             assert!(ran);
             assert_eq!(
-                w.interface.tournament_scoreboard[0],
+                w.interface().tournament_scoreboard[0],
                 entry("a", set, set),
                 "flags of {value}"
             );
@@ -136,12 +136,12 @@ mod tests {
             assert!(stack.is_empty());
             assert!(all_empty(&w), "an id of {id} writes nothing");
         }
-        assert_eq!(w.interface.tournament_scoreboard.len(), TOURNAMENT_SLOTS);
+        assert_eq!(w.interface().tournament_scoreboard.len(), TOURNAMENT_SLOTS);
         set_tournament(&mut w, &[I(0), st("first"), I(0), I(0)]);
         set_tournament(&mut w, &[I(last), st("last"), I(1), I(0)]);
-        assert_eq!(w.interface.tournament_scoreboard[0], entry("first", false, false));
+        assert_eq!(w.interface().tournament_scoreboard[0], entry("first", false, false));
         assert_eq!(
-            w.interface.tournament_scoreboard[TOURNAMENT_SLOTS - 1],
+            w.interface().tournament_scoreboard[TOURNAMENT_SLOTS - 1],
             entry("last", true, false)
         );
     }
@@ -182,17 +182,17 @@ mod tests {
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_a_second_set_replaces_the_slot() {
         let mut w = crate::world::World::default();
-        let championship = w.interface.championship_scoreboard.clone();
+        let championship = w.interface().championship_scoreboard.clone();
         set_tournament(&mut w, &[I(5), st("first"), I(1), I(1)]);
         set_tournament(&mut w, &[I(5), st("second"), I(0), I(0)]);
-        assert_eq!(w.interface.tournament_scoreboard[5], entry("second", false, false));
+        assert_eq!(w.interface().tournament_scoreboard[5], entry("second", false, false));
         let set = w
-            .interface
+            .interface()
             .tournament_scoreboard
             .iter()
             .filter(|e| **e != crate::gui::BracketEntry::default())
             .count();
         assert_eq!(set, 1);
-        assert_eq!(w.interface.championship_scoreboard, championship);
+        assert_eq!(w.interface().championship_scoreboard, championship);
     }
 }

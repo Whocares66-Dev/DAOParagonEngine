@@ -947,7 +947,7 @@ mod commands_tests {
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let shown = |w: &mut World, on: bool| {
-            w.interface.loot_shimmer = on;
+            w.interface_mut().loot_shimmer = on;
             let id = crate::world::state::engine_structures::EngineData::Effect(crate::game::effects::EffectData {
                 kind: 2,
                 script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {

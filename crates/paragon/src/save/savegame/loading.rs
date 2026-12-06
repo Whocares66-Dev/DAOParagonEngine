@@ -43,7 +43,9 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
             save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
             &daolib_sys::language(),
         );
-        rules::rules_mut(world).interface.module_missing(module, Some(&add_ins));
+        rules::rules_mut(world)
+            .interface_mut()
+            .module_missing(module, Some(&add_ins));
         return Err(format!("save {name}: its module {module} cannot be opened"));
     }
     let area = save.campaign.entry_area.clone();
@@ -65,7 +67,7 @@ pub struct PendingLoad(pub Option<LoadedGame>);
 /// walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot be made
 /// fails to the front end (`FailLoad` 0x006C5A60).
 pub fn load_routine(world: &mut bevy::ecs::world::World) {
-    let kind = rules::rules(world).interface.loading_kind;
+    let kind = rules::rules(world).interface().loading_kind;
     if kind == paragon_core::gui::mode_effects::LoadKind::NewGame as i32 {
         new_game_routine(world);
         return;
@@ -148,7 +150,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let LoadedGame { name, save } = loaded;
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-    let detail = rules::rules(world).interface.graphics_detail_level;
+    let detail = rules::rules(world).interface().graphics_detail_level;
     if let Some(saved) = save.area(&area.tag) {
         overlay_area(&mut area, &saved, detail);
     } else {
@@ -500,7 +502,7 @@ mod tests {
         assert_eq!(w.hero(), hero);
         assert!(world.get_entity(level).is_ok(), "the level shown stands");
         assert_eq!(
-            w.interface.loading_error,
+            w.interface().loading_error,
             paragon_core::gui::mode_effects::FAIL_LOAD_AREA
         );
     }

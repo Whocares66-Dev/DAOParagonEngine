@@ -370,7 +370,7 @@ pub fn mode_saving(mode: GameMode) -> Option<bool> {
 /// without one (`JZ` at 0x0076E442). True where it was queued. Only the death mode answers the message (the handler is
 /// `GameModeDead`'s), and it answers handled either way (`MOV AL, 0x1` at 0x0076E4A8).
 pub fn death_resurrect(world: &mut World) -> bool {
-    if world.game_mode_controller.mode() != GameMode::Dead {
+    if world.game_mode_controller().mode() != GameMode::Dead {
         return false;
     }
     let controlled = crate::game::party::selection::controlled(world);

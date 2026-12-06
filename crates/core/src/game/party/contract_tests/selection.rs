@@ -302,13 +302,13 @@ fn the_controlled_creatures_area_is_asked_of_the_controlled_creature() {
         "a member controlled"
     );
     let stage = w.add(ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
-    w.stage_area = Some(stage);
+    w.module_lists_mut().stage_area = Some(stage);
     assert_eq!(
         areas(&w),
         (Some(there), Some(there), Some(stage)),
         "the stage switched to"
     );
-    w.stage_area = None;
+    w.module_lists_mut().stage_area = None;
     let module = w.module();
     for (case, id) in [("no object", 99_999), ("the module", module)] {
         w.put_in_area(a, id);
@@ -720,8 +720,8 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
         if member_leads {
             set_leader(&mut w, other);
         }
-        w.interface.training_mode = 2;
-        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+        w.interface_mut().training_mode = 2;
+        w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: TRAINING_SELECT_CHARACTER,
             event: None,

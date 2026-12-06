@@ -123,12 +123,12 @@ pub(super) fn enter(w: &mut World, entered: GameMode) {
 
 /// The modes of the requests waiting on the controller's queue, oldest first.
 pub(super) fn waiting(w: &World) -> Vec<GameMode> {
-    w.game_mode_controller.requests().iter().map(|r| r.mode).collect()
+    w.game_mode_controller().requests().iter().map(|r| r.mode).collect()
 }
 
 /// The mode GetGameMode's controller holds as current.
 pub(super) fn mode(w: &World) -> GameMode {
-    w.game_mode_controller.mode()
+    w.game_mode_controller().mode()
 }
 
 /// The events due, each as its kind and ints, taken off the queue.

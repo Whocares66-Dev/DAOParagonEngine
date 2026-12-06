@@ -564,7 +564,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
         world.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
         return true;
     }
-    let status = world.interface.party_picker;
+    let status = world.interface().party_picker;
     let Some(picker) = t.picker.as_mut() else {
         return false;
     };
@@ -677,7 +677,7 @@ pub fn kept_pause_lifted(world: &mut World) -> bool {
 /// `stage` is none until the stage's set is made (its layout read): nothing is made current before.
 ///
 /// The rest of 0x00707040: the stage's byte +0x45C (the store at 0x0070707C, and `SetSceneActive`'s own at 0x0067C3DB) is
-/// [`crate::world::WorldState::stage_area`], which the host sets while the stage is switched to.
+/// [`crate::world::area_list::ModuleLists::stage_area`], which the host sets while the stage is switched to.
 ///
 /// Left, both of the stage's rooms, which the host does not keep (its stage is a set drawn beside the area played, with no
 /// room darkness and no room of its own in the area's rules):
@@ -1094,7 +1094,7 @@ mod tests {
         world.update_game_mode(&mut NoHost);
         world.set_game_mode(GameMode::PartyPicker, false);
         world.update_game_mode(&mut NoHost);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::PartyPicker);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
         let mut t = Tree {
             front_end: crate::gui::tree::IN_GAME,
             ..Default::default()
@@ -1118,7 +1118,7 @@ mod tests {
         t.follow_gui_mode(&mut world, &mut follow);
         world.finish_party_picker();
         world.update_game_mode(&mut NoHost);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
     }
 
     /// `GameModePartyPicker::Enter` 0x0076CF40 shows the cover (CALL 0x0076D156) and sets the opening (+0xA0, 0x0076D160) with
@@ -1267,7 +1267,7 @@ mod tests {
             follower,
             crate::game::party::membership::ACTIVE,
         );
-        world.interface.party_picker = status;
+        world.interface_mut().party_picker = status;
         let t = Tree {
             picker: Some(PickerView {
                 chosen: vec![world.hero(), follower],
@@ -1754,12 +1754,12 @@ mod tests {
         ];
         let mut world = World::default();
         assert_eq!(
-            read_named(&world.interface.party_picker_table, Some("alistair"), &tables),
+            read_named(&world.interface().party_picker_table, Some("alistair"), &tables),
             Some(entry([673, 675, 47, 54]))
         );
-        world.interface.party_picker_table = "my_table".into();
+        world.interface_mut().party_picker_table = "my_table".into();
         assert_eq!(
-            read_named(&world.interface.party_picker_table, Some("alistair"), &tables),
+            read_named(&world.interface().party_picker_table, Some("alistair"), &tables),
             Some(entry([21, 22, 23, 24]))
         );
     }
@@ -2269,7 +2269,7 @@ mod tests {
 
     /// The entries over the world's own picker table, `rows`.
     fn built(world: &World, rows: &StageRows) -> BuiltEntries {
-        let name = world.interface.party_picker_table.clone();
+        let name = world.interface().party_picker_table.clone();
         built_from(world, &name, &[(name.as_str(), rows)]).unwrap()
     }
 
@@ -2297,7 +2297,7 @@ mod tests {
         member(&mut w, "alistair", crate::game::party::membership::LOCKED_ACTIVE);
         let rows: StageRows = vec![(Some("alistair"), [Some(1), Some(2), Some(3)], Some("pp_alistair"))];
         assert_eq!(
-            built_from(&w, &w.interface.party_picker_table.clone(), &[("other", &rows)]),
+            built_from(&w, &w.interface().party_picker_table.clone(), &[("other", &rows)]),
             None
         );
     }
@@ -2313,10 +2313,10 @@ mod tests {
             (crate::world::area::DEFAULT_PARTY_PICKER_NAME, &stock),
             ("my_table", &other),
         ];
-        let table = w.interface.party_picker_table.clone();
+        let table = w.interface().party_picker_table.clone();
         assert_eq!(entry_of(&built_from(&w, &table, &tables).unwrap(), alistair).key, 9);
-        w.interface.party_picker_table = "my_table".into();
-        let table = w.interface.party_picker_table.clone();
+        w.interface_mut().party_picker_table = "my_table".into();
+        let table = w.interface().party_picker_table.clone();
         assert_eq!(entry_of(&built_from(&w, &table, &tables).unwrap(), alistair).key, 5);
     }
 

@@ -45,10 +45,10 @@ fn frame(w: &mut World, host: &mut Passes, at_step: &mut dyn FnMut(&World, u32))
             _ => {}
         },
     );
-    if !w.slice.order().is_empty() {
+    if !w.slice().order().is_empty() {
         parts.push("update objects");
     }
-    if w.game_mode_controller.mode() != GameMode::Invalid {
+    if w.game_mode_controller().mode() != GameMode::Invalid {
         parts.push("mode update");
     }
     host.calls.extend(parts);
@@ -91,7 +91,7 @@ fn a_frame_switches_then_runs_the_passes_then_the_modes_update() {
         Frame { case: "a conversation", start: || world_in(GameMode::Dialog), calls: &["client pass", "update objects", "mode update"] },
         Frame { case: "the party picker entered at the frame's head", start: || { let mut w = world(); w.set_game_mode(GameMode::PartyPicker, false); w }, calls: &["mode update"] },
         Frame { case: "the picker left for explore at the frame's head", start: || { let mut w = world_in(GameMode::PartyPicker); w.finish_party_picker(); w }, calls: &["client pass", "update objects", "mode update"] },
-        Frame { case: "no mode", start: || { let mut w = world(); w.game_mode_controller.set_mode_for_test(GameMode::Invalid); w }, calls: &[] },
+        Frame { case: "no mode", start: || { let mut w = world(); w.game_mode_controller_mut().set_mode_for_test(GameMode::Invalid); w }, calls: &[] },
     ];
     for Frame { case, start, calls } in cases {
         let mut w = hero_listed(start());
@@ -125,7 +125,7 @@ fn the_frame_updates_objects_only_in_a_mode_that_runs_the_world() {
         Runs { current: PartyPicker, runs: false },
     ];
     for Runs { current, runs } in cases {
-        w.game_mode_controller.set_mode_for_test(current);
+        w.game_mode_controller_mut().set_mode_for_test(current);
         assert_eq!(!w.update_held(c), runs, "the objects' update, {current:?}");
         assert_eq!(!w.client_update_held(), runs, "the client pass, {current:?}");
     }
@@ -156,7 +156,7 @@ fn the_frame_delivers_queued_events_only_where_the_world_runs_and_in_character_c
     } in cases
     {
         let mut w = world();
-        w.game_mode_controller.set_mode_for_test(current);
+        w.game_mode_controller_mut().set_mode_for_test(current);
         let mut event = EventData::new(100);
         event.target = w.hero();
         let at = w.world_ms();
@@ -251,7 +251,7 @@ fn the_module_is_updated_only_where_the_mode_allows() {
             runs: true,
         },
     ] {
-        w.game_mode_controller.set_mode_for_test(current);
+        w.game_mode_controller_mut().set_mode_for_test(current);
         let before = w.plot_actions.cooldowns[&1].remaining;
         crate::scripting::delivery::functions(&mut w).update_module(1.0);
         let after = w.plot_actions.cooldowns[&1].remaining;

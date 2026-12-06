@@ -28,9 +28,9 @@ impl Functions<'_> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B915
         let auto = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x0066B93C
         let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B94F
-        if creature && self.game.world.interface.quickbars.contains_key(&o) {
+        if creature && self.game.world.interface().quickbars.contains_key(&o) {
             // ForScript_SetAutoLevelUp, CALL 0x00719B10 at 0x0066B96E; its party-data test at 0x00719B17
-            self.game.world.interface.auto_level_up.insert(o, auto);
+            self.game.world.interface_mut().auto_level_up.insert(o, auto);
         }
         Ok(())
     }
@@ -137,7 +137,7 @@ impl Functions<'_> {
             && self
                 .game
                 .world
-                .interface
+                .interface()
                 .auto_level_up
                 .get(&creature)
                 .is_some_and(|a| *a != 0);
@@ -149,14 +149,14 @@ impl Functions<'_> {
         }
         // The import button is the creation screen's alone (0x0066B0E0: stored only for mode 0).
         if mode == 0 {
-            self.game.world.interface.chargen_import_enabled = import_enabled;
+            self.game.world.interface_mut().chargen_import_enabled = import_enabled;
         }
-        self.game.world.interface.start_chargen = Some((creature, mode));
+        self.game.world.interface_mut().start_chargen = Some((creature, mode));
         self.game.print(format!("gui: character creation, mode {mode}"));
         // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at 0x0066B377), for any
         // mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D): it
         // goes on the controller's stack and is taken where the mode allows (`World::takes_request_now`).
-        self.game.world.interface.chargen.level_up = mode == 1;
+        self.game.world.interface_mut().chargen.level_up = mode == 1;
         self.game.world.set_game_mode(GameMode::CharGen, false);
         Ok(())
     }
@@ -181,7 +181,7 @@ impl Functions<'_> {
     pub(crate) fn get_can_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
         let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B8CA
-        let ui = &self.game.world.interface;
+        let ui = self.game.world.interface();
         m.push(Value::Int((creature && ui.can_level_up.contains(&o)).into())); // StackPushInteger, CALL 0x00A2D650 at 0x0066B8E8
         Ok(())
     }
@@ -197,7 +197,7 @@ impl Functions<'_> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
         let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
         let auto = if creature {
-            self.game.world.interface.auto_level_up_of(o) // CALL 0x0071A1F0 at 0x0066B9CC
+            self.game.world.interface().auto_level_up_of(o) // CALL 0x0071A1F0 at 0x0066B9CC
         } else {
             0
         };
@@ -294,7 +294,7 @@ mod tests {
             area,
             crate::math::Vec3::ZERO,
         );
-        w.interface.can_level_up.insert(p);
+        w.interface_mut().can_level_up.insert(p);
         let gone = leveller(&mut w, area, 1.0);
         assert_eq!(get_can_level_up_run(&mut w, Value::Object(gone)).1, [I(5), I(1)]);
         w.destroy(gone);
@@ -363,12 +363,12 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let c = with_attribute_points(&mut w, area, 2.0);
         assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
-        assert!(w.interface.can_level_up.contains(&c));
+        assert!(w.interface().can_level_up.contains(&c));
         w.properties_mut(c)
             .unwrap()
             .store(ATTRIBUTE_POINTS, crate::world::properties::BASE, 0.0);
         assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
-        assert!(!w.interface.can_level_up.contains(&c));
+        assert!(!w.interface().can_level_up.contains(&c));
     }
 
     /// The int popped at 0x00662ED7 is never read: TRUE leaves a creature with no points off, FALSE turns one with points
@@ -380,8 +380,8 @@ mod tests {
         let some = with_attribute_points(&mut w, area, 1.0);
         assert!(set_can_level_up_run(&mut w, &[Value::Object(none), I(1)], 2).0);
         assert!(set_can_level_up_run(&mut w, &[Value::Object(some), I(0)], 2).0);
-        assert!(!w.interface.can_level_up.contains(&none));
-        assert!(w.interface.can_level_up.contains(&some));
+        assert!(!w.interface().can_level_up.contains(&none));
+        assert!(w.interface().can_level_up.contains(&some));
     }
 
     /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x00662EF1): a placeable, OBJECT_INVALID or an id with no object is
@@ -396,7 +396,7 @@ mod tests {
             area,
             crate::math::Vec3::ZERO,
         );
-        w.interface.can_level_up.insert(p);
+        w.interface_mut().can_level_up.insert(p);
         for o in [p, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             w.forget_told::<crate::gui::LevelUpNotice>();
             assert_eq!(
@@ -409,7 +409,7 @@ mod tests {
                 "{o:#x}"
             );
         }
-        assert!(w.interface.can_level_up.contains(&p));
+        assert!(w.interface().can_level_up.contains(&p));
     }
 
     /// `CMP argc,2 / JL 0x00662ee0` at 0x00662EC5: a one-argument call pops the object alone, works the flag out, and
@@ -419,14 +419,14 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let c = with_attribute_points(&mut w, area, 1.0);
         assert_eq!(set_can_level_up_run(&mut w, &[Value::Object(c)], 1), (true, vec![I(5)]));
-        assert!(w.interface.can_level_up.contains(&c));
+        assert!(w.interface().can_level_up.contains(&c));
         // An int under the object stays, not taken as the flag.
         let d = with_attribute_points(&mut w, area, 1.0);
         assert_eq!(
             set_can_level_up_run(&mut w, &[Value::Object(d), I(7)], 1),
             (true, vec![I(5), I(7)])
         );
-        assert!(w.interface.can_level_up.contains(&d));
+        assert!(w.interface().can_level_up.contains(&d));
     }
 
     /// A top cell that is no object (`JNZ` at 0x00662EBA not taken) or, with two arguments, a second that is no int (`JZ`
@@ -437,7 +437,7 @@ mod tests {
         let c = with_attribute_points(&mut w, area, 1.0);
         assert!(!set_can_level_up_run(&mut w, &[I(3), I(1)], 2).0);
         assert!(!set_can_level_up_run(&mut w, &[Value::Object(c), Value::String("x".into())], 2).0);
-        assert!(!w.interface.can_level_up.contains(&c));
+        assert!(!w.interface().can_level_up.contains(&c));
     }
 
     /// SetAutoLevelUp run by the hero over `cells` (after a 5 pushed below them): whether it succeeded, and the stack it left.
@@ -471,7 +471,7 @@ mod tests {
     /// A creature with the party's per-member data (+0x1B4, the quick bars here).
     fn member(w: &mut crate::world::World, area: u32) -> u32 {
         let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
-        w.interface.quickbars.insert(c, Default::default());
+        w.interface_mut().quickbars.insert(c, Default::default());
         c
     }
 
@@ -496,7 +496,7 @@ mod tests {
         let (ok, _) = set_auto_level_up_run(&mut w, &[Value::Object(c), I(1)]);
         assert!(ok);
         assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
-        assert!(!w.interface.auto_level_up.contains_key(&c));
+        assert!(!w.interface().auto_level_up.contains_key(&c));
     }
 
     /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B956): a placeable, an id with no object and a destroyed creature
@@ -511,15 +511,15 @@ mod tests {
             area,
             crate::math::Vec3::ZERO,
         );
-        w.interface.quickbars.insert(p, Default::default());
+        w.interface_mut().quickbars.insert(p, Default::default());
         let gone = member(&mut w, area);
         w.destroy(gone);
-        w.interface.quickbars.insert(gone, Default::default());
+        w.interface_mut().quickbars.insert(gone, Default::default());
         for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             let (ok, stack) = set_auto_level_up_run(&mut w, &[Value::Object(o), I(1)]);
             assert!(ok, "{o:#x}");
             assert_eq!(stack, [I(5)]);
-            assert!(!w.interface.auto_level_up.contains_key(&o), "{o:#x}");
+            assert!(!w.interface().auto_level_up.contains_key(&o), "{o:#x}");
         }
     }
 
@@ -591,7 +591,7 @@ mod tests {
     fn get_auto_level_up_0x0066b980_a_creature_without_party_data_answers_zero() {
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
-        w.interface.auto_level_up.insert(c, 2);
+        w.interface_mut().auto_level_up.insert(c, 2);
         assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
     }
 
@@ -607,14 +607,14 @@ mod tests {
             area,
             crate::math::Vec3::ZERO,
         );
-        w.interface.quickbars.insert(p, Default::default());
-        w.interface.auto_level_up.insert(p, 1);
+        w.interface_mut().quickbars.insert(p, Default::default());
+        w.interface_mut().auto_level_up.insert(p, 1);
         let gone = member(&mut w, area);
         set_auto_level_up_run(&mut w, &[Value::Object(gone), I(2)]);
         assert_eq!(get_auto_level_up(&mut w, gone), [I(2)]);
         w.destroy(gone);
-        w.interface.quickbars.insert(gone, Default::default());
-        w.interface.auto_level_up.insert(gone, 2);
+        w.interface_mut().quickbars.insert(gone, Default::default());
+        w.interface_mut().auto_level_up.insert(gone, 2);
         for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             assert_eq!(
                 get_auto_level_up_run(&mut w, Value::Object(o)),

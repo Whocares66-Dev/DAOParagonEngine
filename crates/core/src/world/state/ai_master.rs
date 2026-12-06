@@ -227,7 +227,7 @@ impl World {
     /// (a test, `World::advance_step`) takes the parts of the creatures' updates. The game's host runs each creature's update
     /// whole at its turn instead (`crate::world_update`).
     pub fn update_order(&self) -> Vec<u32> {
-        let ran = self.slice.order();
+        let ran = self.slice().order();
         let mut out: Vec<u32> = ran.iter().copied().filter(|&id| self.get(id).is_some()).collect();
         let seen: HashSet<u32> = out.iter().copied().collect();
         out.extend(self.ids().into_iter().filter(|id| !seen.contains(id)));
@@ -249,7 +249,7 @@ impl World {
     /// (0x006BE4B0) does, its perception, threat, regeneration, heartbeat, corpse decay and the commands' step, waits for the
     /// creature's turn.
     pub fn update_skipped(&self, id: u32) -> bool {
-        self.update_held(id) || !self.slice.due(id)
+        self.update_held(id) || !self.slice().due(id)
     }
 
     /// The events waiting, each with the object it is delivered to, in the list's order, the front first (the next delivered): what a save writes

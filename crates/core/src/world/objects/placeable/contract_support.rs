@@ -1257,7 +1257,7 @@ pub(crate) fn notices(w: &World) -> Vec<(&str, &str, bool)> {
 
 /// How many tutorial pages are queued.
 pub(crate) fn pages(w: &World) -> usize {
-    w.interface.tutorials.entries.len()
+    w.interface().tutorials.entries.len()
 }
 
 /// The map's destinations: each tag with the GUIDs pointing at it, in the map's order.

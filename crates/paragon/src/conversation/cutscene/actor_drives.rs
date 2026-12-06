@@ -571,7 +571,7 @@ mod tests {
     fn action_set_gore_update_0x007cfca0_an_unmapped_actors_model_takes_the_level_straight() {
         use crate::render::render_path::{PathMaterials, Vanilla};
         let mut world = paragon_core::world::World::default();
-        world.interface.show_gore = false;
+        world.interface_mut().show_gore = false;
         let mut app = gore_app(world);
         let mesh = app
             .world_mut()

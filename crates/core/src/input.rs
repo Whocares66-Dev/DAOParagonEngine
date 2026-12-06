@@ -28,11 +28,24 @@ use tables::NumberedInput;
 
 /// What the world keeps of the input: the gate's groups and which are on (`InputModes`), the explore mode's state
 /// ([`explore::ExploreInput`]) and the aim ([`aim::CursorTarget`]). The game mode switch moves them ([`explore`]).
-#[derive(Debug)]
+#[derive(Debug, bevy_ecs::resource::Resource)]
 pub struct InputState {
     pub modes: modes::InputModes,
     pub explore: explore::ExploreInput,
     pub aim: aim::CursorTarget,
+}
+
+impl crate::world::World {
+    /// The input's state ([`InputState`]): its gate, the explore mode's input and the aim, a resource of the rules'
+    /// world.
+    pub fn input(&self) -> &InputState {
+        self.ecs().resource::<InputState>()
+    }
+
+    /// [`Self::input`], to change it.
+    pub fn input_mut(&mut self) -> &mut InputState {
+        self.ecs_mut().resource_mut::<InputState>().into_inner()
+    }
 }
 
 impl Default for InputState {

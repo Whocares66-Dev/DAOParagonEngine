@@ -55,7 +55,7 @@ pub fn fighting(world: &World, object: u32) -> bool {
 /// the creature's byte +0xCFC set (`CMP byte ptr [EDI+0xCFC],0` at 0x007A9822), which the host's gate makes
 /// ([`crate::ai::ai_slice::SliceState::is_flagged`]).
 pub fn quick_stall(world: &World, object: u32) -> bool {
-    fighting(world, object) && world.slice.is_flagged(object)
+    fighting(world, object) && world.slice().is_flagged(object)
 }
 
 /// `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`): the combat state equal to 1, not merely set. What
@@ -1800,9 +1800,9 @@ mod approach_tests {
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert!(is_in_combat(&w, c));
         // The limit needs the byte +0xCFC as well: a creature the host did not flag has the doubled limit.
-        w.slice.set_flagged([]);
+        w.slice_mut().set_flagged([]);
         assert!(fighting(&w, c) && !quick_stall(&w, c));
-        w.slice.set_flagged([c]);
+        w.slice_mut().set_flagged([c]);
         assert!(quick_stall(&w, c));
     }
 

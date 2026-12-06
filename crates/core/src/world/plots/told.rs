@@ -99,7 +99,7 @@ impl Functions<'_> {
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| resref.clone());
         let top = plot.parent.is_empty() || self.game.world.journal.has_group(&plot.parent);
-        let mode = self.game.world.game_mode_controller.mode();
+        let mode = self.game.world.game_mode_controller().mode();
         let mut banner = false;
         if !self.game.world.journal.is_in_plot_list(&resref)
             && top
@@ -164,9 +164,9 @@ impl Functions<'_> {
         if !is_tutorial_type(self.game.tables, plot.entry_type) {
             return;
         }
-        if self.game.world.interface.tutorials.show {
-            let mode = self.game.world.game_mode_controller.mode();
-            let pauses = self.game.world.interface.tutorials.add_tutorial(
+        if self.game.world.interface().tutorials.show {
+            let mode = self.game.world.game_mode_controller().mode();
+            let pauses = self.game.world.interface_mut().tutorials.add_tutorial(
                 crate::gui::tutorials::Tutorial {
                     title: plot.name,
                     text: flag.journal,

@@ -444,11 +444,12 @@ pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool 
     data.object_rooms(world, o).iter().any(|r| rooms.contains(r))
 }
 
-/// `CCModule::CurrentArea` (0x005FE470): the module's shared character stage while it is switched to ([`crate::world::WorldState::stage_area`]:
+/// `CCModule::CurrentArea` (0x005FE470): the module's shared character stage while it is switched to ([`crate::world::area_list::ModuleLists::stage_area`]:
 /// +0x388 set and its byte +0x45C nonzero, 0x005FE481), else the area of the player's controlled creature (0x005FE49A
 /// through slot 0xA0), and none with no player or no controlled creature (0x005FE4A7).
 pub fn current_area(world: &World) -> Option<u32> {
     world
+        .module_lists()
         .stage_area
         .or_else(|| world.place(controlled(world)).map(|c| c.area))
 }

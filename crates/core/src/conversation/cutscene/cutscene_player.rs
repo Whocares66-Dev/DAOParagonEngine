@@ -273,7 +273,7 @@ impl CutscenePlayer {
             PlayerState::Started if !self.animatic.is_empty() => {
                 self.state = PlayerState::Over;
                 world
-                    .interface
+                    .interface_mut()
                     .movies
                     .push(format!("{}{}", self.animatic, super::actions::MOVIE_EXTENSION));
                 world.play_movie();
@@ -493,7 +493,7 @@ mod tests {
     #[test]
     fn a_cut_with_its_own_movie_hands_it_over_once() {
         let mut world = World::default();
-        let before = world.game_mode_controller.mode();
+        let before = world.game_mode_controller().mode();
         let mut p = CutscenePlayer::new(
             "cut".into(),
             CutHeader {
@@ -507,11 +507,11 @@ mod tests {
         assert_eq!(p.update(0.1, &mut world), PlayerUpdate::Waiting);
         p.start();
         assert_eq!(p.update(0.1, &mut world), PlayerUpdate::Movie);
-        assert_eq!(world.interface.movies, vec!["intro.bik".to_owned()]);
-        assert!(world.game_mode_controller.request_waiting());
-        assert_eq!(world.game_mode_controller.mode(), before, "filed, not switched");
+        assert_eq!(world.interface().movies, vec!["intro.bik".to_owned()]);
+        assert!(world.game_mode_controller().request_waiting());
+        assert_eq!(world.game_mode_controller().mode(), before, "filed, not switched");
         assert_eq!(p.update(0.1, &mut world), PlayerUpdate::Over);
-        assert_eq!(world.interface.movies.len(), 1, "asked for once");
+        assert_eq!(world.interface().movies.len(), 1, "asked for once");
         assert!(!p.clock().has_ended(), "the movie is not the clock's end");
     }
 
@@ -647,7 +647,7 @@ mod tests {
         );
         p.start();
         p.update(0.1, &mut world);
-        assert_eq!(world.interface.movies, vec!["intro.bik.bik".to_owned()]);
+        assert_eq!(world.interface().movies, vec!["intro.bik.bik".to_owned()]);
         assert_eq!(
             crate::conversation::cutscene::actions::action_play_movie("intro.bik"),
             "intro.bik"

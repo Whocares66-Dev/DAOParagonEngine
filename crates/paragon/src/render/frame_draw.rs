@@ -374,11 +374,11 @@ impl Plugin for FrameDrawPlugin {
 
 fn extract_plan(
     mut plan: ResMut<FramePlan>,
-    state: Extract<Option<crate::scripting::rules::State>>,
+    effects: Extract<Option<Res<paragon_core::rendering::frame_effects::FrameEffects>>>,
     curves: Extract<Option<Res<ColourCurves>>>,
 ) {
-    *plan = match (state.as_ref(), curves.as_ref()) {
-        (Some(state), Some(curves)) => FramePlan::of(&state.frame_effects, curves),
+    *plan = match (effects.as_ref(), curves.as_ref()) {
+        (Some(effects), Some(curves)) => FramePlan::of(effects, curves),
         _ => FramePlan::default(),
     };
 }

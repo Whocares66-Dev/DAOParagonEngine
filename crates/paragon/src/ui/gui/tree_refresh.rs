@@ -64,10 +64,11 @@ pub(super) fn quickbars_update(world: &mut World) {
         });
     }
     let w = rules::rules_mut(world);
-    w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w)));
+    w.interface_mut().selected_char =
+        Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w)));
     use paragon_core::gui::GameMode;
     if !matches!(
-        w.game_mode_controller.mode(),
+        w.game_mode_controller().mode(),
         GameMode::Explore | GameMode::Combat | GameMode::Gui | GameMode::CharGen
     ) {
         return;
@@ -158,9 +159,9 @@ pub(super) fn refresh_tree(
         *area_names = (area.tag.to_ascii_lowercase(), name);
     }
     tree.area = area_names.1.clone();
-    tree.game_mode = w.game_mode_controller.mode();
+    tree.game_mode = w.game_mode_controller().mode();
     tree.saving_enabled = paragon_core::save::ask::saving_enabled(w);
-    tree.completion = w.interface.completion;
+    tree.completion = w.interface().completion;
     tree.loading_up = load_screen.up;
     tree.loading_text.clone_from(&load_screen.text);
     tree.loading_outro = load_screen.outro;
@@ -295,39 +296,43 @@ pub(super) fn refresh_tree(
     };
     // The store screen's store: what OpenStore opened, its stock under the same tabs.
     let (store_up, category) = (tree.up(Screen::Store), tree.category);
-    tree.store = w.interface.store.filter(|s| w.get(*s).is_some() && store_up).map(|s| {
-        let (markup, markdown) = paragon_core::game::store::marks(w, s);
-        let o = w.get(s);
-        let name = o
-            .and_then(|o| {
-                o.name.text.clone().or_else(|| {
-                    Some(item_names.placed_name(
-                        &o.resref,
-                        "utm",
-                        |b| talks.text_of(Template::parse(b).ok()?.store().loc_name()),
-                        &install.0,
-                    ))
+    tree.store = w
+        .interface()
+        .store
+        .filter(|s| w.get(*s).is_some() && store_up)
+        .map(|s| {
+            let (markup, markdown) = paragon_core::game::store::marks(w, s);
+            let o = w.get(s);
+            let name = o
+                .and_then(|o| {
+                    o.name.text.clone().or_else(|| {
+                        Some(item_names.placed_name(
+                            &o.resref,
+                            "utm",
+                            |b| talks.text_of(Template::parse(b).ok()?.store().loc_name()),
+                            &install.0,
+                        ))
+                    })
                 })
-            })
-            .unwrap_or_default();
-        paragon_core::gui::tree::StoreView {
-            id: s,
-            name,
-            markup,
-            markdown,
-            // A store's own location keeps the sort mode 0 (no message sets it), so its list is always by type.
-            items: paragon_core::gui::panels::item_list::refresh(
-                w.backpack(s)
-                    .iter()
-                    .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-                    .collect(),
-                paragon_core::gui::panels::item_list::ItemFilter::from_key(category),
-                w.party_recipes(),
-                0,
-                false,
-            ),
-        }
-    });
+                .unwrap_or_default();
+            paragon_core::gui::tree::StoreView {
+                id: s,
+                name,
+                markup,
+                markdown,
+                // A store's own location keeps the sort mode 0 (no message sets it), so its list is always by type.
+                items: paragon_core::gui::panels::item_list::refresh(
+                    w.backpack(s)
+                        .iter()
+                        .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+                        .collect(),
+                    paragon_core::gui::panels::item_list::ItemFilter::from_key(category),
+                    w.party_recipes(),
+                    0,
+                    false,
+                ),
+            }
+        });
     // GUIItemUpgrade::OnShow (0x00730280) fills the two lists, the members' stored (inactive weapon set) item ids, and Close
     // (0x00730440) empties them; here they are made while the screen is up and dropped with it.
     // The item upgrade's lists (upgrade.rs): the backpack in its own order, and the items of the weapon sets of each creature of the
@@ -464,9 +469,9 @@ pub(super) fn refresh_tree(
             equipment_layout: layout.layout,
             can_switch_weapon_sets: layout.can_switch_weapon_sets,
             // The party data's attribute `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads, which `CCParty::Add` writes.
-            auto_level: w.interface.auto_level_up_of(id) != 0,
+            auto_level: w.interface().auto_level_up_of(id) != 0,
             can_level_up,
-            portrait_level_up: w.interface.can_level_up.contains(&id),
+            portrait_level_up: w.interface().can_level_up.contains(&id),
             equipment,
             weapon_set: c.gear.active_weapon_set,
             abilities: w.abilities(id)?.clone(),
@@ -474,7 +479,7 @@ pub(super) fn refresh_tree(
             effects: effect_icons(w.effects(id)?.valid(), |kind| {
                 paragon_core::game::effects::queries::considers_hostile(Some(&data), kind)
             }),
-            quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
+            quickbar_locked: w.interface().quickbars.get(&id).is_some_and(|b| b.locked),
             id,
             name: creature_name(o, &install.0, &talks, creature_names),
             tag: o.tag.clone(),
@@ -537,7 +542,7 @@ pub(super) fn refresh_tree(
         None
     };
     // The GUI elements a tutorial's script marked (`HighlightGuiElement`), the movies' `GUI.GuiHighlights`.
-    tree.gui_highlights = w.interface.gui_highlights;
+    tree.gui_highlights = w.interface().gui_highlights;
     // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
     tree.pool = paragon_core::game::party::membership::pool(w)
         .into_iter()
@@ -567,8 +572,8 @@ pub(super) fn refresh_tree(
     tree.hold = w.party_state.hold;
     tree.quickbar_locked = w.party_state.quickbar_locked;
     tree.quickbar_expand = w.party_state.quickbar_expand;
-    tree.map_zoom = w.map_zoom;
-    tree.legend_visible = w.legend_visible;
+    tree.map_zoom = w.interface().map_zoom;
+    tree.legend_visible = w.interface().legend_visible;
     tree.sort = w.party_state.backpack_sort;
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the
     // screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the
@@ -576,7 +581,7 @@ pub(super) fn refresh_tree(
     // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
     // own icon in place of the ability's).
     let mut slots = vec![Slot::default(); paragon_core::gui::quickbar::QUICKSLOTS as usize];
-    if let Some(bar) = w.interface.quickbars.get(&selected_id) {
+    if let Some(bar) = w.interface().quickbars.get(&selected_id) {
         for (&(b, n), record) in &bar.slots {
             let (ability, item) = (record.ability, record.item);
             if b != bar.current || !(0..paragon_core::gui::quickbar::QUICKSLOTS).contains(&n) || ability == 0 {
@@ -621,7 +626,7 @@ pub(super) fn refresh_tree(
     // The instance's PendingActivation (+0x168) as the party's GUI pass last set it
     // (`paragon_core::gui::quickbar::refresh_queued_abilities`, 0x0071E1D0).
     let pending = |ability: i32, tag: &str| -> bool {
-        w.interface
+        w.interface()
             .quickbars
             .get(&selected_id)
             .is_some_and(|bar| bar.pending(ability, tag))
@@ -632,7 +637,7 @@ pub(super) fn refresh_tree(
         .map(|(n, mut slot)| {
             // The slot's record's tag: with its ability, the key of the instance the slot shows (`FindInstance`).
             let tag = w
-                .interface
+                .interface()
                 .quickbars
                 .get(&selected_id)
                 .and_then(|bar| bar.slots.get(&(bar.current, n as i32)))
@@ -643,7 +648,7 @@ pub(super) fn refresh_tree(
             // The slot's ability instance's IsError and Error, as the quickbar's step last published them
             // (`PublishQuickslotReasons` 0x0071D2B0 through `SetInstanceError` 0x0062AFD0: IsError is Error other than -1).
             let error = w
-                .interface
+                .interface()
                 .quickbars
                 .get(&selected_id)
                 .and_then(|bar| {
@@ -687,7 +692,7 @@ pub(super) fn refresh_tree(
             slot.cooling = cooling(ability, tag);
             slot.pending = pending(ability, tag);
             let error = w
-                .interface
+                .interface()
                 .quickbars
                 .get(&selected_id)
                 .map_or(-1, |bar| bar.error(ability, tag));

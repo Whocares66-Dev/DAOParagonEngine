@@ -496,7 +496,7 @@ fn movement_sound_allowed(w: &paragon_core::world::World, id: u32, m: &Materials
     paragon_core::game::creature_update::should_play_movement_sound(
         &m.size,
         w.get_model_lod_level(id),
-        w.game_mode_controller.mode(),
+        w.game_mode_controller().mode(),
     )
 }
 

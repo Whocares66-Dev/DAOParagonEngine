@@ -152,11 +152,11 @@ fn nothing_is_perceived_outside_explore_and_combat() {
         for after in [GameMode::Explore, GameMode::Combat] {
             let (mut w, area) = world();
             let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
-            w.game_mode_controller.set_mode_for_test(held);
+            w.game_mode_controller_mut().set_mode_for_test(held);
             frames(&mut w, &Sight::default(), &[16.0, 16.0]);
             assert!(!perceives(&mut w, me, foe), "{held:?}");
             assert!(told(&mut w, me).is_empty(), "{held:?}");
-            w.game_mode_controller.set_mode_for_test(after);
+            w.game_mode_controller_mut().set_mode_for_test(after);
             frames(&mut w, &Sight::default(), &FRAME);
             assert!(perceives(&mut w, me, foe), "{held:?} then {after:?}");
             assert_eq!(
@@ -620,7 +620,7 @@ fn the_party_perceives_a_hostile_until_its_last_is_let_go() {
         let hero = leader(&mut w, Vec3::ZERO);
         perception_range(&mut w, hero, RANGE);
         let foe = creature(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0));
-        w.game_mode_controller.set_mode_for_test(GameMode::Combat);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Combat);
         let held = |w: &mut World| int(w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]);
         frames(&mut w, &Sight::default(), &FRAME);
         assert_eq!(held(&mut w), 1, "{name}");

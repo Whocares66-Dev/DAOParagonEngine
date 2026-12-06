@@ -411,7 +411,7 @@ impl World {
     /// A creature's gore level as the scripts and a save are given it: a creature's gore (its appearance's +0x180), 0.0 when the client's gore option
     /// (`interface.show_gore`) is off, and 0.0 for anything but a creature.
     pub fn gore_level(&self, object: u32) -> f32 {
-        let shown = self.interface.show_gore;
+        let shown = self.interface().show_gore;
         self.get(object)
             .filter(|o| o.kind == ObjectType::Creature)
             .and(self.model_state(object))
@@ -1503,7 +1503,7 @@ mod tests {
     fn game_difficulty(difficulty: i32) -> (bool, Vec<Value>) {
         use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
-        world.interface.game_difficulty = difficulty;
+        world.interface_mut().game_difficulty = difficulty;
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -1549,7 +1549,7 @@ mod tests {
     /// stack it leaves.
     fn low_res_timer(us: i64) -> (bool, Vec<Value>) {
         let mut world = crate::world::World::default().with_clock(|c| c.now = 3600.0);
-        world.slice.set_clock(move || us);
+        world.slice_mut().set_clock(move || us);
         let script = Arc::new(crate::scripting::machine::Script::assemble(
             "test",
             vec![
@@ -2295,7 +2295,7 @@ mod tests {
         let mut world = crate::world::World::default();
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Explore as i32));
         world.switch_mode_at_once(GameMode::Combat, false);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Combat);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Combat as i32));
     }
 
@@ -2305,7 +2305,7 @@ mod tests {
         let mut world = crate::world::World::default();
         world.switch_mode_at_once(GameMode::Combat, false);
         world.switch_mode_at_once(GameMode::FlyCam, false);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::FlyCam);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::FlyCam);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Combat as i32));
     }
 
@@ -2315,7 +2315,7 @@ mod tests {
         let mut world = crate::world::World::default();
         world.switch_mode_at_once(GameMode::FlyCam, false);
         world.switch_mode_at_once(GameMode::FlyCam, true);
-        assert_eq!(world.game_mode_controller.previous_mode(), GameMode::FlyCam);
+        assert_eq!(world.game_mode_controller().previous_mode(), GameMode::FlyCam);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::FlyCam as i32));
     }
 
@@ -2323,7 +2323,7 @@ mod tests {
     #[test]
     fn get_game_mode_0x0065e490_answers_invalid_with_no_mode() {
         let mut world = crate::world::World::default();
-        world.game_mode_controller.set_mode_for_test(GameMode::Invalid);
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Invalid);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
     }
 
@@ -3058,9 +3058,9 @@ mod tests {
     fn get_name_0x0066bba0_the_module_answers_its_name() {
         let mut w = World::default();
         let module = w.module();
-        w.module_name = "Single Player".into();
+        w.module_lists_mut().module_name = "Single Player".into();
         assert_eq!(get_name(&mut w, module), [text("Single Player")]);
-        w.module_name = String::new();
+        w.module_lists_mut().module_name = String::new();
         assert_eq!(get_name(&mut w, module), [text("")]);
     }
 

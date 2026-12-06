@@ -1153,11 +1153,11 @@ mod tests {
         fn set_death_hint_0x00660dc0_resolves_at_the_call_and_keeps_the_last_found() {
             let (mut w, _) = crate::test_support::world();
             call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(7)]);
-            assert_eq!(w.interface.death_hint, Some(1007));
+            assert_eq!(w.interface().death_hint, Some(1007));
             call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(2), Value::Int(272)]);
-            assert_eq!(w.interface.death_hint, Some(1002));
+            assert_eq!(w.interface().death_hint, Some(1002));
             call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(99), Value::Int(272)]);
-            assert_eq!(w.interface.death_hint, Some(1002));
+            assert_eq!(w.interface().death_hint, Some(1002));
         }
 
         /// ScriptBackend::ForScript_SetLoadHint 0x00652730: a found row's hint replaces the earlier one whole (the id, the
@@ -1166,11 +1166,11 @@ mod tests {
         fn for_script_set_load_hint_0x00652730_replaces_the_earlier_hint() {
             let (mut w, _) = crate::test_support::world();
             call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
-            assert_eq!(w.interface.load_hint, Some(1003));
+            assert_eq!(w.interface().load_hint, Some(1003));
             call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(5), Value::Int(206)]);
-            assert_eq!(w.interface.load_hint, Some(1005));
+            assert_eq!(w.interface().load_hint, Some(1005));
             call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
-            assert_eq!(w.interface.load_hint, Some(1003));
+            assert_eq!(w.interface().load_hint, Some(1003));
         }
 
         /// ScriptBackend::ForScript_SetLoadHint 0x00652730: the hint lives on in the Loading scene's attribute (+0xC0) after the
@@ -1180,8 +1180,8 @@ mod tests {
             let (mut w, _) = crate::test_support::world();
             call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(5), Value::Int(206)]);
             call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(7)]);
-            assert_eq!(w.interface.load_hint, Some(1005));
-            assert_eq!(w.interface.death_hint, Some(1007));
+            assert_eq!(w.interface().load_hint, Some(1005));
+            assert_eq!(w.interface().death_hint, Some(1007));
         }
 
         /// ScriptCommand::SAVEGAMEPOSTCAMPAIGN 0x00660BE0: pops nothing and sends the save proxy a SaveGameMessage of kind 3, which
@@ -1418,7 +1418,7 @@ mod script_command_tests {
     fn set_auto_level_up_0x00719b10_needs_party_data_not_pool_membership() {
         let mut world = World::default();
         let hero = world.hero();
-        world.interface.quickbars.insert(hero, Default::default());
+        world.interface_mut().quickbars.insert(hero, Default::default());
         let set_and_get = |world: &mut World, o: u32| {
             let ops = vec![
                 Op::Const(Value::Int(2)),

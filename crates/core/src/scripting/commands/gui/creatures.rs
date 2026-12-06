@@ -150,7 +150,7 @@ mod create_pool_tests {
     #[test]
     fn create_pool_0x006598d0_fails_on_a_template_that_is_no_resource() {
         let (mut w, area) = world();
-        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let (ran, _) = run(&mut w, &[Value::String("wolf.utc".into()), I(3)]);
         assert!(ran.is_err());
         assert_eq!(w.pool(area, "wolf.utc"), None);
@@ -160,7 +160,7 @@ mod create_pool_tests {
     #[test]
     fn create_pool_0x006598d0_fails_on_a_size_that_is_no_int() {
         let (mut w, area) = world();
-        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let (ran, _) = run(&mut w, &[res("wolf.utc"), F(3.0)]);
         assert!(ran.is_err());
         assert_eq!(w.pool(area, "wolf.utc"), None);
@@ -174,7 +174,7 @@ mod create_pool_tests {
     #[test]
     fn create_pool_0x006598d0_pushes_false_without_a_controlled_creatures_area() {
         let (mut w, area) = world();
-        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let hero = w.hero();
         w.party_state.selection.put(&[]);
         let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
@@ -199,7 +199,7 @@ mod create_pool_tests {
     fn create_pool_0x006598d0_opens_the_pool_in_the_controlled_creatures_area() {
         let (mut w, area) = world();
         let other = w.add(ObjectType::Area, "b", "b", w.module(), crate::math::Vec3::ZERO);
-        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
         assert!(ran.is_ok());
         assert_eq!(stack, [I(1)]);
@@ -215,7 +215,7 @@ mod create_pool_tests {
         let (mut w, area) = world();
         let (_, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
         assert_eq!(stack, [I(0)], "not the loading mode");
-        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let (_, stack) = run(&mut w, &[res("wolf.utc"), I(51)]);
         assert_eq!(stack, [I(0)]);
         assert_eq!(w.pool(area, "wolf.utc"), None);

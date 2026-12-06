@@ -271,18 +271,21 @@ pub fn update_cursor(
 /// not the same, the old one is given `SetHighlighted(0)` (slot 0x1AC) and +0x6F0 set to -1, then the new one
 /// `SetHighlighted(1)` and +0x6F0 its id. Neither found, nothing is done: +0x6F0 keeps the id of one since gone.
 pub fn update_highlighted_object(world: &mut crate::world::World, cursor: Option<u32>) {
-    let old = world.interface.highlighted_object.filter(|&id| world.get(id).is_some());
+    let old = world
+        .interface()
+        .highlighted_object
+        .filter(|&id| world.get(id).is_some());
     let new = cursor.filter(|&id| world.get(id).is_some());
     if old == new {
         return;
     }
     if let Some(old) = old {
         set_highlighted(world, old, false);
-        world.interface.highlighted_object = None;
+        world.interface_mut().highlighted_object = None;
     }
     if let Some(new) = new {
         set_highlighted(world, new, true);
-        world.interface.highlighted_object = Some(new);
+        world.interface_mut().highlighted_object = Some(new);
     }
 }
 
@@ -1004,12 +1007,12 @@ mod tests {
         update_highlighted_object(&mut w, Some(a));
         update_highlighted_object(&mut w, Some(a));
         assert!(lit(&w, a));
-        assert_eq!(w.interface.highlighted_object, Some(a));
+        assert_eq!(w.interface().highlighted_object, Some(a));
         // A byte cleared by another hand is not set again: slot 0x1AC is not called for the same object.
         w.model_state_mut(a).unwrap().highlighted = false;
         update_highlighted_object(&mut w, Some(a));
         assert!(!lit(&w, a));
-        assert_eq!(w.interface.highlighted_object, Some(a));
+        assert_eq!(w.interface().highlighted_object, Some(a));
     }
 
     /// 0x0070D711-0x0070D747: from one object to another, the old one's byte (+0x42D) is cleared, the new one's set, and
@@ -1019,11 +1022,11 @@ mod tests {
         let (mut w, a, b, _) = highlight_world();
         update_highlighted_object(&mut w, Some(a));
         assert!(lit(&w, a));
-        assert_eq!(w.interface.highlighted_object, Some(a));
+        assert_eq!(w.interface().highlighted_object, Some(a));
         update_highlighted_object(&mut w, Some(b));
         assert!(!lit(&w, a));
         assert!(lit(&w, b));
-        assert_eq!(w.interface.highlighted_object, Some(b));
+        assert_eq!(w.interface().highlighted_object, Some(b));
     }
 
     /// 0x0070D723, 0x0070D72F: the cursor on nothing: the old object's byte is cleared and +0x6F0 is -1.
@@ -1033,7 +1036,7 @@ mod tests {
         update_highlighted_object(&mut w, Some(a));
         update_highlighted_object(&mut w, None);
         assert!(!lit(&w, a));
-        assert_eq!(w.interface.highlighted_object, None);
+        assert_eq!(w.interface().highlighted_object, None);
     }
 
     /// 0x0070D713: +0x6F0 naming an object gone (`GetObjectById` null) has nothing cleared; the new object is set and named.
@@ -1044,7 +1047,7 @@ mod tests {
         w.destroy(a);
         update_highlighted_object(&mut w, Some(b));
         assert!(lit(&w, b));
-        assert_eq!(w.interface.highlighted_object, Some(b));
+        assert_eq!(w.interface().highlighted_object, Some(b));
     }
 
     /// 0x0070D70D: +0x6F0 naming an object gone and nothing under the cursor are both null: nothing is done, and +0x6F0
@@ -1055,10 +1058,10 @@ mod tests {
         update_highlighted_object(&mut w, Some(a));
         w.destroy(a);
         update_highlighted_object(&mut w, None);
-        assert_eq!(w.interface.highlighted_object, Some(a));
+        assert_eq!(w.interface().highlighted_object, Some(a));
         // A cursor id that names no object is null too.
         update_highlighted_object(&mut w, Some(a));
-        assert_eq!(w.interface.highlighted_object, Some(a));
+        assert_eq!(w.interface().highlighted_object, Some(a));
     }
 
     /// `CCObject::SetHighlighted` (0x00694E10) for a placeable: its own byte alone, set and cleared.
@@ -1068,7 +1071,7 @@ mod tests {
         update_highlighted_object(&mut w, Some(p));
         assert!(lit(&w, p));
         assert!(!lit(&w, a) && !lit(&w, b));
-        assert_eq!(w.interface.highlighted_object, Some(p));
+        assert_eq!(w.interface().highlighted_object, Some(p));
         update_highlighted_object(&mut w, Some(a));
         assert!(!lit(&w, p));
         assert!(lit(&w, a));
@@ -1082,7 +1085,7 @@ mod tests {
         let bag = with_bag(&mut w, a, 1);
         update_highlighted_object(&mut w, Some(a));
         assert!(lit(&w, a) && lit(&w, bag));
-        assert_eq!(w.interface.highlighted_object, Some(a));
+        assert_eq!(w.interface().highlighted_object, Some(a));
         update_highlighted_object(&mut w, Some(b));
         assert!(!lit(&w, a) && !lit(&w, bag));
     }

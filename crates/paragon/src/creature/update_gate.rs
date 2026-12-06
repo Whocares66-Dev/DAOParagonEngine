@@ -243,8 +243,8 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
         }
     }
     let w = rules::rules_mut(world);
-    w.slice.set_flagged(flags);
-    w.slice.set_client_pass(pass);
+    w.slice_mut().set_flagged(flags);
+    w.slice_mut().set_client_pass(pass);
 }
 
 /// What the gate reads of the app: its own timer, and each creature's gate, drawing and the id of the object it draws.

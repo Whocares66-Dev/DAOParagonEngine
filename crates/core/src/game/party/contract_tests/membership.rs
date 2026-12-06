@@ -124,7 +124,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         let a = follower(&mut w, "a", AVAILABLE);
         let c = stranger(&mut w, "c");
         w.holdings_mut(c).unwrap().purse.money = 50;
-        assert!(!w.interface.quickbars.contains_key(&c));
+        assert!(!w.interface().quickbars.contains_key(&c));
         match number {
             Some(n) => set_state(&mut w, c, n),
             None => {
@@ -142,7 +142,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         assert_eq!(w.pack_of(c), party, "{case}: the party's inventory");
         assert_eq!(w.money(party), 60, "{case}: its money the party's");
         assert_eq!(w.holdings(c).unwrap().purse.money, 0, "{case}");
-        assert!(w.interface.quickbars.contains_key(&c), "{case}: party data");
+        assert!(w.interface().quickbars.contains_key(&c), "{case}: party data");
         let held = w.party_state.item_abilities.get(&c).cloned().unwrap_or_default();
         assert!(
             held.iter().any(|i| i.ability == 5 && i.item == potion),
@@ -196,7 +196,7 @@ fn a_pool_member_given_another_state_keeps_the_rest_of_its_record() {
     call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(a), I(1)]);
     call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(a), I(0)]);
     PartyTactics::of_mut(&mut w, a).unwrap().set_row_count(9);
-    w.interface.quickbars.get_mut(&a).unwrap().current = 3;
+    w.interface_mut().quickbars.get_mut(&a).unwrap().current = 3;
     // (case, the number given, the state then held)
     let cases = [
         ("ACTIVE", ACTIVE, FollowerState::Active),
@@ -216,7 +216,7 @@ fn a_pool_member_given_another_state_keeps_the_rest_of_its_record() {
         assert_eq!(record(&w, a).copied(), Some(expected), "{case}");
         assert_eq!(pool(&w), [hero, a, b], "{case}");
         assert_eq!(PartyTactics::of(&w, a).unwrap().rows().len(), 9, "{case}");
-        assert_eq!(w.interface.quickbars[&a].current, 3, "{case}: party data kept");
+        assert_eq!(w.interface().quickbars[&a].current, 3, "{case}: party data kept");
     }
 }
 
@@ -228,10 +228,10 @@ fn a_creature_joining_the_pool_takes_the_auto_level_default() {
     w.party_state.auto_level_default = true;
     let [fresh, with_data, forced] = ["a", "b", "c"].map(|t| stranger(&mut w, t));
     for o in [with_data, forced] {
-        w.interface.quickbars.entry(o).or_default();
+        w.interface_mut().quickbars.entry(o).or_default();
     }
-    w.interface.auto_level_up.insert(with_data, 0);
-    w.interface.auto_level_up.insert(forced, 2);
+    w.interface_mut().auto_level_up.insert(with_data, 0);
+    w.interface_mut().auto_level_up.insert(forced, 2);
     for o in [fresh, with_data, forced] {
         set_state(&mut w, o, AVAILABLE);
     }
@@ -241,7 +241,11 @@ fn a_creature_joining_the_pool_takes_the_auto_level_default() {
         ("party data", with_data, 1),
         ("forced", forced, 2),
     ] {
-        assert_eq!(w.interface.auto_level_up.get(&o).copied().unwrap_or(0), after, "{case}");
+        assert_eq!(
+            w.interface().auto_level_up.get(&o).copied().unwrap_or(0),
+            after,
+            "{case}"
+        );
     }
 }
 
@@ -375,9 +379,9 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         w.abilities_mut(f)
             .unwrap()
             .give(crate::game::abilities::held::AbilityType::Talent, 5);
-        w.interface.auto_level_up.insert(f, 1);
+        w.interface_mut().auto_level_up.insert(f, 1);
         w.party_state.item_abilities.insert(f, Vec::new());
-        w.interface.quickbars.get_mut(&f).unwrap().current = 3;
+        w.interface_mut().quickbars.get_mut(&f).unwrap().current = 3;
         w.store_property(f, HEROIC, crate::world::properties::BASE, 7.0);
         if by_command {
             call(&mut w, hero, REMOVE_FROM_PARTY, &[O(f)]);
@@ -389,8 +393,8 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, f), 0, "{case}");
         assert_eq!(tactics_of(&w, f), None, "{case}");
         assert_eq!(call(&mut w, f, GET_NUM_TACTICS, &[O(f)]), [I(0)], "{case}");
-        assert!(!w.interface.quickbars.contains_key(&f), "{case}");
-        assert!(!w.interface.auto_level_up.contains_key(&f), "{case}");
+        assert!(!w.interface().quickbars.contains_key(&f), "{case}");
+        assert!(!w.interface().auto_level_up.contains_key(&f), "{case}");
         assert!(!w.party_state.item_abilities.contains_key(&f), "{case}");
         assert!(w.abilities(f).unwrap().holds(5), "{case}");
         assert_eq!((w.pack_of(f), w.money(f), w.money(party)), (f, 0, 50), "{case}");
@@ -402,7 +406,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
             "{case}: new tactics"
         );
         let fresh = crate::gui::quickbar::Quickbar::default().current;
-        assert_eq!(w.interface.quickbars[&f].current, fresh, "{case}: party data afresh");
+        assert_eq!(w.interface().quickbars[&f].current, fresh, "{case}: party data afresh");
         assert_ne!(w.property(f, HEROIC, crate::world::properties::BASE), 7.0, "{case}");
     }
     // The hero is left be by RemoveFromParty.
@@ -424,7 +428,7 @@ fn leaving_is_refused_for_rank_1_and_the_pools_last_member() {
         (ask(&mut w, GET_FOLLOWER_STATE, hero), ask(&mut w, IS_FOLLOWER, hero)),
         (ACTIVE, 0)
     );
-    assert!(w.interface.quickbars.contains_key(&hero));
+    assert!(w.interface().quickbars.contains_key(&hero));
 
     let (mut w, hero) = hero_alone();
     let a = follower(&mut w, "a", AVAILABLE);
@@ -432,7 +436,7 @@ fn leaving_is_refused_for_rank_1_and_the_pools_last_member() {
     set_state(&mut w, a, 0);
     assert_eq!(pool(&w), [hero, a], "any rank 1");
     assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, a), AVAILABLE);
-    assert!(w.interface.quickbars.contains_key(&a));
+    assert!(w.interface().quickbars.contains_key(&a));
 
     // (case, whether the hero is destroyed rather than a new party made)
     for (case, hero_destroyed) in [("a new party's only member", false), ("the hero destroyed", true)] {
@@ -1127,7 +1131,7 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     assert!(!pool(&w).contains(&a));
     assert_eq!(crate::gui::interface_queues::level_up_notices_told(&w), [(a, false)]);
     assert_eq!(w.ecs().resource::<LevelAtEnd>().0, Some(-1));
-    assert!((0..=4).all(|level| !w.slice.list(level).contains(&a)));
+    assert!((0..=4).all(|level| !w.slice().list(level).contains(&a)));
 
     let (mut w, hero, a, _) = hero_a_b();
     assert!(set_selection_list(&mut w, &[hero, a], true));
@@ -1142,11 +1146,11 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     let (mut w, hero) = hero_alone();
     let f = follower(&mut w, "f", AVAILABLE);
     w.party_state.item_abilities.insert(f, Vec::new());
-    w.interface.auto_level_up.insert(f, 1);
+    w.interface_mut().auto_level_up.insert(f, 1);
     w.forget_told::<crate::gui::LevelUpNotice>();
     w.destroy(f);
     assert!(!pool(&w).contains(&f) && members(&w) == [hero], "a benched one");
-    assert!(!w.party_state.item_abilities.contains_key(&f) && !w.interface.auto_level_up.contains_key(&f));
+    assert!(!w.party_state.item_abilities.contains_key(&f) && !w.interface().auto_level_up.contains_key(&f));
     assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty());
 }
 
@@ -1182,7 +1186,7 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
     w.party_state.hold = true;
     w.party_state.run = false;
     w.party_state.quickbar_expand = 40.0;
-    w.interface.party_picker = 1;
+    w.interface_mut().party_picker = 1;
     w.party_state.backpack_sort = 2;
     for (item, slot, weapon_set) in [(30, 3, 0), (10, 1, 1), (20, 2, 0)] {
         let stored = crate::game::party::stored_items::StoredItem {

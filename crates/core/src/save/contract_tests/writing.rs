@@ -74,7 +74,7 @@ fn a_finished_save_hands_the_game_back_at_the_next_update() {
     let asked = ask(&mut w, SaveKind::Quick, -1, 1).expect("begun");
     w.ask_save(asked);
     update(&mut w, 1.0);
-    assert_eq!(w.interface.loading_kind, LoadKind::Save as i32);
+    assert_eq!(w.interface().loading_kind, LoadKind::Save as i32);
     let written: Vec<bool> = [0.25, 0.25, 0.25]
         .iter()
         .map(|&s| w.save_worker_mut().expect("the worker").update(s, false))
@@ -82,18 +82,18 @@ fn a_finished_save_hands_the_game_back_at_the_next_update() {
     assert_eq!(written, [false, false, true]);
     update(&mut w, 2.0);
     assert_eq!(
-        w.game_mode_controller.mode(),
+        w.game_mode_controller().mode(),
         GameMode::Loading,
         "nothing hands the game back before the finish"
     );
     w.finish_save();
     assert_eq!(
-        w.game_mode_controller.mode(),
+        w.game_mode_controller().mode(),
         GameMode::Loading,
         "finished; the next update leaves it"
     );
     update(&mut w, 3.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
 }
 
 /// When a save finishes, the controller shall take at its next update a request filed during the save before its base
@@ -103,8 +103,8 @@ fn a_finished_save_hands_the_game_back_at_the_next_update() {
 fn a_saves_finish_files_nothing_and_a_request_made_meanwhile_comes_first() {
     let mut w = world();
     let base = (
-        w.game_mode_controller.base_request_mode(),
-        w.game_mode_controller.base_request_force(),
+        w.game_mode_controller().base_request_mode(),
+        w.game_mode_controller().base_request_force(),
     );
     let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
     w.ask_save(asked);
@@ -113,15 +113,15 @@ fn a_saves_finish_files_nothing_and_a_request_made_meanwhile_comes_first() {
     w.finish_save();
     assert_eq!(
         (
-            w.game_mode_controller.base_request_mode(),
-            w.game_mode_controller.base_request_force()
+            w.game_mode_controller().base_request_mode(),
+            w.game_mode_controller().base_request_force()
         ),
         base,
         "the base request as it was"
     );
     update(&mut w, 2.0);
     assert_eq!(
-        w.game_mode_controller.mode(),
+        w.game_mode_controller().mode(),
         GameMode::Gui,
         "the request filed meanwhile"
     );
@@ -158,16 +158,16 @@ fn a_save_is_marked_being_written_from_its_taking_to_its_end() {
     let mut w = world();
     let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
     w.ask_save(asked);
-    assert!(!w.save_marks.writing(), "asked, not taken");
+    assert!(!w.save_marks().writing(), "asked, not taken");
     update(&mut w, 1.0);
-    assert!(w.save_marks.writing() && !w.save_marks.loaded_from_save());
+    assert!(w.save_marks().writing() && !w.save_marks().loaded_from_save());
     w.finish_save();
-    assert!(!w.save_marks.writing());
+    assert!(!w.save_marks().writing());
     let mut w = world_in(Setting::LoadUnderWay);
-    assert!(!w.save_marks.writing(), "a saved game's load");
+    assert!(!w.save_marks().writing(), "a saved game's load");
     w.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
     update(&mut w, 1.0);
-    assert!(!w.save_marks.writing(), "a transition");
+    assert!(!w.save_marks().writing(), "a transition");
 }
 
 /// After the loading mode takes a saved game's load until any later load begins, the loading mode shall mark the game
@@ -177,15 +177,18 @@ fn a_saved_games_load_is_marked_until_the_next_load_begins() {
     let mut w = world();
     w.hold_for_game_load(Vec::new(), crate::scripting::value::OBJECT_INVALID);
     w.ask_game_load();
-    assert!(!w.save_marks.loaded_from_save(), "asked, not taken");
+    assert!(!w.save_marks().loaded_from_save(), "asked, not taken");
     update(&mut w, 1.0);
-    assert!(w.save_marks.loaded_from_save());
+    assert!(w.save_marks().loaded_from_save());
     w.mark_loading_finished();
     update(&mut w, 2.0);
-    assert!(w.save_marks.loaded_from_save(), "kept through the play after the load");
+    assert!(
+        w.save_marks().loaded_from_save(),
+        "kept through the play after the load"
+    );
     w.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
     update(&mut w, 3.0);
-    assert!(!w.save_marks.loaded_from_save(), "a transition's begin clears it");
+    assert!(!w.save_marks().loaded_from_save(), "a transition's begin clears it");
 }
 
 /// A case of the autosave's slot: the autosaves taken (slot, age), the slot chosen.

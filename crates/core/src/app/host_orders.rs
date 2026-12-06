@@ -78,7 +78,7 @@ impl HostOrders {
     /// The orders made the world's, each taken: the client options and `ShowTutorials` set, the training seen added, the
     /// hero placed, the test moves given in the order asked. Answers what the test moves did, for the log.
     pub fn apply(&mut self, world: &mut World) -> Vec<String> {
-        let ui = &mut world.interface;
+        let ui = world.interface_mut();
         if let Some(read) = self.client_options.take() {
             ui.graphics_detail_level = read.graphics_detail_level;
             ui.auto_pause_combat = read.auto_pause_combat;
@@ -137,7 +137,7 @@ mod tests {
         orders.set_client_options(options(1, 0));
         orders.set_client_options(options(3, 2));
         orders.apply(&mut w);
-        let ui = &w.interface;
+        let ui = w.interface();
         assert_eq!(
             (
                 ui.graphics_detail_level,
@@ -157,7 +157,7 @@ mod tests {
         orders.set_client_options(options(3, 2));
         orders.apply(&mut w);
         orders.apply(&mut w);
-        assert_eq!((w.interface.graphics_detail_level, w.interface.plot_assist), (3, 2));
+        assert_eq!((w.interface().graphics_detail_level, w.interface().plot_assist), (3, 2));
     }
 
     /// `ShowTutorials` is handed to the tutorials' control; the training modes the options file says were seen
@@ -166,18 +166,18 @@ mod tests {
     #[test]
     fn the_tutorials_option_is_handed_on_and_the_training_seen_is_joined_with_the_worlds() {
         let mut w = World::default();
-        w.interface.completed_training = 0b001;
+        w.interface_mut().completed_training = 0b001;
         let mut orders = HostOrders::default();
         orders.set_show_tutorials(false);
         orders.add_completed_training(0b100);
         assert_eq!(orders.completed_training_waiting(), 0b100);
         orders.apply(&mut w);
-        assert!(!w.interface.tutorials.show);
-        assert_eq!(w.interface.completed_training, 0b101);
+        assert!(!w.interface().tutorials.show);
+        assert_eq!(w.interface().completed_training, 0b101);
         assert_eq!(orders.completed_training_waiting(), 0);
-        w.interface.completed_training = 0b010;
+        w.interface_mut().completed_training = 0b010;
         orders.apply(&mut w);
-        assert_eq!(w.interface.completed_training, 0b010);
+        assert_eq!(w.interface().completed_training, 0b010);
     }
 
     /// In a level shown with no creature walked, the hero stands where the host placed it, which the ambient check

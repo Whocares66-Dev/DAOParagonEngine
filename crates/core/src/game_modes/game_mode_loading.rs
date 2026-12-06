@@ -148,14 +148,17 @@ impl World {
 
     /// The request filed, forced (`SetGameMode(9, 1, data)` 0x006414A0).
     fn ask_loading(&mut self, request: LoadingRequest) {
-        self.game_mode_controller
-            .set_game_mode(GameMode::Loading, true, Some(crate::gui::ModeData::Loading(request)));
+        self.game_mode_controller_mut().set_game_mode(
+            GameMode::Loading,
+            true,
+            Some(crate::gui::ModeData::Loading(request)),
+        );
     }
 
     /// The arrival of the area transition waiting on the controller's queue, the newest first: none where no transition
     /// is asked for.
     pub fn area_transition_asked(&self) -> Option<&ArrivalPoint> {
-        self.game_mode_controller
+        self.game_mode_controller()
             .requests()
             .iter()
             .rev()
@@ -167,7 +170,7 @@ impl World {
 
     /// Whether a save waits on the controller's queue for the loading mode to take it.
     pub fn save_asked(&self) -> bool {
-        self.game_mode_controller
+        self.game_mode_controller()
             .requests()
             .iter()
             .any(|r| matches!(&r.data, Some(crate::gui::ModeData::Loading(LoadingRequest::Save(_)))))
@@ -180,18 +183,18 @@ impl World {
     /// game's from-a-save flag into the state's +0x68, a save's slot and kind (the worker, at its wait, with the
     /// being-written mark of its step), a transition's arrival point. Answers whether it was taken.
     pub(crate) fn accept_loading(&mut self, request: LoadingRequest) -> bool {
-        if !crate::gui::mode_effects::accepts_load_request(request.accepted_as(), &self.game_mode_controller) {
+        if !crate::gui::mode_effects::accepts_load_request(request.accepted_as(), self.game_mode_controller()) {
             return false;
         }
         self.set_load_kind(request.kind() as i32);
         match request {
             LoadingRequest::Game { from_save } => {
                 if from_save {
-                    self.save_marks.saved_game_accepted();
+                    self.save_marks_mut().saved_game_accepted();
                 }
             }
             LoadingRequest::Save(asked) => {
-                self.save_marks.save_accepted();
+                self.save_marks_mut().save_accepted();
                 self.loading_mode.save = Some(SaveWorker::new(asked));
                 // The worker's step 1 pauses the game (`SetPaused(1, 0)` at the head of `GameModeLoading::Worker`
                 // 0x006C6520, made each frame of its wait: the first makes the change), in the frame it is accepted.
@@ -206,10 +209,10 @@ impl World {
     /// outside the loading mode, once the load is over, and for the kinds the host's transition carries out within its
     /// own routine (4 and 5).
     pub fn loading_routine(&self) -> Option<LoadRoutine> {
-        if self.game_mode_controller.mode() != GameMode::Loading || self.interface.loading.is_finished() {
+        if self.game_mode_controller().mode() != GameMode::Loading || self.interface().loading.is_finished() {
             return None;
         }
-        match LoadKind::from_i32(self.interface.loading_kind)? {
+        match LoadKind::from_i32(self.interface().loading_kind)? {
             LoadKind::GameLoad | LoadKind::NewGame => Some(LoadRoutine::GameLoad),
             LoadKind::Save => Some(LoadRoutine::Save),
             LoadKind::AreaTransition => Some(LoadRoutine::AreaTransition(
@@ -258,8 +261,8 @@ impl World {
     /// and the controller's next update takes the queue first (a conversation or a cut asked during the load), else
     /// the base request. Nothing in any other mode.
     pub fn mark_loading_finished(&mut self) {
-        if self.game_mode_controller.mode() == GameMode::Loading {
-            self.interface.loading.active = false;
+        if self.game_mode_controller().mode() == GameMode::Loading {
+            self.interface_mut().loading.active = false;
         }
     }
 
@@ -289,18 +292,18 @@ impl World {
     /// (`CRoom` +0x260) where it has entries: no room's own list is read yet (0x0067F5C0 has no port).
     pub fn set_load_kind(&mut self, kind: i32) -> bool {
         use crate::gui::mode_effects::LoadKind;
-        self.interface.loading_kind = kind;
+        self.interface_mut().loading_kind = kind;
         let Some(load_kind) = LoadKind::from_i32(kind) else {
             // The kinds 0 and 1 end the load: the state's active byte cleared (0x006C64EB), so `IsFinished` answers true.
             if LoadKind::ends_load(kind) {
-                self.interface.loading.active = false;
+                self.interface_mut().loading.active = false;
             }
             return false;
         };
         if load_kind.begins_fade() {
             return true;
         }
-        self.interface.loading_world_map_asked = LoadKind::uses_world_map_as_screen(kind);
+        self.interface_mut().loading_world_map_asked = LoadKind::uses_world_map_as_screen(kind);
         self.game_mode_loading_state_begin();
         false
     }
@@ -310,10 +313,10 @@ impl World {
     /// the active byte is already set (0x006C50B9), so a begin during a load keeps its fields. The interruptible and LOD bytes
     /// are the mode's (`GameModeLoading` +0xC4, +0xC7), not the state's: the mode's enter clears them.
     fn game_mode_loading_state_begin(&mut self) {
-        if !self.interface.loading.active {
-            self.interface.loading.active = true; // MOV byte ptr [ESI + 0x4], 0x1 at 0x006C50EC
-            self.interface.loading_error = 0; // MOV dword ptr [ESI], EBX at 0x006C50C3
-            self.save_marks.begin_load(); // +0x68 and +0x70 zeroed
+        if !self.interface().loading.active {
+            self.interface_mut().loading.active = true; // MOV byte ptr [ESI + 0x4], 0x1 at 0x006C50EC
+            self.interface_mut().loading_error = 0; // MOV dword ptr [ESI], EBX at 0x006C50C3
+            self.save_marks_mut().begin_load(); // +0x68 and +0x70 zeroed
         }
     }
 
@@ -333,11 +336,11 @@ impl World {
     /// its loaded save let go). That start-over makes a new world, and the start menu's host shows no script-side box, so
     /// the failure's box is asked for here and not yet seen there.
     pub fn fail_load(&mut self, code: i32) -> crate::gui::mode_effects::LoadFailure {
-        let failure = crate::gui::mode_effects::fail_load(self.interface.loading_kind, code);
-        self.interface.loading_error = code; // MOV dword ptr [EBP], EBX at 0x006C5B3D
+        let failure = crate::gui::mode_effects::fail_load(self.interface().loading_kind, code);
+        self.interface_mut().loading_error = code; // MOV dword ptr [EBP], EBX at 0x006C5B3D
         self.set_load_kind(0); // slot +0x38 with 0, the CALL at 0x006C5B49
-        self.interface.pregame_scene = -1; // the data's +4, 0x006C5BC0
-        self.interface.pregame_popup = failure.popup(); // the data's +8, 0x006C5BC3
+        self.interface_mut().pregame_scene = -1; // the data's +4, 0x006C5BC0
+        self.interface_mut().pregame_popup = failure.popup(); // the data's +8, 0x006C5BC3
         self.set_game_mode(GameMode::Pregame, false); // CALL 0x005D5E90 at 0x006C5BD5
         failure
     }
@@ -359,7 +362,7 @@ impl World {
         read_arrival_point: impl FnOnce(&mut Self) -> bool,
     ) -> Option<crate::gui::mode_effects::LoadFailure> {
         use crate::gui::mode_effects::{FAIL_LOAD_AREA, LOAD_KIND_NO_ARRIVAL};
-        if self.interface.loading_error != 0 {
+        if self.interface().loading_error != 0 {
             return None;
         }
         if area.is_empty() {
@@ -406,7 +409,7 @@ impl World {
     /// The steps' first step asks for explore, forced (`SetGameMode(0, 1, 0)` at 0x006C8F91): the base request the
     /// controller takes once the steps have finished the load, where nothing was queued meanwhile.
     pub fn begin_area_load_steps(&mut self) -> bool {
-        if self.game_mode_controller.mode() != GameMode::Loading {
+        if self.game_mode_controller().mode() != GameMode::Loading {
             return false;
         }
         let fade = self.set_load_kind(LoadKind::AreaLoadSteps as i32);
@@ -418,15 +421,15 @@ impl World {
     /// once the party is placed (0x006C8650) and by the area load's steps while its chunks are pending (0x006C9199). Only the
     /// loading mode's enter clears it, so a set made in another mode stays until the next load.
     pub fn set_loading_lod(&mut self) {
-        self.interface.loading_lod = true;
+        self.interface_mut().loading_lod = true;
     }
 
     /// Whether the current mode's frame tail runs `LodManager::Update` ([`GameMode::should_update_lod`]), the loading mode's
     /// gate being `Interface::loading_lod`.
     pub fn should_update_lod(&self, movie_playing: bool) -> bool {
-        self.game_mode_controller
+        self.game_mode_controller()
             .mode()
-            .should_update_lod(movie_playing, self.interface.loading_lod)
+            .should_update_lod(movie_playing, self.interface().loading_lod)
     }
 }
 

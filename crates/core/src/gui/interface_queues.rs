@@ -5,12 +5,12 @@ use crate::world::WorldState;
 
 /// DoAutoSave's request (513), taken: whether a script asked for an autosave since the host last looked.
 pub fn take_autosave(world: &mut WorldState) -> bool {
-    std::mem::take(&mut world.interface.autosave_asked)
+    std::mem::take(&mut world.interface_mut().autosave_asked)
 }
 
 /// SaveGamePostCampaign's request (kind 3, 0x00660BE0), taken: whether the script asked since the host last looked.
 pub fn take_post_campaign_save(world: &mut WorldState) -> bool {
-    std::mem::take(&mut world.interface.post_campaign_save_asked)
+    std::mem::take(&mut world.interface_mut().post_campaign_save_asked)
 }
 
 /// The approval notices told the interface (the floating "approval changed" text) and not yet taken, taken: follower and

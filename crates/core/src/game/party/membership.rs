@@ -372,7 +372,7 @@ pub fn write_to_save(world: &World) -> PartyWritten {
         hold_positions: world.party_state.hold,
         run: world.party_state.run,
         quickbar_expand: world.party_state.quickbar_expand,
-        picker_gui_status: world.interface.party_picker,
+        picker_gui_status: world.interface().party_picker,
         backpack_sort: world.party_state.backpack_sort,
         approval: approval_records(world).to_vec(),
         stored_items: world.party_state.stored_items.iter().map(|(&i, s)| (i, *s)).collect(),
@@ -467,9 +467,9 @@ fn add_to_pool(game: &mut Game<'_>, o: u32, state: FollowerState) {
     let m = &mut game.world.party_state.membership;
     m.pool.push(o);
     m.records.insert(o, FollowerInfo::new(state));
-    if game.world.interface.quickbars.contains_key(&o) && game.world.interface.auto_level_up.get(&o) != Some(&2) {
+    if game.world.interface().quickbars.contains_key(&o) && game.world.interface().auto_level_up.get(&o) != Some(&2) {
         let auto = i32::from(game.world.party_state.auto_level_default);
-        game.world.interface.auto_level_up.insert(o, auto); // 0x0063A0C1
+        game.world.interface_mut().auto_level_up.insert(o, auto); // 0x0063A0C1
     }
     crate::ai::tactics::party_tactics::PartyTactics::ensure(game.world, o); // 0x006A9030
     join_inventory(game, o); // 0x006A8C10

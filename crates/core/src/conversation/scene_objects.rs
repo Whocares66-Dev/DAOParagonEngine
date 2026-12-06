@@ -127,7 +127,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
     game.world.restore_lod_state(creature);
     if game.world.get(creature)?.kind == ObjectType::Placeable {
-        game.world.slice.object_timer_update(creature); // 0x007F2B50
+        game.world.slice_mut().object_timer_update(creature); // 0x007F2B50
         game.world.update_object_timer(creature); // the same call, for the timer its effects count by
         through_functions(game, |f| f.snap_to_current_state(creature)); // 0x007F2B57
         return None;
@@ -176,7 +176,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     game.world.set_movement_enabled(creature, true);
     // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
     // counts from the release, not from before it was held.
-    game.world.slice.object_timer_update(creature);
+    game.world.slice_mut().object_timer_update(creature);
     game.world.update_object_timer(creature); // the same call, for the timer its effects count by
     let play_pause = death::spawn_dead(game, creature);
     let shown = ReleaseShown {

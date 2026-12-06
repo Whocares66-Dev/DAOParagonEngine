@@ -329,15 +329,15 @@ fn the_gore_option_off_answers_no_gore_and_the_read_changes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
     call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(c), F(0.5)]);
-    assert!(w.interface.show_gore, "on by default, as the game's");
+    assert!(w.interface().show_gore, "on by default, as the game's");
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.5)]);
-    w.interface.show_gore = false;
+    w.interface_mut().show_gore = false;
     for _ in 0..2 {
         assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.0)]);
     }
-    assert!(!w.interface.show_gore);
+    assert!(!w.interface().show_gore);
     assert_eq!(w.model_state(c).unwrap().gore, 0.5, "the creature keeps its gore");
-    w.interface.show_gore = true;
+    w.interface_mut().show_gore = true;
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.5)]);
 }
 
@@ -374,7 +374,7 @@ fn getcreaturegorelevel_0x0065d5d0_answers_0_for_anything_but_a_creature() {
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.model_state_mut(p).unwrap().gore = 0.5;
-    assert!(w.interface.show_gore);
+    assert!(w.interface().show_gore);
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(p)]), [F(0.0)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(OBJECT_INVALID)]), [F(0.0)]);
 }
@@ -4227,14 +4227,14 @@ fn creature_stats_0x0071e940_start_with_default_properties() {
 #[test]
 fn creature_stats_0x0071e940_start_with_no_party_data() {
     let (w, c) = new_stats_creature();
-    assert!(!w.interface.quickbars.contains_key(&c));
+    assert!(!w.interface().quickbars.contains_key(&c));
 }
 
 /// The quickbar cursor (+0x1BC) starts at 0 (0x0071EA99): no entry, which answers 0.
 #[test]
 fn creature_stats_0x0071e940_start_with_the_quickbar_cursor_at_0() {
     let (w, c) = new_stats_creature();
-    assert_eq!(w.interface.quickbar_cursor.get(&c).copied().unwrap_or(0), 0);
+    assert_eq!(w.interface().quickbar_cursor.get(&c).copied().unwrap_or(0), 0);
 }
 
 /// Fixture: cla_data (table 3) whose class 2 alone has BUsesMana.

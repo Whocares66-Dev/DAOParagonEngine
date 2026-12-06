@@ -280,7 +280,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .collect::<Vec<_>>(),
         "money": script.holdings(script.pack_of(o.id)).map_or(0, |p| p.purse.money),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
-        "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface.graphics_detail_level) }),
+        "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface().graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
         "item": script.item(id).map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
@@ -420,7 +420,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         "schema": "eluvian/snapshot 1",
         "source": "paragon",
         "area": script.get(area).map(|a| a.tag.clone()),
-        "mode": mode_name(script.game_mode_controller.mode()),
+        "mode": mode_name(script.game_mode_controller().mode()),
         "paused": paused,
         // The world timer a save writes and a load restores, in seconds: a day is DAY_MS.
         "gameTime": f64::from(day) * (paragon_core::world::state::timer::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,

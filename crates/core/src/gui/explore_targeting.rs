@@ -119,7 +119,7 @@ pub fn auto_level_up_party(world: &World) -> Vec<u32> {
 /// The walk's test of one member (0x0070D760's loop body): it can level up (+0xB84) and its auto level-up setting (the
 /// party data's, `GetAutoLevelUp`) is not 0.
 pub fn auto_levels_up(world: &World, o: u32) -> bool {
-    world.interface.can_level_up.contains(&o) && world.interface.auto_level_up.get(&o).is_some_and(|a| *a != 0)
+    world.interface().can_level_up.contains(&o) && world.interface().auto_level_up.get(&o).is_some_and(|a| *a != 0)
 }
 
 /// `GameModeExplore::AutoLevelUpParty` (0x0070D760) as a walk the host steps: the next member to send the auto level-up
@@ -934,15 +934,16 @@ mod tests {
             (super::super::GameMode::Dialog, false),
             (super::super::GameMode::Gui, false),
         ] {
-            w.game_mode_controller.set_mode_for_test(mode);
-            w.interface.target_request = None;
-            let current = w.game_mode_controller.mode();
+            w.game_mode_controller_mut().set_mode_for_test(mode);
+            w.interface_mut().target_request = None;
+            let current = w.game_mode_controller().mode();
             assert_eq!(
-                w.interface.request_target(current, 1, 4, 0.0, 1001, 2, String::new()),
+                w.interface_mut()
+                    .request_target(current, 1, 4, 0.0, 1001, 2, String::new()),
                 taken,
                 "{mode:?}"
             );
-            assert_eq!(w.interface.target_request.is_some(), taken);
+            assert_eq!(w.interface().target_request.is_some(), taken);
         }
     }
 
@@ -1061,11 +1062,11 @@ mod tests {
     fn auto_level_up_party_0x0070d760_needs_both_the_flag_and_the_setting() {
         let (mut w, m) = with_members(4);
         let (both, flag_only, setting_only, neither) = (m[0], m[1], m[2], m[3]);
-        w.interface.can_level_up.extend([both, flag_only]);
-        w.interface.auto_level_up.insert(both, 1);
-        w.interface.auto_level_up.insert(flag_only, 0);
-        w.interface.auto_level_up.insert(setting_only, 1);
-        assert!(!w.interface.can_level_up.contains(&neither));
+        w.interface_mut().can_level_up.extend([both, flag_only]);
+        w.interface_mut().auto_level_up.insert(both, 1);
+        w.interface_mut().auto_level_up.insert(flag_only, 0);
+        w.interface_mut().auto_level_up.insert(setting_only, 1);
+        assert!(!w.interface().can_level_up.contains(&neither));
         assert_eq!(auto_level_up_party(&w), vec![both]);
     }
 
@@ -1073,10 +1074,10 @@ mod tests {
     #[test]
     fn auto_level_up_party_0x0070d760_any_nonzero_setting_sends_and_none_is_zero() {
         let (mut w, m) = with_members(3);
-        w.interface.can_level_up.extend(m.iter().copied());
-        w.interface.auto_level_up.insert(m[0], 2);
-        w.interface.auto_level_up.insert(m[1], 1);
-        assert!(!w.interface.auto_level_up.contains_key(&m[2]));
+        w.interface_mut().can_level_up.extend(m.iter().copied());
+        w.interface_mut().auto_level_up.insert(m[0], 2);
+        w.interface_mut().auto_level_up.insert(m[1], 1);
+        assert!(!w.interface().auto_level_up.contains_key(&m[2]));
         assert_eq!(auto_level_up_party(&w), vec![m[0], m[1]]);
     }
 
@@ -1087,8 +1088,8 @@ mod tests {
         let area = w.module();
         let outsider = w.add(ObjectType::Creature, "out", "out", area, Vec3::ZERO);
         for c in [m[0], outsider] {
-            w.interface.can_level_up.insert(c);
-            w.interface.auto_level_up.insert(c, 1);
+            w.interface_mut().can_level_up.insert(c);
+            w.interface_mut().auto_level_up.insert(c, 1);
         }
         assert!(!crate::game::party::membership::members(&w).contains(&outsider));
         assert_eq!(auto_level_up_party(&w), vec![m[0]]);
@@ -1099,8 +1100,8 @@ mod tests {
     fn auto_level_up_party_0x0070d760_sends_in_the_partys_order_each_once() {
         let (mut w, m) = with_members(3);
         for &c in &m {
-            w.interface.can_level_up.insert(c);
-            w.interface.auto_level_up.insert(c, 1);
+            w.interface_mut().can_level_up.insert(c);
+            w.interface_mut().auto_level_up.insert(c, 1);
         }
         assert_eq!(auto_level_up_party(&w), m);
         crate::game::party::membership::set_leader(&mut w, m[2]);
@@ -1118,8 +1119,8 @@ mod tests {
     fn auto_level_up_party_0x0070d760_each_member_is_an_autolevel_event_on_the_module() {
         let (mut w, m) = with_members(2);
         for &c in &m {
-            w.interface.can_level_up.insert(c);
-            w.interface.auto_level_up.insert(c, 1);
+            w.interface_mut().can_level_up.insert(c);
+            w.interface_mut().auto_level_up.insert(c, 1);
         }
         let module = w.module();
         for (sent, &c) in auto_level_up_party(&w).into_iter().zip(&m) {
@@ -2380,7 +2381,7 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_a_mode_on_is_used_on_the_caster() {
         let (mut w, caster, _, _) = order_world();
-        w.interface.quickbars.insert(caster, Default::default());
+        w.interface_mut().quickbars.insert(caster, Default::default());
         w.abilities_mut(caster)
             .unwrap()
             .give(crate::game::abilities::held::AbilityType::Talent, ORDER_ABILITY);

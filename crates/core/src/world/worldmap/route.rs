@@ -30,7 +30,7 @@ impl World {
     /// player pin, cut at a random encounter when `encounter` (`MapObject::BuildTravelPath` 0x007C7720). The encounter's
     /// split takes one draw of the C runtime's `rand()` (0x007C7AE3).
     pub(super) fn build_travel_path(&mut self, destination: u32, encounter: bool, start: Option<u32>) {
-        let wm = &self.world_map;
+        let wm = self.world_map();
         let Some((primary, map)) = wm.primary() else { return };
         let destination = destination as usize;
         let start = start.filter(|p| wm.pins.contains_key(p)).or(map.player);
@@ -47,7 +47,7 @@ impl World {
                 before = after.drain(..k).collect();
             }
         }
-        let map = self.world_map.maps.get_mut(&primary).expect("the primary map");
+        let map = self.world_map_mut().maps.get_mut(&primary).expect("the primary map");
         map.before = before;
         map.after = after;
     }

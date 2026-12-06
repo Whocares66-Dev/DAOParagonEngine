@@ -134,7 +134,7 @@ pub fn quickslot_usable(
     o: u32,
     slot: i32,
 ) -> Result<(), Option<i32>> {
-    let bar = f.game.world.interface.quickbars.get(&o).ok_or(None)?;
+    let bar = f.game.world.interface().quickbars.get(&o).ok_or(None)?;
     let s = bar.slots.get(&(bar.current, slot)).ok_or(None)?;
     if s.ability == 0 {
         return Err(None);
@@ -166,7 +166,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
     let Some(keys) = f
         .game
         .world
-        .interface
+        .interface()
         .quickbars
         .get(&o)
         .filter(|b| b.dirty)
@@ -175,7 +175,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
         return;
     };
     for key in keys {
-        let s = &f.game.world.interface.quickbars[&o].slots[&key];
+        let s = &f.game.world.interface().quickbars[&o].slots[&key];
         let (ability, tag, has_resref) = (s.ability, s.tag.clone(), !s.template.is_empty());
         // 0x0062E72D, 0x0062E735: a record with an ability; `FindInstance` at 0x0062E740.
         if ability == 0
@@ -194,7 +194,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
             crate::game::party::item_abilities::create_ability_instance(f.game.world, o, ability, &tag);
         }
     }
-    if let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) {
+    if let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) {
         bar.dirty = false; // 0x0062E7B9
     }
 }
@@ -215,15 +215,15 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
         return;
     }
     let controlled = crate::game::party::selection::controlled(f.game.world);
-    if controlled != o && f.game.world.interface.selected_char != Some(o) {
+    if controlled != o && f.game.world.interface().selected_char != Some(o) {
         return;
     }
-    let cursor = f.game.world.interface.quickbar_cursor.get(&o).copied().unwrap_or(0);
+    let cursor = f.game.world.interface().quickbar_cursor.get(&o).copied().unwrap_or(0);
     refresh_quickslot_usable(f, o, Some(cursor));
     let count = f
         .game
         .world
-        .interface
+        .interface()
         .quickbars
         .get(&o)
         .map_or(0, |b| b.current_slots().len()) as u32;
@@ -233,7 +233,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
         publish_quickslot_reasons(f, o);
         0
     };
-    f.game.world.interface.quickbar_cursor.insert(o, next);
+    f.game.world.interface_mut().quickbar_cursor.insert(o, next);
 }
 
 /// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830) as the world takes it: the GUI system's `SelectedChar` attribute
@@ -246,7 +246,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
 /// side, the screens' creature, is [`super::tree::Tree::set_selected_char`], which asks for this
 /// ([`super::tree::Tree::selected_asks`]).
 pub fn set_selected_char(f: &mut Functions<'_>, creature: u32) {
-    f.game.world.interface.selected_char = Some(creature);
+    f.game.world.interface_mut().selected_char = Some(creature);
     update_quickbar_usable(f, creature);
     rebuild_movie_quick_slots(f, creature);
 }
@@ -366,7 +366,7 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
             .unwrap_or_default();
         Some((ability, tag))
     };
-    let Some(bar) = world.interface.quickbars.get(&o) else {
+    let Some(bar) = world.interface().quickbars.get(&o) else {
         return;
     };
     let status = |ability: i32| world.creature(o).map_or(0, |c| c.ability_status(ability));
@@ -386,7 +386,7 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
         .filter(|last| !list.contains(*last))
         .filter_map(|&(ability, item)| instance(ability, item))
         .collect();
-    let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) else {
+    let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) else {
         return;
     };
     for (key, ready) in set {
@@ -404,14 +404,14 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
 /// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is not
 /// kept: the reason is what is shown.
 fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
-    let Some(keys) = f.game.world.interface.quickbars.get(&o).map(Quickbar::current_slots) else {
+    let Some(keys) = f.game.world.interface().quickbars.get(&o).map(Quickbar::current_slots) else {
         return;
     };
     for (n, key) in keys.into_iter().enumerate() {
         if at.is_some_and(|at| at as usize != n) {
             continue;
         }
-        let Some((ability, tag)) = f.game.world.interface.quickbars[&o]
+        let Some((ability, tag)) = f.game.world.interface().quickbars[&o]
             .slots
             .get(&key)
             .map(|s| (s.ability, s.tag.clone()))
@@ -426,7 +426,7 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
         if let Some(s) = f
             .game
             .world
-            .interface
+            .interface_mut()
             .quickbars
             .get_mut(&o)
             .and_then(|b| b.slots.get_mut(&key))
@@ -441,14 +441,14 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
 /// refreshed first (`RefreshQuickslotUsable(1)` at 0x0071D369); then each record's reason is set on its ability instance
 /// (`SetInstanceError` 0x0062AFD0), in the bar's order, so of two records of one instance the later's stands.
 fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
-    let Some(bar) = f.game.world.interface.quickbars.get(&o) else {
+    let Some(bar) = f.game.world.interface().quickbars.get(&o) else {
         return;
     };
     if bar.current_slots().iter().any(|k| bar.slots[k].changed) {
         refresh_quickslot_usable(f, o, None);
     }
     let world: &World = f.game.world;
-    let Some(bar) = world.interface.quickbars.get(&o) else {
+    let Some(bar) = world.interface().quickbars.get(&o) else {
         return;
     };
     // `SetInstanceError` sets nothing where `FindInstance` finds no instance (0x0062AFD8): a creature's own ability (an
@@ -462,7 +462,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
         })
         .map(|s| ((s.ability, s.tag.clone()), s.reason))
         .collect();
-    if let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) {
+    if let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) {
         bar.errors.extend(found);
     }
 }
@@ -472,7 +472,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
 /// dropped where it leaves ([`crate::game::party::item_abilities::on_leave_pool`]), so a creature in the pool without it is
 /// one whose join did not run (a test's).
 pub(crate) fn has_party_data(world: &World, o: u32) -> bool {
-    world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && world.interface.quickbars.contains_key(&o)
+    world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && world.interface().quickbars.contains_key(&o)
 }
 
 /// `CCCreatureStats::EnsurePartyData` (0x0071CCD0, the CALL in `CCParty::AddToPool` at 0x0063A11C): a creature with no
@@ -483,8 +483,8 @@ pub(crate) fn has_party_data(world: &World, o: u32) -> bool {
 /// `item_abilities`, made by the pack ([`crate::game::party::item_abilities`]) and the rebuild ([`rebuild_movie_quick_slots`]). The
 /// creature's heroic properties are made with it (`LoadHeroicDefinitions`, 0x007966D0).
 pub(crate) fn ensure_party_data(world: &mut World, o: u32) {
-    if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && !world.interface.quickbars.contains_key(&o) {
-        world.interface.quickbars.insert(o, Default::default());
+    if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && !world.interface().quickbars.contains_key(&o) {
+        world.interface_mut().quickbars.insert(o, Default::default());
         // Its heroic properties made with the party data (`LoadHeroicDefinitions` 0x007966D0, the CALL at 0x0071CE34).
         if let Some(c) = world.properties_mut(o) {
             c.load_heroic_definitions();
@@ -516,7 +516,7 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     }
     if ability == 0 {
         // 0x0062C0F0: a slot below 50 only; none above it holds anything.
-        let bar = f.game.world.interface.quickbars.entry(o).or_default();
+        let bar = f.game.world.interface_mut().quickbars.entry(o).or_default();
         let current = bar.current;
         bar.slots.remove(&(current, slot));
         return;
@@ -546,7 +546,7 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     if passive {
         return;
     }
-    let bar = f.game.world.interface.quickbars.entry(o).or_default();
+    let bar = f.game.world.interface_mut().quickbars.entry(o).or_default();
     let current = bar.current;
     let slot = if slot == -1 {
         // Nothing if the bar holds the ability (for that item's tag) already, else the first free slot.
@@ -573,7 +573,7 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     if !tag.is_empty() {
         f.send_training_event(TRAINING_QUICKSLOT, None);
     }
-    let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) else {
+    let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) else {
         return;
     };
     // The slot's record (`MapFindValue` 0x005D0AB0): one there is reused, its ability and tag kept for the end (0x0071F3EE)
@@ -685,7 +685,7 @@ fn party_quickbar(world: &mut World, o: u32) -> Option<&mut Quickbar> {
     if !has_party_data(world, o) {
         return None;
     }
-    Some(world.interface.quickbars.entry(o).or_default())
+    Some(world.interface_mut().quickbars.entry(o).or_default())
 }
 
 /// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `CreatureAbilities::RemoveAbility` (0x0062CF60) runs for an ability lost: in
@@ -711,7 +711,7 @@ impl Functions<'_> {
         if !has_party_data(self.game.world, o) {
             return None;
         }
-        Some(self.game.world.interface.quickbars.entry(o).or_default())
+        Some(self.game.world.interface_mut().quickbars.entry(o).or_default())
     }
 }
 
@@ -781,10 +781,10 @@ pub fn load_quickbars(
         bar.current = current;
     }
     bar.locked = locked;
-    world.interface.quickbars.insert(id, bar);
+    world.interface_mut().quickbars.insert(id, bar);
     // The party data's auto level-up (16329, read as a signed byte by `LoadQuickbars` 0x0062C3D0 and set on +0x30): 0, 1
     // or 2 (forced), what GetAutoLevelUp answers and the level-up screen reads.
-    world.interface.auto_level_up.insert(id, auto_level_up);
+    world.interface_mut().auto_level_up.insert(id, auto_level_up);
 }
 
 /// A creature's quick bars as the writer 0x0062B1E0 puts them: per bar its list (SavegameQuickslots, then 1 to 4), each
@@ -792,7 +792,7 @@ pub fn load_quickbars(
 /// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written), in slot order.
 /// None for a creature without party data.
 pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
-    let Some(bars) = world.interface.quickbars.get(&id) else {
+    let Some(bars) = world.interface().quickbars.get(&id) else {
         return Vec::new();
     };
     let mut slots: Vec<_> = bars.slots.iter().collect();
@@ -830,11 +830,11 @@ pub struct SavedQuickbarState {
 /// writes them; none for a creature without party data, which writes no quick bar (`SaveToStruct` tests +0x1B4 at
 /// 0x0071BCC7).
 pub fn save_quickbars_state(world: &World, id: u32) -> Option<SavedQuickbarState> {
-    let bar = world.interface.quickbars.get(&id)?;
+    let bar = world.interface().quickbars.get(&id)?;
     Some(SavedQuickbarState {
         current: bar.current,
         locked: bar.locked,
-        auto_level_up: world.interface.auto_level_up.get(&id).copied().unwrap_or(0),
+        auto_level_up: world.interface().auto_level_up.get(&id).copied().unwrap_or(0),
     })
 }
 
@@ -957,7 +957,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let bar = w.interface.quickbars.entry(c).or_default();
+        let bar = w.interface_mut().quickbars.entry(c).or_default();
         bar.current = current;
         for (k, s) in slots {
             bar.slots.insert(*k, s.clone());
@@ -967,7 +967,7 @@ mod tests {
 
     /// The creature's slots left, sorted, as (key, ability, tag).
     fn held(w: &World, c: u32) -> Vec<((i32, i32), i32, String)> {
-        let mut v: Vec<_> = w.interface.quickbars[&c]
+        let mut v: Vec<_> = w.interface().quickbars[&c]
             .slots
             .iter()
             .map(|(k, s)| (*k, s.ability, s.tag.clone()))
@@ -1083,9 +1083,9 @@ mod tests {
         assert!(!has_party_data(&w, chest));
         ensure_party_data(&mut w, c);
         assert!(has_party_data(&w, c));
-        w.interface.quickbars.get_mut(&c).unwrap().current = 3;
+        w.interface_mut().quickbars.get_mut(&c).unwrap().current = 3;
         ensure_party_data(&mut w, c);
-        assert_eq!(w.interface.quickbars[&c].current, 3, "present already: left as it is");
+        assert_eq!(w.interface().quickbars[&c].current, 3, "present already: left as it is");
         assert!(has_party_data(&w, w.hero()), "the hero's join made its data");
     }
 
@@ -1131,7 +1131,7 @@ mod tests {
             let (mut w, _) = world();
             let hero = w.hero();
             crate::game::party::selection::set_selection(&mut w, hero, false);
-            w.interface.quickbars.insert(hero, Quickbar::default());
+            w.interface_mut().quickbars.insert(hero, Quickbar::default());
             let module = w.module();
             let ops = vec![
                 // SetLocalInt(module, "kind", GetEventType(GetCurrentEvent()))
@@ -1209,7 +1209,7 @@ mod tests {
         }
 
         fn slot(&self, slot: i32) -> Option<&QuickSlot> {
-            self.w.interface.quickbars[&self.hero].slots.get(&(0, slot))
+            self.w.interface().quickbars[&self.hero].slots.get(&(0, slot))
         }
 
         /// The hero's slot holding the item ability of `tag`, as a loaded bar has one.
@@ -1218,7 +1218,7 @@ mod tests {
             s.tag = tag.into();
             s.template = "potion_resref".into();
             self.w
-                .interface
+                .interface_mut()
                 .quickbars
                 .get_mut(&self.hero)
                 .unwrap()
@@ -1273,8 +1273,8 @@ mod tests {
         }
 
         fn training(&mut self) {
-            self.w.interface.training_mode = 2;
-            self.w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+            self.w.interface_mut().training_mode = 2;
+            self.w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
                 step: 1,
                 kind: 0x428,
                 event: None,
@@ -1349,7 +1349,7 @@ mod tests {
             "the type-4 vector keeps the ability"
         );
         assert!(
-            r.w.interface.quickbars[&r.hero].dirty,
+            r.w.interface().quickbars[&r.hero].dirty,
             "the bar is to be rebuilt (0x0071F47C)"
         );
     }
@@ -1512,7 +1512,7 @@ mod tests {
         }
 
         fn bar(&mut self) -> &mut Quickbar {
-            self.w.interface.quickbars.get_mut(&self.hero).unwrap()
+            self.w.interface_mut().quickbars.get_mut(&self.hero).unwrap()
         }
     }
 
@@ -1528,7 +1528,7 @@ mod tests {
             crate::gui::quickbar::set_quickslot(&mut f, c, 3, SPELL, "", "");
             crate::gui::quickbar::set_quickslot(&mut f, c, 3, 0, "", "");
         }
-        assert!(!r.w.interface.quickbars.contains_key(&c));
+        assert!(!r.w.interface().quickbars.contains_key(&c));
     }
 
     /// 0x0071F287 (`ClearQuickslot` 0x0062C0F0): ability 0 empties the current bar's slot and nothing more: another bar's
@@ -1735,14 +1735,14 @@ mod tests {
         let hero = r.hero;
         r.set(4, POTION, "Potion", "potion_resref");
         assert!(
-            r.w.interface.quickbars[&hero].dirty
+            r.w.interface().quickbars[&hero].dirty
                 && crate::game::party::item_abilities::instance_of(&r.w, hero, POTION, "Potion").is_none(),
             "SetQuickslot alone rebuilds nothing"
         );
         let mut r = Rig::new();
         let hero = r.hero;
         r.handle(hero, 4, POTION, "Potion", "potion_resref");
-        assert!(!r.w.interface.quickbars[&hero].dirty, "the rebuild cleared it");
+        assert!(!r.w.interface().quickbars[&hero].dirty, "the rebuild cleared it");
         assert!(crate::game::party::item_abilities::instance_of(&r.w, hero, POTION, "Potion").is_some());
     }
 
@@ -1753,20 +1753,24 @@ mod tests {
         let mut r = Rig::new();
         let hero = r.hero;
         r.set(2, SPELL, "", "");
-        assert!(!r.w.interface.quickbar_cursor.contains_key(&hero));
+        assert!(!r.w.interface().quickbar_cursor.contains_key(&hero));
         r.handle(hero, 3, SPELL, "", "");
-        assert_eq!(r.w.interface.quickbar_cursor.get(&hero), Some(&1), "two slots: 0 to 1");
+        assert_eq!(
+            r.w.interface().quickbar_cursor.get(&hero),
+            Some(&1),
+            "two slots: 0 to 1"
+        );
         r.handle(hero, 5, SPELL, "", "");
         assert_eq!(
-            r.w.interface.quickbar_cursor.get(&hero),
+            r.w.interface().quickbar_cursor.get(&hero),
             Some(&2),
             "three slots: 1 to 2"
         );
         r.handle(hero, 6, SPELL, "", "");
-        assert_eq!(r.w.interface.quickbar_cursor.get(&hero), Some(&3));
+        assert_eq!(r.w.interface().quickbar_cursor.get(&hero), Some(&3));
         r.handle(hero, 6, SPELL, "", "");
         assert_eq!(
-            r.w.interface.quickbar_cursor.get(&hero),
+            r.w.interface().quickbar_cursor.get(&hero),
             Some(&0),
             "at the count less one: back to 0"
         );
@@ -1778,12 +1782,12 @@ mod tests {
     fn handle_message_set_quickslot_message_0x006a74b0_rebuilds_and_steps_after_a_refused_set() {
         let mut r = Rig::new();
         let hero = r.hero;
-        assert!(r.w.interface.quickbars[&hero].dirty, "fixture: a new bar is dirty");
+        assert!(r.w.interface().quickbars[&hero].dirty, "fixture: a new bar is dirty");
         r.handle(hero, QUICKSLOTS, SPELL, "", "");
-        assert!(r.w.interface.quickbars[&hero].slots.is_empty(), "the slot is refused");
-        assert!(!r.w.interface.quickbars[&hero].dirty, "the bar was rebuilt");
+        assert!(r.w.interface().quickbars[&hero].slots.is_empty(), "the slot is refused");
+        assert!(!r.w.interface().quickbars[&hero].dirty, "the bar was rebuilt");
         assert_eq!(
-            r.w.interface.quickbar_cursor.get(&hero),
+            r.w.interface().quickbar_cursor.get(&hero),
             Some(&1),
             "an empty bar's cursor counts on"
         );
@@ -1796,8 +1800,8 @@ mod tests {
         let area = r.w.place(r.hero).unwrap().area;
         let c = r.w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         r.handle(c, 3, SPELL, "", "");
-        assert!(!r.w.interface.quickbars.contains_key(&c));
-        assert!(!r.w.interface.quickbar_cursor.contains_key(&c));
+        assert!(!r.w.interface().quickbars.contains_key(&c));
+        assert!(!r.w.interface().quickbar_cursor.contains_key(&c));
     }
 
     /// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30 (0x0070BE3F, 0x0070BE4B): an id that is a creature has
@@ -1815,12 +1819,12 @@ mod tests {
             (POTION, "Potion", "potion_resref")
         );
         assert!(
-            !r.w.interface.quickbars[&hero].dirty,
+            !r.w.interface().quickbars[&hero].dirty,
             "the creature's handler rebuilt the bar"
         );
         assert!(crate::game::party::item_abilities::instance_of(&r.w, hero, POTION, "Potion").is_some());
         assert_eq!(
-            r.w.interface.quickbar_cursor.get(&hero),
+            r.w.interface().quickbar_cursor.get(&hero),
             Some(&1),
             "one step of the usable marks"
         );
@@ -1833,12 +1837,12 @@ mod tests {
         let mut r = Rig::new();
         let area = r.w.place(r.hero).unwrap().area;
         let p = r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        r.w.interface.quickbars.entry(p).or_default().dirty = true;
+        r.w.interface_mut().quickbars.entry(p).or_default().dirty = true;
         r.explore(p, 3, SPELL, "", "");
-        let bar = &r.w.interface.quickbars[&p];
+        let bar = &r.w.interface().quickbars[&p];
         assert!(bar.slots.is_empty(), "no slot set");
         assert!(bar.dirty, "not rebuilt");
-        assert!(!r.w.interface.quickbar_cursor.contains_key(&p), "not stepped");
+        assert!(!r.w.interface().quickbar_cursor.contains_key(&p), "not stepped");
     }
 
     /// 0x0070BE46: an id no object has (a creature gone, its bar still kept) does nothing either, and the hero's own bar
@@ -1849,13 +1853,13 @@ mod tests {
         let hero = r.hero;
         let gone = 0x7FFF_FFF0;
         assert!(r.w.get(gone).is_none(), "fixture: no object of that id");
-        r.w.interface.quickbars.entry(gone).or_default().dirty = true;
+        r.w.interface_mut().quickbars.entry(gone).or_default().dirty = true;
         r.explore(gone, 3, SPELL, "", "");
-        let bar = &r.w.interface.quickbars[&gone];
+        let bar = &r.w.interface().quickbars[&gone];
         assert!(bar.slots.is_empty() && bar.dirty);
-        assert!(!r.w.interface.quickbar_cursor.contains_key(&gone));
+        assert!(!r.w.interface().quickbar_cursor.contains_key(&gone));
         assert!(r.slot(3).is_none(), "the hero's bar is not set");
-        assert!(r.w.interface.quickbars[&hero].dirty, "nor rebuilt");
+        assert!(r.w.interface().quickbars[&hero].dirty, "nor rebuilt");
     }
 
     /// 0x0070BE50 `MOV AL,1`: the message is handled whether or not a creature was found.
@@ -1966,15 +1970,15 @@ mod tests {
     #[test]
     fn handle_message_switch_weapon_set_message_0x006ab380_steps_the_usable_marks() {
         let mut r = Rig::new();
-        assert!(!r.w.interface.quickbar_cursor.contains_key(&r.hero));
+        assert!(!r.w.interface().quickbar_cursor.contains_key(&r.hero));
         r.switch();
         assert_eq!(
-            r.w.interface.quickbar_cursor.get(&r.hero),
+            r.w.interface().quickbar_cursor.get(&r.hero),
             Some(&1),
             "an empty bar's cursor counts on"
         );
         r.switch();
-        assert_eq!(r.w.interface.quickbar_cursor.get(&r.hero), Some(&2));
+        assert_eq!(r.w.interface().quickbar_cursor.get(&r.hero), Some(&2));
     }
 
     /// An ability whose use conditions are melee and shield (abi_base `Conditions` 0x1 | 0x2, combat.rs's weapon bits).
@@ -2007,7 +2011,7 @@ mod tests {
             slots: slots.iter().cloned().collect(),
             ..Quickbar::default()
         };
-        w.interface.quickbars.insert(hero, bar);
+        w.interface_mut().quickbars.insert(hero, bar);
         (w, hero)
     }
 
@@ -2028,7 +2032,7 @@ mod tests {
 
     /// The record's kept reason (+0x64) and changed mark (+0x68).
     fn marks(w: &World, o: u32, key: (i32, i32)) -> (i32, bool) {
-        let s = &w.interface.quickbars[&o].slots[&key];
+        let s = &w.interface().quickbars[&o].slots[&key];
         (s.reason, s.changed)
     }
 
@@ -2052,7 +2056,7 @@ mod tests {
         );
         assert_eq!(marks(&w, hero, (0, 0)), (7, true), "bar 0 is not asked");
         // At the bar's last position the reasons are published, a changed record refreshing all (all = 1).
-        w.interface.quickbar_cursor.insert(hero, 2);
+        w.interface_mut().quickbar_cursor.insert(hero, 2);
         refresh_step(&mut w, hero);
         assert_eq!(
             marks(&w, hero, (1, 1)),
@@ -2073,7 +2077,7 @@ mod tests {
                 ((0, 9), kept(POTION, "p", -1, false)),
             ],
         );
-        w.interface.quickbar_cursor.insert(hero, 1);
+        w.interface_mut().quickbar_cursor.insert(hero, 1);
         refresh_step(&mut w, hero);
         assert_eq!(
             marks(&w, hero, (0, 7)),
@@ -2094,7 +2098,7 @@ mod tests {
             ((0, 2), kept(POTION, "p", -1, false)),
         ];
         let (mut w, hero) = refresh_bar(0, &slots);
-        w.interface.quickbar_cursor.insert(hero, 2);
+        w.interface_mut().quickbar_cursor.insert(hero, 2);
         refresh_step(&mut w, hero);
         assert_eq!(
             marks(&w, hero, (0, 0)),
@@ -2112,7 +2116,7 @@ mod tests {
         let mut slots = slots;
         slots[2].1.reason = crate::game::abilities::gate::REASON_NO_ITEM;
         let (mut w, hero) = refresh_bar(0, &slots);
-        w.interface.quickbar_cursor.insert(hero, 2);
+        w.interface_mut().quickbar_cursor.insert(hero, 2);
         refresh_step(&mut w, hero);
         assert_eq!(marks(&w, hero, (0, 0)), (-1, false));
         assert_eq!(marks(&w, hero, (0, 1)), (-1, false));
@@ -2270,8 +2274,8 @@ mod tests {
             slots: slots.iter().cloned().collect(),
             ..Quickbar::default()
         };
-        w.interface.quickbars.insert(c, bar);
-        w.interface.selected_char = None;
+        w.interface_mut().quickbars.insert(c, bar);
+        w.interface_mut().selected_char = None;
         (w, hero, c)
     }
 
@@ -2295,10 +2299,10 @@ mod tests {
     fn set_selected_char_0x0060c830_sets_the_selected_character() {
         let (mut w, _, c) = selectable(&[]);
         select(&mut w, c);
-        assert_eq!(w.interface.selected_char, Some(c));
+        assert_eq!(w.interface().selected_char, Some(c));
         let unknown = c + 1000;
         select(&mut w, unknown);
-        assert_eq!(w.interface.selected_char, Some(unknown));
+        assert_eq!(w.interface().selected_char, Some(unknown));
     }
 
     /// 0x0060C873: one step of the usable marks for the creature, which the new selection lets through
@@ -2311,10 +2315,10 @@ mod tests {
             ((0, 1), kept(POTION, "p", -1, false)),
         ]);
         refresh_step(&mut w, c);
-        assert_eq!(w.interface.quickbar_cursor.get(&c), None, "not yet selected");
+        assert_eq!(w.interface().quickbar_cursor.get(&c), None, "not yet selected");
         assert_eq!(marks(&w, c, (0, 0)), (-1, false));
         select(&mut w, c);
-        assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&1));
+        assert_eq!(w.interface().quickbar_cursor.get(&c), Some(&1));
         assert_eq!(
             marks(&w, c, (0, 0)),
             (crate::game::abilities::gate::REASON_NO_ITEM, true)
@@ -2327,9 +2331,9 @@ mod tests {
     #[test]
     fn set_selected_char_0x0060c830_rebuilds_a_dirty_bar() {
         let (mut w, _, c) = selectable(&[((0, 0), item_slot(POTION, "p", "p_resref"))]);
-        assert!(w.interface.quickbars[&c].dirty);
+        assert!(w.interface().quickbars[&c].dirty);
         select(&mut w, c);
-        assert!(!w.interface.quickbars[&c].dirty);
+        assert!(!w.interface().quickbars[&c].dirty);
         assert_eq!(instances(&w, c), [(POTION, "p".to_string(), OBJECT_INVALID)]);
     }
 
@@ -2343,15 +2347,15 @@ mod tests {
             ((0, 2), item_slot(POTION, "p", "p_resref")),
         ]);
         select(&mut w, c);
-        assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&1));
+        assert_eq!(w.interface().quickbar_cursor.get(&c), Some(&1));
         assert_eq!(
             marks(&w, c, (0, 0)).0,
             crate::game::abilities::gate::REASON_NO_ITEM,
             "an instance with no source"
         );
-        assert!(!w.interface.quickbars[&c].dirty);
+        assert!(!w.interface().quickbars[&c].dirty);
         select(&mut w, c);
-        assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&2));
+        assert_eq!(w.interface().quickbar_cursor.get(&c), Some(&2));
         assert_eq!(instances(&w, c).len(), 1);
     }
 
@@ -2361,18 +2365,18 @@ mod tests {
     #[test]
     fn set_selected_char_0x0060c830_does_no_quickbar_work_without_party_data() {
         let (mut w, hero, c) = selectable(&[]);
-        w.interface.quickbars.remove(&c);
+        w.interface_mut().quickbars.remove(&c);
         select(&mut w, c);
-        assert_eq!(w.interface.selected_char, Some(c));
-        assert!(!w.interface.quickbars.contains_key(&c));
-        assert_eq!(w.interface.quickbar_cursor.get(&c), None);
+        assert_eq!(w.interface().selected_char, Some(c));
+        assert!(!w.interface().quickbars.contains_key(&c));
+        assert_eq!(w.interface().quickbar_cursor.get(&c), None);
         let unknown = c + 1000;
         select(&mut w, unknown);
-        assert!(!w.interface.quickbars.contains_key(&unknown));
-        assert_eq!(w.interface.quickbar_cursor.get(&unknown), None);
-        assert_eq!(w.interface.quickbar_cursor.get(&hero), None);
+        assert!(!w.interface().quickbars.contains_key(&unknown));
+        assert_eq!(w.interface().quickbar_cursor.get(&unknown), None);
+        assert_eq!(w.interface().quickbar_cursor.get(&hero), None);
         assert!(
-            w.interface.quickbars[&hero].dirty,
+            w.interface().quickbars[&hero].dirty,
             "the controlled creature's bar is not rebuilt"
         );
     }
@@ -2409,18 +2413,22 @@ mod tests {
     #[test]
     fn refresh_is_in_party_0x006bd4d0_steps_and_rebuilds_the_quickbar() {
         let (mut w, hero, member, _) = gui_party();
-        w.interface.quickbars.insert(hero, Quickbar::default());
-        w.interface.quickbars.remove(&member);
-        w.interface.selected_char = None;
-        assert!(w.interface.quickbars[&hero].dirty, "fixture: a new bar is dirty");
-        w.slice.set_client_pass([(hero, Some(0.1)), (member, Some(0.1))]);
+        w.interface_mut().quickbars.insert(hero, Quickbar::default());
+        w.interface_mut().quickbars.remove(&member);
+        w.interface_mut().selected_char = None;
+        assert!(w.interface().quickbars[&hero].dirty, "fixture: a new bar is dirty");
+        w.slice_mut().set_client_pass([(hero, Some(0.1)), (member, Some(0.1))]);
         update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
-        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&1));
-        assert!(!w.interface.quickbars[&hero].dirty, "the rebuild ran");
-        assert!(!w.interface.quickbar_cursor.contains_key(&member));
-        assert!(!w.interface.quickbars.contains_key(&member));
+        assert_eq!(w.interface().quickbar_cursor.get(&hero), Some(&1));
+        assert!(!w.interface().quickbars[&hero].dirty, "the rebuild ran");
+        assert!(!w.interface().quickbar_cursor.contains_key(&member));
+        assert!(!w.interface().quickbars.contains_key(&member));
         update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
-        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2), "one step each update");
+        assert_eq!(
+            w.interface().quickbar_cursor.get(&hero),
+            Some(&2),
+            "one step each update"
+        );
     }
 
     /// 0x006BD4DF: a frame `ThrottleUpdate` holds back returns before the block, so the quickbar takes no step and stays
@@ -2428,17 +2436,17 @@ mod tests {
     #[test]
     fn refresh_is_in_party_0x006bd4d0_a_throttled_frame_leaves_the_quickbar() {
         let (mut w, hero, _, _) = gui_party();
-        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.interface_mut().quickbars.insert(hero, Quickbar::default());
         for _ in 0..3 {
-            w.slice.set_client_pass([(hero, None)]);
+            w.slice_mut().set_client_pass([(hero, None)]);
             update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         }
-        assert!(!w.interface.quickbar_cursor.contains_key(&hero));
-        assert!(w.interface.quickbars[&hero].dirty);
-        w.slice.set_client_pass([(hero, Some(0.4))]);
+        assert!(!w.interface().quickbar_cursor.contains_key(&hero));
+        assert!(w.interface().quickbars[&hero].dirty);
+        w.slice_mut().set_client_pass([(hero, Some(0.4))]);
         update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
-        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&1));
-        assert!(!w.interface.quickbars[&hero].dirty);
+        assert_eq!(w.interface().quickbar_cursor.get(&hero), Some(&1));
+        assert!(!w.interface().quickbars[&hero].dirty);
     }
 
     /// 0x006BD600 `JNZ 0x006BD6E8`: a creature whose Combatant (+0xBD4) is set skips the block, the quickbar's step
@@ -2446,12 +2454,12 @@ mod tests {
     #[test]
     fn refresh_is_in_party_0x006bd4d0_a_combatant_takes_no_quickbar_step() {
         let (mut w, hero, _, _) = gui_party();
-        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.interface_mut().quickbars.insert(hero, Quickbar::default());
         w.creature_data_mut(hero).profile.combatant = 1;
-        w.slice.set_client_pass([(hero, Some(0.1))]);
+        w.slice_mut().set_client_pass([(hero, Some(0.1))]);
         update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
-        assert!(!w.interface.quickbar_cursor.contains_key(&hero));
-        assert!(w.interface.quickbars[&hero].dirty);
+        assert!(!w.interface().quickbar_cursor.contains_key(&hero));
+        assert!(w.interface().quickbars[&hero].dirty);
     }
 
     /// The step of the client update (0x006BD6B0) and the step of the party's GUI pass (`UpdateMemberGuiStats`, CALL
@@ -2460,11 +2468,11 @@ mod tests {
     #[test]
     fn refresh_is_in_party_0x006bd4d0_and_the_gui_pass_step_the_same_cursor() {
         let (mut w, hero, _, _) = gui_party();
-        w.interface.quickbars.insert(hero, Quickbar::default());
-        w.slice.set_client_pass([(hero, Some(0.1))]);
+        w.interface_mut().quickbars.insert(hero, Quickbar::default());
+        w.slice_mut().set_client_pass([(hero, Some(0.1))]);
         update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
-        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2));
+        assert_eq!(w.interface().quickbar_cursor.get(&hero), Some(&2));
     }
 
     /// `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FD8F-0x0062FDA7): outside camp the pass walks the active party
@@ -2507,7 +2515,7 @@ mod tests {
         w.set_money(hero, 3);
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(w.get(gone).is_none());
-        assert!(!w.interface.quickbar_cursor.contains_key(&gone));
+        assert!(!w.interface().quickbar_cursor.contains_key(&gone));
         assert!(
             !dirty(&w, member) && !dirty(&w, late),
             "the members around it are walked"
@@ -2521,19 +2529,19 @@ mod tests {
     #[test]
     fn update_member_gui_stats_0x0062fd60_steps_each_members_quickbar() {
         let (mut w, hero, member, _) = gui_party();
-        w.interface.quickbars.insert(hero, Quickbar::default());
-        w.interface.quickbars.insert(member, Quickbar::default());
-        w.interface.selected_char = None;
-        assert!(!w.interface.quickbar_cursor.contains_key(&hero));
+        w.interface_mut().quickbars.insert(hero, Quickbar::default());
+        w.interface_mut().quickbars.insert(member, Quickbar::default());
+        w.interface_mut().selected_char = None;
+        assert!(!w.interface().quickbar_cursor.contains_key(&hero));
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert_eq!(
-            w.interface.quickbar_cursor.get(&hero),
+            w.interface().quickbar_cursor.get(&hero),
             Some(&1),
             "an empty bar's cursor counts on"
         );
-        assert!(!w.interface.quickbar_cursor.contains_key(&member));
+        assert!(!w.interface().quickbar_cursor.contains_key(&member));
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
-        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2));
+        assert_eq!(w.interface().quickbar_cursor.get(&hero), Some(&2));
     }
 
     /// While a party member has a use of an ability queued or under way, and that ability's cooldown has no time left, it
@@ -2544,7 +2552,7 @@ mod tests {
     #[test]
     fn a_queued_use_marks_its_ability_pending_until_it_leaves_the_queue() {
         let (mut w, hero, _, _) = gui_party();
-        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.interface_mut().quickbars.insert(hero, Quickbar::default());
         w.abilities_mut(hero)
             .unwrap()
             .give(crate::game::abilities::held::AbilityType::Skill, SKILL);
@@ -2553,7 +2561,7 @@ mod tests {
             f.game.tables = Some(&ROWS);
             update_quickbars(&mut f);
         };
-        let pending = |w: &World| w.interface.quickbars[&hero].pending(SKILL, "");
+        let pending = |w: &World| w.interface().quickbars[&hero].pending(SKILL, "");
         let a_use = || CommandData {
             kind: USE_ABILITY,
             ints: vec![SKILL],
@@ -2661,7 +2669,7 @@ mod tests {
         );
         assert!(run, "the command runs");
         assert!(stack.is_empty(), "nothing pushed (0x0066B7CF)");
-        let slots = &r.w.interface.quickbars[&hero].slots;
+        let slots = &r.w.interface().quickbars[&hero].slots;
         assert_eq!(slots.get(&(2, 6)).map(|s| s.ability), Some(SPELL));
         assert_eq!(slots.len(), 1, "only the current bar's slot 6");
     }
@@ -2724,7 +2732,7 @@ mod tests {
         let mut r = Rig::new();
         let area = r.w.place(r.hero).unwrap().area;
         let chest = r.w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        r.w.interface.quickbars.insert(chest, Quickbar::default());
+        r.w.interface_mut().quickbars.insert(chest, Quickbar::default());
         let (run, stack) = r.set_quickslot_command(
             &[
                 O(chest),
@@ -2736,8 +2744,8 @@ mod tests {
         );
         assert!(run, "the command runs");
         assert!(stack.is_empty());
-        assert!(r.w.interface.quickbars[&chest].slots.is_empty());
-        assert!(r.w.interface.quickbars[&r.hero].slots.is_empty());
+        assert!(r.w.interface().quickbars[&chest].slots.is_empty());
+        assert!(r.w.interface().quickbars[&r.hero].slots.is_empty());
     }
 
     /// 0x0066B73E: a tag that is not a string fails its pop, and the command ends (-639, 0x0066B750) before any slot is
@@ -2946,7 +2954,7 @@ mod saved_tests {
             ..Default::default()
         };
         load_quickbars(&mut world, hero, &[slot(0, ""), slot(6, "GEN_IM_Pot")], 0, false, 0);
-        let bar = &world.interface.quickbars[&hero];
+        let bar = &world.interface().quickbars[&hero];
         assert_eq!(bar.slots.len(), 1);
         assert_eq!(
             bar.slots[&(1, 1)].template,
@@ -2970,14 +2978,14 @@ mod saved_tests {
         };
         let saved = [slot(None, 5), slot(Some(0), 6), slot(None, 7), slot(Some(9), 8)];
         load_quickbars(&mut world, hero, &saved, 2, false, 0);
-        let bar = &world.interface.quickbars[&hero];
+        let bar = &world.interface().quickbars[&hero];
         let of = |n| bar.slots.get(&(2, n)).map(|s| s.ability);
         assert_eq!(of(0), Some(5), "the first of a key is kept");
         assert_eq!(of(2), Some(7), "its index in the list, numbered or not");
         assert_eq!(of(9), Some(8));
         assert_eq!(bar.slots.len(), 3);
         world
-            .interface
+            .interface_mut()
             .quickbars
             .get_mut(&hero)
             .unwrap()
@@ -3003,7 +3011,7 @@ mod saved_tests {
         };
         let saved = [slot(0, 1), slot(4, 2), slot(0, 3), slot(2, 4), slot(4, 5)];
         load_quickbars(&mut world, hero, &saved, 0, false, 0);
-        let slots = &world.interface.quickbars[&hero].slots;
+        let slots = &world.interface().quickbars[&hero].slots;
         let mut got: Vec<_> = slots.iter().map(|(k, s)| (*k, s.ability)).collect();
         got.sort_unstable();
         assert_eq!(got, [((0, 0), 1), ((0, 1), 3), ((2, 0), 4), ((4, 0), 2), ((4, 1), 5)]);
@@ -3021,7 +3029,7 @@ mod saved_tests {
             ..Default::default()
         };
         load_quickbars(&mut world, hero, &[slot(30, 1), slot(7, 2)], 0, false, 0);
-        let slots = &world.interface.quickbars[&hero].slots;
+        let slots = &world.interface().quickbars[&hero].slots;
         assert_eq!(slots.len(), 2);
         assert_eq!(slots[&(0, 30)].ability, 1);
         assert_eq!(slots[&(0, 7)].ability, 2);
@@ -3043,7 +3051,7 @@ mod saved_tests {
             bar: 0,
         };
         load_quickbars(&mut world, hero, &[saved], 0, false, 0);
-        let bar = &world.interface.quickbars[&hero];
+        let bar = &world.interface().quickbars[&hero];
         let s = &bar.slots[&(0, 3)];
         assert_eq!(
             (s.ability, s.tag.as_str(), s.template.as_str()),
@@ -3062,7 +3070,7 @@ mod saved_tests {
         let hero = world.hero();
         let current = |world: &mut World, n| {
             load_quickbars(world, hero, &[], n, false, 0);
-            world.interface.quickbars[&hero].current
+            world.interface().quickbars[&hero].current
         };
         assert_eq!(current(&mut world, QUICKBARS - 1), QUICKBARS - 1);
         assert_eq!(current(&mut world, QUICKBARS), 0);
@@ -3078,8 +3086,8 @@ mod saved_tests {
         let hero = world.hero();
         for (locked, auto) in [(true, 2), (false, 1), (true, 0)] {
             load_quickbars(&mut world, hero, &[], 0, locked, auto);
-            assert_eq!(world.interface.quickbars[&hero].locked, locked);
-            assert_eq!(world.interface.auto_level_up[&hero], auto);
+            assert_eq!(world.interface().quickbars[&hero].locked, locked);
+            assert_eq!(world.interface().auto_level_up[&hero], auto);
         }
     }
 
@@ -3096,7 +3104,7 @@ mod saved_tests {
             module,
             crate::math::Vec3::ZERO,
         );
-        assert!(!world.interface.quickbars.contains_key(&c));
+        assert!(!world.interface().quickbars.contains_key(&c));
         assert!(save_quickbars(&world, c).is_empty());
         assert_eq!(save_quickbars_state(&world, c), None);
     }
@@ -3119,10 +3127,10 @@ mod saved_tests {
             );
         }
         // A bar switched after the load is the one written.
-        world.interface.quickbars.get_mut(&hero).unwrap().current = 1;
+        world.interface_mut().quickbars.get_mut(&hero).unwrap().current = 1;
         assert_eq!(save_quickbars_state(&world, hero).map(|s| s.current), Some(1));
         // Party data with no auto level-up set writes 0.
-        world.interface.auto_level_up.remove(&hero);
+        world.interface_mut().auto_level_up.remove(&hero);
         assert_eq!(save_quickbars_state(&world, hero).map(|s| s.auto_level_up), Some(0));
     }
 
@@ -3136,7 +3144,7 @@ mod saved_tests {
         for (key, ability) in [((3, 7), 1), ((0, 12), 2), ((3, 1), 3), ((0, 2), 4), ((4, 0), 5)] {
             bar.slots.insert(key, QuickSlot::ability(ability));
         }
-        world.interface.quickbars.insert(hero, bar);
+        world.interface_mut().quickbars.insert(hero, bar);
         let written: Vec<_> = save_quickbars(&world, hero)
             .into_iter()
             .map(|q| (q.bar, q.number, q.ability))
@@ -3169,7 +3177,7 @@ mod saved_tests {
         let mut bar = Quickbar::default();
         bar.slots.insert((1, 5), slot);
         bar.slots.insert((1, 6), QuickSlot::ability(10));
-        world.interface.quickbars.insert(hero, bar);
+        world.interface_mut().quickbars.insert(hero, bar);
         let written = save_quickbars(&world, hero);
         assert_eq!(
             written,
@@ -3201,11 +3209,11 @@ mod saved_tests {
         let mut bar = Quickbar::default();
         bar.slots.insert((0, 49), QuickSlot::ability(1));
         bar.slots.insert((2, 0), QuickSlot::ability(2));
-        world.interface.quickbars.insert(hero, bar);
+        world.interface_mut().quickbars.insert(hero, bar);
         let written = save_quickbars(&world, hero);
         assert!(written.iter().all(|q| q.number.is_some()));
         load_quickbars(&mut world, hero, &written, 0, false, 0);
-        let slots = &world.interface.quickbars[&hero].slots;
+        let slots = &world.interface().quickbars[&hero].slots;
         assert_eq!(slots.len(), 2);
         assert_eq!(slots[&(0, 49)].ability, 1);
         assert_eq!(slots[&(2, 0)].ability, 2);
@@ -3250,14 +3258,14 @@ mod saved_tests {
 
     /// The hero's bar: its current bar and whether it is to be rebuilt.
     fn bar_state(world: &World, hero: u32) -> (i32, bool) {
-        let b = &world.interface.quickbars[&hero];
+        let b = &world.interface().quickbars[&hero];
         (b.current, b.dirty)
     }
 
     /// A world whose hero has a clean bar, `current` the current one.
     fn hero_with_clean_bar(current: i32) -> (World, u32) {
         let (mut world, hero) = hero_with_bar(current);
-        world.interface.quickbars.get_mut(&hero).unwrap().dirty = false;
+        world.interface_mut().quickbars.get_mut(&hero).unwrap().dirty = false;
         (world, hero)
     }
 
@@ -3268,10 +3276,10 @@ mod saved_tests {
         let (mut world, hero) = hero_with_clean_bar(0);
         set_quickslot_bar(&mut world, hero, 2);
         assert_eq!(bar_state(&world, hero), (2, true));
-        world.interface.quickbars.get_mut(&hero).unwrap().dirty = false;
+        world.interface_mut().quickbars.get_mut(&hero).unwrap().dirty = false;
         set_quickslot_bar(&mut world, hero, QUICKBARS - 1);
         assert_eq!(bar_state(&world, hero), (QUICKBARS - 1, true), "the last bar");
-        world.interface.quickbars.get_mut(&hero).unwrap().dirty = false;
+        world.interface_mut().quickbars.get_mut(&hero).unwrap().dirty = false;
         set_quickslot_bar(&mut world, hero, 0);
         assert_eq!(bar_state(&world, hero), (0, true));
     }
@@ -3309,14 +3317,14 @@ mod saved_tests {
         let module = world.module();
         let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         set_quickslot_bar(&mut world, c, 2);
-        assert!(!world.interface.quickbars.contains_key(&c));
+        assert!(!world.interface().quickbars.contains_key(&c));
     }
 
     /// The current bar is the one GetQuickslot (0x0071C62A) reads: after a switch the same slot answers the new bar's.
     #[test]
     fn set_quickslot_bar_0x00719ae0_decides_the_bar_get_quickslot_reads() {
         let (mut world, hero) = hero_with_clean_bar(0);
-        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
         bar.slots.insert((0, 4), QuickSlot::ability(10));
         bar.slots.insert((2, 4), QuickSlot::ability(12));
         assert_eq!(
@@ -3341,7 +3349,7 @@ mod saved_tests {
         let mut world = World::default();
         let hero = world.hero();
         ensure_party_data(&mut world, hero);
-        world.interface.quickbars.get_mut(&hero).unwrap().current = current;
+        world.interface_mut().quickbars.get_mut(&hero).unwrap().current = current;
         (world, hero)
     }
 
@@ -3350,7 +3358,7 @@ mod saved_tests {
     #[test]
     fn get_quickslot_0x0066b800_pops_the_object_then_the_slot_and_pushes_one_int() {
         let (mut world, hero) = hero_with_bar(0);
-        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
         bar.slots.insert((0, 3), QuickSlot::ability(40));
         bar.slots.insert((0, 7), QuickSlot::ability(70));
         assert_eq!(
@@ -3367,7 +3375,7 @@ mod saved_tests {
     #[test]
     fn get_quickslot_0x0066b800_answers_the_current_bars_slots_ability() {
         let (mut world, hero) = hero_with_bar(2);
-        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
         bar.slots.insert((2, 5), QuickSlot::ability(123));
         let mut item_slot = QuickSlot::ability(500);
         item_slot.tag = "gen_im_potion".into();
@@ -3388,7 +3396,7 @@ mod saved_tests {
     #[test]
     fn get_quickslot_0x0066b800_reads_the_current_bar_only() {
         let (mut world, hero) = hero_with_bar(0);
-        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
         bar.slots.insert((0, 4), QuickSlot::ability(10));
         bar.slots.insert((1, 4), QuickSlot::ability(11));
         bar.slots.insert((3, 9), QuickSlot::ability(39));
@@ -3401,12 +3409,12 @@ mod saved_tests {
             [crate::scripting::value::Value::Int(0)],
             "bar 3's slot"
         );
-        world.interface.quickbars.get_mut(&hero).unwrap().current = 1;
+        world.interface_mut().quickbars.get_mut(&hero).unwrap().current = 1;
         assert_eq!(
             get_quickslot(&mut world, hero, 4),
             [crate::scripting::value::Value::Int(11)]
         );
-        world.interface.quickbars.get_mut(&hero).unwrap().current = 3;
+        world.interface_mut().quickbars.get_mut(&hero).unwrap().current = 3;
         assert_eq!(
             get_quickslot(&mut world, hero, 9),
             [crate::scripting::value::Value::Int(39)]
@@ -3422,7 +3430,7 @@ mod saved_tests {
     fn get_quickslot_0x0066b800_an_empty_slot_is_0() {
         let (mut world, hero) = hero_with_bar(0);
         world
-            .interface
+            .interface_mut()
             .quickbars
             .get_mut(&hero)
             .unwrap()
@@ -3443,7 +3451,7 @@ mod saved_tests {
     fn get_quickslot_0x0066b800_a_creature_without_party_data_is_0() {
         let (mut world, hero) = hero_with_bar(0);
         world
-            .interface
+            .interface_mut()
             .quickbars
             .get_mut(&hero)
             .unwrap()
@@ -3457,7 +3465,7 @@ mod saved_tests {
             [crate::scripting::value::Value::Int(0)]
         );
         assert!(
-            !world.interface.quickbars.contains_key(&c),
+            !world.interface().quickbars.contains_key(&c),
             "the getter makes no party data"
         );
     }
@@ -3470,7 +3478,7 @@ mod saved_tests {
         let chest = world.add(ObjectType::Placeable, "p", "p", module, Vec3::ZERO);
         // A bar under a placeable's id is never read: only a creature's party data is.
         world
-            .interface
+            .interface_mut()
             .quickbars
             .entry(chest)
             .or_default()

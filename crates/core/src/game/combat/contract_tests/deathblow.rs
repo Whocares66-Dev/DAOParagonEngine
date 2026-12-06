@@ -49,14 +49,14 @@ fn a_deathblow_holds_the_time_scale_until_its_command_ends() {
         let mut w = World::default();
         let a = attacker(&mut w);
         w.deathblow_begun(a, 0);
-        w.interface.time_scale.animation_event("0.25", a);
-        w.interface.time_scale.advance(1.0);
-        assert!(w.interface.time_scale.current() < 1.0, "{case}: held");
+        w.interface_mut().time_scale.animation_event("0.25", a);
+        w.interface_mut().time_scale.advance(1.0);
+        assert!(w.interface().time_scale.current() < 1.0, "{case}: held");
         end(&mut w, a, status);
-        assert_eq!(w.interface.time_scale.current(), 1.0, "{case}: let go");
-        w.interface.time_scale.animation_event("0.25", a);
+        assert_eq!(w.interface().time_scale.current(), 1.0, "{case}: let go");
+        w.interface_mut().time_scale.animation_event("0.25", a);
         assert_eq!(
-            w.interface.time_scale.current(),
+            w.interface().time_scale.current(),
             1.0,
             "{case}: a later event of the attacker's dropped"
         );
@@ -74,7 +74,7 @@ fn a_placed_deathblow_has_the_camera_follow_its_attacker() {
         w.deathblow_begun(a, placement);
         a
     });
-    assert_eq!(w.interface.camera_followed, [placed]);
+    assert_eq!(w.interface().camera_followed, [placed]);
     let flag = |w: &World, c: u32| {
         let flags = &w.orders(c).unwrap().current.as_ref().unwrap().flags;
         flags.get(FLAG_FOLLOWED).copied().unwrap_or(false)
@@ -97,10 +97,10 @@ fn a_deathblows_end_takes_its_attacker_off_the_follow_list_by_its_flag() {
         let a = attacker(&mut w);
         let other = attacker(&mut w);
         w.deathblow_begun(a, placement);
-        w.interface.camera_followed.retain(|&c| c != a);
-        w.interface.camera_followed.extend([other, a, a]);
+        w.interface_mut().camera_followed.retain(|&c| c != a);
+        w.interface_mut().camera_followed.extend([other, a, a]);
         end(&mut w, a, SUCCESSFUL);
-        assert_eq!(w.interface.camera_followed, after(other, a), "{case}");
+        assert_eq!(w.interface().camera_followed, after(other, a), "{case}");
     }
 }
 
@@ -227,15 +227,18 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     };
     done.flags.resize(FLAG_FOLLOWED + 1, false);
     done.flags[FLAG_FOLLOWED] = true;
-    w.interface.time_scale.acquire(p);
-    w.interface.time_scale.animation_event("0.25", p);
-    w.interface.time_scale.advance(1.0);
-    let slowed = w.interface.time_scale.current();
-    w.interface.camera_followed.push(p);
+    w.interface_mut().time_scale.acquire(p);
+    w.interface_mut().time_scale.animation_event("0.25", p);
+    w.interface_mut().time_scale.advance(1.0);
+    let slowed = w.interface().time_scale.current();
+    w.interface_mut().camera_followed.push(p);
     w.place_mut(p).unwrap().placement.manual = true;
     w.command_ended(p, &done, CLEARED, false);
     assert_eq!(
-        (w.interface.time_scale.current(), w.interface.camera_followed.clone()),
+        (
+            w.interface().time_scale.current(),
+            w.interface().camera_followed.clone()
+        ),
         (slowed, vec![p]),
         "held, followed"
     );

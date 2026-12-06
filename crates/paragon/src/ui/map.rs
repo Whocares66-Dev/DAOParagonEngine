@@ -127,7 +127,7 @@ impl Fog {
         let mut grid = Grid::new(map.left, map.bottom, map.right, map.top);
         let kept = |tag: &str| -> Vec<u8> {
             world
-                .interface
+                .interface()
                 .explored
                 .get(tag)
                 .cloned()
@@ -135,7 +135,7 @@ impl Fog {
                 .unwrap_or_default()
         };
         grid.load(&kept(tag));
-        for (a, b) in &world.interface.minimap_links {
+        for (a, b) in &world.interface().minimap_links {
             // The pairs keep the script's case; the area tags are matched without it, as an area's name is everywhere else.
             let other = if a.eq_ignore_ascii_case(tag) {
                 b
@@ -250,7 +250,7 @@ pub fn map_view(
         // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF. The ask is taken by
         // [`world_map_view`].
         let area = world.place(world.hero()).map(|h| h.area);
-        let revealed = area.filter(|a| world.interface.revealed_maps.contains(a));
+        let revealed = area.filter(|a| world.interface().revealed_maps.contains(a));
         if revealed.is_some() {
             told.revealed = revealed;
             grid.set_all(true);
@@ -259,7 +259,7 @@ pub fn map_view(
         // [`world_map_view`].
         if revealed.is_some()
             || place.is_some_and(|(x, y)| grid.mark_position(x, y))
-            || !world.interface.explored.contains_key(&tag) && grid.any()
+            || !world.interface().explored.contains_key(&tag) && grid.any()
         {
             told.explored = Some((tag.clone(), grid.bytes().to_vec()));
             fog.version += 1;
@@ -425,14 +425,16 @@ pub fn world_map_view(
         Res<paragon_core::world::state::object_table::Objects>,
         Query<&mut paragon_core::world::creature::minimap::MapIcon>,
     ),
+    mut interface: ResMut<paragon_core::gui::Interface>,
+    mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
     install: Res<Install>,
     talks: Res<Talks>,
 ) {
     if let Some(area) = told.revealed {
-        state.interface.revealed_maps.retain(|a| *a != area);
+        interface.revealed_maps.retain(|a| *a != area);
     }
     if let Some((tag, cells)) = told.explored {
-        state.interface.explored.insert(tag, cells);
+        interface.explored.insert(tag, cells);
     }
     // The minimap's own state, kept on the creatures.
     if let Some(icons) = told.icons {
@@ -459,8 +461,8 @@ pub fn world_map_view(
             .unwrap_or_default()
     };
     // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
-    paragon_core::gui::panels::world_map::take_recently_activated(&mut t, &mut state.world_map);
-    if let Some(view) = WorldMapView::of(&state.world_map, &text, resource)
+    paragon_core::gui::panels::world_map::take_recently_activated(&mut t, &mut world_map);
+    if let Some(view) = WorldMapView::of(&world_map, &text, resource)
         && t.worldmap != view
     {
         t.worldmap = view;
@@ -478,7 +480,7 @@ pub(crate) fn object_name(
     if let Some(n) = o.name.text.as_ref() {
         return n.clone();
     }
-    if let Some(n) = w.interface.names.get(&o.id).and_then(|s| talks.string(*s as u32)) {
+    if let Some(n) = w.interface().names.get(&o.id).and_then(|s| talks.string(*s as u32)) {
         return n;
     }
     let file = match o.kind {
@@ -713,8 +715,13 @@ pub fn label_keys(
 /// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387) hides it.
 /// An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode) waits until it can,
 /// rather than being taken as done (#158).
-pub fn script_open(tree: Res<SharedTree>, state: rules::State, mut last: Local<bool>) {
-    let want = state.world_map.screen_asked();
+pub fn script_open(
+    tree: Res<SharedTree>,
+    world_map: Res<paragon_core::world::worldmap::WorldMap>,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mut last: Local<bool>,
+) {
+    let want = world_map.screen_asked();
     if want == *last {
         return;
     }
@@ -726,14 +733,10 @@ pub fn script_open(tree: Res<SharedTree>, state: rules::State, mut last: Local<b
         *last = true;
         // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
         // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
-        let status = state.world_map.gui_status();
+        let status = world_map.gui_status();
         if !t.up(Screen::WorldMap)
-            && t.handle_message_set_full_screen_gui_message(
-                Screen::WorldMap.name(),
-                status,
-                state.game_mode_controller.mode(),
-            )
-            .is_some()
+            && t.handle_message_set_full_screen_gui_message(Screen::WorldMap.name(), status, controller.mode())
+                .is_some()
         {
             // Send, 0x006FFFB2
             info!("gui: world map opened (OpenPrimaryWorldMap)");

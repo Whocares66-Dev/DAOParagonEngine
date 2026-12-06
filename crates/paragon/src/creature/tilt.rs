@@ -152,7 +152,7 @@ fn tilt(
     if !rules::has_rules(world) || !world.contains_resource::<Install>() || !world.contains_resource::<Ground>() {
         return;
     }
-    let mode = rules::rules(world).game_mode_controller.mode();
+    let mode = rules::rules(world).game_mode_controller().mode();
     let install = world.resource::<Install>().0.clone();
     let data = InstallData::new(&install, None);
     let mut state_of = |row: i32| {

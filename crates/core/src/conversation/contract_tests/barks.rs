@@ -127,7 +127,7 @@ fn a_bark_line_of_a_dialogues_participant_is_refused() {
     ];
     for (case, mode, speaker, refused) in cases {
         if mode != GameMode::Explore {
-            w.game_mode_controller.set_mode_for_test(mode);
+            w.game_mode_controller_mut().set_mode_for_test(mode);
         }
         let in_dialogue = speaker_in_dialogue(&w, speaker);
         assert_eq!(in_dialogue, refused, "{case}");
@@ -457,11 +457,11 @@ fn barks_stand_still_outside_explore_and_combat() {
     s.ask();
     s.take();
     s.bark_events();
-    s.world.game_mode_controller.set_mode_for_test(GameMode::Gui);
+    s.world.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
     s.barks(10.0, &|_| None);
     s.barks(10.0, &|_| None);
     assert_eq!(s.bark_events(), (vec![], vec![]), "past its 7 seconds, nothing moves");
-    s.world.game_mode_controller.set_mode_for_test(GameMode::Explore);
+    s.world.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
     s.barks(0.0, &|_| None);
     assert_eq!(
         s.bark_events().0,

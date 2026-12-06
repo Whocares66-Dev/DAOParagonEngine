@@ -81,7 +81,7 @@ impl SaveWorker {
     /// before) comes before it ([`World::finish_save`]). The worker's `default` case alone (a step of 0 or past 11, which
     /// no save reaches) files the mode the request came from (`SetGameMode` at 0x006C6520's end).
     pub fn finish(self, world: &mut World) {
-        world.save_marks.save_written();
+        world.save_marks_mut().save_written();
         world.mark_loading_finished();
     }
 }

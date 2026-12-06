@@ -526,18 +526,18 @@ fn a_cut_actions_values_follow_its_curves() {
 fn a_save_keeps_nothing() {
     let mut files = install();
     let mut world = crate::world::World::default();
-    world.frame_effects = started(&mut files);
+    *world.frame_effects_mut() = started(&mut files);
     let high = values(&[("Glow", 3.0)]);
     enter(
-        &mut world.frame_effects,
+        world.frame_effects_mut(),
         "area",
         &[("da_bloom", high.as_slice())],
         None,
         &mut files,
     );
-    world.frame_effects.set_effect_resource("da_bloom", "Glow", 8.0);
+    world.frame_effects_mut().set_effect_resource("da_bloom", "Glow", 8.0);
     world.unload_module(crate::world::World::default());
-    let e = &mut world.frame_effects;
+    let e = world.frame_effects_mut();
     assert!(!e.has_area("area") && e.current_area().is_none());
     assert!(
         e.blur().is_some() && e.dialogue_dof().is_some(),

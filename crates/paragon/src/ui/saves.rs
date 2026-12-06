@@ -481,7 +481,7 @@ fn handle_message_refresh_heroes_for_import_message(
     install: &daolib_sys::Index,
     talks: &Talks,
 ) {
-    let heroes = heroes(install, talks, Some(&world.module_name));
+    let heroes = heroes(install, talks, Some(&world.module_lists().module_name));
     heroes_for_import(&mut tree.0.lock().unwrap(), heroes);
 }
 
@@ -802,13 +802,13 @@ pub fn run_jobs(world: &mut World) {
             Err(e) => Err((paragon_core::gui::load_slot::SlotLoad::Unreadable, e)),
         };
         let loaded = outcome.map_err(|(failure, e)| {
-            let interface = &mut rules::rules_mut(world).interface;
+            let interface = rules::rules_mut(world).interface_mut();
             interface.load_game_from_slot(failure);
             e
         });
         if let (Ok(_), Some((character, slot, kind))) = (&loaded, job.load_as) {
             rules::rules_mut(world)
-                .interface
+                .interface_mut()
                 .load_game_from_slot(paragon_core::gui::load_slot::SlotLoad::Loaded { character, slot, kind });
         }
         match loaded {
@@ -932,7 +932,7 @@ pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// (`TokenManager::ClearObject` at 0x007318ED): no container is shown any more.
 pub(crate) fn inventory_let_go(t: &mut paragon_core::gui::tree::Tree, world: &mut paragon_core::world::World) {
     t.category = 0;
-    world.interface.open_container = None;
+    world.interface_mut().open_container = None;
 }
 
 fn close_screens(world: &mut World) {
@@ -1080,9 +1080,9 @@ mod tests {
             world.module(),
             paragon_core::math::Vec3::ZERO,
         );
-        world.interface.open_container = Some(chest);
+        world.interface_mut().open_container = Some(chest);
         inventory_let_go(&mut tree, &mut world);
-        assert_eq!(world.interface.open_container, None);
+        assert_eq!(world.interface().open_container, None);
         assert!(world.get(chest).is_some(), "the container itself stays");
     }
 

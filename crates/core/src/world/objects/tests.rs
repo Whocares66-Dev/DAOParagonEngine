@@ -248,7 +248,7 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     w.set_movement_enabled(c, true);
     w.set_moving(c, false);
     // Loading: as given.
-    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
     assert_eq!(w.place(c).unwrap().position, Vec3::new(5.0, 0.0, 0.0));
 }
@@ -315,7 +315,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     assert_eq!(w.place(clear).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
     let void = make(&mut w, 45.0);
     assert_eq!(w.place(void).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
-    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
     let loading = make(&mut w, 5.0);
     assert_eq!(w.place(loading).unwrap().position, Vec3::new(5.0, 0.0, 7.0));
 }
@@ -2184,7 +2184,7 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced()
         [Value::Int(1)]
     );
     assert_eq!(asked_conversation(&world), [(initiator, talker, "own".to_string())]);
-    assert_eq!(world.interface.slideshow, None);
+    assert_eq!(world.interface().slideshow, None);
 }
 
 /// BeginConversation (0x0065D9A0): the target as its own initiator asks for the conversation with the controlled creature
@@ -2393,7 +2393,7 @@ fn melee_ring_spot_0x0069a0e0_is_not_a_creatures_nor_a_placeables() {
 /// request the controller's take hands over, none where none was filed.
 fn asked_conversation(world: &World) -> Vec<(u32, u32, String)> {
     world
-        .game_mode_controller
+        .game_mode_controller()
         .requests()
         .iter()
         .filter_map(|r| match &r.data {

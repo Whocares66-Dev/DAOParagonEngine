@@ -601,8 +601,10 @@ fn melee_swing(
     // The row of table 104 for the merged result and the hands that struck, never the attacker's last for that key
     // (`PickNonRepeating` 0x00A3AFE0, the call at 0x007A8A2D).
     let tables = f.game.tables();
-    let crate::world::WorldState { swing_rows, random, .. } = &mut **f.game.world;
-    let row = swing_rows.pick(tables, object, result, mask, random);
+    // The picker is held across the pick, which draws from the world's randoms.
+    let mut swing_rows = std::mem::take(f.game.world.swing_rows_mut());
+    let row = swing_rows.pick(tables, object, result, mask, &mut f.game.world.random);
+    *f.game.world.swing_rows_mut() = swing_rows;
     // `HasAnimation(row)` else Attack v1 (0x006A41A0).
     let row = if host.clip(row).is_some() { row } else { ATTACK_SWING };
     let clip = host.clip(row);
