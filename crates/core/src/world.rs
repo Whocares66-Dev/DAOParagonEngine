@@ -143,7 +143,10 @@ pub struct WorldState {
     pub deathblow_ends: Vec<u32>,
     /// Creatures whose manual placement a command's end let go (`CCCreature::EndManualPlacement` 0x006BA870, slot +0x178, from
     /// `DeathblowEnd` 0x00747360 and `ExecuteEffectEnd` 0x00747250): each is snapped to the ground, a blow's attacker before its
-    /// safe place is looked for (`Functions::deathblow_safe_places`).
+    /// safe place is looked for (`Functions::deathblow_safe_places`). Paragon's deferral, not the exe's: 0x006BA870 calls
+    /// `SnapToGround(0)` inside itself. It stays until a command's end is handed a `Game` (#350 family 1): the snap asks
+    /// the level through the tables, and the command's end (`World::command_completed`, reached from `complete`, the
+    /// clears and every other way a command ends) holds no tables, the same wait as its immediate COMMAND_COMPLETE's.
     pub placement_snaps: Vec<u32>,
     /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
     /// ([`crate::animation::sync_align::SyncRequest`]).
