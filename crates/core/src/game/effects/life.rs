@@ -551,7 +551,7 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mu
     if let Some(listed) = listed_mut(game.world, holder, id, at) {
         listed.engine.set_flags(e.engine.flags().to_vec());
     }
-    if is_lone_simulated_death(game.world, holder, e) {
+    if is_lone_simulated_death(game.world, holder, &e) {
         super::death::on_revive(game.world, holder);
     }
     if e.kind == TYPE_UPKEEP {
