@@ -1060,10 +1060,10 @@ impl CameraShake {
 
     /// `CameraRigShake::Update` (0x006C2440): while the time is short of the length, the offset is `sin(f_x p) a_x (1 - p)` and
     /// `cos(f_y p) a_y (1 - p)` for the progress `p`, so it dies away; at the end the time is set to the length and the offset
-    /// to zero. After the end nothing changes. It is given the frame's time as `CameraRig::Update` (0x006C4C60) does, at most the
-    /// manager's step (0x006C4C82: the cap that update takes at its start, 0x00C038F4; the shake is stepped last, 0x006C4E90), so a long frame does not run it faster.
+    /// to zero. After the end nothing changes. Its one caller, `CameraRig::Update` (0x006C4C60, [`CameraRig::update_around`]),
+    /// gives it the frame's time already capped at the manager's step (0x006C4C82; the shake is stepped last, 0x006C4E90), so
+    /// a long frame does not run it faster.
     pub fn update(&mut self, dt: f32) {
-        let dt = dt.min(MANAGER_STEP);
         if !self.running() {
             return;
         }

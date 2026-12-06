@@ -965,17 +965,17 @@ mod tests {
         assert_eq!(shake.offset(), last);
     }
 
-    /// `CameraRig::Update` (0x006C4C82) caps the frame's time at the manager's step (0x00C038F4) before the shake's update:
-    /// a 10 s frame moves a 1 s shake on by `MANAGER_STEP` only.
+    /// `CameraRig::Update` (0x006C4C82) caps the frame's time at the manager's step (0x00C038F4) before the shake's update
+    /// (0x006C4E90): a 10 s frame moves a 1 s shake on by `MANAGER_STEP` only.
     #[test]
-    fn update_0x006c2440_steps_at_most_the_managers_step() {
-        let mut shake = CameraShake::default();
-        assert!(shake.start([1.0, 0.0], [1.0, 0.0], 1.0));
-        shake.update(10.0);
-        assert!(shake.running());
-        shake.update(0.0);
+    fn camera_rig_update_0x006c4c60_steps_the_shake_at_most_the_managers_step() {
+        let mut rig = CameraRig::default();
+        assert!(rig.shake.start([1.0, 0.0], [1.0, 0.0], 1.0));
+        rig.update_blends(10.0);
+        assert!(rig.shake.running());
+        rig.shake.update(0.0);
         let p = MANAGER_STEP;
-        let at = shake.offset();
+        let at = rig.shake.offset();
         assert!((at.x - p.sin() * (1.0 - p)).abs() < 1e-6, "{at:?}");
     }
 
