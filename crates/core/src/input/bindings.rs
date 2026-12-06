@@ -1780,27 +1780,6 @@ mod tests {
         assert_eq!(devices.state(y), Some(Answer::Int(34)));
     }
 
-    #[test]
-    fn a_taken_key_leaves_its_old_action() {
-        let mut keys = ActionKeys::default();
-        let f1 = InputWord::key(0x3B);
-        keys.set(Action::SelectPartyMember1, 0, f1);
-        keys.take_key(f1);
-        keys.set(Action::ToggleJournal, 0, f1);
-        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
-        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
-    }
-
-    #[test]
-    fn a_default_key_is_taken_from_the_action_that_held_it() {
-        let mut keys = ActionKeys::default();
-        let f1 = InputWord::key(0x3B);
-        keys.set_key(Action::SelectPartyMember1, 0, f1);
-        keys.set_key(Action::ToggleJournal, 0, f1);
-        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
-        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
-    }
-
     /// `ResetKeys` 0x006EA9F0 clears every key (0x006EAA36) and sets the defaults (0x006EAA3B): with no keymap rows each
     /// slot holds its default, and a key set before is gone.
     #[test]

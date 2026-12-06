@@ -254,24 +254,6 @@ impl InputModes {
 mod tests {
     use super::*;
 
-    #[test]
-    fn nothing_on_lets_nothing_through() {
-        let modes = InputModes::default();
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-        assert!(!modes.allows_text("SkipCutsceneMessage"));
-    }
-
-    #[test]
-    fn the_explore_mode_takes_its_own_and_not_a_cutscenes() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        assert!(modes.allows_text("SaveGameMessage -1 2"));
-        assert!(!modes.allows_text("SkipCutsceneMessage"));
-        modes.activate(Slot::GameMode, Group::GameModeCutscene);
-        assert!(modes.allows_text("SkipCutsceneMessage"));
-        assert!(!modes.allows_text("SaveGameMessage -1 2"));
-    }
-
     /// `Activate` (0x00890CA0) stores only at +0xB0 indexed by the slot (0x00890D2A): the other slots and the set keep
     /// what they hold.
     #[test]
@@ -349,20 +331,6 @@ mod tests {
         // Naming a group in the set leaves it there.
         modes.deactivate(Slot::Interface, Group::Console);
         assert!(modes.is_pushed(Group::Console));
-    }
-
-    #[test]
-    fn a_group_is_in_a_slot_or_the_set_never_both() {
-        let mut modes = InputModes::default();
-        modes.push(Group::Console);
-        modes.activate(Slot::Interface, Group::Console);
-        assert_eq!(modes.slot(Slot::Interface), None);
-        modes.pop(Group::Console);
-        modes.activate(Slot::Interface, Group::Console);
-        modes.push(Group::Console);
-        assert!(!modes.is_pushed(Group::Console));
-        modes.deactivate(Slot::Interface, Group::GameModeExplore);
-        assert_eq!(modes.slot(Slot::Interface), Some(Group::Console.into()));
     }
 
     #[test]

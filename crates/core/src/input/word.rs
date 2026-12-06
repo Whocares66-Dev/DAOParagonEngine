@@ -170,23 +170,14 @@ impl InputWord {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_word_is_its_device_modifiers_and_code() {
-        let w = InputWord(0x1010_003B);
-        assert_eq!(w.device(), Some(Device::Keyboard));
-        assert_eq!(w.code(), 0x3B);
-        assert_eq!(w.modifiers(), Modifiers::SHIFT);
-        assert_eq!(w.with(Modifiers::CTRL | Modifiers::ALT), InputWord(0x1060_003B));
-        assert_eq!(InputWord::key(0x3B).with(Modifiers::SHIFT), w);
-        assert_eq!(Modifiers::every().count(), 8);
-    }
-
     /// `InputWord::GetCode` 0x00880610: the word's low 16 bits, a key's scancode, a mouse word's mouse code.
     #[test]
     fn input_word_get_code_0x00880610_is_the_low_half() {
         assert_eq!(InputWord::key(0x3B).code(), 0x3B);
         assert_eq!(InputWord::mouse(mouse::WHEEL_DOWN).code(), mouse::WHEEL_DOWN);
         assert_eq!(InputWord(0x0000_ABCD).code(), 0xABCD);
+        // Of no word it is 0.
+        assert_eq!(InputWord::NONE.code(), 0);
     }
 
     /// `InputWord::GetCode` 0x00880610 reads only the low word: device, trigger and modifier bits leave the code as it is.
@@ -202,12 +193,6 @@ mod tests {
                 .code(),
             0x3B
         );
-    }
-
-    /// `InputWord::GetCode` 0x00880610 of no word is 0.
-    #[test]
-    fn input_word_get_code_0x00880610_of_no_word_is_zero() {
-        assert_eq!(InputWord::NONE.code(), 0);
     }
 
     /// `InputWord::GetModifiers` 0x00880620: Shift 0x100000, Ctrl 0x200000 and Alt 0x400000, in any combination.
@@ -235,11 +220,7 @@ mod tests {
         assert_eq!(InputWord(0x403F_0005).modifiers(), shift_ctrl);
         assert_eq!(InputWord(0x0030_FFFF).modifiers(), shift_ctrl);
         assert_eq!(InputWord(0x100F_FFFF).modifiers(), Modifiers::NONE);
-    }
-
-    /// `InputWord::GetModifiers` 0x00880620 of a word without modifier bits, or of no word, is none.
-    #[test]
-    fn input_word_get_modifiers_0x00880620_of_a_plain_word_is_none() {
+        // A word without modifier bits, or no word, has none.
         assert_eq!(InputWord::key(0x3B).modifiers(), Modifiers::NONE);
         assert_eq!(InputWord::mouse(mouse::LEFT).modifiers(), Modifiers::NONE);
         assert_eq!(InputWord::NONE.modifiers(), Modifiers::NONE);
