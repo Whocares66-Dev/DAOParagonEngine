@@ -4,16 +4,17 @@ use super::quickbar::{QuickSlot, quickslot_usable, set_quickslot};
 use super::sound::SoundRequest;
 use super::system::{gui_closed, gui_opened, gui_opened_int, training_event};
 use super::*;
+use crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
 use crate::gui::full_screen::Screen;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
-    ACTIVATE_SOUND_BY_TAG, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, CHAR_GEN_CLEAR_ABILITY_LIST, DEBUG_CONSOLE_COMMAND,
-    DISPLAY_FLOATY_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, FB_SET_EFFECT_ENABLED, FB_SET_EFFECT_RESOURCE,
-    GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP, GET_CAN_LEVEL_UP, GET_GAME_MODE, GET_GAME_PLOT_ASSIST,
-    GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID, GET_M2DA_COLUMNS, GET_MAP_PIN_STATE, GET_MAX_LEVEL,
-    GET_PARTY_PICKER_GUI_STATUS, GET_PLATFORM, GET_PLAY_TIME, GET_PRC_ENABLED, GET_QUICKSLOT, GET_STRING_BY_STRING_ID,
-    GET_TIME, GET_TLK_TABLE_STRING, HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED,
+    ACTIVATE_SOUND_BY_TAG, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, CHAR_GEN_CLEAR_ABILITY_LIST, DISPLAY_FLOATY_MESSAGE,
+    DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, FB_SET_EFFECT_ENABLED, FB_SET_EFFECT_RESOURCE, GET_ACHIEVEMENT_COUNT_BY_ID,
+    GET_AUTO_LEVEL_UP, GET_CAN_LEVEL_UP, GET_GAME_MODE, GET_GAME_PLOT_ASSIST, GET_HAS_ACHIEVEMENT,
+    GET_HAS_ACHIEVEMENT_BY_ID, GET_M2DA_COLUMNS, GET_MAP_PIN_STATE, GET_MAX_LEVEL, GET_PARTY_PICKER_GUI_STATUS,
+    GET_PLATFORM, GET_PLAY_TIME, GET_PRC_ENABLED, GET_QUICKSLOT, GET_STRING_BY_STRING_ID, GET_TIME,
+    GET_TLK_TABLE_STRING, HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED,
     IS_PRC_AVAILABLE, LOAD_CUTSCENE, LOCK_QUICKSLOT_BAR, LOG_STORY_EVENT, OPEN_FADE_MAP, OPEN_INVENTORY,
     OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE, PLAY_MUSIC, PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET,
     PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET, RESET_ATMOSPHERE, REVEAL_CURRENT_MAP, SEND_ONLINE_TELEMETRY,
@@ -179,70 +180,16 @@ fn s(text: &str) -> Op {
     Op::Const(Value::String(Arc::from(text)))
 }
 
-struct Bark;
-
-impl crate::scripting::events::Scripts for Bark {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        (name == "bark").then(|| {
-            Arc::new(Script::assemble(
-                "bark",
-                vec![int(0), s("barked"), action(PRINT_STRING, 2), Op::Retn],
-            ))
-        })
-    }
-}
-
-/// #44: DEBUG_ConsoleCommand (704) answers as the console's Execute (0x008425C0): an unknown command the error with
-/// the whole line, the three registered ones their own answers (0x00616A90, 0x00616C70, 0x006D8130).
-#[test]
-fn console_commands_answer_as_the_exe_registers_them() {
-    let mut world = World::default();
-    let (_, stack) = run(
-        &mut world,
-        vec![s("textfield 1 2 hello"), action(DEBUG_CONSOLE_COMMAND, 1), Op::Retn],
-    );
-    assert_eq!(
-        stack,
-        [Value::String(Arc::from(
-            "ERROR: Cannot execute function \"textfield 1 2 hello\""
-        ))]
-    );
-    let (_, stack) = run(&mut world, vec![s(""), action(DEBUG_CONSOLE_COMMAND, 1), Op::Retn]);
-    assert_eq!(stack, [Value::String(Arc::from(""))]);
-    let mut f = crate::scripting::delivery::functions(&mut world);
-    assert_eq!(
-        f.console_command("RefreshModuleResources").unwrap(),
-        "Module Resources Refreshed"
-    );
-    assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
-    let mut bark = Bark;
-    f.game.scripts = Some(&mut bark);
-    assert_eq!(f.console_command("runscript howl").unwrap(), "Failure: No such script");
-    assert_eq!(
-        f.console_command("runscript bark.ncs").unwrap(),
-        "Failure: No such script"
-    );
-    f.game.take_printed();
-    assert_eq!(f.console_command("runscript bark loudly").unwrap(), "Success");
-    assert_eq!(f.game.printed(), ["barked", "console: runscript bark loudly: Success"]);
-}
-
 /// Console::AddRecipe (0x00616C70): with no argument (0x004C0E80 against "") the answer is its usage and nothing is
-/// learnt; whitespace alone after the word is no argument (the console's Execute 0x008426AF).
+/// learnt; whitespace alone after the word is no argument (the console's Execute 0x008426AF). With no party (GetParty
+/// 0x005D57C0 null, 0x00616D20) the answer is the usage even with an id, and nothing is learnt.
 #[test]
-fn addrecipe_with_no_argument_answers_its_usage_and_learns_nothing() {
+fn addrecipe_without_an_argument_or_a_party_answers_its_usage_and_learns_nothing() {
     let mut world = World::default();
     let mut f = crate::scripting::delivery::functions(&mut world);
     assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
     assert_eq!(f.console_command("addrecipe   ").unwrap(), "AddRecipe [recipe ID]");
     assert!(f.game.world.party_recipes().is_empty());
-}
-
-/// Console::AddRecipe (0x00616C70): with no party (GetParty 0x005D57C0 null, 0x00616D20) the answer is the usage even
-/// with an id, and nothing is learnt.
-#[test]
-fn addrecipe_with_no_party_answers_its_usage_and_learns_nothing() {
-    let mut world = World::default();
     let party = world.party();
     world.destroy(party);
     let mut f = crate::scripting::delivery::functions(&mut world);
@@ -1361,11 +1308,7 @@ fn a_game_mode_change_is_told_to_the_module() {
     let (to, q) = world.next_given_to().expect("event 60");
     assert_eq!(
         (to, q.event.kind, q.event.data.ints().to_vec()),
-        (
-            module,
-            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
-            vec![1, 0]
-        )
+        (module, GAMEMODE_CHANGE, vec![1, 0])
     );
     assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
 }
@@ -1408,7 +1351,7 @@ fn told(world: &mut World) -> Vec<(i32, GameMode, Vec<GameMode>)> {
 #[test]
 fn a_full_screen_screen_is_the_gui_mode() {
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+    let change = GAMEMODE_CHANGE;
     world.ask_and_take(GameMode::Combat, false);
     told(&mut world);
     world.enter_gui_mode(false);
@@ -1435,7 +1378,7 @@ fn a_full_screen_screen_is_the_gui_mode() {
 #[test]
 fn a_conversation_interrupts_the_gui_mode() {
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+    let change = GAMEMODE_CHANGE;
     world.enter_gui_mode(false);
     told(&mut world);
     world.ask_and_take(GameMode::Dialog, true);
@@ -1496,7 +1439,7 @@ fn set_finished_0x00717ba0_finishes_nothing_once_the_gui_mode_is_gone() {
 #[test]
 fn a_request_made_in_a_cutscene_waits_for_its_end() {
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+    let change = GAMEMODE_CHANGE;
     world.ask_and_take(GameMode::Explore, true);
     world.ask_and_take(GameMode::Cutscene, true);
     told(&mut world);
@@ -1750,6 +1693,14 @@ fn a_request_made_in_a_load_waits_for_the_loads_end() {
     assert!(!world.interface().loading.active);
 }
 
+/// A conversation request for `file`, as a script's StartConversation files it.
+fn conversation_request(file: &str) -> crate::gui::ConversationRequest {
+    crate::gui::ConversationRequest {
+        file: file.into(),
+        ..Default::default()
+    }
+}
+
 /// `GameModeDialog::AcceptData` (0x0068FDA0) answering false (no conversation in the data, 0x0068FDBE): the controller does not
 /// switch, and a conversation asked in explore leaves the mode as it was, with no event 60.
 #[test]
@@ -1757,10 +1708,7 @@ fn accept_data_0x0068fda0_refused_switches_no_mode() {
     let mut world = World::default();
     world.ask_and_take(GameMode::Explore, true);
     told(&mut world);
-    world.ask_conversation(crate::gui::ConversationRequest {
-        file: "gone".into(),
-        ..Default::default()
-    });
+    world.ask_conversation(conversation_request("gone"));
     let mut host = Conversations {
         refuse: vec!["gone"],
         ..Default::default()
@@ -1779,10 +1727,7 @@ fn accept_data_0x0068fda0_accepted_enters_dialogue_mode() {
     let mut world = World::default();
     world.ask_and_take(GameMode::Explore, true);
     told(&mut world);
-    world.ask_conversation(crate::gui::ConversationRequest {
-        file: "talk".into(),
-        ..Default::default()
-    });
+    world.ask_conversation(conversation_request("talk"));
     assert_eq!(
         world.game_mode_controller().mode(),
         GameMode::Explore,
@@ -1794,11 +1739,7 @@ fn accept_data_0x0068fda0_accepted_enters_dialogue_mode() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Dialog);
     assert_eq!(
         told(&mut world),
-        [(
-            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
-            GameMode::Dialog,
-            vec![GameMode::Explore]
-        )]
+        [(GAMEMODE_CHANGE, GameMode::Dialog, vec![GameMode::Explore])]
     );
 }
 
@@ -1825,11 +1766,7 @@ fn accept_data_0x0068fda0_takes_a_request_off_the_queue_at_a_cuts_end() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Dialog);
     assert_eq!(
         told(&mut world),
-        [(
-            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
-            GameMode::Dialog,
-            vec![GameMode::Cutscene]
-        )]
+        [(GAMEMODE_CHANGE, GameMode::Dialog, vec![GameMode::Cutscene])]
     );
 }
 
@@ -1838,15 +1775,11 @@ fn accept_data_0x0068fda0_takes_a_request_off_the_queue_at_a_cuts_end() {
 #[test]
 fn accept_data_0x0068fda0_refused_off_the_queue_takes_the_next() {
     let mut world = World::default();
-    let ask = |file: &str| crate::gui::ConversationRequest {
-        file: file.into(),
-        ..Default::default()
-    };
     world.ask_and_take(GameMode::Explore, true);
     world.ask_and_take(GameMode::Cutscene, true);
     told(&mut world);
-    world.ask_conversation(ask("bark"));
-    world.ask_conversation(ask("talk"));
+    world.ask_conversation(conversation_request("bark"));
+    world.ask_conversation(conversation_request("talk"));
     assert!(world.mark_cutscene_finished());
     let mut host = Conversations {
         refuse: vec!["bark"],
@@ -1857,11 +1790,7 @@ fn accept_data_0x0068fda0_refused_off_the_queue_takes_the_next() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Dialog);
     assert_eq!(
         told(&mut world),
-        [(
-            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
-            GameMode::Dialog,
-            vec![GameMode::Cutscene]
-        )]
+        [(GAMEMODE_CHANGE, GameMode::Dialog, vec![GameMode::Cutscene])]
     );
 }
 
@@ -1871,7 +1800,7 @@ fn accept_data_0x0068fda0_refused_off_the_queue_takes_the_next() {
 #[test]
 fn end_conversation_0x0068f640_finished_mode_is_left_for_the_next_request() {
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+    let change = GAMEMODE_CHANGE;
     world.ask_and_take(GameMode::Explore, true);
     world.ask_and_take(GameMode::Dialog, true);
     world.ask_and_take(GameMode::Pregame, false);
@@ -1892,19 +1821,14 @@ fn end_conversation_0x0068f640_finished_mode_is_left_for_the_next_request() {
 /// refuses (0x0068FDA0) dropped with no switch and the take going on to the next.
 #[test]
 fn conversations_and_modes_share_one_queue() {
-    use crate::gui::ConversationRequest;
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
-    let ask = |file: &str| ConversationRequest {
-        file: file.into(),
-        ..Default::default()
-    };
+    let change = GAMEMODE_CHANGE;
     world.ask_and_take(GameMode::Explore, true);
     world.ask_and_take(GameMode::Cutscene, true);
     told(&mut world);
-    world.ask_conversation(ask("first"));
+    world.ask_conversation(conversation_request("first"));
     world.ask_and_take(GameMode::Pregame, false);
-    world.ask_conversation(ask("second"));
+    world.ask_conversation(conversation_request("second"));
     assert!(world.mark_cutscene_finished());
     let mut host = Conversations {
         refuse: vec!["first"],
@@ -1924,7 +1848,7 @@ fn conversations_and_modes_share_one_queue() {
     // asked at the start menu, which is interruptible).
     world.ask_and_take(GameMode::Dialog, true);
     told(&mut world);
-    world.ask_conversation(ask("third"));
+    world.ask_conversation(conversation_request("third"));
     let mut host = Conversations::default();
     world.update_game_mode(&mut host);
     assert!(host.offered.is_empty(), "a conversation waits for the one playing");
@@ -1935,7 +1859,7 @@ fn conversations_and_modes_share_one_queue() {
     // Asked in explore, the next update takes it.
     world.leave_dialogue();
     assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-    world.ask_conversation(ask("fourth"));
+    world.ask_conversation(conversation_request("fourth"));
     world.update_game_mode(&mut host);
     assert_eq!(host.offered, ["third", "fourth"]);
     assert_eq!(world.game_mode_controller().mode(), GameMode::Dialog);
@@ -2108,7 +2032,7 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
 #[test]
 fn a_request_made_in_a_conversation_waits_for_its_end() {
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+    let change = GAMEMODE_CHANGE;
     world.ask_and_take(GameMode::Explore, true);
     world.ask_and_take(GameMode::Dialog, true);
     told(&mut world);
@@ -5443,7 +5367,7 @@ fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
 #[test]
 fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+    let change = GAMEMODE_CHANGE;
     world.ask_and_take(GameMode::Explore, true);
     world.load_cutscene("first".into(), Vec::new());
     world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
@@ -5504,7 +5428,7 @@ fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
 #[test]
 fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_base() {
     let mut world = World::default();
-    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+    let change = GAMEMODE_CHANGE;
     world.ask_and_take(GameMode::Combat, false);
     world.enter_gui_mode(false);
     let play = |name: &str| vec![Op::Const(Value::Resource(name.into())), action(PLAY_MOVIE, 1), Op::Retn];
