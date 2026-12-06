@@ -7,9 +7,9 @@ fn one_writer(_state: rules::StateMut) {}
 
 fn another_writer(_state: rules::StateMut) {}
 
-fn a_reader(_state: rules::State) {}
+fn a_reader(_state: Res<paragon_core::world::WorldState>) {}
 
-fn another_reader(_state: rules::State) {}
+fn another_reader(_state: Res<paragon_core::world::WorldState>) {}
 
 fn an_exclusive_user(_world: &mut World) {}
 

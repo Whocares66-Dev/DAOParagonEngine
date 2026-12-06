@@ -420,7 +420,6 @@ pub fn map_view(
 pub fn world_map_view(
     In(told): In<MapViewTold>,
     tree: Res<SharedTree>,
-    mut state: rules::StateMut,
     (objects, mut map_icons): (
         Res<paragon_core::world::state::object_table::Objects>,
         Query<&mut paragon_core::world::creature::minimap::MapIcon>,

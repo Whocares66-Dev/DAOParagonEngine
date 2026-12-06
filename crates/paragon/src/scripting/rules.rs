@@ -34,20 +34,6 @@ use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
 
-/// The rules' state read, for a system that reads no object.
-#[derive(SystemParam)]
-pub(crate) struct State<'w> {
-    state: Res<'w, WorldState>,
-}
-
-impl std::ops::Deref for State<'_> {
-    type Target = WorldState;
-
-    fn deref(&self) -> &WorldState {
-        &self.state
-    }
-}
-
 /// The rules' state written, for a system that touches no object. Written through `DerefMut`, the state is marked
 /// changed, as a `ResMut` is.
 #[derive(SystemParam)]

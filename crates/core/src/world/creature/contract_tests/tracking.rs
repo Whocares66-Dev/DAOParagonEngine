@@ -26,7 +26,7 @@ fn survival(w: &World) -> crate::game::combat::perception::Survival {
 
 /// Whether the party's tracked set holds `c`.
 fn tracked(w: &World, c: u32) -> bool {
-    w.tracked.contains(&c)
+    w.tracking().tracked.contains(&c)
 }
 
 /// The party a tracking row works out: the hero's level and abilities, and a member's, killed after it joins or not.

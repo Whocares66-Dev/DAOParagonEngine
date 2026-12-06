@@ -1,15 +1,13 @@
 //! The interface's queues the host drains: the save requests; and, for the tests, the notices and alerts told to it
 //! ([`crate::world::World::tell`]) in the shapes the tests read.
 
-use crate::world::WorldState;
-
 /// DoAutoSave's request (513), taken: whether a script asked for an autosave since the host last looked.
-pub fn take_autosave(world: &mut WorldState) -> bool {
+pub fn take_autosave(world: &mut crate::world::World) -> bool {
     std::mem::take(&mut world.interface_mut().autosave_asked)
 }
 
 /// SaveGamePostCampaign's request (kind 3, 0x00660BE0), taken: whether the script asked since the host last looked.
-pub fn take_post_campaign_save(world: &mut WorldState) -> bool {
+pub fn take_post_campaign_save(world: &mut crate::world::World) -> bool {
     std::mem::take(&mut world.interface_mut().post_campaign_save_asked)
 }
 
