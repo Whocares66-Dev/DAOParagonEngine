@@ -3,7 +3,6 @@
 //! else a getter pushes its default and a setter does nothing. The prices they change are
 //! [`crate::game::store::Store`]'s.
 
-use crate::game::store::{get, get_mut};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -22,7 +21,7 @@ impl Functions<'_> {
     pub(crate) fn get_store_money(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
-            get(self.game.world, store).map_or(NO_STORE_COPPER, |s| s.money()),
+            self.game.world.store(store).map_or(NO_STORE_COPPER, |s| s.money()),
         ));
         Ok(())
     }
@@ -32,7 +31,10 @@ impl Functions<'_> {
     pub(crate) fn get_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
-            get(self.game.world, store).map_or(NO_STORE_COPPER, |s| s.max_buy_price()),
+            self.game
+                .world
+                .store(store)
+                .map_or(NO_STORE_COPPER, |s| s.max_buy_price()),
         ));
         Ok(())
     }
@@ -44,7 +46,10 @@ impl Functions<'_> {
     pub(crate) fn get_store_mark_up_or_down(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
-            get(self.game.world, store).map_or(NO_STORE_PERCENT, |s| s.max_buy_price()),
+            self.game
+                .world
+                .store(store)
+                .map_or(NO_STORE_PERCENT, |s| s.max_buy_price()),
         ));
         Ok(())
     }
@@ -54,7 +59,7 @@ impl Functions<'_> {
     pub(crate) fn set_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         let copper = m.pop_int()?;
-        if let Some(s) = get_mut(self.game.world, store) {
+        if let Some(s) = self.game.world.store_mut(store) {
             s.set_max_buy_price(copper);
         }
         Ok(())
@@ -64,7 +69,7 @@ impl Functions<'_> {
     pub(crate) fn set_store_mark_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         let percent = m.pop_int()?;
-        if let Some(s) = get_mut(self.game.world, store) {
+        if let Some(s) = self.game.world.store_mut(store) {
             s.set_markup(percent);
         }
         Ok(())
@@ -74,7 +79,7 @@ impl Functions<'_> {
     pub(crate) fn set_store_mark_down(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         let percent = m.pop_int()?;
-        if let Some(s) = get_mut(self.game.world, store) {
+        if let Some(s) = self.game.world.store_mut(store) {
             s.set_markdown(percent);
         }
         Ok(())
@@ -84,7 +89,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use crate::game::items::contract_tests::{Bench, Scene, StoreTables, scene, stock_of};
-    use crate::game::store::{charges, get as data, marks, pays};
+    use crate::game::store::{charges, marks, pays};
     use crate::scripting::commands::names::{
         GET_STORE_MARK_DOWN, GET_STORE_MARK_UP, GET_STORE_MAX_BUY_PRICE, GET_STORE_MONEY, SET_STORE_MARK_DOWN,
         SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE, SET_STORE_MONEY,
@@ -196,7 +201,7 @@ mod tests {
 
     /// The store's money, limit, mark-up and mark-down.
     fn values(s: &Scene) -> [i32; 4] {
-        let d = data(&s.b.w, s.store).unwrap();
+        let d = s.b.w.store(s.store).unwrap();
         [d.money(), d.max_buy_price(), d.markup(), d.markdown()]
     }
 

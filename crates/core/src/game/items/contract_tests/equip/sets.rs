@@ -798,7 +798,7 @@ fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
             let [O(item)] = made[..] else { panic!("{made:?}") };
             item
         };
-        let worn: Vec<u32> = (0..worn_count as i32)
+        let worn: Vec<u32> = (0..worn_count)
             .map(|slot| {
                 let item = tagged(&mut b);
                 assert!(b.equip(c, item, slot, ACTIVE), "{case}");

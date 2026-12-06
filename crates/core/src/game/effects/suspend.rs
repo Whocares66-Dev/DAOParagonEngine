@@ -102,8 +102,8 @@ pub(crate) fn apply_all_effects(game: &mut Game<'_>, holder: u32, notify: Notify
 /// invalid (+0x48, 0x007A0E58) is left as it is; any other is applied as it was ([`Applying::Again`]), and what the
 /// apply made of it written back where it is listed.
 ///
-/// The answer is the apply's own, which the walk (`ForEachMatchingEffect` 0x0079F5D0) drops the effect on where it is
-/// 1. The one handler that answers 1 for a listed effect on a holder that is there is the visual effect's
+/// The answer is the apply's own, which the walk (`ForEachMatchingEffect` 0x0079F5D0) drops the effect on where it
+/// is 1. The one handler that answers 1 for a listed effect on a holder that is there is the visual effect's
 /// (`ApplyVisualEffect` 0x007A00A0, the `return 1` at 0x007A00E4, which the marker's `ApplyInteractiveMarker`
 /// 0x007A01A0 answers in turn): an instant effect whose visual is not made, on a holder now drawn past the last level
 /// that shows one (`ShouldStartEffectVisual` 0x007C4A60). Every other refusal of an effect applied again is a 3 (an

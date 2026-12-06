@@ -1182,12 +1182,8 @@ fn a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen() {
         holds,
     } in CASES
     {
-        let (mut w, c) = make();
-        assert_eq!(
-            execute_effect_holds_dead(&mut w, &HOLD_ROWS, c, playing),
-            holds,
-            "{case}"
-        );
+        let (w, c) = make();
+        assert_eq!(execute_effect_holds_dead(&w, &HOLD_ROWS, c, playing), holds, "{case}");
     }
 }
 

@@ -51,9 +51,9 @@ fn a_scripts_terms_are_held_unclamped_and_used_at_once() {
         (charges(&s.b.w, store, sword, 1), pays(&s.b.w, store, sword, 1)),
         (14, -1)
     );
-    assert_eq!(get(&s.b.w, store).unwrap().max_buy_price(), 90);
+    assert_eq!(s.b.w.store(store).unwrap().max_buy_price(), 90);
     assert!(
-        !get(&s.b.w, store).unwrap().will_buy(2, 91),
+        !s.b.w.store(store).unwrap().will_buy(2, 91),
         "over the new most for a sale"
     );
 }
@@ -141,7 +141,7 @@ fn a_saved_store_keeps_its_four_numbers_and_both_lists() {
         d.money = Some(500);
         d.will_not_buy = vec![30];
     }));
-    get_mut(&mut s.b.w, s.store).unwrap().set_markup(120);
+    s.b.w.store_mut(s.store).unwrap().set_markup(120);
     let want = StoreFields {
         markup: Some(120),
         markdown: Some(25),
@@ -150,7 +150,7 @@ fn a_saved_store_keeps_its_four_numbers_and_both_lists() {
         will_not_buy: vec![30],
         will_only_buy: Vec::new(),
     };
-    assert_eq!(get(&s.b.w, s.store).unwrap().fields(), want);
+    assert_eq!(s.b.w.store(s.store).unwrap().fields(), want);
 }
 
 /// A saved store's load: the template's stock (arrows) with WillNotBuy 30, the save's numbers, rows and stock (a sword).
@@ -189,7 +189,7 @@ fn loaded() -> (Scene, u32, usize) {
 #[test]
 fn a_loaded_store_is_its_templates_terms_then_its_saves() {
     let (s, store, _) = loaded();
-    let fields = get(&s.b.w, store).unwrap().fields();
+    let fields = s.b.w.store(store).unwrap().fields();
     assert_eq!((fields.markup, fields.money), (Some(120), Some(500)));
     assert_eq!(fields.will_not_buy, [30, 30], "the template's row, then the save's");
     assert_eq!(s.b.w.script_state(store).unwrap().script, "store_saved");
@@ -305,6 +305,6 @@ fn fields_read_over_a_store_replace_its_numbers_and_append_its_rows() {
         (150, 60),
         "a new store: the area's fields over the template's"
     );
-    let made = get(&s.b.w, id).unwrap();
+    let made = s.b.w.store(id).unwrap();
     assert!(made.will_buy(27, 1) && !made.will_buy(2, 1));
 }

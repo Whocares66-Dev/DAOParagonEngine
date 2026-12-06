@@ -102,8 +102,8 @@ impl Controller {
     /// `CreatePhysicsController` (0x006B1ED0) from the creature's controller height (`GetControllerHeight` 0x0069EE10,
     /// capped once by the caller, [`controller_wanted`]; an active party member's then floored) and personal space: s =
     /// 0.6 PerSpace (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the
-    /// cylinder h - 2 s - 0.2, at least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder / 2
-    /// + 0.1 over the feet (+0x784, 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor
+    /// cylinder h - 2 s - 0.2, at least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder /
+    /// 2 + 0.1 over the feet (+0x784, 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor
     /// is the exe's compare: a NaN keeps the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099). The exe's
     /// constants are doubles (0.6 at 0x00B0F500, 0.1 at 0x00AE7D70, 0.2 at 0x00AF7608, 0.5 at 0x00AE70F8; the first
     /// three are floats widened: [`SPACE_SHARE`], [`TENTH`], [`CYLINDER_TRIM`]) and each of s, the cylinder and the
@@ -888,7 +888,7 @@ mod tests {
     /// member's NaN PerSpace is not floored at 0.35, and its sizes are NaN.
     #[test]
     fn a_party_members_nan_personal_space_is_not_floored() {
-        let mut w = World::default();
+        let w = World::default();
         let hero = w.hero();
         let c = controller_of(&w, &apr(1.6, f32::NAN), hero);
         assert!(c.radius.is_nan());

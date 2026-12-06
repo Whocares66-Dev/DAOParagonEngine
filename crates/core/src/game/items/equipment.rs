@@ -64,9 +64,9 @@ const TRAINING_EQUIP: i32 = 0x42F;
 /// (+0x58) or gender (+0x50) than the creature's own (+0x7B0), which the caller has worked out as it wrote the new one.
 /// - The creature is filed under LOD class 1 (+0x240 at 0x006C1551), changed or not.
 /// - A changed appearance has the stats' modal check as for a shapechange (`CheckModalAbilities(0, 0, 1)` 0x0071DEE0 at
-/// 0x006C1591, the force byte clear), the projectiles stuck in it removed (0x00679A00 at 0x006C15AA) and its visual
-/// effects stopped (slot 0x8C at 0x006C15B9, `CCCreature::RemoveVisualEffects` 0x006A9460: `StopAllEffectVisuals`
-/// 0x007A0750 for its holder), which the rebuild's apply of its effects starts again ([`build_model`]).
+///   0x006C1591, the force byte clear), the projectiles stuck in it removed (0x00679A00 at 0x006C15AA) and its visual
+///   effects stopped (slot 0x8C at 0x006C15B9, `CCCreature::RemoveVisualEffects` 0x006A9460: `StopAllEffectVisuals`
+///   0x007A0750 for its holder), which the rebuild's apply of its effects starts again ([`build_model`]).
 /// - Then `BuildModel` (0x006BDC70 at 0x006C16B8) with the change.
 ///
 /// Left, the host's: the scene control (`SetSceneControlled(1)` 0x00698E50 at 0x006C149C, which

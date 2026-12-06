@@ -734,7 +734,7 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
         let mut b = bench();
         b.data
             .ints
-            .insert((BITM_BASE, "equippableslots".into(), HERALDRY_BASE), mask as i32);
+            .insert((BITM_BASE, "equippableslots".into(), HERALDRY_BASE), mask);
         let c = b.stranger();
         let item = b.item_of(HERALDRY_BASE);
         b.data(item).owner = c;

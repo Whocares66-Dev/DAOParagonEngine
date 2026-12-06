@@ -1,6 +1,5 @@
 //! Fixtures the party's tests share.
 
-use crate::test_support::call;
 use crate::game::party::approval::{ApprovalRecord, approval_records, restore_approval};
 use crate::game::party::membership::ACTIVE;
 use crate::game::party::membership::members;
@@ -14,6 +13,7 @@ use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_ENABLED;
 use crate::scripting::value::Value;
 use crate::scripting::value::Value::Int as I;
 use crate::scripting::value::Value::Object as O;
+use crate::test_support::call;
 use crate::test_support::creature;
 use crate::test_support::world;
 use crate::world::World;

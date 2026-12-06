@@ -129,7 +129,7 @@ pub trait Data {
     /// `CCVisualEffect::GetStopMode` (0x007E9AD0) ask the rows 0x1F5 to 0x1F7. They are the lengths of the files the
     /// row's tree names, so they are answered without the visual being drawn. None where the host has no files, or no
     /// such row.
-    fn visual_clip_seconds(&self, _row: i32) -> Option<crate::game::effects::visuals::Clips> {
+    fn visual_clip_seconds(&self, _row: i32) -> Option<crate::rendering::visual_effect::phases::ClipLengths> {
         None
     }
     /// `CCArea::LineOfSight` (0x0067C3F0) over the area shown, between two points as given (the callers add the

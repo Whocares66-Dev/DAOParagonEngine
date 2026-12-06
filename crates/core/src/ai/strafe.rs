@@ -282,7 +282,7 @@ mod tests {
             (false, true, true, [0.25, 0.75, 0.0, 0.0, 0.0, 0.0]),
             (true, true, true, [0.0, 0.0, 0.0, 0.25, 0.75, 0.0]),
         ];
-        let st = |backward, left, right| Strafe {
+        let st = |backward: bool, left, right| Strafe {
             forward: !backward,
             backward,
             s: 0.25,

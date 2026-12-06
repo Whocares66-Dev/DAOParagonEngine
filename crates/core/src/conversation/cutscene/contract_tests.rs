@@ -19,7 +19,7 @@ use crate::conversation::cutscene::player::bound_object;
 use crate::conversation::cutscene::player::get_camera_view;
 use crate::conversation::cutscene::player::starts;
 use crate::conversation::cutscene::step;
-use crate::conversation::cutscene::tests_support::{FakeHost, cut, near, near_turn};
+use crate::conversation::cutscene::tests_support::{FakeHost, near, near_turn};
 use crate::game_modes::game_mode_controller::FrameHost;
 use crate::game_modes::game_mode_controller::NoHost;
 use crate::gui::GameMode;
@@ -184,7 +184,7 @@ fn step_over(
     let ctx = step::Ctx {
         stage,
         fps: FPS as f32,
-        ..cut(actors, &Timed)
+        ..crate::conversation::cutscene::tests_support::cut(actors, &Timed)
     };
     let intervals = actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
     for time in step_times(intervals, [], before, t) {

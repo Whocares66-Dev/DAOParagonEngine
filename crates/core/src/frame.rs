@@ -1118,7 +1118,7 @@ mod tests {
     const SCRIPTED_EFFECT: i32 = 1100;
 
     /// A temporary [`SCRIPTED_EFFECT`] of `duration_ms`.
-    fn scripted_effect(duration_ms: u32) -> crate::game::effects::EffectData {
+    fn scripted_effect(duration_ms: i32) -> crate::game::effects::EffectData {
         crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,

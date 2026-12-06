@@ -5,7 +5,6 @@
 //! [`CommandData::to_saved`]).
 
 use super::{action, command_of};
-use crate::test_support::call;
 use crate::game::commands::queue::queue_player_command;
 use crate::game::commands::saved::SavedCommand;
 use crate::game::commands::{
@@ -27,6 +26,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::{Host, Machine, Op, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
+use crate::test_support::call;
 use crate::world::World;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;

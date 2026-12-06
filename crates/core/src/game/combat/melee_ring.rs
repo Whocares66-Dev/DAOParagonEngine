@@ -1030,8 +1030,8 @@ fn point_fits(centre: Vec3, p: Vec2, fits: &dyn Fn(Vec2) -> Option<f32>) -> Opti
     (slope.abs() <= SLOPE_DEGREES).then_some(Vec3::new(p.x, p.y, z))
 }
 
-/// `Geometry::PointInTriangle` (0x004EB070), in x and y: `u.cross(v) = u.x v.y - u.y v.x` and the point is in when `(p
-/// - a).cross(/// b - a)`, `(p - b).cross(c - b)` and `(p - c).cross(a - c)` are all at least 0 (the edges count as
+/// `Geometry::PointInTriangle` (0x004EB070), in x and y: `u.cross(v) = u.x v.y - u.y v.x` and the point is in when
+/// `(p - a).cross(b - a)`, `(p - b).cross(c - b)` and `(p - c).cross(a - c)` are all at least 0 (the edges count as
 /// inside; only one winding can hold a point). The ring's places run clockwise from +Y, so centre, vertex, next vertex
 /// is the winding that does. Only a product below 0 is outside: a product that is not a number passes each test
 /// (0x004EB0A3 `TEST AH, 0x41` and 0x004EB0D1, 0x004EB0F4 `JNP` all take unordered as at least 0). The products stay on

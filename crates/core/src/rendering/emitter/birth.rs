@@ -1743,7 +1743,7 @@ mod tests {
         let (p, _) = sample_volume(&any_volume(2, true, false, false), &mut on);
         let mut off = Lcg(seed);
         let (q, _) = sample_volume(&any_volume(2, false, false, false), &mut off);
-        let mut three = after_draws(seed, 3);
+        let three = after_draws(seed, 3);
         let mut two = Lcg(seed);
         two.raw();
         two.raw();
@@ -2010,7 +2010,7 @@ mod tests {
     #[test]
     fn every_facing_draws_the_angle() {
         let seed = 0x2468_1357;
-        let mut stepped = after_draws(seed, 5);
+        let stepped = after_draws(seed, 5);
         for facing in [0u32, 1, 2, 3, 4, 5, 9] {
             let emitter = Emitter {
                 life: 1.0,
@@ -2128,7 +2128,7 @@ mod tests {
         let mut random = Lcg(seed);
         let p = joint(&emitter, None, &mut random);
         assert_eq!((p.angle, p.frame, p.axes), (0.0, 0.0, Axes::default()));
-        let mut stepped = after_draws(seed, 3);
+        let stepped = after_draws(seed, 3);
         assert_eq!(random.0, stepped.0);
     }
 }

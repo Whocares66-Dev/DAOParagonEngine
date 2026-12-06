@@ -417,7 +417,7 @@ mod tests {
     /// 0x0065EC57) with no object on top, an int where the object goes, or no int beneath it.
     #[test]
     fn follower_map_commands_fail_the_script_without_their_arguments() {
-        let (mut w, hero, f) = hero_and_follower();
+        let (mut w, _, f) = hero_and_follower();
         let getter = [vec![], vec![I(f as i32)], vec![F(1.0)]];
         let setter = |v: i32| {
             [

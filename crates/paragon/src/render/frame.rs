@@ -840,7 +840,7 @@ mod tests {
             ),
         ];
         for (case, name, files, loaded) in rows {
-            let has = |f: &str| files.iter().any(|g| *g == f);
+            let has = |f: &str| files.contains(&f);
             assert_eq!(texture_manager_load_file(name, has).as_deref(), Some(loaded), "{case}");
         }
     }

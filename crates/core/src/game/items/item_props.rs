@@ -4,28 +4,28 @@
 //! An item holds parallel lists: the property ids (rows of `itemprps`, table 107), their powers, and the ids of the
 //! effects each put on the wearer (item +0x680, +0x69C, and the saved PropertyEffects).
 //! - Equip (the item-equipped handler 0x006C16E0 calls 0x00759A40 at 0x006C17ED, after the base stats): each IPType-1
-//! property becomes an effect on the wearer (0x00759190): type `itemprps.Effect` (1012, modify property, for
-//! attributes, resistances, armour), ints `Int0` and `Int1`, floats `Float0` and `Float1` with the one that
-//! `ScalingVector` names times the entry's power; the creator is the item and the duration type 4. The scripts'
-//! APPLY_EFFECT (`ApplyEffectModifyProperty`) adds it to the creature property's modifier. No material or level scales
-//! it. IPType 3 (restrictions) and 4 (flags) make no effect. C.
-//! - Unequip (0x006C19F0 calls 0x00757B90 at 0x006C1A3E): the effects the item created, duration type 4, come off
-//! the wearer. The filter, 0x00757B90 (read 2026-10-22): an effect query for creator (effect+0x40) = the item and
-//! duration type (effect+0x28) = 4, recursing for each rune in +0x4BC (the runes: runes.rs). C.
+//!   property becomes an effect on the wearer (0x00759190): type `itemprps.Effect` (1012, modify property, for
+//!   attributes, resistances, armour), ints `Int0` and `Int1`, floats `Float0` and `Float1` with the one that
+//!   `ScalingVector` names times the entry's power; the creator is the item and the duration type 4. The scripts'
+//!   APPLY_EFFECT (`ApplyEffectModifyProperty`) adds it to the creature property's modifier. No material or level
+//!   scales it. IPType 3 (restrictions) and 4 (flags) make no effect. C.
+//! - Unequip (0x006C19F0 calls 0x00757B90 at 0x006C1A3E): the effects the item created, duration type 4, come off the
+//!   wearer. The filter, 0x00757B90 (read 2026-10-22): an effect query for creator (effect+0x40) = the item and
+//!   duration type (effect+0x28) = 4, recursing for each rune in +0x4BC (the runes: runes.rs). C.
 //! - `AddItemProperty` (303, 0x00665290) does nothing for an id or power not above 0; an id the item has keeps its old
-//! power; on a worn item the new property is applied at once (0x006AC9A0, 0x00759190). `RemoveItemProperty` (304,
-//! 0x00665370) takes a worn item's effect off by its stored id (0x00757CF0). `GetItemPropertyPower` (784) sums the
-//! powers of the entries with the id; `GetItemProperties` (316, 0x00674260) lists the ids, without duplicates, no
-//! powers. With their bIncludeSubItems the runes' are added (0x007556D0 and 0x00674260 recurse), and the on-hit events
-//! recurse over the runes (0x00758180). C.
+//!   power; on a worn item the new property is applied at once (0x006AC9A0, 0x00759190). `RemoveItemProperty` (304,
+//!   0x00665370) takes a worn item's effect off by its stored id (0x00757CF0). `GetItemPropertyPower` (784) sums the
+//!   powers of the entries with the id; `GetItemProperties` (316, 0x00674260) lists the ids, without duplicates, no
+//!   powers. With their bIncludeSubItems the runes' are added (0x007556D0 and 0x00674260 recurse), and the on-hit
+//!   events recurse over the runes (0x00758180). C.
 //! - On hit: the engine only raises EVENT_TYPE_ITEM_ONHIT (65) per landed blow and per IPType-2 property (0x00757FC0,
-//! queued by 0x00758180 from the impact 0x006A6080 and, for a shot, the projectile's 0x007E87C0): addressed to the item
-//! (receiver and sender), int 0 the id, int 1 the power, object 0 the creator, object 1 the item.
-//! rules_core.nss:241-283 (GM_COMBAT only) rolls `ProcChance` and `ItemProp_DoEffect` (sys_itemprops_h) does the rest:
-//! [`landed_blow`] is that. C. See [`item_on_hit`](crate::game::items::item_props::item_on_hit).
+//!   queued by 0x00758180 from the impact 0x006A6080 and, for a shot, the projectile's 0x007E87C0): addressed to the
+//!   item (receiver and sender), int 0 the id, int 1 the power, object 0 the creator, object 1 the item.
+//!   rules_core.nss:241-283 (GM_COMBAT only) rolls `ProcChance` and `ItemProp_DoEffect` (sys_itemprops_h) does the
+//!   rest: [`landed_blow`] is that. C. See [`item_on_hit`](crate::game::items::item_props::item_on_hit).
 //! - A template's list goes through the appender of `AddItemProperty`, 0x00756800 (callers 0x00665357, 0x006AC9B8,
-//! 0x007577A8 and 0x007577D3 inside the template load 0x007572D0, 0x007585D2 in the save load): a duplicate id is
-//! dropped (`ItemData::of`). C.
+//!   0x007577A8 and 0x007577D3 inside the template load 0x007572D0, 0x007585D2 in the save load): a duplicate id is
+//!   dropped (`ItemData::of`). C.
 //!
 //! The visual effect an IPType-1 or -2 row's `VFX` adds to the item is effects/property_vfx.rs's.
 //!

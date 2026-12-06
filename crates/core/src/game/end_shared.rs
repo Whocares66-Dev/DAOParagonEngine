@@ -207,10 +207,10 @@ impl World {
 mod tests {
     use super::*;
     use crate::game::NoTables;
+    use crate::game::combat::attack::FAILED;
     use crate::game::commands::{ATTACK, CLEARED, CommandData, SUCCESSFUL, TURN, USE_ABILITY};
-    use FAILED;
-    use ObjectType;
-    use Vec3;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
 
     /// A placeable in an area: an object that is no creature.
     fn door(world: &mut World) -> u32 {

@@ -28,7 +28,6 @@ use super::{
 };
 use crate::game::Game;
 use crate::game::items::equipment;
-use crate::game::items::inventory;
 use crate::game::items::loot;
 use crate::game::party::item_abilities;
 use crate::game::party::selection;

@@ -174,11 +174,7 @@ impl Functions<'_> {
     /// `GetObjectById` (0x005D5BE0) finds none.
     pub(crate) fn get_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = self
-            .game
-            .world
-            .object_standing(o)
-            .map_or(-1, crate::world::area_objects::team_id);
+        let v = self.game.world.object_standing(o).map_or(-1, |s| s.allegiance.team);
         m.push(Value::Int(v));
         Ok(())
     }

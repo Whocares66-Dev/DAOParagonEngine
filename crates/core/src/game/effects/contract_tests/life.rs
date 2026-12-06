@@ -1121,11 +1121,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
     );
     let o = world.properties(c).unwrap();
     assert_eq!(
-        (
-            o.value(5, MODIFIER),
-            o.value(5, TOTAL),
-            o.value(1, MODIFIER)
-        ),
+        (o.value(5, MODIFIER), o.value(5, TOTAL), o.value(1, MODIFIER)),
         (0.0, 10.0, 0.0),
         "both removed: back where they were"
     );

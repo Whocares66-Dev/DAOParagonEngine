@@ -1319,7 +1319,7 @@ mod tests {
     /// 0x0074D81D, the SetInt32 of +0x644 at 0x0074D811 and of +0x648 at 0x0074D834]
     #[test]
     fn a_placeable_with_no_trap_still_writes_its_traps_checks() {
-        let (mut world, chest) = placeable_world("chest");
+        let (world, chest) = placeable_world("chest");
         let saved = saved_placeable(&world, chest);
         assert_eq!((saved.detect_check, saved.disarm_check), (Some(0), Some(0)));
     }

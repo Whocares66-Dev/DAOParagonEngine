@@ -210,7 +210,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 
     /// The lengths of the clips a visual effects row's visual plays, by phase, from the row's tree and its clips'
     /// files ([`crate::visual_clips::seconds`]).
-    fn visual_clip_seconds(&self, row: i32) -> Option<paragon_core::game::effects::visuals::Clips> {
+    fn visual_clip_seconds(&self, row: i32) -> Option<paragon_core::rendering::visual_effect::phases::ClipLengths> {
         crate::visual_clips::seconds(self.install, row)
     }
 

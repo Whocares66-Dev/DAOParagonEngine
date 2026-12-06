@@ -1478,7 +1478,7 @@ mod tests {
             let old = restore_item(&mut f.game, party, &item(0, "gen_im_old"), Holding::Pack);
             (new.unwrap(), old.unwrap())
         };
-        let (mut world, area) = party_area();
+        let (mut world, _) = party_area();
         let hero = world.hero();
         let (new, old) = pack(&mut world);
         world.item_mut(new).unwrap().newly_acquired = true;
@@ -1502,7 +1502,7 @@ mod tests {
         assert_eq!(first.hero.auto_level_up, 2);
 
         let read = through_json(&first, "party-settings");
-        let (mut again, area) = party_area();
+        let (mut again, _) = party_area();
         let party = again.party();
         {
             let mut f = functions(&mut again);

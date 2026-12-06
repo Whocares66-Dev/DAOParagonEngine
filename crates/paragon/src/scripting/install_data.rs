@@ -94,7 +94,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.animation_length(appearance, gender, row)
     }
 
-    fn visual_clip_seconds(&self, row: i32) -> Option<paragon_core::game::effects::visuals::Clips> {
+    fn visual_clip_seconds(&self, row: i32) -> Option<paragon_core::rendering::visual_effect::phases::ClipLengths> {
         self.files.visual_clip_seconds(row)
     }
 

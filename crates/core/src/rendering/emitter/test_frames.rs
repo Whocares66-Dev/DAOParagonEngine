@@ -137,42 +137,7 @@ fn frame_of(
 
 /// One step of `dt` from `previous` to `now` (the carrying frame from `previous_frame` to `frame`), as the emitter's
 /// update takes it once its gate and motion frames are passed. `scale` is the scale a physics particle's body takes.
-pub fn step_emitter(
-    sim: &mut EmitterSim,
-    emitter: &Emitter,
-    dt: f32,
-    previous: NodeFrame,
-    now: NodeFrame,
-    previous_frame: Pose,
-    frame: Pose,
-    orientation: Quat,
-    target: Option<Vec3>,
-    emit: bool,
-    ground: Option<&dyn ParticleScene>,
-    scale: f32,
-    random: &mut Lcg,
-    eye: &Eye,
-) {
-    step_emitter_over(
-        sim,
-        emitter,
-        dt,
-        previous,
-        now,
-        previous_frame,
-        frame,
-        orientation,
-        target,
-        emit,
-        ground,
-        scale,
-        random,
-        None,
-        eye,
-    );
-}
-
-/// [`step_emitter`] that steps only the first `updated` particles, as a mesh emitter's presimulation does.
+/// `updated`, where given, steps only the first `updated` particles, as a mesh emitter's presimulation does.
 pub fn step_emitter_over(
     sim: &mut EmitterSim,
     emitter: &Emitter,

@@ -234,7 +234,6 @@ pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_support::call;
     use crate::game::party::membership::ACTIVE;
     use crate::game::party::tests_support::OTHER_AREA;
     use crate::game::party::tests_support::banded_creature;
@@ -247,6 +246,7 @@ pub(crate) mod tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
+    use crate::test_support::call;
 
     /// The hero's area.
     fn hero_area(w: &World) -> u32 {

@@ -2,16 +2,16 @@
 //! when it is made (an add-in's promo items, a codex entry, a world map pin, a quest offer). Read 2026-10-23 in the GOG
 //! exe by paragon-agent-2's helper (DAOParagonEngine #223):
 //!
-//! - **The collection** (0x006FBA00, called by `CSAreaList::ReadAreas` 0x006FBFF0 as a list is read, and by the
-//! content reload 0x006031C0): an M2DA built from the prefix "PRCSCR_" alone (`M2DA::M2DA`, so not a table m2da_base
-//! numbers), its rows walked by index 0 to count-1 (its one row vector, sorted by ID). A row is taken when its
-//! AreaListName (hash 0xF41E4134) is "any" or the list's own name (the list's +0x68), both compares ASCII
-//! case-insensitive (0x004C0AA0, 0x004C0A50 over 0x004C0350); its Script (0xF333FE09) is pushed on the list's vector
-//! (+0xCC), except `mem000_additem` while the module's name (`CCModule::ForScript_GetName`, module +0x230) is not
-//! "Single Player" (0x006FBC27-0x006FBC72).
+//! - **The collection** (0x006FBA00, called by `CSAreaList::ReadAreas` 0x006FBFF0 as a list is read, and by the content
+//!   reload 0x006031C0): an M2DA built from the prefix "PRCSCR_" alone (`M2DA::M2DA`, so not a table m2da_base
+//!   numbers), its rows walked by index 0 to count-1 (its one row vector, sorted by ID). A row is taken when its
+//!   AreaListName (hash 0xF41E4134) is "any" or the list's own name (the list's +0x68), both compares ASCII
+//!   case-insensitive (0x004C0AA0, 0x004C0A50 over 0x004C0350); its Script (0xF333FE09) is pushed on the list's vector
+//!   (+0xCC), except `mem000_additem` while the module's name (`CCModule::ForScript_GetName`, module +0x230) is not
+//!   "Single Player" (0x006FBC27-0x006FBC72).
 //! - **The run** (0x006FA480): each script of the vector in order, `CVirtualMachine::RunScript(script, the controlled
-//! creature [[app+0xD0]+0x5C] or -1 without an app, 1, 0x50)`: a plain run, no event set (+0x2A8 untouched; 0x50, the
-//! debug log's "[EventType: %i]", is its only use of a type), OBJECT_SELF the controlled creature.
+//!   creature [[app+0xD0]+0x5C] or -1 without an app, 1, 0x50)`: a plain run, no event set (+0x2A8 untouched; 0x50, the
+//!   debug log's "[EventType: %i]", is its only use of a type), OBJECT_SELF the controlled creature.
 //! - **When:** 0x006FA700, the module's area step, runs them the first time it is called for the list (+0xDC clear, set
 //!   after; a new `CSAreaList` starts clear: its constructor 0x006FBE50 zeroes +0xDC); it is called from the world
 //!   update 0x0064B010 (through 0x005FE200, with the module's list +0x2CC), which the area-load machine (0x006C8EF0)

@@ -812,7 +812,7 @@ mod tests {
             .init_resource::<crate::ui::video::Movies>()
             .init_resource::<Cutscenes>()
             .add_systems(Update, skip);
-        app.world_mut().resource_mut::<Cutscenes>().playing = cut.map(|c| play(c));
+        app.world_mut().resource_mut::<Cutscenes>().playing = cut.map(play);
         app
     }
 

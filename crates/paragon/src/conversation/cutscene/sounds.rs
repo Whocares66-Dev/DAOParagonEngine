@@ -53,8 +53,8 @@ pub(super) fn with_sounds(
 /// drives an area's creature, `fires` the player's +0x11B (`SetAnimationTime` 0x007CE1B0 passes it to the seek; the
 /// cut's file sets it, field 5012 as paragon-formats reads it), `sounds` its clips' sound events, `playing` each clip
 /// set now: its node, its weight and its time within the clip; `heard` is updated to those times, a clip not set now
-/// dropped. A clip of no weight passes its events unheard (`ModelAnimationTree::Seek` 0x00813B00 fires only for an entry
-/// with `currentWeight > 0`).
+/// dropped. A clip of no weight passes its events unheard (`ModelAnimationTree::Seek` 0x00813B00 fires only for an
+/// entry with `currentWeight > 0`).
 pub(super) fn hear_clips(
     entity: Entity,
     mapped: bool,

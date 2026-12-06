@@ -827,6 +827,7 @@ mod tests {
     fn ids(v: &[Value]) -> Vec<u32> {
         match v {
             [Value::Array(_, items)] => items
+                .to_vec()
                 .iter()
                 .map(|i| match i {
                     O(o) => *o,

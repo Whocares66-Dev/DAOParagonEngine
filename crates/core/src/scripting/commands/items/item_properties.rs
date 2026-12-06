@@ -194,10 +194,7 @@ mod tests {
 
     /// The effect ids `item` keeps at its properties' indices.
     fn kept_effects(w: &World, item: u32) -> &[i32] {
-        &w.item(item)
-            .unwrap()
-            .props
-            .property_effects
+        &w.item(item).unwrap().props.property_effects
     }
 
     /// The ids of the wearer's valid effects (an ended one stays listed, invalid, until the wearer's update).

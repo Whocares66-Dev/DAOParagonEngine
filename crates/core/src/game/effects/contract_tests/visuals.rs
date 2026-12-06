@@ -14,11 +14,11 @@ use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::animation::{DEATH_PRIORITY, TYPE_PARALYZE};
 use crate::game::effects::shimmer::{SHIMMER_ROW, TYPE_INTERACTIVE_MARKER};
 use crate::game::effects::visuals::{
-    Clips as VisualClips, HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, make_loaded,
-    start_held_visual_effect, stop,
+    HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, make_loaded, start_held_visual_effect,
+    stop,
 };
 use crate::game::effects::{TYPE_VISUAL_EFFECT, stop_all_effect_visuals};
-use crate::rendering::visual_effect::phases::Phase;
+use crate::rendering::visual_effect::phases::{ClipLengths as VisualClips, Phase};
 
 /// Fixture: the row of the visual effects table the effects here name.
 const ROW: i32 = 77;

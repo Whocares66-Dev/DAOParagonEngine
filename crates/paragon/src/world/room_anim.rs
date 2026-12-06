@@ -3,13 +3,13 @@
 //!
 //! The record of a model in an .rml has EnvModelDefaultAnimation (3504) and EnvModelBlendTreeName (3505) beside its
 //! file, which core's room reader gives (`level::Placed::defaultAnimation` and `blendTree`, DAOLib #262), and the tree
-//! is read by core's `anb::RoomTreeOf` ([`animation_of`]). Read in the exe (GOG 1.05): the room model's
-//! creation, 0x0053A510, runs after the model is made and placed (the model's slot 0x18, the scale at +0x20 through
-//! slot 0xAC, the cut-away override through slot 0x148): when the record's DefaultAnimation (the wstring at +0x24,
-//! tested by its length at +0x38) is not empty and the model is not a character (0x00537F90: the Object's flags, slot
-//! 0xA4, have no bit 0x100), it takes the animation component (the model's slot 0x4C), loads the resource BlendTreeName
-//! + ".anb" (0x0053A649 on, the wstring at +0x40 and the literal ".anb" at 0x00AF7844) into it, and plays
-//! DefaultAnimation from that tree (slot 0x20, with 1.0 and 0) and sets it going (slot 0x48, with -1.0 and 1.0).
+//! is read by core's `anb::RoomTreeOf` ([`animation_of`]). Read in the exe (GOG 1.05): the room model's creation,
+//! 0x0053A510, runs after the model is made and placed (the model's slot 0x18, the scale at +0x20 through slot 0xAC,
+//! the cut-away override through slot 0x148): when the record's DefaultAnimation (the wstring at +0x24, tested by its
+//! length at +0x38) is not empty and the model is not a character (0x00537F90: the Object's flags, slot 0xA4, have no
+//! bit 0x100), it takes the animation component (the model's slot 0x4C), loads the resource BlendTreeName + ".anb"
+//! (0x0053A649 on, the wstring at +0x40 and the literal ".anb" at 0x00AF7844) into it, and plays DefaultAnimation from
+//! that tree (slot 0x20, with 1.0 and 0) and sets it going (slot 0x48, with -1.0 and 1.0).
 //!
 //! The tree is the room's own `<room>.anb`, in the level's rim (`lak100d_1_3_0.anb`): a ModelAnimationTree in XML,
 //! whose nodes are named for the animation (the record's DefaultAnimation, "fhec_windmillwhl_0.wind") and give its clip

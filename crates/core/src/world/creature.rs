@@ -20,7 +20,6 @@ use crate::world::World;
 use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
 use crate::world::game::Data;
-use crate::world::properties;
 
 pub mod appearance;
 pub mod char_type;

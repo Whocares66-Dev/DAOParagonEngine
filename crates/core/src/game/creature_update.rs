@@ -624,7 +624,7 @@ mod tests {
     use crate::gui::GameMode;
     use crate::input::modes::InputModes;
     use crate::input::tables::Group;
-    use OBJECT_INVALID;
+    use crate::scripting::value::OBJECT_INVALID;
 
     fn drained(w: &mut World) -> Vec<i32> {
         w.take_due_events_for_test().iter().map(|e| e.kind).collect()

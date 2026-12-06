@@ -34,8 +34,8 @@ use super::Scripts;
 use super::ambient::BarkClear;
 use super::cutscene::follower_ani_hack::PoseRecord;
 use super::scene_objects::{ReleaseShown, restore_ambient};
+use crate::world::World;
 use crate::world::state::object::ObjectType;
-use World;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Participant {

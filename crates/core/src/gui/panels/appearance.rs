@@ -393,9 +393,9 @@ pub fn tattoo_list(racial_type: i32, background: i32, config_tattoos: &[String])
 }
 
 /// Whether the hero is given the first tattoo as its preset loads (`LoadHeadPresetFile`, 0x00809F50: the race rule at
-/// its end, calling `SetTattoo(1.0)`, 0x008039B0; DAOLib dev/CHARGEN.md, "The preset's load"): a Dalish elf (background
-/// 1) and a dwarf commoner (background 2) wear their people's mark until the player takes it off, which is what the
-/// dwarf commoner's prompt asks about.
+/// its end, calling `SetTattoo(1.0)`, 0x008039B0; DAOLib dev/CHARGEN.md, "The preset's load"): a Dalish elf
+/// (background 1) and a dwarf commoner (background 2) wear their people's mark until the player takes it off, which is
+/// what the dwarf commoner's prompt asks about.
 pub fn default_tattoo(racial_type: i32, background: i32) -> bool {
     (background == 1 && racial_type == RACIAL_ELF) || (background == 2 && racial_type == RACIAL_DWARF)
 }
