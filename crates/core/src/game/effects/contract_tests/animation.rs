@@ -422,27 +422,6 @@ fn a_second_instant_animated_effect_of_a_listed_type_is_refused() {
     );
 }
 
-/// A Data whose creature tree says every clip loops, over the overwhelm's rows.
-struct TreeLoops;
-
-impl Data for TreeLoops {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, f: &str) -> Option<i32> {
-        Data::m2da_int(&overwhelm_rows(), table, column, row, f)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
-    }
-    fn animation_length(&self, a: i32, g: i32, row: i32) -> Option<f32> {
-        Data::animation_length(&overwhelm_rows(), a, g, row)
-    }
-    fn clip_loops(&self, _: &crate::animation::trees::TreeSet, _: i32) -> crate::animation::ClipNodeLoops {
-        Some(Some(true))
-    }
-}
-
 /// One case of a temporary apply: the tables, the type, the script's seconds, the duration listed (whole ms) and its
 /// tolerance.
 struct TemporaryCase<'a>(&'static str, &'a dyn Data, i32, f32, i32, i32);
@@ -453,6 +432,10 @@ struct TemporaryCase<'a>(&'static str, &'a dyn Data, i32, f32, i32, i32);
 #[test]
 fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
     let (overwhelm, cone, knockdown) = (overwhelm_rows(), cone_rows(), knockdown_rows());
+    let looping = Tree {
+        rows: overwhelm_rows(),
+        loops: true,
+    };
     let cases = [
         TemporaryCase(
             "2,000 ms and the overwhelm's 3,566",
@@ -465,7 +448,7 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
         TemporaryCase("the cone's looping row adds nothing", &cone, CONE_CASTING, 1.5, 1500, 0),
         TemporaryCase(
             "a clip whose tree node loops adds nothing",
-            &TreeLoops,
+            &looping,
             OVERWHELMING,
             2.0,
             2000,
@@ -1479,24 +1462,19 @@ fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
 fn a_resume_replays_the_top_animation_without_the_pause() {
     let (w, c) = resumed(true, false, false);
     assert_eq!(
-        w.told::<crate::game::effects::suspend::EffectAnimationReplay>(),
+        w.told::<EffectAnimationReplay>(),
         [EffectAnimationReplay { object: c, row: 148 }],
         "a top with a looping animation"
     );
     let (w, _) = resumed(false, false, false);
     assert!(
-        w.told::<crate::game::effects::suspend::EffectAnimationReplay>()
-            .is_empty(),
+        w.told::<EffectAnimationReplay>().is_empty(),
         "no top animation: not the pause"
     );
     let mut w = World::default();
     let bare = drawn(&mut w, "");
     resume(&mut w, Some(&LOOPS), bare);
-    assert!(
-        w.told::<crate::game::effects::suspend::EffectAnimationReplay>()
-            .is_empty(),
-        "no effect at all"
-    );
+    assert!(w.told::<EffectAnimationReplay>().is_empty(), "no effect at all");
     assert_eq!(execute_effects(&w, bare), 0, "no effect at all: no command");
 }
 
@@ -1530,17 +1508,22 @@ fn a_resume_queues_the_tops_execute_effect_after_the_apply_without_looking() {
 
 // The paralysis.
 
+/// A paralysis held with the priority and the flags it carried, temporary for 5 s.
+fn paralysis_carrying(priority: i32, flags: i32) -> (World, u32) {
+    held_paralysis(EffectData {
+        priority,
+        flags,
+        duration_ms: 5000,
+        ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID)
+    })
+}
+
 /// When a paralysis is applied, the effects manager shall immediately give it the rank 998, whatever priority it
 /// carried. [ApplyParalyze 0x007A05B0, 0x007A05D0]
 #[test]
 fn a_paralysis_ranks_998() {
     for (case, priority) in [("carried 0", 0), ("carried 5", 5), ("carried 999", 999)] {
-        let e = EffectData {
-            priority,
-            duration_ms: 5000,
-            ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID)
-        };
-        let (w, c) = held_paralysis(e);
+        let (w, c) = paralysis_carrying(priority, 0);
         let listed = &list_of(&w, c)[0];
         assert_eq!(listed.priority, PARALYZE_PRIORITY, "{case}");
         assert_eq!(animation_priority(listed), PARALYZE_PRIORITY, "{case}");
@@ -1552,12 +1535,7 @@ fn a_paralysis_ranks_998() {
 #[test]
 fn a_paralysis_flags_are_all_set_in_the_low_byte() {
     for (case, carried) in [("carried 0", 0), ("carried 1", 1), ("carried 0x100", 0x100)] {
-        let e = EffectData {
-            flags: carried,
-            duration_ms: 5000,
-            ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID)
-        };
-        let (w, c) = held_paralysis(e);
+        let (w, c) = paralysis_carrying(0, carried);
         assert_eq!(list_of(&w, c)[0].flags, PARALYZE_FLAGS, "{case}");
     }
 }
@@ -1567,11 +1545,7 @@ fn a_paralysis_flags_are_all_set_in_the_low_byte() {
 /// written]
 #[test]
 fn a_paralysis_queues_its_execute_effect() {
-    let e = EffectData {
-        duration_ms: 5000,
-        ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID)
-    };
-    let (w, c) = held_paralysis(e);
+    let (w, c) = paralysis_carrying(0, 0);
     assert!(animation_queued(&w, c));
     assert_eq!(execute_effects(&w, c), 1);
 }
@@ -1587,10 +1561,7 @@ fn a_paralysis_stands_with_no_apply_effect() {
         duration_ms: 5000,
         ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, c, FIRST_ID)
     };
-    let told = rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, e)
-    })
-    .1;
+    let told = hand(&mut w, None, c, e);
     assert!(!told.contains(&EVENT_APPLY.to_string()), "{told:?}");
     let listed = &list_of(&w, c)[0];
     assert!(!listed.invalid);
@@ -1975,9 +1946,7 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
         assert!(holds(&w, victim, id), "never too far: {case}");
     }
     *w.effects_mut(victim).unwrap() = Vec::new().into();
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, victim, half(5, TYPE_GRABBED, ogre, GRAB, victim))
-    });
+    hand(&mut w, None, victim, half(5, TYPE_GRABBED, ogre, GRAB, victim));
     assert!(holds(&w, victim, 5), "never too far: no tables");
     // Through a script: the overwhelmed on a prey knocked down, within reach, then too far (3.2 m against 2.1 + 1.0).
     let mut w = World::default();
@@ -2039,46 +2008,17 @@ fn a_refused_sync_half_ends_the_other_half() {
         }
     }
     // Through a script: the spider's overwhelming applied too far from its prey ends the prey's overwhelmed.
-    let data = Fixture::default().tables(
-        TableRows::default()
-            .int(136, "Priority", TYPE_OVERWHELMED, 10)
-            .int(136, "Priority", TYPE_OVERWHELMING, 10)
-            .int(136, "Animation", TYPE_OVERWHELMED, 2055)
-            .int(136, "Animation", TYPE_OVERWHELMING, 2019)
-            .float(101, "Percentage", OVERWHELM, 0.1)
-            .float(101, "Distance", OVERWHELM, 2.1),
-    );
-    let sync = |w: &mut World, spider: u32, target: u32, kind: i32, prey: u32, duration_type: i32| {
-        let e = made(w, Some(&data), spider, kind);
-        let e = set(
-            w,
-            spider,
-            crate::scripting::commands::names::SET_EFFECT_OBJECT,
-            e,
-            1,
-            Value::Object(prey),
-        );
-        let args = [
-            Value::Int(duration_type),
-            e,
-            Value::Object(target),
-            Value::Float(10.0),
-            Value::Object(spider),
-            Value::Int(OVERWHELM),
-        ];
-        cmd(w, Some(&data), spider, ENGINE_APPLY_EFFECT_ON_OBJECT, &args);
-    };
     let (mut w, area) = world();
     let spider = creature(&mut w, area, 0, Vec3::ZERO);
     let prey = creature(&mut w, area, 0, Vec3::new(0.0, 2.0, 0.0));
-    sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
+    apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert_eq!(
         listed(&w, prey),
         [(TYPE_OVERWHELMED, false)],
         "within Distance and a metre"
     );
     w.place_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
-    sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
+    apply_sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
     assert_eq!(listed(&w, spider), [(TYPE_OVERWHELMING, true)], "refused");
     assert_eq!(listed(&w, prey), [(TYPE_OVERWHELMED, true)], "the partner's half ended");
     // The spider's own half goes when the prey's is refused for being outranked.
@@ -2483,11 +2423,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
                 pause,
             })
             .collect();
-        assert_eq!(
-            w.told::<crate::game::effects::sync_pair::Released>(),
-            expected,
-            "{case}: the host's part"
-        );
+        assert_eq!(w.told::<Released>(), expected, "{case}: the host's part");
         assert_eq!(e.engine.flags(), marks_after, "{case}: the marks");
         assert_eq!(
             controller_counts(&w, holder),
@@ -2513,10 +2449,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
     };
     crate::game::effects::sync_pair::release(&mut w, Some(&PAIR_ROWS), door, &mut e);
     assert_eq!(e.engine.flags(), [1, 0, 1], "a placeable keeps its marks");
-    assert!(
-        w.told::<crate::game::effects::sync_pair::Released>().is_empty(),
-        "a placeable"
-    );
+    assert!(w.told::<Released>().is_empty(), "a placeable");
 }
 
 /// A creature out of the others' way holding one effect of the type, its clip and controller marked taken.
@@ -2574,11 +2507,7 @@ fn only_the_removal_of_a_scripted_type_gives_back() {
         rule(&mut w, None, |f| {
             crate::game::effects::life::end_effect(&mut f.game, holder, VICTIMS, Notify::Quiet)
         });
-        assert_eq!(
-            w.told::<crate::game::effects::sync_pair::Released>(),
-            pause_released(holder, given),
-            "{case}"
-        );
+        assert_eq!(w.told::<Released>(), pause_released(holder, given), "{case}");
         assert_eq!(controller_counts(&w, holder), Some(controller), "{case}");
     }
 }
@@ -2589,27 +2518,16 @@ fn only_the_removal_of_a_scripted_type_gives_back() {
 fn a_suspended_holders_half_is_given_back_once() {
     let mut w = World::default();
     let holder = holder_of_a_started_effect(&mut w, TYPE_GRABBED);
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
-    });
+    suspended(&mut w, holder);
     assert_eq!(
         taken(&list_of(&w, holder)[0]),
         (false, false, false),
         "owing nothing, still listed"
     );
-    assert_eq!(
-        w.told::<crate::game::effects::sync_pair::Released>().len(),
-        1,
-        "the first suspension"
-    );
-    w.forget_told::<crate::game::effects::sync_pair::Released>();
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
-    });
-    assert!(
-        w.told::<crate::game::effects::sync_pair::Released>().is_empty(),
-        "the second suspension"
-    );
+    assert_eq!(w.told::<Released>().len(), 1, "the first suspension");
+    w.forget_told::<Released>();
+    suspended(&mut w, holder);
+    assert!(w.told::<Released>().is_empty(), "the second suspension");
 }
 
 /// When the execute-effect command comes to a creature's sync half, the sync pairs shall immediately clear the lent
@@ -2641,7 +2559,7 @@ fn the_execute_effect_takes_over_what_the_start_took() {
             crate::game::effects::life::end_effect(&mut f.game, holder, VICTIMS, Notify::Quiet)
         });
         assert_eq!(
-            w.told::<crate::game::effects::sync_pair::Released>(),
+            w.told::<Released>(),
             pause_released(holder, owed),
             "{case}: the host's part"
         );
@@ -2741,7 +2659,7 @@ fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u3
 
 /// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance 27's tree
 /// (Eluvian read it on the Harrowing's demon) and 1.367 s in the others'.
-const KNOCKDOWN_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+const KNOCKDOWN_ROWS: Tables = Tables {
     ints: &[
         (136, "Priority", 1014, 981),
         (136, "Animation", 1014, 148),
@@ -2751,19 +2669,17 @@ const KNOCKDOWN_ROWS: crate::test_support::Tables = crate::test_support::Tables 
         (0, "Type", 271, 1),
         (104, "Type", 148, 4096),
     ],
-    ..crate::test_support::Tables::NONE
+    ..Tables::NONE
 };
 
 /// The clips of [`KNOCKDOWN_ROWS`]'s row 148.
-fn knockdown_clips() -> crate::test_support::Clips {
-    crate::test_support::Clips::default()
-        .length(27, 148, 7.0 / 6.0)
-        .length(crate::test_support::ANY, 148, 1.367)
+fn knockdown_clips() -> Clips {
+    Clips::default().length(27, 148, 7.0 / 6.0).length(ANY, 148, 1.367)
 }
 
-fn knockdown_rows() -> crate::test_support::Fixture {
-    crate::test_support::Fixture::default()
-        .tables(crate::test_support::TableRows::default().with(&KNOCKDOWN_ROWS))
+fn knockdown_rows() -> Fixture {
+    Fixture::default()
+        .tables(TableRows::default().with(&KNOCKDOWN_ROWS))
         .clips(knockdown_clips())
 }
 
@@ -2772,7 +2688,7 @@ fn knockdown_rows() -> crate::test_support::Fixture {
 const OVERWHELMING: i32 = 1043;
 
 /// The overwhelming effect's rows after `first`'s, then the knockdown's and the stun's.
-fn overwhelm_tables(first: crate::test_support::TableRows) -> crate::test_support::TableRows {
+fn overwhelm_tables(first: TableRows) -> TableRows {
     first
         .int(136, "Priority", OVERWHELMING, 10)
         .int(136, "Animation", OVERWHELMING, 2019)
@@ -2780,30 +2696,30 @@ fn overwhelm_tables(first: crate::test_support::TableRows) -> crate::test_suppor
         .with(&KNOCKDOWN_ROWS)
 }
 
-fn overwhelm_rows() -> crate::test_support::Fixture {
-    let mut clips = crate::test_support::Clips::default().length(crate::test_support::ANY, 2019, 3.567);
+fn overwhelm_rows() -> Fixture {
+    let mut clips = Clips::default().length(ANY, 2019, 3.567);
     clips.0.extend(knockdown_clips().0);
-    crate::test_support::Fixture::default()
-        .tables(overwhelm_tables(crate::test_support::TableRows::default()))
+    Fixture::default()
+        .tables(overwhelm_tables(TableRows::default()))
         .clips(clips)
 }
 
 /// effects.gda's EFFECT_TYPE_CONECASTING (1030: Priority 2, Animation 258 `ua_dcast_loop`, anim_base Type 4097: a loop;
 /// read in the GOG install through Eluvian's GetM2DAInt, 2026-10-30).
-fn cone_rows() -> crate::test_support::Fixture {
-    crate::test_support::Fixture::default()
+fn cone_rows() -> Fixture {
+    Fixture::default()
         .tables(
-            crate::test_support::TableRows::default()
+            TableRows::default()
                 .int(136, "Priority", 1030, 2)
                 .int(136, "Animation", 1030, 258)
                 .int(0, "Type", 258, 4097),
         )
-        .clips(crate::test_support::Clips::default().length(crate::test_support::ANY, crate::test_support::ANY, 0.8))
+        .clips(Clips::default().length(ANY, ANY, 0.8))
 }
 
 /// The animation table's rows the first tick of a death reads: Die (250) and Dead (3) of one lying state, Dead looping, Die
 /// going on to it; the pause (1) of none, and a row (10) of state 1.
-const DEATH_STATES: crate::test_support::Tables = crate::test_support::Tables {
+const DEATH_STATES: Tables = Tables {
     ints: &[
         (0, "State", 250, 2),
         (0, "State", 3, 2),
@@ -2811,24 +2727,22 @@ const DEATH_STATES: crate::test_support::Tables = crate::test_support::Tables {
         (0, "Type", 3, 1),
         (0, "TransitionTo", 250, 3),
     ],
-    ..crate::test_support::Tables::NONE
+    ..Tables::NONE
 };
 
 /// Looping animation rows for `ReplayEffectAnimation`: the Animations table's `Type` bit 0 (worksheet 0, `AnimTypeHasFlag`
 /// 0x005CA610).
-const LOOPS: crate::test_support::Tables = crate::test_support::Tables {
+const LOOPS: Tables = Tables {
     ints: &[(0, "Type", 148, 1)],
-    ..crate::test_support::Tables::NONE
+    ..Tables::NONE
 };
 
 /// How many ExecuteEffect commands an object has, current or queued.
 fn execute_effects(world: &World, object: u32) -> usize {
-    world
-        .orders(object)
-        .unwrap()
-        .current
+    let o = world.orders(object).unwrap();
+    o.current
         .iter()
-        .chain(world.orders(object).unwrap().commands.iter())
+        .chain(&o.commands)
         .filter(|x| x.kind == EXECUTE_EFFECT)
         .count()
 }
@@ -2837,9 +2751,7 @@ fn execute_effects(world: &World, object: u32) -> usize {
 fn held_paralysis(e: EffectData) -> (World, u32) {
     let mut world = World::default();
     let c = drawn(&mut world, "");
-    rule(&mut world, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, e)
-    });
+    hand(&mut world, None, c, e);
     (world, c)
 }
 
@@ -2853,8 +2765,8 @@ fn animated(duration_type: i32, priority: i32) -> EffectData {
 }
 
 /// An ExecuteEffect (32), static, so a hard clear leaves it.
-fn execute_effect_command() -> crate::game::commands::CommandData {
-    crate::game::commands::CommandData {
+fn execute_effect_command() -> CommandData {
+    CommandData {
         kind: EXECUTE_EFFECT,
         is_static: true,
         ..Default::default()

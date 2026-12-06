@@ -641,10 +641,7 @@ fn apply_death_kind(w: &mut World, c: u32) -> Vec<String> {
 /// An effect of `kind` and `duration_type` handed to `c` by the effects manager's add: what the scripts printed.
 fn hold(w: &mut World, c: u32, kind: i32, duration_type: i32) -> Vec<String> {
     let id = list_of(w, c).iter().count() as i32 + 1;
-    rule(w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, held(kind, duration_type, 0, c, id))
-    })
-    .1
+    hand(w, None, c, held(kind, duration_type, 0, c, id))
 }
 
 /// A deathblow on `c` by a second creature: what the scripts printed.
@@ -1377,9 +1374,7 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     simulating(&mut w, p, 953);
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, p, 953)
-    });
+    removed(&mut w, p, 953);
     assert!(
         crate::test_support::switches_written(&w).is_empty(),
         "the hook is a creature's: a placeable revives nothing"

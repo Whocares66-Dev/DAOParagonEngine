@@ -239,9 +239,7 @@ fn held(kind: i32, duration_type: i32, ability: i32, creator: u32, id: i32) -> E
 fn hold_visual(world: &mut World, holder: u32, id: i32) {
     let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, id);
     vfx.script.set_ints(vec![VISUAL]);
-    rule(world, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, holder, vfx)
-    });
+    hand(world, None, holder, vfx);
 }
 
 /// Lists on `holder` a permanent effect of `kind` whose visual `StartEffectVisual` made of [`START_ROW`] (engine int 2).
@@ -493,6 +491,41 @@ fn rule_with<R>(
     f.game.tables = data;
     let answer = step(&mut f);
     (answer, f.game.take_printed())
+}
+
+/// `e` handed to `holder` as the effects manager adds it (`EffectsManager::AddEffect` 0x007A1920), with the tables
+/// given: what the scripts printed.
+fn hand(w: &mut World, data: Option<&dyn Data>, holder: u32, e: EffectData) -> Vec<String> {
+    rule(w, data, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, holder, e)
+    })
+    .1
+}
+
+/// The holder's valid effect of the id ended as a script's RemoveEffect ends it: what the scripts printed.
+fn removed(w: &mut World, holder: u32, id: i32) -> Vec<String> {
+    rule(w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, holder, id)
+    })
+    .1
+}
+
+/// The holder's effects suspended (`SEffectsHolder::RemoveAllEffects` 0x007A1710) by a caller handed the game: what the
+/// scripts printed.
+fn suspended(w: &mut World, holder: u32) -> Vec<String> {
+    rule(w, None, |f| {
+        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
+    })
+    .1
+}
+
+/// The holder's effects applied again with the events off (`SEffectsHolder::ApplyAllEffects` 0x007A17D0) by a caller
+/// handed the game: what the scripts printed.
+fn applied_again(w: &mut World, holder: u32) -> Vec<String> {
+    rule(w, None, |f| {
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, holder, crate::game::effects::life::Notify::Quiet)
+    })
+    .1
 }
 
 /// The object's `SetActive` (`CCObject::SetActive` 0x00698CD0) with the tables given, its effects suspended or resumed

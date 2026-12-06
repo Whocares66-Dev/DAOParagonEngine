@@ -8,28 +8,9 @@
 //! `animation.rs`.
 
 use super::*;
-use crate::game::effects::life::Notify;
 use crate::game::effects::suspend::set_effects_active;
 use crate::game::effects::visuals::stop;
 use crate::game::effects::{TYPE_AOE, stop_all_effect_visuals};
-
-/// The holder's effects suspended (`SEffectsHolder::RemoveAllEffects` 0x007A1710) by a caller handed the game: what the
-/// scripts printed.
-fn suspended(w: &mut World, holder: u32) -> Vec<String> {
-    rule(w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
-    })
-    .1
-}
-
-/// The holder's effects applied again with the events off (`SEffectsHolder::ApplyAllEffects` 0x007A17D0) by a caller
-/// handed the game: what the scripts printed.
-fn applied_again(w: &mut World, holder: u32) -> Vec<String> {
-    rule(w, None, |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, holder, Notify::Quiet)
-    })
-    .1
-}
 
 /// After a holder's effects are suspended or resumed, the effects holder shall immediately run APPLY_EFFECT for a later
 /// apply and REMOVE_EFFECT for a later removal, the visual's stop played out. [RemoveAllEffects 0x007A1710 at
@@ -51,10 +32,7 @@ fn after_a_suspension_or_a_resume_the_holders_events_run_again() {
         let log = apply_kind(&mut w, None, c, SCRIPTED, DURATION_PERMANENT, 0.0);
         assert_eq!(log.first().map(String::as_str), Some(APPLY_EFFECT), "{case}: {log:?}");
         hold_started_visual(&mut w, c, SCRIPTED_TYPE, SECOND_ID);
-        let log = rule(&mut w, None, |f| {
-            crate::game::effects::life::remove_effect(&mut f.game, c, SECOND_ID)
-        })
-        .1;
+        let log = removed(&mut w, c, SECOND_ID);
         assert_eq!(
             log.first().map(String::as_str),
             Some(REMOVE_EFFECT_EVENT),
@@ -295,10 +273,7 @@ fn a_suspensions_stops_are_at_once() {
         } else {
             hold_started_visual(&mut w, c, kind, FIRST_ID);
         }
-        let log = rule(&mut w, None, |f| {
-            crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
-        })
-        .1;
+        let log = suspended(&mut w, c);
         assert!(log.is_empty(), "{name}: no event: {log:?}");
         assert_eq!(w.visuals().stops(), [(c, FIRST_ID, true)], "{name}");
         let e = added(&w, c);
@@ -334,13 +309,9 @@ fn after_a_suspension_a_stop_fades_again() {
     let mut w = World::default();
     let c = drawn(&mut w, "");
     hold_visual(&mut w, c, FIRST_ID);
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
-    });
+    suspended(&mut w, c);
     w.visuals_mut().forget_stops();
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
-    });
+    applied_again(&mut w, c);
     stop_all_effect_visuals(&mut w, c);
     assert_eq!(
         w.visuals().stops(),
@@ -352,15 +323,10 @@ fn after_a_suspension_a_stop_fades_again() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, FIRST_ID);
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
-    });
+    suspended(&mut w, c);
     w.visuals_mut().forget_stops();
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, FIRST_ID + 1);
-    let log = rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, c, FIRST_ID + 1)
-    })
-    .1;
+    let log = removed(&mut w, c, FIRST_ID + 1);
     assert_eq!(
         log.first().map(String::as_str),
         Some(REMOVE_EFFECT_EVENT),
@@ -524,9 +490,7 @@ fn effects_applied_again_show_their_stopped_visuals() {
             stop(&mut w, c, FIRST_ID);
         }
         w.visuals_mut().forget_shown();
-        rule(&mut w, None, |f| {
-            crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
-        });
+        applied_again(&mut w, c);
         let shown: Vec<(u32, i32, i32)> = row.map(|row| (c, FIRST_ID, row)).into_iter().collect();
         assert_eq!(w.visuals().shown(), shown, "{name}");
         assert!(added(&w, c).visual.is_made(), "{name}");
@@ -604,9 +568,7 @@ fn a_kept_removal_runs_each_handler_and_keeps_the_effects() {
     } in cases
     {
         let (mut w, c) = alphas(validity);
-        rule(&mut w, None, |f| {
-            crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
-        });
+        suspended(&mut w, c);
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(
             (
@@ -646,9 +608,7 @@ fn a_kept_removal_stops_the_visuals_of_the_types_that_show_one() {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         w.effects_mut(c).unwrap().push(listed_with_visual(kind, c, 1));
-        rule(&mut w, None, |f| {
-            crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
-        });
+        suspended(&mut w, c);
         let stops: Vec<(u32, i32, bool)> = if stopped { vec![(c, 1, true)] } else { vec![] };
         assert_eq!(w.visuals().stops(), stops, "{case}");
         let e = &list_of(&w, c)[0];
@@ -668,16 +628,8 @@ fn applying_again_quietly_makes_the_visuals_again_with_no_event() {
     hold_scripted(&mut w, d, 0);
     w.effects_mut(d).unwrap()[0].engine.set_int(2, -5);
     w.visuals_mut().forget_shown();
-    let mut log = rule(&mut w, None, |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
-    })
-    .1;
-    log.extend(
-        rule(&mut w, None, |f| {
-            crate::game::effects::suspend::apply_all_effects(&mut f.game, d, Notify::Quiet)
-        })
-        .1,
-    );
+    let mut log = applied_again(&mut w, c);
+    log.extend(applied_again(&mut w, d));
     assert!(log.is_empty(), "no event: {log:?}");
     let id = list_of(&w, c)[0].id;
     assert_eq!(w.visuals().shown(), [(c, id, 10)], "a row above 0 made again");

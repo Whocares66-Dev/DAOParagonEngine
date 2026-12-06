@@ -510,10 +510,7 @@ fn the_deaths_apply_handler_runs_apply_effect() {
     assert_eq!(log[..2], [APPLY_EFFECT, "7"], "applied by a script");
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
-    let log = rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, held(TYPE_DEATH, DURATION_PERMANENT, 0, c, 1))
-    })
-    .1;
+    let log = hand(&mut w, None, c, held(TYPE_DEATH, DURATION_PERMANENT, 0, c, 1));
     assert_eq!(log.first().map(String::as_str), Some(APPLY_EFFECT), "handed: {log:?}");
 }
 
@@ -526,10 +523,7 @@ fn the_deaths_remove_handler_runs_remove_effect() {
     w.effects_mut(c)
         .unwrap()
         .push(held(TYPE_DEATH, DURATION_DEATH, 0, c, 1));
-    let log = rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, c, 1)
-    })
-    .1;
+    let log = removed(&mut w, c, 1);
     assert_eq!(
         log.first().map(String::as_str),
         Some(REMOVE_EFFECT_EVENT),
@@ -678,10 +672,7 @@ fn every_effect_handed_is_listed_valid_only_if_its_apply_holds_it() {
         }
         let kind = handed.kind;
         let queued_before = animation_queued(&w, c);
-        let log = rule(&mut w, None, |f| {
-            crate::game::effects::life::hold_effect(&mut f.game, c, handed)
-        })
-        .1;
+        let log = hand(&mut w, None, c, handed);
         assert_eq!(
             ids_valid(&w, c).last(),
             Some(&(1, stands)),
@@ -730,9 +721,7 @@ fn an_effect_handed_marks_the_holders_effects_changed_refused_or_not() {
             *w.effects_mut(c).unwrap() = vec![fx(9, BARE, DURATION_DEATH)].into();
         }
         w.creature_data_mut(c).timers.effects_dirty = false;
-        rule(&mut w, None, |f| {
-            crate::game::effects::life::hold_effect(&mut f.game, c, fx(1, BARE, duration_type))
-        });
+        hand(&mut w, None, c, fx(1, BARE, duration_type));
         assert_eq!(ids_valid(&w, c).last(), Some(&(1, stands)), "{case}");
         assert!(w.creature_data(c).timers.effects_dirty, "{case}");
     }
@@ -747,9 +736,7 @@ fn a_temporary_shake_is_handed_to_the_camera_with_its_holder() {
     let mut shake = fx(2, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY);
     shake.duration_ms = 1500;
     shake.script.set_floats(vec![1.0, 2.0, 0.5, 0.25]);
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, shake)
-    });
+    hand(&mut w, None, c, shake);
     let shakes = w.told::<crate::game::effects::CameraShakeApplied>();
     let crate::game::effects::CameraShakeApplied {
         holder: shaken,
@@ -1167,18 +1154,14 @@ fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     w.visuals_mut().forget_shown();
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))
-    });
+    hand(&mut w, None, c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1));
     assert!(!w.effects(c).unwrap()[0].invalid, "listed valid");
     assert!(
         w.orders(c).unwrap().current.is_none() && w.orders(c).unwrap().commands.is_empty(),
         "no command"
     );
     assert!(w.visuals().shown().is_empty(), "no visual");
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, c, 1)
-    });
+    removed(&mut w, c, 1);
     assert!(effect_on(&w, c).is_empty(), "removed");
     assert!(w.visuals().stops().is_empty(), "no visual to stop");
 }
@@ -1210,21 +1193,15 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
     let c = drawn(&mut w, "keeper");
     let other = drawn(&mut w, "keeper");
     w.interface_mut().camera_followed.push(other);
-    rule(&mut w, Some(&FOLLOW_ROWS), |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 1))
-    });
+    hand(&mut w, Some(&FOLLOW_ROWS), c, held(1014, DURATION_PERMANENT, 0, c, 1));
     assert_eq!(w.interface().camera_followed, [other, c], "after those listed");
-    rule(&mut w, Some(&FOLLOW_ROWS), |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 2))
-    });
+    hand(&mut w, Some(&FOLLOW_ROWS), c, held(1014, DURATION_PERMANENT, 0, c, 2));
     assert_eq!(
         w.interface().camera_followed,
         [other, c, c],
         "an id followed twice is listed twice"
     );
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 3))
-    });
+    hand(&mut w, None, c, held(1014, DURATION_PERMANENT, 0, c, 3));
     assert_eq!(w.interface().camera_followed.len(), 3, "no table: no follow");
 }
 
@@ -1349,9 +1326,7 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
     let mut w = World::default();
     let rejecter = drawn(&mut w, "rejecter");
     w.effects_mut(rejecter).unwrap().push(with_cost(rejecter, 2, -30.0));
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, rejecter, with_cost(rejecter, 1, -20.0))
-    });
+    hand(&mut w, None, rejecter, with_cost(rejecter, 1, -20.0));
     assert!(w.effects(rejecter).unwrap().iter().find(|e| e.id == 1).unwrap().invalid);
     assert_eq!(
         w.creature_data(rejecter).ability_upkeep_cost,
@@ -1360,9 +1335,7 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
     );
     let quiet = drawn(&mut w, "keeper");
     w.effects_mut(quiet).unwrap().push(with_cost(quiet, 3, -20.0));
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, quiet, Notify::Quiet)
-    });
+    applied_again(&mut w, quiet);
     assert_eq!(upkeep_of(&w, quiet), -20.0, "applied again, counted once");
 
     // A sync upkeep effect refused under a stronger top effect never reaches the sum (0x007A1103).
@@ -1379,10 +1352,7 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
         ability: 90133,
         ..with_cost(c, 2, -20.0)
     };
-    let log = rule(&mut w, Some(&SYNC_ROWS), |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, e)
-    })
-    .1;
+    let log = hand(&mut w, Some(&SYNC_ROWS), c, e);
     assert!(log.iter().all(|l| l != APPLY_EFFECT), "{log:?}");
     assert!(w.effects(c).unwrap().iter().find(|e| e.id == 2).unwrap().invalid);
     assert_eq!(
@@ -1432,13 +1402,9 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
     let moves = |w: &World| crate::ai::movement::get_speed(w, &RUNS, c, crate::ai::movement::SpeedColumn::Run);
     let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
     assert!(near(moves(&w), RUN), "no effect: the table speed");
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, rate(TYPE_MOVEMENT_RATE, 1, 1.5))
-    });
+    hand(&mut w, None, c, rate(TYPE_MOVEMENT_RATE, 1, 1.5));
     assert!(near(moves(&w), RUN * 1.5), "a haste: {}", moves(&w));
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5))
-    });
+    hand(&mut w, None, c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5));
     assert!(near(moves(&w), RUN * 1.5 * 0.5), "a haste and a slow: {}", moves(&w));
     w.party_state_mut().catch_up.insert(c, CATCH_UP);
     assert!(
@@ -1447,13 +1413,9 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
         moves(&w)
     );
     w.party_state_mut().catch_up.remove(&c);
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, c, 1)
-    });
+    removed(&mut w, c, 1);
     assert!(near(moves(&w), RUN * 0.5), "the haste removed: {}", moves(&w));
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, c, 2)
-    });
+    removed(&mut w, c, 2);
     assert!(near(moves(&w), RUN), "none left: {}", moves(&w));
 }
 
@@ -1524,9 +1486,7 @@ fn alpha_effects_multiply_the_holders_fade() {
             creature(&mut w, area, 0, Vec3::ZERO)
         };
         *w.effects_mut(o).unwrap() = held_effects.into();
-        rule(&mut w, None, |f| {
-            crate::game::effects::life::hold_effect(&mut f.game, o, handed)
-        });
+        hand(&mut w, None, o, handed);
         assert_eq!(fade_of(&w, o), fade, "{case}");
         assert_eq!(speed_of(&w, o), None, "{case}: the speed left alone");
     }
@@ -1553,9 +1513,7 @@ fn a_placeables_movement_rate_effects_change_nothing() {
         ("a negative debuff", rate(3, TYPE_MOVEMENT_RATE_DEBUFF, -3.0)),
     ];
     for (case, e) in cases {
-        rule(&mut w, None, |f| {
-            crate::game::effects::life::hold_effect(&mut f.game, p, e)
-        });
+        hand(&mut w, None, p, e);
         assert_eq!(
             (
                 w.creature(p).and_then(|c| c.speed_multiplier),
@@ -1566,9 +1524,7 @@ fn a_placeables_movement_rate_effects_change_nothing() {
         );
     }
     assert!(list_of(&w, p).iter().all(|e| !e.invalid), "held all the same");
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, p, 1)
-    });
+    removed(&mut w, p, 1);
     assert_eq!(speed_of(&w, p), None, "removed");
 }
 
@@ -1820,9 +1776,7 @@ fn an_effect_whose_visual_has_not_begun_waits() {
         creator: c,
         ..fx(1, TYPE_VISUAL_EFFECT, DURATION_INSTANT)
     };
-    rule(&mut w, None, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, c, instant)
-    });
+    hand(&mut w, None, c, instant);
     update(&mut w, None, c);
     assert_eq!(
         started_and_elapsed(&w, c, 1),

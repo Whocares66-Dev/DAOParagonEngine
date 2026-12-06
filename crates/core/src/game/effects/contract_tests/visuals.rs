@@ -12,7 +12,6 @@ use self::Tree::{Impact, Lasting, NoFiles};
 use super::*;
 use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::animation::{DEATH_PRIORITY, TYPE_PARALYZE};
-use crate::game::effects::life::Notify;
 use crate::game::effects::shimmer::{SHIMMER_ROW, TYPE_INTERACTIVE_MARKER};
 use crate::game::effects::visuals::{
     Clips as VisualClips, HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, make_loaded,
@@ -106,11 +105,6 @@ fn with_visual_held(mut e: EffectData) -> EffectData {
     e
 }
 
-/// The effect added to the holder, its event script heard.
-fn add(w: &mut World, c: u32, e: EffectData) {
-    rule(w, None, |f| crate::game::effects::life::hold_effect(&mut f.game, c, e));
-}
-
 /// The row the effect's engine integer 2 names (what `EffectMatcher::VfxIs` and a save read), 0 for none.
 fn engine_row(e: &EffectData) -> i32 {
     e.engine.ints().get(2).copied().unwrap_or(0)
@@ -168,7 +162,7 @@ fn an_added_visual_effect_or_marker_has_its_visual_made() {
     } in cases
     {
         let (mut w, c) = standing(how, "");
-        add(&mut w, c, naming(kind, duration_type, ROW));
+        hand(&mut w, None, c, naming(kind, duration_type, ROW));
         let row = if kind == MARKER { SHIMMER_ROW } else { ROW };
         if host == Told::PlayOnce {
             let played = w.visuals().played_once();
@@ -201,7 +195,7 @@ fn a_held_visual_is_told_to_the_host_only_at_its_start() {
     ];
     for (name, e) in cases {
         let (mut w, c) = standing(Stands::Near, "");
-        add(&mut w, c, e);
+        hand(&mut w, None, c, e);
         assert_eq!(told(&w), Told::Nothing, "{name}");
         assert!(held_pictures(&w, c).is_empty(), "{name}: nothing drawn");
         start_held_visual_effect(&mut w, c, ID);
@@ -219,7 +213,7 @@ fn a_held_visual_is_told_to_the_host_only_at_its_start() {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(VFX, TEMPORARY, ROW);
         e.engine.set(HELD, mode);
-        add(&mut w, c, e);
+        hand(&mut w, None, c, e);
         assert_eq!(told(&w), Told::Keep(ROW), "held mode {mode}");
     }
 }
@@ -234,7 +228,7 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
     let (mut w, c) = standing(Stands::Near, "");
     let mut e = with_visual_held(naming(VFX, TEMPORARY, ROW));
     e.script.set_ints([e.script.ints(), &[0, 0, 0, 0, 1]].concat());
-    add(&mut w, c, e);
+    hand(&mut w, None, c, e);
     update(&mut w, Some(&files), c);
     assert_eq!(added(&w, c).duration_ms, DURATION_MS, "it waits for its visual's start");
     start_held_visual_effect(&mut w, c, ID);
@@ -270,7 +264,7 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
 fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal() {
     // A death effect listed, the visual effect added as the manager adds it.
     let (mut w, c) = standing(Stands::Dead, "");
-    add(&mut w, c, naming(VFX, INNATE, ROW));
+    hand(&mut w, None, c, naming(VFX, INNATE, ROW));
     assert_eq!(told(&w), Told::Nothing, "a death listed");
     let e = added(&w, c);
     assert!(!e.invalid && !e.visual.is_made(), "a death listed");
@@ -307,7 +301,7 @@ fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal()
 fn an_instant_visual_on_a_holder_drawn_far_off_is_refused() {
     for (name, kind) in [("a visual effect", VFX), ("a marker", MARKER)] {
         let (mut w, c) = standing(Stands::Far, "");
-        add(&mut w, c, naming(kind, INSTANT, ROW));
+        hand(&mut w, None, c, naming(kind, INSTANT, ROW));
         assert_eq!(told(&w), Told::Nothing, "{name}");
         let e = added(&w, c);
         assert!(e.invalid && !e.visual.is_made(), "{name}: refused");
@@ -345,7 +339,7 @@ fn an_added_marker_shows_the_shimmer_while_the_option_is_on() {
     {
         let (mut w, c) = standing(how, "");
         w.interface_mut().loot_shimmer = option;
-        add(&mut w, c, naming(MARKER, duration_type, ROW));
+        hand(&mut w, None, c, naming(MARKER, duration_type, ROW));
         let e = added(&w, c);
         assert_eq!(e.script.ints().first(), Some(&SHIMMER_ROW), "{name}: the shimmer's row");
         assert_eq!(!e.invalid, stands, "{name}");
@@ -389,7 +383,7 @@ fn an_effect_naming_a_row_in_its_engine_arguments_shows_it() {
     } in cases
     {
         let (mut w, c) = standing(how, "");
-        add(&mut w, c, naming(kind, duration_type, row));
+        hand(&mut w, None, c, naming(kind, duration_type, row));
         assert_eq!(told(&w), Told::Keep(row), "{name}");
         assert_eq!(engine_row(&added(&w, c)), row, "{name}");
         assert_eq!(held_pictures(&w, c), [(ID, i64::from(row))], "{name}");
@@ -430,7 +424,7 @@ fn an_effect_that_cannot_show_its_row_has_it_cleared() {
         let (mut w, c) = standing(how, script);
         let mut e = naming(kind, duration_type, ROW);
         e.engine.set_ints(ints.to_vec());
-        add(&mut w, c, e);
+        hand(&mut w, None, c, e);
         let e = added(&w, c);
         assert_eq!(e.engine.ints().get(2), Some(&0), "{name}: the row written 0");
         assert!(!e.visual.is_made(), "{name}");
@@ -451,7 +445,7 @@ fn a_shake_movement_rate_or_fade_shows_no_visual() {
     ];
     for (name, kind) in cases {
         let (mut w, c) = standing(Stands::Near, "");
-        add(&mut w, c, naming(kind, TEMPORARY, ROW));
+        hand(&mut w, None, c, naming(kind, TEMPORARY, ROW));
         assert_eq!(told(&w), Told::Nothing, "{name}");
         assert!(held_pictures(&w, c).is_empty(), "{name}");
     }
@@ -479,7 +473,7 @@ fn a_visuals_scale_is_the_effects_engine_float_3() {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(SCRIPTED_TYPE, TEMPORARY, ROW);
         e.engine.set_floats(floats.to_vec());
-        add(&mut w, c, e);
+        hand(&mut w, None, c, e);
         assert_eq!(added(&w, c).visual_scale(), scale, "{name}");
     }
 }
@@ -508,7 +502,7 @@ fn a_visuals_tint_is_the_effects_engine_vector_3() {
             e.engine.set_ints([e.engine.ints(), &[0, int_4]].concat());
         }
         e.engine.set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, TINT]);
-        add(&mut w, c, e);
+        hand(&mut w, None, c, e);
         assert_eq!(told(&w), Told::Keep(ROW), "{name}");
         assert_eq!(added(&w, c).visual_tint(), tint, "{name}");
     }
@@ -886,7 +880,7 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(kind, duration_type, ROW);
         e.engine.set_flags(flags.to_vec());
-        add(&mut w, c, e);
+        hand(&mut w, None, c, e);
         update(&mut w, data, c);
         assert_eq!(after(&w, c), left, "{name}");
         update(&mut w, data, c);
@@ -897,7 +891,7 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
     let files = Files(lasting());
     let (mut w, c) = standing(Stands::Near, "");
     update(&mut w, Some(&files), c);
-    add(&mut w, c, naming(VFX, INSTANT, ROW));
+    hand(&mut w, None, c, naming(VFX, INSTANT, ROW));
     let elapsed = |w: &World| find(w, c, ID).map(|e| (e.started, e.elapsed_ms));
     w.clock_mut().now += 0.5;
     update(&mut w, Some(&files), c);
@@ -922,9 +916,10 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
 fn an_instant_visual_applied_again_on_a_holder_drawn_far_off_is_dropped() {
     const LASTING_ID: i32 = ID + 1;
     let (mut w, c) = standing(Stands::Near, "");
-    add(&mut w, c, naming(VFX, INSTANT, ROW));
-    add(
+    hand(&mut w, None, c, naming(VFX, INSTANT, ROW));
+    hand(
         &mut w,
+        None,
         c,
         EffectData {
             id: LASTING_ID,
@@ -933,9 +928,7 @@ fn an_instant_visual_applied_again_on_a_holder_drawn_far_off_is_dropped() {
     );
     stop_all_effect_visuals(&mut w, c);
     w.insert_model_level(c, INSTANT_VISUAL_LAST_LEVEL + 1);
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
-    });
+    applied_again(&mut w, c);
     let listed: Vec<(i32, bool)> = w
         .effects(c)
         .unwrap()
@@ -953,13 +946,11 @@ fn an_instant_visual_applied_again_on_a_holder_drawn_far_off_is_dropped() {
 fn a_visual_made_again_is_fitted_again_at_the_next_update() {
     let files = Files(lasting());
     let (mut w, c) = standing(Stands::Near, "");
-    add(&mut w, c, naming(VFX, TEMPORARY, ROW));
+    hand(&mut w, None, c, naming(VFX, TEMPORARY, ROW));
     update(&mut w, Some(&files), c);
     assert_eq!(added(&w, c).duration_ms, FADED_MS);
     stop_all_effect_visuals(&mut w, c);
-    rule(&mut w, None, |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
-    });
+    applied_again(&mut w, c);
     update(&mut w, Some(&files), c);
     assert_eq!(
         added(&w, c).duration_ms,
@@ -979,7 +970,7 @@ fn a_visual_made_again_is_fitted_again_at_the_next_update() {
 
     // A visual stopped before the first update is not made again by it: nothing is fitted.
     let (mut w, c) = standing(Stands::Near, "");
-    add(&mut w, c, naming(VFX, TEMPORARY, ROW));
+    hand(&mut w, None, c, naming(VFX, TEMPORARY, ROW));
     stop_all_effect_visuals(&mut w, c);
     update(&mut w, Some(&files), c);
     assert_eq!(added(&w, c).duration_ms, DURATION_MS, "stopped before its first update");
@@ -1018,10 +1009,7 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, ID);
-    let log = rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, c, ID)
-    })
-    .1;
+    let log = removed(&mut w, c, ID);
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT), "by its id");
     assert_eq!(w.visuals().stops(), [(c, ID, false)], "by its id");
     assert!(effect_on(&w, c).is_empty(), "by its id: ended");
@@ -1036,10 +1024,7 @@ fn a_removed_effect_without_a_visual_stops_nothing() {
     let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, ID);
     e.engine.set_ints(vec![0, 0, 0]);
     w.effects_mut(c).unwrap().push(e);
-    let log = rule(&mut w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, c, ID)
-    })
-    .1;
+    let log = removed(&mut w, c, ID);
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT));
     assert!(w.visuals().stops().is_empty());
 }
