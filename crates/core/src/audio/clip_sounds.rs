@@ -152,4 +152,38 @@ mod clip_sound_tests {
             assert_eq!(attached, vec![(walk.clone(), 7)], "length {length}");
         }
     }
+
+    /// Fixture: sounds kept under the clip "walk" and one under "idle".
+    fn kept_sounds() -> Vec<(std::sync::Arc<str>, u32)> {
+        let (walk, idle): (std::sync::Arc<str>, std::sync::Arc<str>) = ("walk".into(), "idle".into());
+        vec![(walk.clone(), 1), (idle, 2), (walk, 3)]
+    }
+
+    /// `GetNodeLengthByName` (0x00A5EE50), read by `ReleaseClipAttachments` (0x00A603C0, JLE at 0x00A6043F): the
+    /// seconds times 1000.0 (0x00AEBC00, FMUL at 0x00A5EEA0), exact in double, truncated (0x00A5EEA6), not rounded up:
+    /// 0 ms or less (0.9 ms, a length one float step under 1 ms, a negative one) drops the clip's sounds unstopped, the
+    /// others' kept; 1 ms or more stops them in the order kept.
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_through_release_clip_attachments() {
+        let under_one_ms = f32::from_bits(0.001f32.to_bits() - 1);
+        assert!(f64::from(under_one_ms) * 1000.0 < 1.0);
+        for (seconds, stopped) in [
+            (0.0, vec![]),
+            (-0.0005, vec![]),
+            (crate::animation::trees::NO_CLIP_LENGTH, vec![]),
+            (0.0009, vec![]),
+            (under_one_ms, vec![]),
+            (0.001, vec![1, 3]),
+            (1.5, vec![1, 3]),
+            (2.0, vec![1, 3]),
+        ] {
+            let mut attached = kept_sounds();
+            assert_eq!(
+                crate::audio::clip_sounds::release_clip_attachments(&mut attached, "walk", seconds),
+                stopped,
+                "{seconds}"
+            );
+            assert_eq!(attached, kept_sounds()[1..2]);
+        }
+    }
 }

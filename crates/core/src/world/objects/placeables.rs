@@ -785,3 +785,52 @@ pub fn placeable_shapes(
         shapes => shapes,
     }
 }
+
+/// `AnimTypeHasFlag` (0x005CA610): whether an animation row's `Type` has a bit, as the loop test asks it.
+#[cfg(test)]
+mod anim_type_flag_tests {
+    use crate::world::objects::placeables::anim_type_has_flag;
+
+    /// An Animations table (worksheet 0) whose `Type` is 1 at row 0, 3 at row 5, 0 at row 6 and 4 at row 7; worksheet 1
+    /// gives `Type` 1 at row 9; there is nothing else.
+    const TYPES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (0, "Type", 0, 1),
+            (0, "Type", 5, 3),
+            (0, "Type", 6, 0),
+            (0, "Type", 7, 4),
+            (1, "Type", 9, 1),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
+
+    /// `AnimTypeHasFlag` (0x005CA610): row 0 answers false, though its `Type` has every bit asked (0x005CA614 `TEST
+    /// EAX, EAX` / `JBE`); a row with no `Type` cell in worksheet 0 answers false, whatever the mask, a cell of another
+    /// worksheet not asked (0x005CA63C `CMP AL, 0x1` / `JNZ`, `PUSH 0x0` at 0x005CA62D); `Type & mask` non-zero answers
+    /// true, one shared bit enough (0x005CA640..0x005CA64C), and no shared bit false, `Type` 0 and mask 0 included
+    /// (0x005CA644 `AND` giving 0). `AnimBase::IsAnimationLooping` (0x00A5E940) with no model asks it with
+    /// [`crate::animation::ANIM_TYPE_LOOPS`] (0x00A5E9C3).
+    #[test]
+    fn anim_type_has_flag_0x005ca610() {
+        use crate::animation::ANIM_TYPE_LOOPS;
+        for (row, mask, has) in [
+            (0, 1, false),
+            (0, -1, false),
+            (8, -1, false),
+            (9, 1, false),
+            (5, ANIM_TYPE_LOOPS, true),
+            (5, 2, true),
+            (7, 6, true),
+            (5, -1, true),
+            (7, ANIM_TYPE_LOOPS, false),
+            (6, -1, false),
+            (5, 0, false),
+            (5, 4, false),
+        ] {
+            assert_eq!(anim_type_has_flag(&TYPES, row, mask), has, "row {row} mask {mask}");
+            if mask == ANIM_TYPE_LOOPS {
+                assert_eq!(crate::animation::is_animation_looping(&TYPES, row, None), has);
+            }
+        }
+    }
+}

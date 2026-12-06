@@ -1176,6 +1176,54 @@ mod tests {
         let ms = model_animation_tree_get_clip_length(None) * crate::ai::ai_slice::MS_PER_SECOND;
         assert_eq!(ms as i32, crate::game::cast::MISSING_NODE_MS);
     }
+
+    /// 0x00A5EE86, 0x00A5EEC0: no tree has the clip, the empty name asks every tree, none answers, and the -1.0 s
+    /// (`NO_CLIP_LENGTH`) is -1000 ms (`MISSING_NODE_MS`).
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_no_tree_with_the_clip_is_missing_node_ms() {
+        let s = set(&["a", "b"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let answer = s.ask("", |t| {
+            asked.borrow_mut().push(t.to_owned());
+            None::<f32>
+        });
+        assert_eq!(*asked.borrow(), ["a", "b"]);
+        let seconds = model_animation_tree_get_clip_length(answer);
+        assert_eq!(seconds, NO_CLIP_LENGTH);
+        assert_eq!((f64::from(seconds) * 1000.0) as i32, crate::game::cast::MISSING_NODE_MS);
+        // ReleaseClipAttachments' JLE at 0x00A6043F: -1000 ms stops nothing.
+        assert!(
+            crate::audio::clip_sounds::release_clip_attachments(
+                &mut vec![("walk".into(), 1u32), ("idle".into(), 2), ("walk".into(), 3)],
+                "walk",
+                seconds
+            )
+            .is_empty()
+        );
+    }
+
+    /// 0x00A5E730, 0x00A5EE97: the length is the first tree's, in the list's order, that has the clip; a later tree with
+    /// it is not asked.
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_takes_the_first_tree_with_the_clip() {
+        let mut s = set(&["a", "b", "c"]);
+        let clips = [("b", 2.0f32), ("c", 3.0)];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let length = |t: &str| {
+            asked.borrow_mut().push(t.to_owned());
+            clips.iter().find(|c| c.0 == t).map(|c| c.1)
+        };
+        assert_eq!(s.ask("", length), Some(2.0));
+        assert_eq!(*asked.borrow(), ["a", "b"]);
+        s.move_tree("c", 0);
+        asked.borrow_mut().clear();
+        let length = |t: &str| {
+            asked.borrow_mut().push(t.to_owned());
+            clips.iter().find(|c| c.0 == t).map(|c| c.1)
+        };
+        assert_eq!(s.ask("", length), Some(3.0));
+        assert_eq!(*asked.borrow(), ["c"]);
+    }
 }
 
 /// The contracts of the ability chain's animation functions: `CCCreature::SetCombatTrees` (0x006A7F30), `CSSubActionHandler::SetWeaponState`

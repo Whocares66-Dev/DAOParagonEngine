@@ -1203,4 +1203,41 @@ mod tests {
         assert!(same_turn(twice, expected), "{twice:?} {expected:?}");
         assert!(!same_turn(twice, first * Quat::from_rotation_z(0.25) * pose));
     }
+
+    /// `WeightTween::Update` 0x008151F0, mode 3: a frame of no more than 1/30 s (the float at 0x00C12420, tested at 0x008152C8 on the
+    /// frame's own step) does not search the curve and gives its weight at s = 0; a longer one searches it by false position; past
+    /// the last point the weight is that point's (one minus it for the incoming clip) and the tween is done.
+    #[test]
+    fn weight_tween_update_0x008151f0_curve_search_runs_only_for_a_long_step() {
+        use crate::animation::clip_set::WeightTween;
+        // A blend curve that is the straight line y = x over 0.3 s, four (time, weight) points.
+        /// Fixture: line.
+        const LINE: [(f32, f32); 4] = [(0.0, 0.0), (0.1, 0.1), (0.2, 0.2), (0.3, 0.3)];
+        /// Fixture: short step.
+        const SHORT_STEP: f32 = 1.0 / 60.0;
+        /// Fixture: long step.
+        const LONG_STEP: f32 = 0.15;
+        /// Fixture: past the end.
+        const PAST_THE_END: f32 = 0.4;
+        /// Fixture: last weight.
+        const LAST_WEIGHT: f32 = 0.3;
+        /// Fixture: tolerance.
+        const TOLERANCE: f32 = 1e-5;
+        let mut short = WeightTween::at(0.0);
+        short.set_curve(LINE, false);
+        assert_eq!(short.update(SHORT_STEP), 0.0, "a short step: the Bezier's y at s = 0");
+        let mut long = WeightTween::at(0.0);
+        long.set_curve(LINE, false);
+        assert!(
+            (long.update(LONG_STEP) - LONG_STEP).abs() < TOLERANCE,
+            "a long step: x = 0.15 is s = 0.5, y = 0.15"
+        );
+        let mut incoming = WeightTween::at(0.0);
+        incoming.set_curve(LINE, true);
+        assert!(
+            (incoming.update(PAST_THE_END) - (1.0 - LAST_WEIGHT)).abs() < TOLERANCE,
+            "past the end: one minus the last weight"
+        );
+        assert!(!incoming.is_out());
+    }
 }

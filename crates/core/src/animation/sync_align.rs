@@ -2399,4 +2399,185 @@ mod tests {
         assert_eq!(r.dwarf_offset, 0.5);
         assert_eq!((r.a, r.b), (Some(3), Some(4)));
     }
+
+    /// A paired animation (`SyncAlign`): `Commands::DeathblowStart` 0x00745E10 binds the attacker to its victim and places its cast
+    /// (`ComputeClipPlacement` 0x007A5A30), the clips' attach-point events (`CCCreature::OnAttachPointEvent` 0x0069E5B0) set the sync-align's rate
+    /// (`SyncAlign::SetRate` 0x007C1690), `ApplyRootMotion` (0x006A3150) walks the root by it (`AdjustRootMotion` 0x007C1B70, `StepToGoal`
+    /// 0x007C1880), and the deathblow's end (`Commands::DeathblowEnd` 0x00747360) reverses it.
+    mod paired_animation {
+        use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, SyncRequest, VICTIM_ATTACH_EVENT};
+        use crate::game::combat::attack::reach::ranged_spaces;
+        use crate::game::commands::CommandData;
+        use crate::game::commands::DEATHBLOW;
+        use crate::math::Quat;
+        use crate::math::Vec3;
+        use crate::test_support::{creature, world};
+        use crate::world::World;
+
+        /// Fixture: how close two floats of a test must be to be the same.
+        const TOLERANCE: f32 = 1e-5;
+
+        fn near(a: f32, b: f32) -> bool {
+            (a - b).abs() <= TOLERANCE
+        }
+
+        /// No tables: every appearance has the default personal space, no sync row, no dwarf offset.
+        const NO_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+            ..crate::test_support::Tables::NONE
+        };
+
+        /// Fixture: where the victim stands, along +x.
+        const VICTIM_AT: Vec3 = Vec3::new(4.0, 0.0, 0.0);
+        /// Fixture: the victim's group.
+        const VICTIM_GROUP: i32 = 2;
+        /// Fixture: one second.
+        const SECOND: f32 = 1.0;
+        /// Fixture: the rate the clips' events give, as their text.
+        const RATE: f32 = 2.0;
+
+        /// An attacker at the origin and a victim along +x, each with the node the other's record asks for.
+        fn deathblow_pair() -> (World, u32, u32) {
+            let (mut w, area) = world();
+            let attacker = creature(&mut w, area, 1, Vec3::ZERO);
+            let victim = creature(&mut w, area, VICTIM_GROUP, VICTIM_AT);
+            w.model_state_mut(victim).unwrap().posed.crust_nodes = vec![(HOOK_ID, VICTIM_AT)];
+            w.model_state_mut(attacker).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+            (w, attacker, victim)
+        }
+
+        /// A paired deathblow's placement: the start binds the attacker to its victim, sets its manual placement and places its cast the stand-off
+        /// (both personal spaces and 1.2 m) from the victim, facing it, over 0.15 of the clip; its clips' events walk the root onto the victim's hook;
+        /// its end gives the placement back (snapped to the ground) and turns the rate to a reverse.
+        #[test]
+        fn a_paired_deathblow_places_its_attacker_walks_its_root_and_ends_in_a_reverse() {
+            let (mut w, attacker, victim) = deathblow_pair();
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&NO_TABLES);
+            let stand_off =
+                ranged_spaces(f.game.world, f.game.tables(), attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
+            let placed = crate::game::combat::deathblow::deathblow_bind(
+                f.game.world,
+                f.game.tables(),
+                attacker,
+                victim,
+                0,
+                Some(1),
+                Some(1),
+            )
+            .unwrap();
+            let at = placed.position.unwrap();
+            assert!(
+                near(at.x, VICTIM_AT.x - stand_off) && near(at.y, 0.0),
+                "{at:?} for a stand-off of {stand_off}"
+            );
+            assert!(near(placed.facing.unwrap(), Vec3::X.to_angle()), "faces the victim");
+            assert_eq!(placed.percentage, crate::game::sync::DEATHBLOW_SLIDE_SHARE);
+            // Bound to the victim, its controller off (+0x420).
+            assert_eq!(w.sync_align(attacker).unwrap().bound, Some(victim));
+            assert_eq!(i32::from(w.place(attacker).unwrap().placement.manual), 1);
+
+            // The attacker's clip says where the pair's root goes, at 2 m a second; the root is walked toward the victim's hook.
+            crate::animation::sync_align::on_attach_point_event(
+                &mut w,
+                attacker,
+                ATTACKER_ATTACH_EVENT,
+                &RATE.to_string(),
+            );
+            crate::animation::sync_align::on_attach_point_event(&mut w, victim, VICTIM_ATTACH_EVENT, &RATE.to_string());
+            assert!(
+                w.sync_rate_runs(attacker),
+                "the victim is bound only once its death is shown"
+            );
+            let model = (Vec3::ZERO, Quat::IDENTITY);
+            let step = w.sync_root_pose(attacker, SECOND, model, Vec3::ZERO, Vec3::Y).unwrap();
+            // `StepToGoal` (0x007C1880) moves by the step times the direction over the length of (x, y, z, 1) (CALL 0x007C1984).
+            let hook = VICTIM_AT.x;
+            assert!(
+                near(step.goal.x, RATE * SECOND * hook / (hook * hook + 1.0).sqrt()),
+                "{:?}",
+                step.goal
+            );
+
+            // The command's end, however it ends: the placement given back and the rate turned to a reverse.
+            w.orders_mut(attacker).unwrap().current = Some(CommandData {
+                kind: DEATHBLOW,
+                ..CommandData::default()
+            });
+            w.sync_requests.clear();
+            assert!(w.clear_current_command(&crate::test_support::GROUNDED, attacker, true, true));
+            assert!(!w.place(attacker).unwrap().placement.manual);
+            assert!(crate::test_support::snapped(&w, attacker), "snapped inside the end");
+            assert!(w.sync_align(attacker).unwrap().is_rate_negative());
+            assert!(w.sync_requests.contains(&SyncRequest::RebaseRootMotion(attacker)));
+        }
+
+        /// A creature that begins any other command lets go of the pair, its partner too (`OnCommandStarted` 0x006A00B0, `StopPartnerRate` 0x007C1EA0).
+        #[test]
+        fn a_creature_that_begins_another_command_ends_its_pairs_rate() {
+            let (mut w, attacker, victim) = deathblow_pair();
+            w.sync_bind(attacker, victim);
+            crate::animation::sync_align::on_attach_point_event(
+                &mut w,
+                attacker,
+                ATTACKER_ATTACH_EVENT,
+                &RATE.to_string(),
+            );
+            assert!(w.sync_rate_runs(attacker));
+            crate::animation::sync_align::on_command_started(&mut w, attacker, crate::game::commands::PLAY_ANIMATION);
+            assert!(!w.sync_rate_runs(attacker));
+        }
+
+        /// A deathblow's attacker is placed plainly by the root motion (`ApplyRootMotion` 0x006A3150 tests only +0x420, 0x006A3492), alive as it is.
+        #[test]
+        fn a_living_attacker_with_its_manual_placement_set_is_placed_plainly() {
+            let (mut w, attacker, victim) = deathblow_pair();
+            assert!(!crate::ai::movement::plain_placed(&w, &NO_TABLES, attacker));
+            crate::game::combat::deathblow::deathblow_bind(
+                &mut w,
+                &crate::game::NoTables,
+                attacker,
+                victim,
+                0,
+                Some(1),
+                Some(1),
+            );
+            assert!(crate::ai::movement::plain_placed(&w, &NO_TABLES, attacker));
+        }
+    }
+
+    /// `CCCreature::OnAttachPointEvent` 0x0069E5B0: the event's string is read by `ForScript_StringToFloat` 0x004C09D0 (the CRT's `wcstod`):
+    /// a number then junk is the number, a bad string is 0 and attaches nothing. `SyncAlign::SetDwarfOffsetFromTable` 0x007C1600: the
+    /// column's value is taken only when the getter finds it, for kind 3, above 1e-6.
+    #[test]
+    fn on_attach_point_event_0x0069e5b0_reads_its_rate_as_wcstod_does() {
+        use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, SyncAlign, on_attach_point_event};
+        /// Fixture: table value.
+        const TABLE_VALUE: f32 = 1.4;
+        /// Fixture: the owner's group.
+        const OWNER_GROUP: i32 = 1;
+        /// Fixture: the partner's group.
+        const PARTNER_GROUP: i32 = 2;
+        /// Fixture: where the partner stands, along +x.
+        const PARTNER_AT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+        let (mut w, area) = world();
+        let partner = creature(&mut w, area, PARTNER_GROUP, PARTNER_AT);
+        let good = creature(&mut w, area, OWNER_GROUP, Vec3::ZERO);
+        let bad = creature(&mut w, area, OWNER_GROUP, Vec3::ZERO);
+        w.sync_bind(good, partner);
+        w.sync_bind(bad, partner);
+        on_attach_point_event(&mut w, good, ATTACKER_ATTACH_EVENT, "2.5e0 metres");
+        assert!(
+            w.sync_align(good).and_then(|s| s.record()).is_some_and(|r| r.attacker),
+            "2.5 is above 0: the record is attached"
+        );
+        on_attach_point_event(&mut w, bad, ATTACKER_ATTACH_EVENT, "fast");
+        assert!(
+            w.sync_align(bad).and_then(|s| s.record()).is_none(),
+            "no digits is 0: nothing attached"
+        );
+        let mut d = SyncAlign::new(good);
+        d.set_dwarf_offset_from_table(true, None::<f32>);
+        d.set_dwarf_offset_from_table(true, Some(TABLE_VALUE));
+        assert_eq!(d.record().map(|r| r.dwarf_offset), Some(TABLE_VALUE));
+    }
 }

@@ -692,4 +692,154 @@ mod tests {
         assert_eq!(r.update_movement(true, PLAYING, 0.0), [RequestStep::Stop { row: 21 }]);
         assert!(r.held.is_empty());
     }
+
+    /// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
+    fn play_row(
+        w: &mut World,
+        data: &crate::test_support::TableRows,
+        object: u32,
+        row: i32,
+        blend: f32,
+    ) -> Option<Played> {
+        play(
+            w,
+            data,
+            object,
+            row,
+            1.0,
+            blend,
+            &Animation {
+                base: true,
+                has: &|r| r < 100,
+                step_ms: &|_| 1000,
+            },
+        )
+    }
+
+    /// 0x0069B453 and 0x0069B60D: a row whose Type has bit 2 is queued as an animation request and nothing is played: a looping one
+    /// held with mode -1, any other in the once-queue with mode 0; 0x0069B413: a blend over -2.0 is as given.
+    #[test]
+    fn ccobject_play_queues_the_rows_with_type_bit_2() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let rows = anim_base(vec![(20, 2, 0), (21, 3, 0), (22, 0, 0)]);
+        assert_eq!(play_row(&mut w, &rows, c, 20, -1.0), None);
+        assert_eq!(play_row(&mut w, &rows, c, 21, -1.0), None);
+        let queued = w.animation_requests(c).unwrap();
+        assert_eq!(queued.once.len(), 1);
+        assert_eq!(queued.held.len(), 1);
+        assert_eq!((queued.once[0].row, queued.once[0].mode), (20, 0));
+        assert_eq!((queued.held[0].row, queued.held[0].mode), (21, -1));
+        // A request queued does not resume the look-at (0x006A53D0 is not reached).
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 0);
+        // An ordinary row is played with the blend given.
+        let played = play_row(&mut w, &rows, c, 22, -1.0).unwrap();
+        assert_eq!((played.row, played.speed, played.blend), (22, 1.0, -1.0));
+    }
+
+    /// 0x0069B416: the blend code -2.0 fades over a fifth of the row's step (`BlendLength` of `AnimationStepLength`), the rate being
+    /// 1000 over the fade's milliseconds; -3.0 over a twentieth.
+    #[test]
+    fn ccobject_play_fades_a_blend_code_over_the_step_length() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let rows = anim_base(vec![(30, 0, 0)]);
+        let fifth = play_row(&mut w, &rows, c, 30, -2.0).unwrap();
+        assert_eq!(fifth.blend, 1000.0 / 200.0);
+        let twentieth = play_row(&mut w, &rows, c, 30, -3.0).unwrap();
+        assert_eq!(twentieth.blend, 1000.0 / 50.0);
+        // A blend just above -2.0 is no code (0x0069B413) and is handed on as given.
+        let given = play_row(&mut w, &rows, c, 30, -1.999).unwrap();
+        assert_eq!(given.blend, -1.999);
+    }
+
+    /// 0x0069B460, 0x0069B535 and 0x0069B553: a creature without the row plays its Replacement; an object that is no creature, or a
+    /// creature whose replacement is missing too, plays nothing and does not resume the look-at.
+    #[test]
+    fn ccobject_play_falls_back_to_a_creatures_replacement() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        let rows = anim_base(vec![(150, 0, 60), (151, 0, 170)]);
+        let ask = |w: &mut World, object: u32, row: i32, base: bool| {
+            play(
+                w,
+                &rows,
+                object,
+                row,
+                1.0,
+                -1.0,
+                &Animation {
+                    base,
+                    has: &|r| r < 100,
+                    step_ms: &|_| 0,
+                },
+            )
+        };
+        assert_eq!(ask(&mut w, c, 150, true).map(|p| p.row), Some(60));
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 1);
+        w.clear_look_at_writes();
+        assert_eq!(ask(&mut w, c, 151, true), None);
+        assert_eq!(ask(&mut w, door, 150, true), None);
+        assert_eq!(
+            (
+                crate::test_support::look_at_resumes(&w, c),
+                crate::test_support::look_at_resumes(&w, door)
+            ),
+            (0, 0)
+        );
+    }
+
+    /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at
+    /// is resumed after every play that is not queued, once for each play.
+    #[test]
+    fn ccreature_clear_byte_0x250_resumes_the_look_at_at_every_play() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let rows = anim_base(vec![(7, 0, 0), (8, 0, 0)]);
+        play_row(&mut w, &rows, c, 7, -1.0);
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 1);
+        play_row(&mut w, &rows, c, 8, -1.0);
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 2);
+    }
+
+    /// 0x00695970 (`CCObject::ClearByte_0x250`, the slot 0x114 of an object that is no creature): only the byte is cleared, so a
+    /// play on such an object resumes no look-at.
+    #[test]
+    fn ccobject_clear_byte_0x250_resumes_no_look_at() {
+        let (mut w, area) = world();
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        let rows = anim_base(vec![(7, 0, 0)]);
+        assert!(play_row(&mut w, &rows, door, 7, -1.0).is_some());
+        assert_eq!(crate::test_support::look_at_resumes(&w, door), 0);
+    }
+
+    /// 0x00697C90 (`UpdateMovement`'s request queues, which a play of a bit-2 row feeds): a request is started at the base once, a
+    /// once-request leaves the frame after it began, its animation left playing; a held request is taken off the base when its
+    /// time is over (mode -1, which skips the countdown only, on the next turn).
+    #[test]
+    fn animation_requests_start_once_and_end_by_their_timers() {
+        let mut r = Requests::default();
+        r.queue_play_request(20, false, 1.0);
+        r.queue_play_request(21, true, 0.5);
+        let steps = r.update(true, 0.1);
+        assert_eq!(
+            steps,
+            [
+                RequestStep::Start { row: 20, speed: 1.0 },
+                RequestStep::Start { row: 21, speed: 0.5 }
+            ]
+        );
+        // The once-request leaves on its next turn. The held one's mode -1 skips its countdown but not the test below 0
+        // (0x00697E89), so it is taken off the base on that turn too.
+        assert_eq!(r.update(true, 0.1), [RequestStep::Stop { row: 21 }]);
+        assert!(r.once.is_empty() && r.held.is_empty());
+        // A held request of 150 ms: started, then counted down by the whole milliseconds of each turn, taken off below 0.
+        r.queue_play_request(23, true, 1.0);
+        r.held[0].mode = 150;
+        assert_eq!(r.update(true, 0.1), [RequestStep::Start { row: 23, speed: 1.0 }]);
+        assert!(r.update(true, 0.1).is_empty());
+        assert_eq!(r.update(true, 0.1), [RequestStep::Stop { row: 23 }]);
+        assert!(r.held.is_empty());
+    }
 }
