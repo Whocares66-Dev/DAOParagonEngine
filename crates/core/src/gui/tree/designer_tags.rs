@@ -9,8 +9,8 @@ impl Tree {
     /// steps one place past each `<` whatever took the tag's place (0x0051F2BD) and ends at the text's length
     /// (0x0051F2C0), so the character after a tag that became nothing is not looked at, and a tag that became nothing
     /// at the end of the text ends the scan; a `<` with no `>` after it ends it too (0x0051F252). A row whose DialogTag
-    /// is empty is passed over: the game's table has none, and `ReplaceAll` (0x004C3000) is not read here. `string` is
-    /// the talk table's text of a string reference (the mouse words).
+    /// is empty is passed over: the game's table has none, and `ReplaceAll` (0x004C3000) is still to be read. `string`
+    /// is the talk table's text of a string reference (the mouse words).
     pub fn replace_designer_tags(
         &self,
         text: &str,

@@ -346,7 +346,7 @@ pub struct Flight {
 }
 
 impl Flight {
-    /// A prj_base row's flight; none for row 0 or one not read. The columns are those
+    /// A prj_base row's flight; none for row 0 or a row the cache has not loaded. The columns are those
     /// `ProjectileCache::ProjectileEntry::Load` (0x007E68C0) reads into the cache entry (ModelName, Acceleration,
     /// MinSpeed, TopSpeed, ImpactTimeout, the two collisions, Simulation, AlphaFade), each cell the entry's
     /// constructor's 0 where the row lacks it (0x007E8AB0) and taken as read, a negative MinSpeed or a TopSpeed of 0

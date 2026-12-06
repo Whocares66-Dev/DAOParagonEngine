@@ -190,7 +190,7 @@ fn plain_text(value: &Value) -> String {
 }
 
 /// `ExternalInterface.call("SendMessage", "<path>.<name>", values...)` (0x0051C83B: the count not 0 and the first value
-/// a string, else nothing) as the text the handlers take. Values past a message's fields are not read.
+/// a string, else nothing) as the text the handlers take. The handlers take no value past a message's fields.
 pub fn from_values(values: &[Value]) -> Option<String> {
     let (Value::String(name), rest) = values.split_first()? else {
         return None;

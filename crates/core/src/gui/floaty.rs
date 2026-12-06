@@ -41,7 +41,7 @@
 //! `crate::gui::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is `[[+0xC60]] == 1`, the combat word
 //! `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's start is the explore controller's
 //! focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not ported: a placeable's room test on a room level
-//! (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is not read).
+//! (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is still to be read).
 
 use super::tree::Tree;
 use crate::game::cast::{ActionBarSent, SubActionProgress, wants_action_bar};

@@ -91,7 +91,7 @@ const WALK_MASK: u32 = controller::MOVE_MASK;
 /// `push 0x20` at 0x00540ada). For the particle's actor: its shape has +0xD0 = 0x40 and +0xD4 = 6 or 1 (both inferred,
 /// render-42's reading of 0x00551908), as `PhysicsSpriteParticle::CreatePhysicsActor` (0x00554080) makes it: +0xD0 =
 /// 0x40 at 0x00554121, +0xD4 = 6 when the emitter's +0x20C is 1, else 1 (0x00554131..0x00554153), and what group 0x40
-/// means, whether drops hit creatures, is not read.
+/// means, whether drops hit creatures, is still to be read in the exe.
 const PARTICLE_MASK: u32 = 0x20;
 
 /// How far a splat's ray goes down: unbounded as read; this is the level's depth at most.

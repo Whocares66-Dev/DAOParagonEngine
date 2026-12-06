@@ -443,7 +443,7 @@ impl Flying {
     }
 
     /// The rest of the path in one step, to `aim`, swept as an update's is (`sweep`: the skip, none for no sweep): the
-    /// planned impact's finish of a shot, and a row not read. Answers as [`Flying::update`] does.
+    /// planned impact's finish of a shot, and a row the cache has not loaded. Answers as [`Flying::update`] does.
     pub fn finish(
         &mut self,
         aim: Vec3,

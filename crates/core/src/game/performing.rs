@@ -2187,7 +2187,7 @@ mod tests {
             // and the 0 stored at 0x005CA66A comes back.
             (99, false),
             (13, false),
-            // Another table's DisableLookAt is not read.
+            // Another table's DisableLookAt is never asked.
             (14, false),
         ] {
             assert_eq!(disables_look_at(&LOOK_AT_ROWS, row), disables, "row {row}");

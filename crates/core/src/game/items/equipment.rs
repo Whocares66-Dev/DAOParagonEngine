@@ -604,7 +604,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
     if kind == EVENT_UNEQUIP {
         // The item's holder slot 0x18, `SEffectsHolder::RemoveAllEffects` 0x007A1710 (`CALL EDX` at 0x006C1A6B, after
         // the item's stats come off): its effects' remove handlers run and they stay on its record, the visuals
-        // stopped, for the next equip's apply to make again ([`Self::replay_item_effects`]).
+        // stopped, for the next equip's apply to make again (`suspend::apply_all_effects`).
         suspend::remove_all_effects_keep(game, item); // CALL EDX at 0x006C1A6B
     }
     if kind == EVENT_EQUIP {

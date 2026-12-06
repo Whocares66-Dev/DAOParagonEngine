@@ -187,7 +187,7 @@ pub struct CreatureSelection {
     /// the save holds no creature list. A saved creature with no importance of its own passes.
     pub saved: Option<(i32, i32)>,
     /// The filter of the creatures the area's file adds (those with an importance: one without is not made); none where
-    /// the file is not read.
+    /// no file was loaded.
     pub file: Option<(i32, i32)>,
     /// The area's minimum importance afterwards (+0x23C, which a save writes as `AreaMinImportance`, 16020).
     pub area_min: i32,

@@ -638,7 +638,7 @@ impl Options {
     /// is set, IMMEDIATE (0x80000000) when not. The option at CClientOptions+0x450 that store reads is UseVSync (its
     /// name, 0x005EB6B1; `LoadFromDragonAgeIni` also writes 0x00C1EB50, at 0x005E66A1, and the options' apply takes a
     /// changed UseVSync to the graphics' slot 0xE0). The RefreshRate and the triple buffering are the full-screen
-    /// device's and not read here (a windowed device's refresh is the desktop's). The global is the option as last
+    /// device's and go unused here (a windowed device's refresh is the desktop's). The global is the option as last
     /// applied (the save's `ApplyVideoSelections` or the load): a change on the screen waits for OK, and neither a show
     /// nor a close sets it.
     pub fn vsync(&self) -> bool {

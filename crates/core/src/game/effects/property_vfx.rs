@@ -248,7 +248,7 @@ pub(crate) fn remove_created_item_vfx(game: &mut Game<'_>, item: u32, creator: u
 /// item its own creator; on an equipped item applied at once through its holder (0x007A1A20; the exe's test is the
 /// item's owner +0x4A8, set when equipped), else only stored in the item's effect record (+0x158, 0x00A64900 at
 /// 0x0065D59B), not run: the record is the object's ordinary one (`effects`), which the on-equip resumes
-/// ([`Self::replay_item_effects`](crate::game::effects::suspend::replay_item_effects)). Not an item: nothing. The row
+/// ([`apply_all_effects`](crate::game::effects::suspend::apply_all_effects)). Not an item: nothing. The row
 /// is not checked.
 pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
     let Some(owner) = game.world.item(item).map(|i| i.owner) else {

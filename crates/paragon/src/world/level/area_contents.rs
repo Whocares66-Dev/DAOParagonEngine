@@ -751,8 +751,8 @@ fn make_area_contents(
             // a placeable its facing from its drawn turn (no longer: the drawing follows the place), ran in that frame
             // in no set order. So Haven's bricked doorway (facing -90, a wall-wide box) could be put in with facing 0,
             // its box laid along the alcove, where it held the hero's walk to the use spot. The walk grid's patch was
-            // right: `doors::placeable_patches` stamps again when the facing changes (#80). INFERRED: that the engine's
-            // load sets the orientation before AddToScene (the order inside CCPlaceable's load is not read).
+            // right: `doors::placeable_patches` stamps again when the facing changes (#80).
+            // INFERRED: the engine's load sets the orientation before AddToScene (CCPlaceable's load order not read).
             o.load_rotation(placed.turn.core());
         }
         if world.get(object).is_some() {

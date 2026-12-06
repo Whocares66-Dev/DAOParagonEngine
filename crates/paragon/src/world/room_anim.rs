@@ -13,15 +13,15 @@
 //!
 //! The tree is the room's own `<room>.anb`, in the level's rim (`lak100d_1_3_0.anb`): a ModelAnimationTree in XML,
 //! whose nodes are named for the animation (the record's DefaultAnimation, "fhec_windmillwhl_0.wind") and give its clip
-//! (`Animation`, "fhec_windmillwhl_0.wind.ani"), a `Speed` and `NoLoop`. The 49 animation nodes of the 37 trees of
-//! the levels lak100c, lak100d, lak100n and lak109d (ghilana's extract of lak1*.anb, 2026-10-24; other levels' trees
-//! not read) have Speed 1.0 and NoLoop False, one node per animated model of the room (the windmill, the water wheel,
-//! the rowboats, a turbine). Not read: what the animation component's slots 0x18, 0x20 and 0x48 do with them. Seen in
-//! play [S] (Eluvian's frame_capture of Redcliffe's windmill wheel, 2026-10-24, aur_mWorld of its WindmillPoles mesh
-//! over eight frames 0.8 s apart): it turns about one axis 21.5 degrees every 0.8 s, a full turn in 13.4 s, the length
-//! of fhec_windmillwhl_0.wind.ani (13.333 s, its .gad's AnimationAnimLength), looping. INFERRED (listed on #169): that
-//! the play starts at clip time 0 when the area is made, at the node's Speed, looping unless NoLoop (the second
-//! argument 1.0 of slot 0x48 is read as the rate, the first, -1.0, as the loops: neither read).
+//! (`Animation`, "fhec_windmillwhl_0.wind.ani"), a `Speed` and `NoLoop`. The 49 animation nodes of the 37 trees of the
+//! levels lak100c, lak100d, lak100n and lak109d (ghilana's extract of lak1*.anb, 2026-10-24; other levels' trees not
+//! extracted) have Speed 1.0 and NoLoop False, one node per animated model of the room (the windmill, the water wheel,
+//! the rowboats, a turbine). Still to be read in the exe: what the animation component's slots 0x18, 0x20 and 0x48 do
+//! with them. Seen in play [S] (Eluvian's frame_capture of Redcliffe's windmill wheel, 2026-10-24, aur_mWorld of its
+//! WindmillPoles mesh over eight frames 0.8 s apart): it turns about one axis 21.5 degrees every 0.8 s, a full turn in
+//! 13.4 s, the length of fhec_windmillwhl_0.wind.ani (13.333 s, its .gad's AnimationAnimLength), looping. INFERRED
+//! (listed on #169): that the play starts at clip time 0 when the area is made, at the node's Speed, looping unless
+//! NoLoop (the second argument 1.0 of slot 0x48 is read as the rate, the first, -1.0, as the loops: neither read).
 
 use bevy::animation::{AnimatedBy, AnimationTargetId};
 use bevy::platform::collections::HashMap;

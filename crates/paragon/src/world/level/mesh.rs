@@ -61,8 +61,8 @@ impl Loader<'_> {
     /// the skinned pipeline by the mesh's vertex layout (`is_skinned`: JOINT_INDEX and JOINT_WEIGHT) but the skinned
     /// bind group by the entity's skin (`SkinUniforms`), so a skinned chunk drawn with no SkinnedMesh failed wgpu's
     /// validation once it came into view (#229; four such chunks in bdc110ar_berahts_shop). Drawn so, its vertices are
-    /// at their rest, as the node's. INFERRED (#169): the game draws such a chunk at its rest too; how it draws a level
-    /// model's skinned mesh is not read.
+    /// at their rest, as the node's.
+    /// INFERRED (#169): the game draws such a chunk at its rest too; its draw of a level model's skin is not read.
     pub(super) fn unskinned(&mut self, mesh: &Handle<Mesh>) -> Handle<Mesh> {
         if let Some(made) = self.cache.unskinned.get(&mesh.id()) {
             return made.clone();

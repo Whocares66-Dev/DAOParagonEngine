@@ -91,8 +91,8 @@ pub struct Performer {
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     pub(super) evade_for: Option<u32>,
-    /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in
-    /// for a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
+    /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the wield
+    /// taken for a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
     /// The pose of an effect it stands under (`performer::effects::effect_poses`).
     pub(super) pose: Option<Pose>,

@@ -590,9 +590,9 @@ pub(crate) fn deathblow_death(game: &mut Game<'_>, attacker: u32, target: u32, r
 /// (0x007A12E0 has no health write, though its old citation said so), the death command's sub-action does
 /// ([`drop_dying_health`], each update of `expire_effects`). A placeable's health is its state's, written at the death
 /// command's tick as a creature's is (`ExecuteEffect` 0x007AB31D-0x007AB33B through the object's slots +0x120 and
-/// +0x124, [`drop_dying_health`]). What else the native side removes is not read: the scripts remove the effects they
-/// choose. A placeable's death the scripts send DEATH for themselves, so it is not handed on; a ghost's is, and its
-/// deactivation ends it.
+/// +0x124, [`drop_dying_health`]). What else the native side removes is still to be read in the exe: the scripts remove
+/// the effects they choose. A placeable's death the scripts send DEATH for themselves, so it is not handed on; a
+/// ghost's is, and its deactivation ends it.
 pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) {
     if world.get(target).is_none() {
         return;

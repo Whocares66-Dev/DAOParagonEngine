@@ -287,7 +287,7 @@ const TABLE_ACHIEVEMENTS: i32 = 268;
 /// only read; what is unlocked in play is written to Paragon's own (`save::profile`, the engine's `LoadOrCreateProfile`
 /// 0x0048A030 at a save's last step and the end), and that file, when there is one, is what the world starts from: it
 /// holds what the original gave and what play added since. Which account the engine asks for (`LoadProfile` 0x00481D30)
-/// was not read [I]: the one `lastUsed` names, else the first, as 0x00480440 falls back.
+/// is inferred [I]: the one `lastUsed` names, else the first, as 0x00480440 falls back.
 fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
     let own = crate::save::profile::profile_file();
     if let Some(profile) = crate::save::profile::OwnProfile::read(&own) {

@@ -30,7 +30,7 @@
 //! The visual effect an IPType-1 or -2 row's `VFX` adds to the item is effects/property_vfx.rs's.
 //!
 //! Not done: how a loaded save restores worn items' effects (a save keeps the effects and their creators; the engine's
-//! is not read).
+//! restore is still to be read in the exe).
 
 use super::SLOT_CHEST;
 use crate::game::Game;
