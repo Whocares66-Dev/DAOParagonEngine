@@ -52,7 +52,7 @@ pub struct PathBlocker(pub u32);
 
 /// An object a script placed or turned since the host last moved what shows it (SetPosition, SetLocation, SetFacing,
 /// SetOrientation, SetFacingPosition, SetFacingObject, a pooled creature taken by CreateObject, a move that ends where
-/// `CCObject::SetLocation` 0x00696F90 would: [`World::after_set_location`]): the host moves its drawing to the object's
+/// `CCObject::SetLocation` 0x00696F90 would: `World::after_set_location`): the host moves its drawing to the object's
 /// place and facing instead of reading its own back, before the object's command step begins in the frame it was placed
 /// (#417), and lets the marker go once it has ([`World::take_placed`]). Read through [`World::is_placed`]; a host reads it
 /// with `With<Placed>` on the object's entity.
