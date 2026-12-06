@@ -3,32 +3,12 @@
 pub(crate) mod tests {
     use crate::game::party::membership::AVAILABLE;
     use crate::math::Vec3;
-    use crate::scripting::commands::names::{
-        ADJUST_FOLLOWER_APPROVAL, SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_STATE,
-    };
-    use crate::scripting::machine::Machine;
-    use crate::scripting::value::Value;
+    use crate::scripting::commands::names::{SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_STATE};
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
     use crate::test_support::call;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
-
-    /// Runs AdjustFollowerApproval with `args` arguments on a machine holding `stack` (its last cell on top), as the
-    /// exe's handler is entered.
-    pub(crate) fn adjust_approval_on(w: &mut World, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
-        let mut m = Machine::default();
-        for v in stack {
-            m.push(v.clone());
-        }
-        let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::delivery::functions(w),
-            &mut m,
-            ADJUST_FOLLOWER_APPROVAL,
-            args,
-        );
-        (r, m.stack().to_vec())
-    }
 
     /// A world with `f` in the pool (AVAILABLE) and its approval enabled.
     pub(crate) fn approving_follower() -> (World, u32, u32) {

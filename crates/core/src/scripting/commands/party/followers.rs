@@ -294,6 +294,7 @@ mod tests {
         set_follower_state,
     };
     use crate::game::party::selection::{controlled, set_selection};
+    use crate::game::party::tests_support::run_on;
     use crate::game::party::tests_support::{
         approval_of, approval_rows, approving, hero_and_follower, non_party_followers,
     };
@@ -308,7 +309,7 @@ mod tests {
         SET_FOLLOW_PARTY_LEADER, SET_FOLLOWER_APPROVAL_DESCRIPTION, SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_LOCKED,
         SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_GROUP_ID, SET_NUM_TACTICS, SET_PRIMARY_CONTROLLED,
     };
-    use crate::scripting::commands::party::tests_support::tests::{adjust_approval_on, approving_follower, record_ids};
+    use crate::scripting::commands::party::tests_support::tests::{approving_follower, record_ids};
     use crate::scripting::contract_tests::{Ran, call_counted};
     use crate::scripting::value::OBJECTS;
     use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
@@ -579,13 +580,13 @@ mod tests {
     fn adjustfollowerapproval_0x006610d0_a_failed_pop_is_an_error_and_changes_nothing() {
         let (mut w, hero, f) = approving_follower();
         // Nothing on the stack: the object's pop fails.
-        let (r, _) = adjust_approval_on(&mut w, &[], 3);
+        let (r, _) = run_on(&mut w, ADJUST_FOLLOWER_APPROVAL, &[], 3);
         assert!(r.is_err());
         // The object alone: the amount's pop fails.
-        let (r, _) = adjust_approval_on(&mut w, &[O(f)], 2);
+        let (r, _) = run_on(&mut w, ADJUST_FOLLOWER_APPROVAL, &[O(f)], 2);
         assert!(r.is_err());
         // An int where the object is popped first.
-        let (r, _) = adjust_approval_on(&mut w, &[I(1), O(f), I(5)], 3);
+        let (r, _) = run_on(&mut w, ADJUST_FOLLOWER_APPROVAL, &[I(1), O(f), I(5)], 3);
         assert!(r.is_err());
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
         assert!(take_approval_notices(&mut w).is_empty());
@@ -596,13 +597,13 @@ mod tests {
     #[test]
     fn adjustfollowerapproval_0x006610d0_bnotify_is_popped_only_past_two_arguments() {
         let (mut w, hero, f) = approving_follower();
-        let (r, stack) = adjust_approval_on(&mut w, &[I(5), O(f)], 2);
+        let (r, stack) = run_on(&mut w, ADJUST_FOLLOWER_APPROVAL, &[I(5), O(f)], 2);
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(5)]);
         assert!(take_approval_notices(&mut w).is_empty(), "bNotify 0 by default");
         // Three arguments, the third missing: StackPopInteger fails.
-        let (r, _) = adjust_approval_on(&mut w, &[I(5), O(f)], 3);
+        let (r, _) = run_on(&mut w, ADJUST_FOLLOWER_APPROVAL, &[I(5), O(f)], 3);
         assert!(r.is_err());
     }
 

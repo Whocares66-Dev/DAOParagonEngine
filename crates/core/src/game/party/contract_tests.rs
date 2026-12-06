@@ -55,6 +55,7 @@ use crate::game::party::membership::{
 use crate::game::party::selection::{
     controlled, deselect, on_death, restore_selected, select, select_next, selection, set_selection, set_selection_list,
 };
+use crate::game::party::tests_support::run_on;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
     ADJUST_FOLLOWER_APPROVAL, GET_FOLLOWER_APPROVAL, GET_FOLLOWER_STATE, GET_GROUP_ID, GET_MAIN_CONTROLLED,
@@ -63,7 +64,6 @@ use crate::scripting::commands::names::{
     SET_PRIMARY_CONTROLLED,
 };
 use crate::scripting::delivery::functions;
-use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value;
 use crate::scripting::value::Value::{Int as I, Object as O};
@@ -119,17 +119,6 @@ pub(super) fn set_state(w: &mut World, o: u32, state: i32) {
 
 pub(super) fn rank(w: &mut World, o: u32, r: i32) {
     w.creature_data_mut(o).profile.char_type = r;
-}
-
-/// A script command run on a machine holding `stack` (its last cell on top) with `args` arguments, as the exe's handler
-/// is entered: what it answered and what the stack holds after.
-pub(super) fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
-    let mut m = Machine::default();
-    for v in stack {
-        m.push(v.clone());
-    }
-    let r = Host::call(&mut functions(w), &mut m, command, args);
-    (r, m.stack().to_vec())
 }
 
 /// The selection and the controlled creature.

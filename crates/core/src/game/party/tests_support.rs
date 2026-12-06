@@ -146,3 +146,14 @@ pub(crate) fn restore_rows(w: &mut World, rows: &[(i32, i32, Option<u32>)]) {
         .collect();
     restore_approval(w, &records);
 }
+
+/// A script command run on a machine holding `stack` (its last cell on top) with `args` arguments, as the exe's handler
+/// is entered: what it answered and what the stack holds after.
+pub(crate) fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
+    let mut m = crate::scripting::machine::Machine::default();
+    for v in stack {
+        m.push(v.clone());
+    }
+    let r = crate::scripting::machine::Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
+    (r, m.stack().to_vec())
+}
