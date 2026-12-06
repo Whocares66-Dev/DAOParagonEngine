@@ -770,11 +770,9 @@ fn walk_one(
     };
     let moving = updated.moving;
 
-    // The capsule is moved only while the movement controller has a state (#177): the creature update calls the
-    // controller 0x00A644E0 (at 0x006BB9CA) and moves the capsule (0x006B6880, at 0x006BBA39) only when it answers
-    // true, and it answers false in state 0 (its +0xF0), a creature with no move or turn. A creature standing so
-    // keeps its z as placed or loaded.
-    let controlled = walker.controlled(moving);
+    // The controller's answer (0x00A644E0, called at 0x006BB9CA): its state as the update began not 0 (#177: a creature
+    // with no move or turn keeps its z as placed or loaded), so a walk whose stop ended in this update answers it too.
+    let controlled = updated.stepped;
     // `CCCreature::UpdateMovement` (0x006BB890) tells the camera rig of the controlled creature's walk: the controller
     // answering false (state 0 with its anim controller still active) clears the trail, answering true with path points
     // and not driven (+0xB24) starts its half second's countdown (camera trail, `paragon_core::camera::Trail`).
@@ -846,8 +844,9 @@ fn walk_one(
         leave(world, entity, object, None, Some(walker.orientation));
     }
 
-    // A clip holds the creature: its root motion places it, not the controller.
-    if !controlled || held_now {
+    // The capsule moved to the frame's place (0x006B6880, at 0x006BBA39) where the controller answered and no clip
+    // holds the creature: a clip's root motion places it then, not the controller (core's `Updated::places`).
+    if !updated.places(held_now) {
         return;
     }
     let feet = match (frame.ground, object) {

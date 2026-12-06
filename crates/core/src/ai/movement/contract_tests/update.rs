@@ -336,14 +336,26 @@ fn the_stop_clips_travel_left_is_the_distance_to_its_end() {
 }
 
 /// When a creature is placed by its update, the creature's movement shall place it by its controller only when the
-/// controller answers it stepped: idle, only with a way. [UpdateMovement 0x006BB890; Update 0x00A644E0's answer]
+/// controller's update answers that it stepped, its state not idle as the update began, and no root-motion clip holds
+/// it: a drawn run whose last frame walks onto its path's end with no stop clip ends its stop in that update, idle
+/// after, and is still placed on the last waypoint; an idle controller with no way is not placed. [UpdateMovement
+/// 0x006BB890: UpdateController at 0x006BBA39 under Update's answer and IsRootMotionClipHeld 0x00695670; Update
+/// 0x00A644E0: its `moving`, the state before the step; #582]
 #[test]
-fn the_update_places_the_creature_only_when_the_controller_stepped() {
-    let idle = MovementController::<()>::default();
-    assert_eq!((idle.controlled(false), idle.controlled(true)), (false, true));
-    for state in [1, 3, 4] {
-        assert!(walker_in(state).controlled(false), "state {state}");
-    }
+fn the_update_places_the_creature_when_its_controller_stepped_this_update() {
+    let end = Vec3::new(0.0, 0.05, 0.0);
+    let mut c = running_to(end);
+    let (updated, at) = update_drawn(&mut c, Vec3::ZERO, &mut Clips::default());
+    assert_eq!(
+        (state_of(&c), at),
+        (0, end),
+        "idle after, the frame on the last waypoint"
+    );
+    assert!(updated.places(false), "placed there");
+    assert!(!updated.places(true), "not while a root-motion clip holds it");
+    let mut idle = MovementController::<u8>::default();
+    let (updated, _) = update_drawn(&mut idle, Vec3::ZERO, &mut Clips::default());
+    assert!(!updated.places(false), "an idle controller with no way is not placed");
 }
 
 /// When a clip's event reaches a creature, the movement controller shall forward it to the anim controller only while

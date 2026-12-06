@@ -113,6 +113,19 @@ pub struct Updated {
     pub clip_began: bool,
 }
 
+impl Updated {
+    /// Whether the creature update places the creature at the frame's place by its controller
+    /// (`CCCreature::UpdateMovement` 0x006BB890: `UpdateController` at 0x006BBA39 where `MovementController::Update`
+    /// 0x00A644E0 answers true and no root-motion clip holds it, `IsRootMotionClipHeld` 0x00695670). The update's
+    /// answer is the state as it began (its `moving`, set where the state was not 0 before the step): a frame that
+    /// walks onto its path's end and ends its stop in it, with no stop clip (state 0 after), still places the creature
+    /// on the last waypoint (#582). A creature standing with no move or turn is not placed and keeps its z (#177).
+    /// `root_clip_held`: a clip's root motion holds the creature after the update.
+    pub fn places(&self, root_clip_held: bool) -> bool {
+        self.stepped && !root_clip_held
+    }
+}
+
 impl<N> MovementController<N> {
     /// One frame's update of the controller (`MovementController::Update` 0x00A644E0), with the drawn creature's
     /// movement animation, or none for a creature not drawn (the controller's byte +0x74 clear).

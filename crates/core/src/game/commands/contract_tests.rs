@@ -515,7 +515,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
                 c.orientation = turned;
             }
         }
-        let placed = if body.controller.controlled(updated.moving) && !held {
+        let placed = if updated.places(held) {
             Some(to)
         } else {
             anim.carry(at, whole_ms)

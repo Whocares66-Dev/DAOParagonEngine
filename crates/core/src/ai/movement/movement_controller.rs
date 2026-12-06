@@ -722,13 +722,6 @@ impl<N> MovementController<N> {
         enabled && (self.motion != Motion::Idle || (drawn && self.anim.active))
     }
 
-    /// Whether `MovementController::Update` (0x00A644E0) answers true this frame (its `local_11`: the state not 0), so that the
-    /// creature update moves the capsule (0x006B6880, at 0x006BBA39, #177): a creature with no move or turn keeps its z. A way
-    /// given and not yet stepped counts.
-    pub fn controlled(&self, moving: bool) -> bool {
-        moving || self.motion != Motion::Idle
-    }
-
     /// What the drive gives the movement controller (`SetDesiredDirection` 0x007A23C0, `SetMoving` 0x007A8E7E, +0xB24 set at
     /// 0x007A8E77): its direction, the gait, and the creature driven. The path of a click or a script the keys cut is dropped
     /// (`StopMovement`, 0x006A9430). The desired facing (`SetDesiredFacing` 0x00A638B0) is the walk's own turn toward its way
