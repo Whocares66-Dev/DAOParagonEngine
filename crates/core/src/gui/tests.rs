@@ -4280,90 +4280,45 @@ fn status_call(message: Op, colour: Op) -> Vec<Op> {
 }
 
 /// DISPLAYSTATUSMESSAGE 0x006623E0: the text and the colour, as popped, go to the GUI system's slot 0x5C (0x00662482),
-/// the floaty layer's status line.
+/// the floaty layer's status line. It pops the string first (0x00662432) and the colour second (0x0066245E): the call's
+/// first argument, on top, is the message. It pushes the colour dword as popped (0x00662473): a negative int keeps its
+/// bits.
 #[test]
-fn display_status_message_0x006623e0_sends_the_text_and_colour_as_given() {
+fn display_status_message_0x006623e0_sends_the_text_and_colour_as_popped() {
     use crate::gui::FloatyRequest;
     let mut world = World::default();
     run_status(&mut world, status_call(s("Game saved"), int(0x00AB_CDEF))).unwrap();
     run_status(&mut world, status_call(s(""), int(0))).unwrap();
-    assert_eq!(
-        world.interface().floaties,
-        [
-            FloatyRequest::Status {
-                text: "Game saved".into(),
-                colour: 0x00AB_CDEF,
-            },
-            FloatyRequest::Status {
-                text: String::new(),
-                colour: 0,
-            },
-        ]
-    );
-}
-
-/// DISPLAYSTATUSMESSAGE 0x006623E0 pops the string first (0x00662432) and the colour second (0x0066245E): the call's first
-/// argument, on top, is the message.
-#[test]
-fn display_status_message_0x006623e0_pops_the_message_then_the_colour() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    // The colour under, the message on top: accepted.
-    run_status(&mut world, status_call(s("a"), int(7))).unwrap();
     // The order swapped (an int on top): the string pop fails, nothing sent.
     assert!(run_status(&mut world, status_call(int(7), s("a"))).is_err());
-    assert_eq!(
-        world.interface().floaties,
-        [FloatyRequest::Status {
-            text: "a".into(),
-            colour: 7,
-        }]
-    );
-}
-
-/// DISPLAYSTATUSMESSAGE 0x006623E0 pushes the colour dword as popped (0x00662473): a negative int keeps its bits.
-#[test]
-fn display_status_message_0x006623e0_keeps_a_negative_colour_s_bits() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
     run_status(&mut world, status_call(s("x"), int(-1))).unwrap();
     run_status(&mut world, status_call(s("y"), int(i32::MIN))).unwrap();
+    let status = |text: &str, colour| FloatyRequest::Status {
+        text: text.into(),
+        colour,
+    };
     assert_eq!(
         world.interface().floaties,
         [
-            FloatyRequest::Status {
-                text: "x".into(),
-                colour: u32::MAX,
-            },
-            FloatyRequest::Status {
-                text: "y".into(),
-                colour: 0x8000_0000,
-            },
+            status("Game saved", 0x00AB_CDEF),
+            status("", 0),
+            status("x", u32::MAX),
+            status("y", 0x8000_0000),
         ]
     );
 }
-
 /// DISPLAYSTATUSMESSAGE 0x006623E0: a first cell that is no string fails the command (-639, 0x0066244C) before the layer is
-/// called.
+/// called; a second cell that is no int fails it too (-639, the JZ at 0x00662465) and the popped message is not sent.
 #[test]
-fn display_status_message_0x006623e0_a_first_cell_that_is_no_string_fails() {
+fn display_status_message_0x006623e0_a_cell_of_the_wrong_kind_fails() {
     let mut world = World::default();
     let hero = world.hero();
     assert!(run_status(&mut world, status_call(Op::Const(Value::Object(hero)), int(1))).is_err());
     assert!(run_status(&mut world, status_call(Op::Const(Value::Float(1.0)), int(1))).is_err());
-    assert!(world.interface().floaties.is_empty());
-}
-
-/// DISPLAYSTATUSMESSAGE 0x006623E0: a second cell that is no int fails the command (-639, the JZ at 0x00662465) and the
-/// popped message is not sent.
-#[test]
-fn display_status_message_0x006623e0_a_second_cell_that_is_no_int_fails() {
-    let mut world = World::default();
     assert!(run_status(&mut world, status_call(s("a"), s("b"))).is_err());
     assert!(run_status(&mut world, status_call(s("a"), Op::Const(Value::Float(2.0)))).is_err());
     assert!(world.interface().floaties.is_empty());
 }
-
 /// DISPLAYSTATUSMESSAGE 0x006623E0 answers a status alone (`XOR EAX,EAX` at 0x00662495): nothing pushed, the stack
 /// below the arguments untouched.
 #[test]
@@ -6486,17 +6441,10 @@ fn show_area_unlocked_notification_pushes_nothing() {
 
 /// SetGameCompletionPercentage run over the given cells with one argument: the result and the stack left.
 fn set_completion(world: &mut World, pushed: Vec<Op>) -> (Result<(), String>, Vec<Value>) {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: SET_GAME_COMPLETION_PERCENTAGE,
-        args: 1,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    let result = machine.run(&script, &mut functions).map_err(|e| format!("{e:?}"));
-    (result, machine.stack().to_vec())
+    match call(world, pushed, SET_GAME_COMPLETION_PERCENTAGE, 1) {
+        Ok(stack) => (Ok(()), stack),
+        Err(e) => (Err(e), Vec::new()),
+    }
 }
 
 fn float(x: f32) -> Op {
@@ -6516,73 +6464,38 @@ fn set_game_completion_percentage_fails_on_a_cell_that_is_no_float() {
     }
 }
 
-/// SetGameCompletionPercentage (0x00663CD0 over 0x0073BF80): a value between 0 and 100 is stored as given.
+/// SetGameCompletionPercentage (0x00663CD0 over 0x0073BF80): a value between 0 and 100 is stored as given. In
+/// ForScript_SetGameCompletionPercentage (0x0073BF80) 0 or less (`TEST AH,0x41` at 0x0073BF8A and 0x0073BFB2) is stored as
+/// the FLDZ's +0.0 (0x0073BF80): -0.0 too, so the record's percentage never reads "-0". A NaN compares unordered (C0 and
+/// C3 set), so `TEST AH,0x41` at 0x0073BF8A takes it as not above 0 and +0.0 is stored. Each call replaces the
+/// percentage (slot +0x54 at 0x0073BFE4), down as well as up. 100 or more is stored as 100 (`JP` at 0x0073BFAC, the
+/// constant at 0x00AE752C). The command answers 0 (`XOR EAX,EAX` at 0x00663D1D) and pushes nothing: the cell under the
+/// float is all that is left.
 #[test]
-fn set_game_completion_percentage_keeps_a_value_inside_0_to_100() {
+fn set_game_completion_percentage_stores_the_value_clamped_to_0_to_100() {
     let mut world = World::default();
     for x in [0.5, 42.25, 99.75] {
         set_completion(&mut world, vec![float(x)]).0.unwrap();
         assert_eq!(world.interface().completion, x);
     }
-}
-
-/// ForScript_SetGameCompletionPercentage (0x0073BF80): 0 or less (`TEST AH,0x41` at 0x0073BF8A and 0x0073BFB2) is stored
-/// as the FLDZ's +0.0 (0x0073BF80): -0.0 too, so the record's percentage never reads "-0".
-#[test]
-fn set_game_completion_percentage_stores_positive_0_for_0_or_less() {
-    let mut world = World::default();
-    for x in [0.0, -0.0, -5.0, f32::NEG_INFINITY] {
+    for x in [0.0, -0.0, -5.0, f32::NEG_INFINITY, f32::NAN, -f32::NAN] {
         world.interface_mut().completion = 30.0;
         set_completion(&mut world, vec![float(x)]).0.unwrap();
         assert_eq!(world.interface().completion.to_bits(), 0.0f32.to_bits(), "{x}");
         assert_eq!(world.interface().completion.to_string(), "0");
     }
-}
-
-/// ForScript_SetGameCompletionPercentage (0x0073BF80): a NaN compares unordered (C0 and C3 set), so `TEST AH,0x41` at
-/// 0x0073BF8A takes it as not above 0 and +0.0 is stored.
-#[test]
-fn set_game_completion_percentage_stores_positive_0_for_nan() {
-    let mut world = World::default();
-    for x in [f32::NAN, -f32::NAN] {
-        world.interface_mut().completion = 30.0;
-        set_completion(&mut world, vec![float(x)]).0.unwrap();
-        assert_eq!(world.interface().completion.to_bits(), 0.0f32.to_bits());
-    }
-}
-
-/// ForScript_SetGameCompletionPercentage (0x0073BF80): each call replaces the percentage (slot +0x54 at 0x0073BFE4),
-/// down as well as up.
-#[test]
-fn set_game_completion_percentage_replaces_the_value_before() {
-    let mut world = World::default();
     for (x, stored) in [(80.0, 80.0), (20.0, 20.0), (150.0, 100.0), (-1.0, 0.0), (55.5, 55.5)] {
         set_completion(&mut world, vec![float(x)]).0.unwrap();
         assert_eq!(world.interface().completion, stored, "{x}");
     }
-}
-
-/// ForScript_SetGameCompletionPercentage (0x0073BF80): 100 or more is stored as 100 (`JP` at 0x0073BFAC, the constant
-/// at 0x00AE752C).
-#[test]
-fn set_game_completion_percentage_stores_100_for_100_or_more() {
-    let mut world = World::default();
     for x in [100.0, 100.5, 1e9, f32::INFINITY] {
         set_completion(&mut world, vec![float(x)]).0.unwrap();
         assert_eq!(world.interface().completion, 100.0, "{x}");
     }
-}
-
-/// SetGameCompletionPercentage (0x00663CD0) answers 0 (`XOR EAX,EAX` at 0x00663D1D) and pushes nothing: the cell under the
-/// float is all that is left.
-#[test]
-fn set_game_completion_percentage_pushes_nothing() {
-    let mut world = World::default();
     let (result, stack) = set_completion(&mut world, vec![int(7), float(40.0)]);
     result.unwrap();
     assert_eq!(stack, [Value::Int(7)]);
 }
-
 /// ShowSpecUnlockedNotification (0x00663B80) answers 0 (`XOR EAX,EAX` at 0x00663BBF) and pushes nothing: the cell under the
 /// class is left as it was, and one notification is queued for one call, even with no tables.
 #[test]
@@ -6949,87 +6862,43 @@ fn floaty_args(object: u32, text: &str, style: i32, colour: i32, duration: f32) 
     ]
 }
 
-/// 0x0064F617 stores the object as given (+0x4): a placeable's id as well as a creature's.
+/// The message's constructor (0x0064F5D0) stores each argument as given, none swapped (0x0064F617-0x0064F631): the
+/// object (+0x4), a placeable's id as well as a creature's, at 0x0064F617; the text (+0x8) unaltered at 0x0064F61A, case,
+/// spaces and the empty string kept; the style (+0x24) at 0x0064F631 with no range test, one past the five styles and a
+/// negative one kept; the colour's 32 bits (+0x28) at 0x0064F62E, the high byte kept; the duration (+0x2C) at
+/// 0x0064F61F/0x0064F627, zero and negative kept; and distinct values come out where given.
 #[test]
-fn display_floaty_message_names_the_object_given() {
+fn display_floaty_message_stores_each_argument_as_given() {
     use crate::gui::FloatyRequest;
     let mut world = World::default();
+    let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
     let foe = world.add(ObjectType::Creature, "foe", "", 0, Vec3::ZERO);
+    let message = |world: &mut World, args: [Value; 5]| match floaty_message(world, &args) {
+        FloatyRequest::Message {
+            object,
+            text,
+            style,
+            colour,
+            duration,
+        } => (object, text, style, colour, duration),
+        other => panic!("a message, not {other:?}"),
+    };
     for o in [chest, foe] {
-        let FloatyRequest::Message { object, .. } = floaty_message(&mut world, &floaty_args(o, "x", 0, 1, 1.0)) else {
-            panic!("a message")
-        };
-        assert_eq!(object, o);
+        assert_eq!(message(&mut world, floaty_args(o, "x", 0, 1, 1.0)).0, o);
     }
-}
-
-/// 0x0064F61A copies the text (+0x8) unaltered: case, spaces and the empty string kept.
-#[test]
-fn display_floaty_message_copies_the_text_unaltered() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    let hero = world.hero();
     for t in ["  Mixed Case, punctuation!  ", ""] {
-        let FloatyRequest::Message { text, .. } = floaty_message(&mut world, &floaty_args(hero, t, 0, 1, 1.0)) else {
-            panic!("a message")
-        };
-        assert_eq!(text, t);
+        assert_eq!(message(&mut world, floaty_args(hero, t, 0, 1, 1.0)).1, t);
     }
-}
-
-/// 0x0064F631 stores the style (+0x24) with no range test: one past the five styles and a negative one kept.
-#[test]
-fn display_floaty_message_keeps_any_style() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    let hero = world.hero();
     for st in [4, 5, -1, 1000] {
-        let FloatyRequest::Message { style, .. } = floaty_message(&mut world, &floaty_args(hero, "x", st, 1, 1.0))
-        else {
-            panic!("a message")
-        };
-        assert_eq!(style, st);
+        assert_eq!(message(&mut world, floaty_args(hero, "x", st, 1, 1.0)).2, st);
     }
-}
-
-/// 0x0064F62E stores the colour's 32 bits (+0x28): the high byte kept.
-#[test]
-fn display_floaty_message_keeps_every_colour_bit() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    let hero = world.hero();
     for c in [0xFF00_00FFu32, 0x8000_0000, 0, 0xFFFF_FFFF] {
-        let FloatyRequest::Message { colour, .. } =
-            floaty_message(&mut world, &floaty_args(hero, "x", 0, c as i32, 1.0))
-        else {
-            panic!("a message")
-        };
-        assert_eq!(colour, c);
+        assert_eq!(message(&mut world, floaty_args(hero, "x", 0, c as i32, 1.0)).3, c);
     }
-}
-
-/// 0x0064F61F/0x0064F627 store the duration (+0x2C) as given: zero and negative kept.
-#[test]
-fn display_floaty_message_keeps_the_duration() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    let hero = world.hero();
     for d in [0.0f32, -2.5, 3.25] {
-        let FloatyRequest::Message { duration, .. } = floaty_message(&mut world, &floaty_args(hero, "x", 0, 1, d))
-        else {
-            panic!("a message")
-        };
-        assert_eq!(duration, d);
+        assert_eq!(message(&mut world, floaty_args(hero, "x", 0, 1, d)).4, d);
     }
-}
-
-/// The arguments land each in its own field (0x0064F617-0x0064F631), none swapped: distinct values come out where given.
-#[test]
-fn display_floaty_message_fields_are_not_swapped() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    let foe = world.add(ObjectType::Creature, "foe", "", 0, Vec3::ZERO);
     assert_eq!(
         floaty_message(&mut world, &floaty_args(foe, "Ouch", 2, 7, 3.0)),
         FloatyRequest::Message {
@@ -7041,7 +6910,6 @@ fn display_floaty_message_fields_are_not_swapped() {
         }
     );
 }
-
 /// `ScriptCommand::DISPLAYFLOATYMESSAGE` (0x00662180): a call of 4 arguments pops no duration (`CMP argc,4 / JLE` at
 /// 0x00662258) and sends 0.0 (`FLDZ` 0x006621C0); the value under its arguments stays on the stack, and nothing is pushed.
 #[test]
@@ -7121,17 +6989,12 @@ fn display_floaty_message_0x00662180_a_failed_pop_fails_the_command_and_sends_no
         } else {
             Value::String(Arc::from("no"))
         };
-        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: DISPLAY_FLOATY_MESSAGE,
-            args: 5,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
+        let pushed = args.iter().rev().cloned().map(Op::Const).collect();
         world.interface_mut().floaties.clear();
-        let result = machine.run(&script, &mut crate::scripting::delivery::functions(&mut world));
-        assert!(result.is_err(), "slot {bad}");
+        assert!(
+            call(&mut world, pushed, DISPLAY_FLOATY_MESSAGE, 5).is_err(),
+            "slot {bad}"
+        );
         assert!(world.interface().floaties.is_empty(), "slot {bad}");
     }
 }
@@ -7160,28 +7023,23 @@ fn send_telemetry(kind: i32, category: i32, text: &str) -> (Vec<String>, Vec<Val
 
 /// SendOnlineTelemetry's handler (0x00652170) calls `ForScript_SendOnlineTelemetry` (0x0047D4D0), which returns at once
 /// when the online layer is off (the gates 0x0047D529..0x0047D586: no online service, no session): the interface and the
-/// log are unchanged.
+/// log are unchanged. It changes no game state on any path: its only effects are the send on the service's session
+/// (0x0047D73F) and its own call for the rest of a long text (0x0047D76B). A text of 16 or more characters (split at
+/// 0x0047D5DA), one of 15, or an empty one changes nothing.
 #[test]
-fn send_online_telemetry_without_an_online_service_changes_nothing() {
-    let (log, stack, unchanged) = send_telemetry(1, 2, "hello");
-    assert!(log.is_empty());
-    assert!(stack.is_empty());
-    assert!(unchanged);
-}
-
-/// `ForScript_SendOnlineTelemetry` (0x0047D4D0) changes no game state on any path: its only effects are the send on the
-/// service's session (0x0047D73F) and its own call for the rest of a long text (0x0047D76B). A text of 16 or more
-/// characters (split at 0x0047D5DA), one of 15, or an empty one changes nothing.
-#[test]
-fn send_online_telemetry_changes_no_state_for_any_text() {
-    for text in ["", "fifteen chars!!", "a text far longer than fifteen characters"] {
-        let (log, stack, unchanged) = send_telemetry(3, 7, text);
+fn send_online_telemetry_without_an_online_service_changes_nothing_for_any_text() {
+    for (kind, category, text) in [
+        (1, 2, "hello"),
+        (3, 7, ""),
+        (3, 7, "fifteen chars!!"),
+        (3, 7, "a text far longer than fifteen characters"),
+    ] {
+        let (log, stack, unchanged) = send_telemetry(kind, category, text);
         assert!(log.is_empty(), "{text:?}");
         assert!(stack.is_empty(), "{text:?}");
         assert!(unchanged, "{text:?}");
     }
 }
-
 /// The script command SendOnlineTelemetry (630, handler 0x00652170) takes its three arguments (the type, the category and
 /// the text), pushes nothing, and the script runs on: a value below them stays on the stack.
 #[test]
