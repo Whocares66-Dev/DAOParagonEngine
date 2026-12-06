@@ -247,8 +247,8 @@ mod tests {
     use super::*;
 
     /// `atol` (0x008E53AC, `strtol` base 10), as `ListTacticItems` 0x00714770 reads its argument: blanks, a sign,
-    /// decimal digits as far as they go, the rest ignored; no digits is 0. Base 10: no hex or octal prefix. Past a 32-bit
-    /// long it clamps, as `strtol` does: `LONG_MAX`, or `LONG_MIN` for a negative, never wrapped.
+    /// decimal digits as far as they go, the rest ignored; no digits is 0. Base 10: no hex or octal prefix. Past a
+    /// 32-bit long it clamps, as `strtol` does: `LONG_MAX`, or `LONG_MIN` for a negative, never wrapped.
     #[test]
     fn atol_reads_leading_decimal_digits_and_clamps_past_the_long_range() {
         let rows: [(&str, i32); 19] = [
