@@ -211,14 +211,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         } else {
             left.talent -= 1.0;
         }
-        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
-        crate::game::abilities::giving::add_ability(
-            &mut f.game,
-            creature,
-            ability,
-            None,
-            crate::game::abilities::giving::Acquisition::Live,
-        );
+        learn(f, creature, ability);
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 0]));
     }
     for &ability in &spend.specializations {
@@ -249,17 +242,21 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             ));
         }
         left.specialization -= 1.0;
-        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
-        crate::game::abilities::giving::add_ability(
-            &mut f.game,
-            creature,
-            ability,
-            None,
-            crate::game::abilities::giving::Acquisition::Live,
-        );
+        learn(f, creature, ability);
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 1]));
     }
     Ok(steps)
+}
+
+/// A level-up's pick: it reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
+fn learn(f: &mut Functions<'_>, creature: u32, ability: i32) {
+    crate::game::abilities::giving::add_ability(
+        &mut f.game,
+        creature,
+        ability,
+        None,
+        crate::game::abilities::giving::Acquisition::Live,
+    );
 }
 
 /// Which prerequisite of an ability a creature lacks (`IsAbilityAvailable`'s tests, combat.rs), in words.
@@ -308,7 +305,6 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
@@ -398,76 +394,43 @@ mod tests {
         assert_eq!(o.value(34, crate::world::properties::BASE), 3.0);
     }
 
-    fn refused(spend: Spending) -> String {
-        run(&spend).0.unwrap_err()
-    }
-
+    /// A point that is not there, or an ability whose prerequisite is missing, is refused with the reason.
     #[test]
-    fn a_point_that_is_not_there_is_refused_with_the_reason() {
-        let why = refused(Spending {
-            attributes: vec![(1, 4)],
+    fn a_spending_the_creature_cannot_make_is_refused_with_the_reason() {
+        let attributes = |attributes| Spending {
+            attributes,
             ..Default::default()
-        });
-        assert!(why.contains("3 attribute points left"), "{why}");
-        let why = refused(Spending {
-            attributes: vec![(7, 1)],
+        };
+        let abilities = |abilities| Spending {
+            abilities,
             ..Default::default()
-        });
-        assert!(why.contains("not an attribute"), "{why}");
-        // Two talents' points, three asked (500, then 700 is level 5, so use 501 with the strength... ): the skill's point is
-        // another kind and does not pay for a talent.
-        let why = refused(Spending {
-            abilities: vec![500, 800, 501],
+        };
+        let specializations = |specializations| Spending {
+            specializations,
             ..Default::default()
-        });
-        assert!(why.contains("no talent and spell point left"), "{why}");
-        let why = refused(Spending {
-            specializations: vec![900, 999],
-            ..Default::default()
-        });
-        assert!(why.contains("no specialization point left"), "{why}");
-    }
-
-    #[test]
-    fn an_ability_whose_prerequisite_is_missing_is_refused_with_the_reason() {
-        // Level 5 for the spell; the creature is level 3.
-        let why = refused(Spending {
-            abilities: vec![700],
-            ..Default::default()
-        });
-        assert!(why.contains("needs level 5") && why.contains("level 3"), "{why}");
-        // 501 without 500, and without the strength.
-        let why = refused(Spending {
-            abilities: vec![501],
-            ..Default::default()
-        });
-        assert!(why.contains("needs ability 500"), "{why}");
-        let why = refused(Spending {
-            abilities: vec![500, 501],
-            ..Default::default()
-        });
-        assert!(why.contains("attribute 1 at 14") && why.contains("12"), "{why}");
-        // Not shown at level-up (ShowInCharGen 1 is chargen alone), no row, an item's, had twice.
-        let why = refused(Spending {
-            abilities: vec![999],
-            ..Default::default()
-        });
-        assert!(why.contains("not offered"), "{why}");
-        let why = refused(Spending {
-            abilities: vec![12345],
-            ..Default::default()
-        });
-        assert!(why.contains("no row"), "{why}");
-        let why = refused(Spending {
-            abilities: vec![500, 500],
-            ..Default::default()
-        });
-        assert!(why.contains("twice"), "{why}");
-        let why = refused(Spending {
-            specializations: vec![901],
-            ..Default::default()
-        });
-        assert!(why.contains("no row"), "{why}");
-        let _ = OBJECT_INVALID;
+        };
+        let cases = [
+            (attributes(vec![(1, 4)]), &["3 attribute points left"][..]),
+            (attributes(vec![(7, 1)]), &["not an attribute"][..]),
+            // Two talents' points, three asked: the skill's point is another kind and does not pay for a talent.
+            (abilities(vec![500, 800, 501]), &["no talent and spell point left"][..]),
+            (specializations(vec![900, 999]), &["no specialization point left"][..]),
+            // Level 5 for the spell; the creature is level 3.
+            (abilities(vec![700]), &["needs level 5", "level 3"][..]),
+            // 501 without 500, and without the strength.
+            (abilities(vec![501]), &["needs ability 500"][..]),
+            (abilities(vec![500, 501]), &["attribute 1 at 14", "12"][..]),
+            // Not shown at level-up (ShowInCharGen 1 is chargen alone), no row, had twice.
+            (abilities(vec![999]), &["not offered"][..]),
+            (abilities(vec![12345]), &["no row"][..]),
+            (abilities(vec![500, 500]), &["twice"][..]),
+            (specializations(vec![901]), &["no row"][..]),
+        ];
+        for (spend, reasons) in cases {
+            let why = run(&spend).0.unwrap_err();
+            for reason in reasons {
+                assert!(why.contains(reason), "{spend:?}: {why}");
+            }
+        }
     }
 }
